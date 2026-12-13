@@ -1,6 +1,6 @@
 //! All SQL lives here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::Context as _;
 use chrono::{DateTime, NaiveDate, Utc};
@@ -16,6 +16,16 @@ use sqlx::{
 };
 
 use crate::error::{Error, Result};
+
+/// What a sync needs to know of an account game it is about to replace.
+#[derive(FromRow)]
+struct LinkRow {
+    external_id: String,
+    list: String,
+    game_id: Option<i64>,
+    finished_id: Option<i64>,
+    unlinked: bool,
+}
 
 /// Rows per INSERT, well under the limit of 65535 parameters.
 const INSERT_CHUNK: usize = 500;
@@ -349,36 +359,68 @@ impl Db {
     }
 
     /// Replaces what `platform` reported before, keeping the links the user made.
-    /// `keep_wishlist` and `keep_shared` are for a sync that could not read them.
+    /// `keep_wishlist` and `keep_shared` are for a sync that could not read them, `unread_wishes` for
+    /// the part of the wishlist it could not read.
+    ///
+    /// Returns the catalogue games that were on the wishlist of the account and no longer are.
     pub async fn replace_platform_games(
         &self,
         platform: Platform,
         games: &[PlatformGame],
+        unread_wishes: &[String],
         keep_wishlist: bool,
         keep_shared: bool,
-    ) -> Result<()> {
+    ) -> Result<Vec<i64>> {
         let mut transaction = self.pool.begin().await?;
-        let links: Vec<(String, Option<i64>, Option<i64>, bool)> = sqlx::query_as(
-            "SELECT external_id, game_id, finished_id, unlinked FROM platform_games
+        let before: Vec<LinkRow> = sqlx::query_as(
+            "SELECT external_id, list, game_id, finished_id, unlinked FROM platform_games
              WHERE platform = $1 AND (game_id IS NOT NULL OR unlinked)",
         )
         .bind(platform.as_str())
         .fetch_all(&mut *transaction)
         .await?;
-        let links: HashMap<String, _> = links
+        let found: HashSet<&str> = games.iter().map(|g| g.external_id.as_str()).collect();
+        // Steam leaves a wished game out of the wishlist when the family lends it, but the user did
+        // not take it out.
+        let still_wished: HashSet<&str> = games
+            .iter()
+            .filter(|game| game.list == AccountList::Wishlist || game.shared)
+            .map(|game| game.external_id.as_str())
+            .chain(unread_wishes.iter().map(String::as_str))
+            .collect();
+        let dropped = before
+            .iter()
+            .filter(|row| {
+                let id = row.external_id.as_str();
+                row.list == AccountList::Wishlist.as_str()
+                    && !still_wished.contains(id)
+                    // In another list, it left the wishlist even if that could not be read.
+                    && (!keep_wishlist || found.contains(id))
+            })
+            .filter_map(|row| row.game_id)
+            .collect();
+        let links: HashMap<String, _> = before
             .into_iter()
-            .map(|(external_id, game_id, finished_id, unlinked)| {
-                (external_id, (game_id, finished_id, unlinked))
+            .map(|row| {
+                (
+                    row.external_id,
+                    (row.game_id, row.finished_id, row.unlinked),
+                )
             })
             .collect();
 
         sqlx::query(
             "DELETE FROM platform_games
-             WHERE platform = $1 AND NOT ($2 AND list = 'wishlist') AND NOT ($3 AND shared)",
+             WHERE platform = $1 AND NOT ($3 AND shared)
+               AND NOT (list = 'wishlist' AND external_id <> ALL($4)
+                        AND ($2 OR external_id = ANY($5)))",
         )
         .bind(platform.as_str())
         .bind(keep_wishlist)
         .bind(keep_shared)
+        // A wished game that came back in another list, because it was bought, is replaced.
+        .bind(found.into_iter().collect::<Vec<_>>())
+        .bind(unread_wishes)
         .execute(&mut *transaction)
         .await?;
         // One statement for many rows: the database may be a network away.
@@ -420,6 +462,21 @@ impl Db {
                 .await?;
         }
         transaction.commit().await?;
+        Ok(dropped)
+    }
+
+    /// Games the user took off the wishlist of an account stop being wished for here too, unless
+    /// another account still wishes for them. They stay in the catalogue, with no status.
+    pub async fn drop_wishes(&self, game_ids: &[i64]) -> Result<()> {
+        sqlx::query(
+            "UPDATE games SET status = NULL, updated_at = now()
+             WHERE id = ANY($1) AND status = 'wishlist' AND NOT EXISTS (
+                 SELECT 1 FROM platform_games
+                 WHERE game_id = games.id AND list = 'wishlist')",
+        )
+        .bind(game_ids)
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 

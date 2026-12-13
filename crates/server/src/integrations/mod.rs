@@ -103,6 +103,8 @@ impl Endpoints {
 /// What a sync found.
 pub struct AccountGames {
     pub games: Vec<PlatformGame>,
+    /// Ids still on the wishlist whose details the store did not give.
+    pub unread_wishes: Vec<String>,
     /// Set when only the wishlist failed, which is no reason to lose the rest.
     pub wishlist_error: Option<String>,
     /// Set when only the games lent by the Steam family failed.
@@ -113,6 +115,7 @@ impl From<Vec<PlatformGame>> for AccountGames {
     fn from(games: Vec<PlatformGame>) -> Self {
         Self {
             games,
+            unread_wishes: vec![],
             wishlist_error: None,
             family_error: None,
         }

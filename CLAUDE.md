@@ -62,6 +62,9 @@ provider; it only talks to our backend. Provider credentials live only on the se
    A sync may link what it recognises without doubt (`matching::recognize`): `game_id` is the
    game and `finished_id` the playthrough. What the user linked or unlinked is never changed.
    The scheduled sync ignores an empty account: it is more likely a failure of the provider.
+   One exception to "only `platform_games`": a game that leaves the wishlist of an account loses the
+   status `Wishlist`, unless another account wishes for it. It stays in the catalogue, and an empty
+   wishlist only counts when the user asked for the sync.
 4. Automatic metadata matching accepts a single unambiguous title match. When in doubt it
    does nothing and lets the user choose.
 5. Never invent data. Unknown dates and ratings stay empty.

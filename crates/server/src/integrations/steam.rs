@@ -342,7 +342,7 @@ impl Steam {
             Err(error) => Some(error.to_string()),
         };
         // A game the user owns or plays already is not also wished for.
-        let wishlist = self.wishlist(credentials).await?;
+        let (wishlist, unread_wishes) = self.wishlist(credentials).await?;
         games.extend(
             wishlist
                 .into_iter()
@@ -351,12 +351,17 @@ impl Steam {
         self.use_store_headers(&mut games).await;
         Ok(AccountGames {
             games,
+            unread_wishes,
             wishlist_error: None,
             family_error,
         })
     }
 
-    async fn wishlist(&self, credentials: &SteamCredentials) -> Result<Vec<PlatformGame>> {
+    /// The games of the wishlist, and the ids of the ones the store says nothing about.
+    async fn wishlist(
+        &self,
+        credentials: &SteamCredentials,
+    ) -> Result<(Vec<PlatformGame>, Vec<String>)> {
         let reply: Envelope<Wishlist> = fetch_json(
             NAME,
             self.http
@@ -377,7 +382,7 @@ impl Steam {
         for chunk in ids.chunks(DETAILS_CHUNK) {
             items.extend(self.store_items(chunk).await?);
         }
-        Ok(items
+        let games: Vec<PlatformGame> = items
             .into_iter()
             .filter_map(|item| {
                 let id = item.appid?;
@@ -393,7 +398,14 @@ impl Steam {
                     ..PlatformGame::new(Platform::Steam, id.to_string(), item.name.clone()?)
                 })
             })
-            .collect())
+            .collect();
+        let read: HashSet<&str> = games.iter().map(|game| game.external_id.as_str()).collect();
+        let unread = ids
+            .iter()
+            .map(i64::to_string)
+            .filter(|id| !read.contains(id.as_str()))
+            .collect();
+        Ok((games, unread))
     }
 
     /// The games of the account. With `family`, also the ones the Steam family lends.

@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use gamelog_shared::{Platform, SyncReport};
+use gamelog_shared::{AccountList, Platform, SyncReport};
 use tokio::time::{MissedTickBehavior, interval};
 
 use crate::{error::Result, integrations::AccountGames, matching, routes::AppState};
@@ -47,32 +47,46 @@ async fn scheduled(state: &AppState, platform: Platform) -> Result<Option<SyncRe
     if found.games.is_empty() {
         return Ok(None);
     }
-    store(state, platform, found).await.map(Some)
+    // The same goes for an empty wishlist: Steam does not tell it from a private one.
+    let no_wishes = !found
+        .games
+        .iter()
+        .any(|game| game.list == AccountList::Wishlist);
+    store(state, platform, found, no_wishes).await.map(Some)
 }
 
 /// Syncs one account because the user asked.
 pub async fn account(state: &AppState, platform: Platform) -> Result<SyncReport> {
     let found = state.integrations.account_games(platform).await?;
-    store(state, platform, found).await
+    store(state, platform, found, false).await
 }
 
-async fn store(state: &AppState, platform: Platform, found: AccountGames) -> Result<SyncReport> {
+async fn store(
+    state: &AppState,
+    platform: Platform,
+    found: AccountGames,
+    keep_wishlist: bool,
+) -> Result<SyncReport> {
     let AccountGames {
         games,
+        unread_wishes,
         wishlist_error,
         family_error,
     } = found;
-    state
+    let dropped = state
         .db
         .replace_platform_games(
             platform,
             &games,
-            wishlist_error.is_some(),
+            &unread_wishes,
+            keep_wishlist || wishlist_error.is_some(),
             family_error.is_some(),
         )
         .await?;
     let links = matching::recognize(platform, &state.db.library().await?);
     state.db.link_recognized(&links).await?;
+    // After linking: a store may give a wished game a new id, which is not the user dropping it.
+    state.db.drop_wishes(&dropped).await?;
     Ok(SyncReport {
         total: games.len(),
         wishlist_error,

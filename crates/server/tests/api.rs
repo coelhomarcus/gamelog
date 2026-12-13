@@ -1628,3 +1628,83 @@ async fn account_profiles_come_from_steam_and_playstation() {
         .ok(Method::GET, "/api/accounts/profiles", Value::Null)
         .await;
 }
+
+#[tokio::test]
+async fn games_taken_off_a_wishlist_stop_being_wished_for() {
+    let app = TestApp::new().await;
+    let sync = "/api/platform-games/sync/steam";
+    // Answers for one sync: what is owned, what is wished for and what the store describes.
+    let steam = async |owned: &[i64], wished: &[i64], described: &[i64]| {
+        let named = |ids: &[i64]| -> Vec<Value> {
+            ids.iter()
+                .map(|id| json!({ "appid": id, "name": format!("Game {id}") }))
+                .collect()
+        };
+        app.providers.reset().await;
+        app.mock_steam(json!(named(owned)), json!({ "items": named(wished) }))
+            .await;
+        app.mock(
+            "GET",
+            "/steam_api/IStoreBrowseService/GetItems/v1",
+            json!({ "response": { "store_items": named(described) } }),
+        )
+        .await;
+    };
+    // Statuses in the catalogue, then the ids on the wishlist of the account.
+    let wishes = async || {
+        let library = app.library().await;
+        let mut statuses: Vec<_> = library
+            .games
+            .iter()
+            .map(|game| (game.data.title.clone(), game.data.status))
+            .collect();
+        statuses.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut listed: Vec<String> = library
+            .platform_games
+            .into_iter()
+            .filter(|game| game.list == AccountList::Wishlist)
+            .map(|game| game.external_id)
+            .collect();
+        listed.sort();
+        let statuses: Vec<_> = statuses.into_iter().map(|(_, status)| status).collect();
+        (statuses, listed)
+    };
+    const WISHED: Option<GameStatus> = Some(GameStatus::Wishlist);
+
+    steam(&[1], &[2, 3, 4, 5], &[2, 3, 4, 5]).await;
+    let _: Value = app.ok(Method::POST, sync, Value::Null).await;
+    for (id, status) in [(2, "wishlist"), (3, "wishlist"), (4, "backlog")] {
+        let _: Game = app
+            .ok(
+                Method::POST,
+                "/api/platform-games/add",
+                json!({ "platform": "steam", "external_id": id.to_string(), "status": status }),
+            )
+            .await;
+    }
+
+    // Still wished for, though the store says nothing about 2.
+    steam(&[1], &[2, 3, 4, 5], &[3, 4, 5]).await;
+    let _: Value = app.ok(Method::POST, sync, Value::Null).await;
+    let backlog = Some(GameStatus::Backlog);
+    let all = ["2", "3", "4", "5"].map(String::from).to_vec();
+    assert_eq!(wishes().await, (vec![WISHED, WISHED, backlog], all.clone()));
+
+    // Nobody asked for this sync, and Steam says the same of a wishlist it does not show.
+    steam(&[1], &[], &[]).await;
+    sync::all(&app.state).await;
+    assert_eq!(wishes().await, (vec![WISHED, WISHED, backlog], all));
+
+    // 2 was bought, 4 and 5 were taken off.
+    steam(&[1, 2], &[3], &[3]).await;
+    sync::all(&app.state).await;
+    assert_eq!(
+        wishes().await,
+        (vec![None, WISHED, backlog], vec!["3".to_owned()])
+    );
+
+    steam(&[1, 2], &[], &[]).await;
+    let _: Value = app.ok(Method::POST, sync, Value::Null).await;
+    assert_eq!(wishes().await, (vec![None, None, backlog], vec![]));
+    assert_eq!(app.library().await.games.len(), 3, "kept in the catalogue");
+}

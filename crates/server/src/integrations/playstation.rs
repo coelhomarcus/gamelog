@@ -266,21 +266,29 @@ impl PlayStation {
             .ok_or(Error::NotConfigured(NAME))?;
         let token = self.sign_in(&credentials.npsso).await?;
         let mut games = self.played_games(&token).await?;
+        let mut unread_wishes = Vec::new();
         let wishlist_error = match self.wishlist(&token, &credentials.locale).await {
-            Ok(wishlist) => {
+            Ok((wishlist, unread)) => {
                 games.extend(wishlist);
+                unread_wishes = unread;
                 None
             }
             Err(error) => Some(error.to_string()),
         };
         Ok(AccountGames {
             games,
+            unread_wishes,
             wishlist_error,
             family_error: None,
         })
     }
 
-    async fn wishlist(&self, token: &str, locale: &str) -> Result<Vec<PlatformGame>> {
+    /// The games of the wishlist, and the ids of the ones the store did not describe.
+    async fn wishlist(
+        &self,
+        token: &str,
+        locale: &str,
+    ) -> Result<(Vec<PlatformGame>, Vec<String>)> {
         let list: Wishlist = self
             .store_query(
                 "wcaRetrieveWishlist",
@@ -291,6 +299,7 @@ impl PlayStation {
             )
             .await?;
         let mut games = Vec::new();
+        let mut unread = Vec::new();
         let mut failure = None;
         for chunk in list.store_wishlist.chunks(STORE_REQUESTS) {
             let lookups: Vec<_> = chunk
@@ -301,13 +310,16 @@ impl PlayStation {
                 match found {
                     Ok(found) => games.push(found.into_game(item.id.clone())),
                     // The store forgets products it no longer sells.
-                    Err(error) => failure = Some(error),
+                    Err(error) => {
+                        unread.push(item.id.clone());
+                        failure = Some(error);
+                    }
                 }
             }
         }
         match failure {
             Some(error) if games.is_empty() => Err(error),
-            _ => Ok(games),
+            _ => Ok((games, unread)),
         }
     }
 
