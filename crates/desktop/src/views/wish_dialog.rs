@@ -24,6 +24,7 @@ use crate::{
         gallery::{DIALOG_FRAME, Gallery},
         game_form::GameForm,
         link::LinkDialog,
+        translation,
         wishlist::account_price,
     },
     widgets::{Shape, artwork, discount_badge, placeholder, tag},
@@ -139,7 +140,7 @@ struct WishDialog {
 
 impl WishDialog {
     /// What the game is, beside the screenshots.
-    fn side(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn side(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let presentation = AppState::get(cx).presentations.get(&self.subject).cloned();
         let pending = matches!(presentation, None | Some(Presentation::Pending));
         let showcase = match presentation {
@@ -199,18 +200,27 @@ impl WishDialog {
             )
         });
         let facts: Vec<_> = facts.collect();
+        let key = format!("wish-{:?}", self.subject);
+        let summary = showcase.summary.map(|summary| {
+            let readable = translation::readable(&key, &summary, window, cx);
+            v_flex()
+                .gap_2()
+                .children(readable.switch)
+                .child(
+                    div()
+                        .text_sm()
+                        .line_height(relative(1.5))
+                        .line_clamp(SUMMARY_LINES)
+                        .child(readable.text),
+                )
+                .children(readable.note)
+        });
         v_flex()
             .flex_none()
             .w(SIDE_WIDTH)
             .gap_4()
             .child(image)
-            .children(showcase.summary.map(|summary| {
-                div()
-                    .text_sm()
-                    .line_height(relative(1.5))
-                    .line_clamp(SUMMARY_LINES)
-                    .child(summary)
-            }))
+            .children(summary)
             .when(pending, |this| {
                 this.child(v_flex().gap_2().children(
                     [1., 0.95, 1., 0.6].map(|share| placeholder().w(SIDE_WIDTH * share).h(px(14.))),
@@ -408,7 +418,7 @@ impl Render for WishDialog {
                     .items_start()
                     .gap(GAP)
                     .child(self.gallery.clone())
-                    .child(self.side(cx)),
+                    .child(self.side(window, cx)),
             )
             .child(self.offer(cx))
             .child(self.footer())

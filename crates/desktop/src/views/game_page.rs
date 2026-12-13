@@ -20,7 +20,7 @@ use crate::{
     format,
     images::{self, ImageSize, Picture},
     shell::page_width,
-    state::{Achievements, AppState, Loaded, Lookup, Presentation, Route, Translated, change},
+    state::{Achievements, AppState, Loaded, Lookup, Presentation, Route, change},
     theme::{self, color},
     views::{
         artwork_picker::ArtworkPicker,
@@ -33,12 +33,12 @@ use crate::{
         platforms::account_details,
         search_panel::SearchPanel,
         tiles::PAGE_PADDING,
-        wish_dialog,
+        translation, wish_dialog,
     },
     widgets::{
-        Backdrop, ICON_BUTTON, ICON_BUTTON_XS, Shape, artwork, aspect_ratio, backdrop, choice,
-        choices, confirm_removal, cover, discount_badge, empty_state, icon_only, no_art, panel,
-        placeholder, refresh_button, section_title, stars, system_tag, tag,
+        Backdrop, ICON_BUTTON, ICON_BUTTON_XS, Shape, artwork, aspect_ratio, backdrop,
+        confirm_removal, cover, discount_badge, empty_state, icon_only, no_art, panel, placeholder,
+        refresh_button, section_title, stars, system_tag, tag,
     },
 };
 
@@ -937,8 +937,7 @@ const TEXT_MAX_WIDTH: Pixels = px(760.);
 /// Lines of a long text shown before "Ler mais".
 const TEXT_LINES: usize = 6;
 
-/// The summary. One in English can be read in Portuguese: it is translated only when the user asks,
-/// and once translated it opens in Portuguese.
+/// The summary, which may be read in Portuguese when it is in English.
 fn about_section(
     id: i64,
     summary: Option<&String>,
@@ -946,79 +945,14 @@ fn about_section(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<impl IntoElement + use<>> {
-    let original = summary.map(|text| text.trim().to_owned());
-    let state = AppState::get(cx);
-    let offered = state.integrations.deepl
-        && original
-            .as_deref()
-            .is_some_and(|text| !text.is_empty() && format::looks_english(text));
-    let Some(original) = original.filter(|_| offered) else {
-        return text_section(
-            id,
-            "Sobre",
-            summary,
-            Around::default(),
-            column_width,
-            window,
-            cx,
-        );
-    };
-    let translated = state.translations.get(&original).cloned();
-    let ready = match &translated {
-        Some(Translated::Ready(text)) => Some(text.clone()),
-        _ => None,
-    };
-    // Lives while the page is shown. Without a choice, a text translated before is in Portuguese.
-    let chosen =
-        window.use_keyed_state(SharedString::from(format!("language-{id}")), cx, |_, _| {
-            None::<bool>
-        });
-    let portuguese = chosen.read(cx).unwrap_or(ready.is_some());
-    let language = |id: &'static str, label: &'static str, to_portuguese: bool| {
-        let chosen = chosen.clone();
-        let original = original.clone();
-        choice(id, label, portuguese == to_portuguese).on_click(move |_, _, cx| {
-            chosen.update(cx, |chosen, cx| {
-                *chosen = Some(to_portuguese);
-                cx.notify();
-            });
-            if to_portuguese {
-                AppState::global(cx).update(cx, |state, cx| state.translate(&original, cx));
-            }
-        })
-    };
-    let switch = choices([
-        language("about-english", "Inglês", false),
-        language("about-portuguese", "Português", true),
-    ]);
-    let note = |text: SharedString| {
-        div()
-            .text_xs()
-            .text_color(color(theme::MUTED))
-            .child(text)
-            .into_any_element()
-    };
-    let note = match (portuguese, translated) {
-        (false, _) => None,
-        (true, Some(Translated::Ready(_))) => {
-            Some(note("Traduzido automaticamente pelo DeepL".into()))
-        }
-        (true, Some(Translated::Failed(error))) => {
-            Some(note(format!("Não foi possível traduzir: {error}").into()))
-        }
-        (true, _) => Some(note("Traduzindo…".into())),
-    };
-    let shown = match (portuguese, ready) {
-        (true, Some(text)) => text,
-        _ => original,
-    };
+    let readable = translation::readable(&format!("game-{id}"), summary?, window, cx);
     text_section(
         id,
         "Sobre",
-        Some(&shown),
+        Some(&readable.text),
         Around {
-            aside: Some(switch.into_any_element()),
-            note,
+            aside: readable.switch,
+            note: readable.note,
         },
         column_width,
         window,

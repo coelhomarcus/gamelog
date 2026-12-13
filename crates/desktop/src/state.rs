@@ -261,7 +261,6 @@ impl AppState {
                 state.load_achievements(id, false, cx);
                 state.load_presentation(Subject::Game(id), cx);
                 state.load_similar(id, cx);
-                state.check_translation(id, cx);
                 if let Some(app_id) = state.steam_app_of(id) {
                     state.load_owners(app_id, cx);
                 }
@@ -472,28 +471,14 @@ impl AppState {
         });
         if let Route::Game(id) = self.route {
             self.load_presentation(Subject::Game(id), cx);
-            // The summary may have changed with the rest.
-            self.check_translation(id, cx);
         }
     }
 
-    /// Looks for a translation of the summary made before, which costs nothing. Only a text that
-    /// reads as English has one to look for.
-    fn check_translation(&mut self, id: i64, cx: &mut Context<Self>) {
-        if !self.integrations.deepl {
-            return;
-        }
-        let Some(text) = self
-            .game(id)
-            .and_then(|game| game.data.summary.as_deref())
-            .map(str::trim)
-            .filter(|text| format::looks_english(text))
-            .map(str::to_owned)
-        else {
-            return;
-        };
-        if !self.translations.contains_key(&text) {
-            self.request_translation(text, true, cx);
+    /// Looks for a translation of a text made before, which costs nothing.
+    pub fn look_up_translation(&mut self, text: &str, cx: &mut Context<Self>) {
+        let text = text.trim();
+        if self.integrations.deepl && !self.translations.contains_key(text) {
+            self.request_translation(text.to_owned(), true, cx);
         }
     }
 
