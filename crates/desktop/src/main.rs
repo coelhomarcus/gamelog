@@ -7,9 +7,11 @@ mod config;
 mod edit;
 mod format;
 mod images;
+mod instance;
 mod launcher;
 mod sessions;
 mod shell;
+mod shortcut;
 mod state;
 mod systems;
 mod theme;
@@ -21,13 +23,18 @@ mod widgets;
 use gpui_kit::component::TitleBar;
 use gpui_kit::{AppContext as _, Bounds, TaskExt as _, WindowBounds, WindowOptions, px, size};
 
-use crate::{shell::Shell, state::AppState};
+use crate::{instance::Request, shell::Shell, state::AppState};
 
 fn main() {
+    let request = Request::from_args();
+    // A GameLog is already open: it does what was asked, and this one is not needed.
+    if instance::hand_over(request) {
+        return;
+    }
     gpui_kit::application()
         // The default bundle only has the icons the components themselves use.
         .with_assets(gpui_kit::assets::AllAssets)
-        .run(|cx| {
+        .run(move |cx| {
             gpui_kit::init(cx);
             // The text the components carry themselves, like the months of the calendar.
             gpui_kit::component::set_locale("pt-BR");
@@ -39,6 +46,17 @@ fn main() {
             if let Err(error) = tray::init(cx) {
                 eprintln!("cannot create the tray icon: {error:#}");
             }
+            if let Some(mut requests) = instance::listen() {
+                cx.spawn(async move |cx| {
+                    while let Some(request) = requests.recv().await {
+                        cx.update(|cx| answer(request, cx));
+                    }
+                })
+                .detach();
+            }
+            // Opened to start a game, the app stays in the notification area.
+            let hidden = matches!(request, Request::Play(_)) && tray::is_present(cx);
+            answer(request, cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
@@ -46,6 +64,7 @@ fn main() {
                     cx,
                 ))),
                 window_min_size: Some(size(px(920.), px(600.))),
+                show: !hidden,
                 ..TitleBar::window_options()
             };
             gpui_kit::open_window(options, cx, |window, cx| {
@@ -60,6 +79,18 @@ fn main() {
                 cx.new(|cx| Shell::new(window, cx))
             })
             .detach_and_log_err(cx);
-            cx.activate(true);
+            if !hidden {
+                cx.activate(true);
+            }
         });
+}
+
+/// What this or a later instance was opened for.
+fn answer(request: Request, cx: &mut gpui_kit::App) {
+    match request {
+        Request::Open => tray::show(cx),
+        Request::Play(game_id) => {
+            AppState::global(cx).update(cx, |state, cx| state.play_when_ready(game_id, cx));
+        }
+    }
 }

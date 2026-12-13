@@ -298,6 +298,11 @@ async fn fetch(url: String, size: ImageSize) -> Result<DynamicImage> {
     .await?
 }
 
+/// An image at the size covers are kept, for something other than the screen, like an icon.
+pub async fn download(url: String) -> Result<DynamicImage> {
+    fetch(url, ImageSize::Cover).await
+}
+
 fn decode(bytes: &[u8]) -> Result<DynamicImage> {
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     let mut limits = Limits::default();

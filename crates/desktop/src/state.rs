@@ -2,15 +2,19 @@
 
 use std::{
     collections::HashMap,
+    env,
+    path::PathBuf,
     time::{Duration, Instant},
 };
 
+use anyhow::Context as _;
+
 use chrono::{DateTime, Local, Utc};
 use gamelog_shared::{
-    AccountFriends, AccountList, AccountProfile, AchievementReport, AddPlatformGame, FinishedEntry,
-    FriendOwner, Game, GameStatus, HidePlatformGame, IntegrationStatus, Library, Platform,
-    PlatformGame, PlaySession, Recommendation, Showcase, SimilarGame, StorePrice,
-    TranslationRequest, TrendingGame,
+    AccountFriends, AccountList, AccountProfile, AchievementReport, AddPlatformGame, ArtworkKind,
+    ArtworkSource, FinishedEntry, FriendOwner, Game, GameStatus, HidePlatformGame,
+    IntegrationStatus, Library, Platform, PlatformGame, PlaySession, Recommendation, Showcase,
+    SimilarGame, StorePrice, TranslationRequest, TrendingGame,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task, Window};
 
@@ -18,10 +22,10 @@ use crate::{
     api::{Api, ApiError, ApiResult, Subject, runtime},
     config::{self, Config, Emulator},
     edit::{self, Edit, IntoEdits},
-    format,
+    format, images, instance,
     launcher::{self, Installed, InstalledGames, Start},
     sessions::{self, Found, Journal, Watch},
-    toast,
+    shortcut, toast,
 };
 
 /// The server keeps its answer for a little less.
@@ -176,6 +180,11 @@ pub struct AppState {
     /// Processes GameLog started, by game, so that games with no folder to watch are found too.
     launched: Vec<(i64, u32)>,
     sending_sessions: bool,
+    /// A game to start once the library and the Steam games are read, for a shortcut that opened
+    /// the app.
+    pending_play: Option<i64>,
+    /// The Steam libraries were read at least once.
+    installed_read: bool,
     /// Grows whenever the library or the prices change, so that what is worked out from them
     /// can be kept until then.
     pub revision: u64,
@@ -226,6 +235,8 @@ impl AppState {
             journal: Journal::load(),
             launched: Vec::new(),
             sending_sessions: false,
+            pending_play: None,
+            installed_read: false,
             revision: 0,
             api,
         });
@@ -267,6 +278,8 @@ impl AppState {
             journal: Journal::default(),
             launched: Vec::new(),
             sending_sessions: false,
+            pending_play: None,
+            installed_read: false,
             revision: 0,
             api: None,
         }
@@ -668,6 +681,7 @@ impl AppState {
                         this.revision += 1;
                         this.forget_old_presentations(&before, cx);
                         this.phase = Phase::Ready;
+                        this.play_pending(cx);
                         this.load_prices(cx);
                         this.load_profiles(cx);
                         this.load_friends(cx).detach();
@@ -710,6 +724,8 @@ impl AppState {
                     return;
                 };
                 let updated = this.update(cx, |this, cx| {
+                    this.installed_read = true;
+                    this.play_pending(cx);
                     if this.installed != installed {
                         this.installed = installed;
                         this.revision += 1;
@@ -757,7 +773,10 @@ impl AppState {
                 Some(path) if launcher::is_program(path) && !launcher::is_shortcut(path) => {
                     watch.program(game.id, path);
                 }
-                // A shortcut or the file of an emulator: only what GameLog starts for it.
+                Some(path) if launcher::is_shortcut(path) => {
+                    watch.shortcuts.push((game.id, path.clone()));
+                }
+                // The file of an emulator: only what GameLog starts for it.
                 Some(_) => {}
                 None => {
                     if let Some(installed) = self.installed_of(game.id) {
@@ -832,6 +851,21 @@ impl AppState {
             .ok();
         })
         .detach();
+    }
+
+    /// Starts a game as soon as the app knows how, which takes a moment right after it opens.
+    pub fn play_when_ready(&mut self, game_id: i64, cx: &mut Context<Self>) {
+        self.pending_play = Some(game_id);
+        self.play_pending(cx);
+    }
+
+    fn play_pending(&mut self, cx: &mut Context<Self>) {
+        if self.phase != Phase::Ready || !self.installed_read {
+            return;
+        }
+        if let Some(game_id) = self.pending_play.take() {
+            cx.defer(move |cx| in_main_window(cx, |window, cx| play(game_id, window, cx)));
+        }
     }
 
     /// Remembers a process GameLog started for a game.
@@ -1337,6 +1371,99 @@ pub fn play(game_id: i64, window: &mut Window, cx: &mut App) {
             .ok();
         })
         .detach();
+}
+
+/// Puts on the desktop a shortcut that starts the game through GameLog, so that its sessions are
+/// measured. Its icon comes from SteamGridDB, or from the cover when SteamGridDB has none.
+pub fn put_on_desktop(game_id: i64, window: &mut Window, cx: &mut App) {
+    let state = AppState::get(cx);
+    let Some(game) = state.game(game_id) else {
+        return;
+    };
+    let title = game.data.title.clone();
+    let cover = game.data.cover_url.clone();
+    let steam_app_id = state.steam_app_of(game_id);
+    let api = state.api();
+    let made = runtime().spawn({
+        let title = title.clone();
+        async move {
+            let icon = make_icon(game_id, title.clone(), cover, steam_app_id, api).await;
+            runtime()
+                .spawn_blocking(move || {
+                    let desktop = shortcut::desktop().context("cannot find the desktop")?;
+                    let program = env::current_exe().context("cannot find the app")?;
+                    shortcut::create(&shortcut::Shortcut {
+                        path: desktop.join(format!("{}.lnk", shortcut::file_name(&title))),
+                        program,
+                        arguments: format!("{} {game_id}", instance::PLAY),
+                        description: format!("Jogar {title} pelo GameLog"),
+                        icon,
+                    })
+                })
+                .await?
+        }
+    });
+    window
+        .spawn(cx, async move |cx| {
+            let made = made
+                .await
+                .map_err(anyhow::Error::from)
+                .and_then(|made| made);
+            cx.update(|window, cx| match made {
+                Ok(()) => {
+                    toast::success(format!("Atalho de {title} na área de trabalho"), window, cx)
+                }
+                Err(error) => notify_error(
+                    format!("Não foi possível criar o atalho: {error:#}"),
+                    window,
+                    cx,
+                ),
+            })
+            .ok();
+        })
+        .detach();
+}
+
+/// The icon file of a game, made once. `None` leaves the shortcut with the icon of GameLog.
+async fn make_icon(
+    game_id: i64,
+    title: String,
+    cover: Option<String>,
+    steam_app_id: Option<i64>,
+    api: Option<Api>,
+) -> Option<PathBuf> {
+    let path = config::icon_dir()?.join(format!("{game_id}.ico"));
+    let icon = match api {
+        Some(api) => (api
+            .artwork(
+                ArtworkSource::Steamgriddb,
+                ArtworkKind::Icon,
+                None,
+                title,
+                steam_app_id,
+            )
+            .await)
+            .ok()
+            .and_then(|icons| icons.into_iter().next())
+            .map(|icon| icon.url),
+        None => None,
+    };
+    let image = match icon {
+        Some(url) => images::download(url).await.ok(),
+        None => None,
+    };
+    let image = match (image, cover) {
+        (Some(image), _) => image,
+        (None, Some(cover)) => images::download(cover).await.ok()?,
+        (None, None) => return None,
+    };
+    let written = path.clone();
+    runtime()
+        .spawn_blocking(move || shortcut::write_icon(&image, &written))
+        .await
+        .ok()?
+        .ok()?;
+    Some(path)
 }
 
 /// A game started: offers to move it to "Jogando", and to note the day it began.

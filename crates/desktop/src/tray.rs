@@ -120,6 +120,14 @@ pub fn is_present(cx: &App) -> bool {
     cx.has_global::<Tray>()
 }
 
+/// Brings the window back from the notification area, or to the front.
+pub fn show(cx: &mut App) {
+    in_main_window(cx, |window, _| {
+        set_visible(window, true);
+        window.activate_window();
+    });
+}
+
 pub fn hide(window: &Window) {
     set_visible(window, false);
 }
@@ -127,10 +135,7 @@ pub fn hide(window: &Window) {
 fn run(command: Command, cx: &mut App) {
     match command {
         Command::Quit => cx.quit(),
-        Command::Open => in_main_window(cx, |window, _| {
-            set_visible(window, true);
-            window.activate_window();
-        }),
+        Command::Open => show(cx),
         Command::Sync => in_main_window(cx, sync_accounts),
         Command::Play(game_id) => in_main_window(cx, |window, cx| play(game_id, window, cx)),
     }

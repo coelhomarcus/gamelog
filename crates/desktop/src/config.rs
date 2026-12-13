@@ -87,6 +87,11 @@ pub fn image_cache_dir() -> Option<PathBuf> {
     Some(base.join("images"))
 }
 
+/// The icons of the shortcuts on the desktop. Out of the image cache, which is trimmed.
+pub fn icon_dir() -> Option<PathBuf> {
+    Some(image_cache_dir()?.parent()?.join("icons"))
+}
+
 fn credential() -> Result<keyring::Entry> {
     Ok(keyring::Entry::new(APP_DIR, "api-token")?)
 }

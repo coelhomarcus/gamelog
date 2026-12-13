@@ -13,6 +13,7 @@ use std::{
     collections::{BTreeMap, HashSet},
     env, fs,
     path::{Component, Path, PathBuf},
+    sync::Mutex,
     time::Duration,
 };
 
@@ -22,7 +23,7 @@ use gamelog_shared::PlaySessionInput;
 use serde::{Deserialize, Serialize};
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
-use crate::config;
+use crate::{config, launcher, shortcut};
 
 /// How often the processes are read.
 pub const POLL: Duration = Duration::from_secs(10);
@@ -107,6 +108,8 @@ pub struct Watch {
     pub programs: Vec<(i64, PathBuf)>,
     /// Processes GameLog started, and those they started.
     pub pids: Vec<(i64, u32)>,
+    /// Shortcuts the user chose, watched as the programs they open.
+    pub shortcuts: Vec<(i64, PathBuf)>,
 }
 
 impl Watch {
@@ -128,6 +131,12 @@ pub struct Found {
 
 /// Reads the processes of the computer. Blocks: run it off the main thread.
 pub fn running(watch: &Watch) -> Found {
+    let mut watch = watch.clone();
+    for (game, link) in std::mem::take(&mut watch.shortcuts) {
+        if let Some(program) = target(&link).filter(|program| launcher::is_program(program)) {
+            watch.program(game, &program);
+        }
+    }
     let mut system = System::new();
     system.refresh_processes_specifics(
         ProcessesToUpdate::All,
@@ -142,7 +151,17 @@ pub fn running(watch: &Watch) -> Found {
             exe: process.exe().map(plain),
         })
         .collect();
-    find(watch, &processes)
+    find(&watch, &processes)
+}
+
+/// What a shortcut opens, read once per run: it rarely changes, and reading it takes COM.
+fn target(link: &Path) -> Option<PathBuf> {
+    static TARGETS: Mutex<BTreeMap<PathBuf, Option<PathBuf>>> = Mutex::new(BTreeMap::new());
+    let mut targets = TARGETS.lock().ok()?;
+    targets
+        .entry(link.to_path_buf())
+        .or_insert_with(|| shortcut::target(link))
+        .clone()
 }
 
 struct Process {
@@ -265,6 +284,7 @@ mod tests {
             dirs: vec![(1, r"D:\SteamLibrary\steamapps\common\Hades".into())],
             programs: vec![(2, r"C:\Jogos\Max Payne\MaxPayne.exe".into())],
             pids: vec![(3, 400)],
+            shortcuts: vec![],
         };
         let process = |pid, parent, exe: &str| Process {
             pid,

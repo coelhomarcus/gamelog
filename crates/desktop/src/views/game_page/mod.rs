@@ -20,7 +20,7 @@ use crate::{
     format,
     launcher::Start,
     shell::page_width,
-    state::{AppState, Loaded, Presentation, change, install_on_steam, play},
+    state::{AppState, Loaded, Presentation, change, install_on_steam, play, put_on_desktop},
     theme::{self, TypeScale as _, color},
     views::{
         artwork_picker::ArtworkPicker, finished_form::FinishedForm, friends, game_form::GameForm,
@@ -317,7 +317,7 @@ fn side(game: &Game, finished: &[FinishedEntry], cx: &mut App) -> impl IntoEleme
                 .child(div().h(theme::HAIRLINE).bg(color(theme::BORDER)))
                 .child(status_picker(game)),
         )
-        .child(tools(game))
+        .child(tools(game, cx))
 }
 
 /// "Jogar" when this computer can start the game, "Instalar" when Steam could install it.
@@ -458,8 +458,9 @@ fn status_icon(status: GameStatus) -> IconName {
     }
 }
 
-fn tools(game: &Game) -> impl IntoElement + use<> {
+fn tools(game: &Game, cx: &App) -> impl IntoElement + use<> {
     let id = game.id;
+    let can_play = AppState::get(cx).can_play(id);
     let (edit, artwork, metadata) = (game.data.clone(), game.data.clone(), game.clone());
     let title = game.data.title.clone();
     v_flex()
@@ -487,6 +488,16 @@ fn tools(game: &Game) -> impl IntoElement + use<> {
                 .label("Buscar informações")
                 .on_click(move |_, window, cx| open_metadata_search(metadata.clone(), window, cx)),
         )
+        .when(can_play, |this| {
+            this.child(
+                Button::new("desktop-shortcut")
+                    .w_full()
+                    .icon(IconName::MonitorDown)
+                    .label("Atalho na área de trabalho")
+                    .tooltip("Abre o jogo pelo GameLog, que mede o tempo jogado")
+                    .on_click(move |_, window, cx| put_on_desktop(id, window, cx)),
+            )
+        })
         .child(
             Button::new("delete")
                 .ghost()

@@ -9,7 +9,7 @@ anyhow.workspace = true
 gamelog-shared.workspace = true
 chrono.workspace = true
 gpui-kit = "0.13"
-image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+image = { version = "0.25", default-features = false, features = ["gif", "ico", "jpeg", "png", "webp"] }
 jiff.workspace = true
 keyring = { version = "3", features = ["windows-native"] }
 raw-window-handle = "0.6"
@@ -21,6 +21,7 @@ sysinfo = { version = "0.31", default-features = false, features = ["system"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 tray-icon = { version = "0.28", default-features = false }
+windows = { version = "0.62", features = ["Win32_System_Com", "Win32_UI_Shell"] }
 windows-registry = "0.6"
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
 
