@@ -1,8 +1,9 @@
-//! The carousel on top of the home page: the games being played or, without any, the last finished.
+//! The carousel on top of the home page: the game last played on this computer, ready to start
+//! again, then the games being played or, without any, the last finished.
 
 use std::time::Duration;
 
-use chrono::{Datelike, Local};
+use chrono::{DateTime, Datelike, Local, Utc};
 use gamelog_shared::{FinishedEntry, Game, GameStatus};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -14,7 +15,7 @@ use gpui_kit::{prelude::*, *};
 
 use crate::{
     format,
-    state::{AppState, Route},
+    state::{AppState, Route, play},
     theme::{self, TypeScale as _, color},
     views::tiles,
     widgets::{
@@ -53,7 +54,15 @@ struct Slide {
 
 enum SlideKind {
     Finished(FinishedEntry),
-    Playing { minutes: i64 },
+    Playing {
+        minutes: i64,
+    },
+    /// The game last played here. `running` is when it started, while it runs.
+    Resume {
+        minutes: i64,
+        last: DateTime<Utc>,
+        running: Option<DateTime<Utc>>,
+    },
 }
 
 impl Banner {
@@ -231,11 +240,44 @@ impl Render for Banner {
 }
 
 fn slides(state: &AppState) -> Vec<Slide> {
+    let resume = resume(state);
+    let resumed = resume.as_ref().map(|slide| slide.game.id);
+    let mut slides: Vec<Slide> = resume.into_iter().collect();
+    slides.extend(others(state, resumed));
+    slides
+}
+
+/// The game of the catalogue played last on this computer, among those it can start.
+fn resume(state: &AppState) -> Option<Slide> {
+    let (game, last) = (state.library.games.iter())
+        .filter(|game| state.can_play(game.id))
+        .filter_map(|game| Some((game, state.last_played(game.id)?)))
+        .max_by_key(|(_, last)| *last)?;
+    let measured: i64 = (state.sessions_of(game.id))
+        .map(|session| session.data.minutes())
+        .sum();
+    let minutes = match measured {
+        0 => (state.platform_games_of(game.id))
+            .map(|linked| linked.playtime_minutes)
+            .sum(),
+        measured => measured,
+    };
+    Some(Slide {
+        game: game.clone(),
+        kind: SlideKind::Resume {
+            minutes,
+            last,
+            running: (state.journal.running.get(&game.id)).map(|running| running.started_at),
+        },
+    })
+}
+
+fn others(state: &AppState, resumed: Option<i64>) -> Vec<Slide> {
     let playing: Vec<_> = state
         .library
         .games
         .iter()
-        .filter(|game| game.data.status == Some(GameStatus::Playing))
+        .filter(|game| game.data.status == Some(GameStatus::Playing) && Some(game.id) != resumed)
         .map(|game| Slide {
             game: game.clone(),
             kind: SlideKind::Playing {
@@ -250,12 +292,14 @@ fn slides(state: &AppState) -> Vec<Slide> {
         return playing;
     }
     // The library comes with the latest finish first.
-    let finished = state.library.finished.first().and_then(|entry| {
-        Some(Slide {
-            game: state.game(entry.data.game_id)?.clone(),
-            kind: SlideKind::Finished(entry.clone()),
-        })
-    });
+    let finished = (state.library.finished.first())
+        .filter(|entry| Some(entry.data.game_id) != resumed)
+        .and_then(|entry| {
+            Some(Slide {
+                game: state.game(entry.data.game_id)?.clone(),
+                kind: SlideKind::Finished(entry.clone()),
+            })
+        });
     finished.into_iter().collect()
 }
 
@@ -338,6 +382,32 @@ fn layer(slide: &Slide, width: Pixels, height: Pixels, cx: &mut App) -> Div {
                 .children(entry.data.platform.clone().map(system_tag))
                 .children(entry.data.rating.map(|rating| stars(rating, px(15.)))),
         ),
+        SlideKind::Resume {
+            minutes,
+            running: Some(since),
+            ..
+        } => (
+            "Jogando agora",
+            theme::SUCCESS,
+            details
+                .child(format!(
+                    "Há {}",
+                    format::minutes((Utc::now() - *since).num_minutes())
+                ))
+                .children((*minutes > 0).then(|| format!("{} de jogo", format::minutes(*minutes))))
+                .children(game.platform.clone().map(system_tag)),
+        ),
+        SlideKind::Resume { minutes, last, .. } => (
+            "Continuar jogando",
+            theme::ACCENT,
+            details
+                .child(format!(
+                    "Jogado em {}",
+                    format::date(last.with_timezone(&Local).date_naive())
+                ))
+                .children((*minutes > 0).then(|| format!("{} de jogo", format::minutes(*minutes))))
+                .children(game.platform.clone().map(system_tag)),
+        ),
         SlideKind::Playing { minutes } => (
             "Jogando agora",
             theme::SUCCESS,
@@ -371,7 +441,8 @@ fn layer(slide: &Slide, width: Pixels, height: Pixels, cx: &mut App) -> Div {
                 .line_clamp(2)
                 .child(game.title.clone()),
         )
-        .child(details);
+        .child(details)
+        .children(play_button(slide));
 
     div()
         .absolute()
@@ -382,6 +453,27 @@ fn layer(slide: &Slide, width: Pixels, height: Pixels, cx: &mut App) -> Div {
             None => this.bg(no_art()),
         })
         .child(heading)
+}
+
+/// "Jogar", on the game last played, when it is not running already.
+fn play_button(slide: &Slide) -> Option<impl IntoElement + use<>> {
+    let SlideKind::Resume { running: None, .. } = slide.kind else {
+        return None;
+    };
+    let id = slide.game.id;
+    Some(
+        div()
+            .pt_2()
+            // A click here must not open the game behind.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                Button::new("resume")
+                    .primary()
+                    .icon(IconName::Play)
+                    .label("Jogar")
+                    .on_click(move |_, window, cx| play(id, window, cx)),
+            ),
+    )
 }
 
 fn totals(state: &AppState) -> Div {
