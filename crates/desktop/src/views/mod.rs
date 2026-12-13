@@ -1,4 +1,5 @@
 pub mod artwork_picker;
+pub mod banner;
 pub mod finished;
 pub mod finished_form;
 pub mod game_form;

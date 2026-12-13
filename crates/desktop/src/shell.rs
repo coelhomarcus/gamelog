@@ -76,7 +76,7 @@ impl Shell {
         });
         Self {
             focus_handle: cx.focus_handle(),
-            finished: cx.new(|_| FinishedView::default()),
+            finished: cx.new(FinishedView::new),
             library: cx.new(|_| LibraryView::new()),
             search: cx.new(|cx| SearchView::new(search_input.clone(), cx)),
             steam: cx.new(|cx| PlatformView::new(Platform::Steam, window, cx)),

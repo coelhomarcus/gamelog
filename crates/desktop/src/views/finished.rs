@@ -2,8 +2,7 @@
 
 use std::{cmp::Reverse, collections::HashMap};
 
-use chrono::{Datelike, Local, NaiveDate};
-use gamelog_shared::{FinishedEntry, Game};
+use chrono::{Datelike, NaiveDate};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -13,21 +12,17 @@ use gpui_kit::{prelude::*, *};
 
 use crate::{
     format,
-    state::{AppState, Route},
+    state::AppState,
     theme::{self, color},
     views::{
+        banner::Banner,
         finished_form::FinishedForm,
         tiles::{self, PAGE_PADDING, Tile},
     },
     widgets::{
-        Backdrop, aspect_ratio, backdrop, chip, empty_state, layout_toggle, no_art, page_header,
-        placeholder, scroll_area, sort_menu, stars, tag, toolbar,
+        chip, empty_state, layout_toggle, page_header, scroll_area, sort_menu, tag, toolbar,
     },
 };
-
-const BANNER_MIN_HEIGHT: Pixels = px(260.);
-const BANNER_MAX_HEIGHT: Pixels = px(340.);
-const BANNER_RADIUS: Pixels = px(14.);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum Sort {
@@ -43,8 +38,8 @@ const SORTS: [(Sort, &str); 3] = [
     (Sort::Title, "Título"),
 ];
 
-#[derive(Default)]
 pub struct FinishedView {
+    banner: Entity<Banner>,
     system: Option<SharedString>,
     sort: Sort,
     scroll: ScrollHandle,
@@ -57,6 +52,15 @@ struct Playthrough {
 }
 
 impl FinishedView {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        Self {
+            banner: cx.new(Banner::new),
+            system: None,
+            sort: Sort::default(),
+            scroll: ScrollHandle::new(),
+        }
+    }
+
     fn playthroughs(&self, cx: &App) -> Vec<Playthrough> {
         let state = AppState::get(cx);
         let games = state.games_by_id();
@@ -141,9 +145,8 @@ impl Render for FinishedView {
             };
             empty_state(IconName::Trophy, title, text).into_any_element()
         } else {
-            let banner = (self.system.is_none() && self.sort == Sort::Date)
-                .then(|| banner(tiles::content_width(window), cx))
-                .flatten();
+            let banner =
+                (self.system.is_none() && self.sort == Sort::Date).then(|| self.banner.clone());
             let groups: Vec<Div> = if self.sort == Sort::Date {
                 group_by_year(found)
                     .into_iter()
@@ -205,177 +208,6 @@ impl Render for FinishedView {
             )
             .child(body)
     }
-}
-
-/// The last finished game next to its own art, with the totals.
-fn banner(width: Pixels, cx: &mut App) -> Option<impl IntoElement + use<>> {
-    let state = AppState::get(cx);
-    let entry: FinishedEntry = state.library.finished.first()?.clone();
-    let game: Game = state.game(entry.data.game_id)?.clone();
-    let this_year = Local::now().year();
-    let in_year = state
-        .library
-        .finished
-        .iter()
-        .filter(|entry| {
-            entry
-                .data
-                .finished_on
-                .is_some_and(|date| date.year() == this_year)
-        })
-        .count();
-    let playing = state.count_with_status(gamelog_shared::GameStatus::Playing);
-    let numbers = [
-        (state.library.finished.len(), "zerados".to_owned()),
-        (in_year, format!("em {this_year}")),
-        (playing, "jogando agora".to_owned()),
-    ];
-
-    let dark = color(theme::SURFACE);
-    let (height, art) =
-        match backdrop(&game.data, cx) {
-            // Banners come in many proportions. The height follows the art and, when that is not
-            // enough, the art takes only part of the width: it is never cropped to fill a strip.
-            Some(Backdrop::Banner(image)) => {
-                let ratio = aspect_ratio(&image);
-                let height = (width / ratio).clamp(BANNER_MIN_HEIGHT, BANNER_MAX_HEIGHT);
-                let art_width = (height * ratio).min(width);
-                let art = div()
-                    .absolute()
-                    .top_0()
-                    .right_0()
-                    .w(art_width)
-                    .h_full()
-                    .child(
-                        img(image)
-                            .size_full()
-                            .when(art_width < width, |this| this.rounded_r(BANNER_RADIUS))
-                            .when(art_width >= width, |this| this.rounded(BANNER_RADIUS))
-                            .object_fit(ObjectFit::Cover),
-                    )
-                    // Melts the edge of the art into the side that has the text.
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .when(art_width >= width, |this| this.rounded_l(BANNER_RADIUS))
-                            .bg(linear_gradient(
-                                90.,
-                                linear_color_stop(dark, 0.),
-                                linear_color_stop(dark.opacity(0.), 0.6),
-                            )),
-                    );
-                (height, Some(art))
-            }
-            Some(Backdrop::Blur(image)) => {
-                let art =
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .child(
-                            img(image)
-                                .size_full()
-                                .rounded(BANNER_RADIUS)
-                                .object_fit(ObjectFit::Cover),
-                        )
-                        .child(div().absolute().inset_0().rounded(BANNER_RADIUS).bg(
-                            linear_gradient(
-                                90.,
-                                linear_color_stop(dark.opacity(0.9), 0.),
-                                linear_color_stop(dark.opacity(0.3), 1.),
-                            ),
-                        ));
-                (BANNER_MIN_HEIGHT, Some(art))
-            }
-            Some(Backdrop::Loading) => (
-                BANNER_MIN_HEIGHT,
-                Some(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .child(placeholder().size_full().rounded(BANNER_RADIUS)),
-                ),
-            ),
-            None => (BANNER_MIN_HEIGHT, None),
-        };
-
-    let heading = v_flex()
-        .gap_2()
-        .child(
-            div()
-                .text_sm()
-                .text_color(color(theme::ACCENT))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child("Último zerado"),
-        )
-        .child(
-            div()
-                .text_size(px(34.))
-                .line_height(px(40.))
-                .font_weight(FontWeight::BOLD)
-                .text_color(color(theme::STRONG))
-                .line_clamp(2)
-                .child(game.data.title.clone()),
-        )
-        .child(
-            h_flex()
-                .flex_wrap()
-                .gap_3()
-                .children(entry.data.finished_on.map(format::date))
-                .children(format::duration(&entry.data).map(format::days))
-                .children(entry.data.platform.clone().map(tag))
-                .children(entry.data.rating.map(|rating| stars(rating, px(15.)))),
-        );
-    let totals = h_flex().gap_8().children(numbers.map(|(number, label)| {
-        v_flex()
-            .child(
-                div()
-                    .text_size(px(34.))
-                    .line_height(px(40.))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(color(theme::STRONG))
-                    .child(number.to_string()),
-            )
-            .child(div().text_sm().child(label))
-    }));
-
-    let game_id = game.id;
-    Some(
-        div()
-            .id("banner")
-            .group("banner")
-            .relative()
-            .flex_none()
-            .w_full()
-            .h(height)
-            .rounded(BANNER_RADIUS)
-            .overflow_hidden()
-            .map(|this| match art {
-                Some(art) => this.bg(dark).child(art),
-                None => this.bg(no_art()),
-            })
-            .cursor_pointer()
-            .on_click(move |_, _, cx| AppState::navigate(Route::Game(game_id), cx))
-            .child(
-                v_flex()
-                    .absolute()
-                    .inset_0()
-                    .p_6()
-                    .justify_between()
-                    .child(heading.max_w(width * 0.5))
-                    .child(totals),
-            )
-            .child(
-                div()
-                    .id("outline")
-                    .absolute()
-                    .inset_0()
-                    .rounded(BANNER_RADIUS)
-                    .border_1()
-                    .border_color(color(theme::BORDER))
-                    .group_hover("banner", |this| this.border_color(color(theme::PRIMARY))),
-            ),
-    )
 }
 
 /// The input is already ordered, so equal years are neighbours.
