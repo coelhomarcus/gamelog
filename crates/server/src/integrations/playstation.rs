@@ -562,6 +562,26 @@ struct TrophyList<T> {
 }
 
 #[derive(Deserialize)]
+struct TitleTrophies {
+    #[serde(default)]
+    titles: Vec<TitleTrophyLists>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TitleTrophyLists {
+    #[serde(default)]
+    trophy_titles: Vec<TitleTrophyList>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TitleTrophyList {
+    np_communication_id: String,
+    np_service_name: String,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TrophyDefinition {
     trophy_id: i64,
@@ -585,15 +605,51 @@ struct EarnedTrophy {
 }
 
 impl PlayStation {
-    /// The trophies of one trophy list, with what the user earned. PS5 lists live in another
-    /// service than the older ones.
-    pub async fn trophies(&self, trophy_id: &str, ps5: bool) -> Result<Vec<Achievement>> {
+    /// The trophy list (`npCommunicationId`) and its service for a title id like `PPSA01234_00`.
+    async fn trophy_list_of(
+        &self,
+        title_id: &str,
+        token: &str,
+    ) -> Result<Option<(String, String)>> {
+        let reply: TitleTrophies = fetch_json(
+            NAME,
+            self.http
+                .get(format!(
+                    "{}/trophy/v1/users/me/titles/trophyTitles",
+                    self.api
+                ))
+                .query(&[("npTitleIds", title_id)])
+                .bearer_auth(token),
+        )
+        .await?;
+        Ok(reply
+            .titles
+            .into_iter()
+            .flat_map(|title| title.trophy_titles)
+            .next()
+            .map(|list| (list.np_communication_id, list.np_service_name)))
+    }
+
+    /// The trophies of an account game), with what the user earned. Empty when it has none.
+    ///
+    /// The sync knows the trophy list only when the names of the two PSN lists agree, so a played
+    /// game without one asks PSN which list belongs to its title id.
+    pub async fn trophies(&self, game: &PlatformGame) -> Result<Vec<Achievement>> {
         let credentials = self
             .credentials
             .as_ref()
             .ok_or(Error::NotConfigured(NAME))?;
         let token = self.sign_in(&credentials.npsso).await?;
-        let service = if ps5 { "trophy2" } else { "trophy" };
+        let (trophy_id, service) = match &game.trophy_id {
+            // PS5 lists live in another service than the older ones.
+            Some(id) if game.system.as_deref() == Some("PS5") => (id.clone(), "trophy2".to_owned()),
+            Some(id) => (id.clone(), "trophy".to_owned()),
+            None => match self.trophy_list_of(&game.external_id, &token).await? {
+                Some(list) => list,
+                None => return Ok(vec![]),
+            },
+        };
+        let service = service.as_str();
         let request = |path: String| {
             self.http
                 .get(format!("{}/trophy/v1/{path}", self.api))

@@ -1129,3 +1129,61 @@ async fn achievements_come_from_steam_and_playstation() {
     assert_eq!(psn.achievements[0].grade, Some(TrophyGrade::Platinum));
     assert!(psn.achievements[0].unlocked);
 }
+
+#[tokio::test]
+async fn trophies_are_found_by_title_id_when_the_names_differ() {
+    let app = TestApp::new().await;
+    app.mock_psn().await;
+    // The trophy list carries another name, so the sync cannot pair them.
+    Mock::given(method("GET"))
+        .and(path("/psn_api/trophy/v1/users/me/trophyTitles"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "trophyTitles": [] })))
+        .with_priority(1)
+        .mount(&app.providers)
+        .await;
+    let sync = "/api/platform-games/sync/playstation";
+    let _: Value = app.ok(Method::POST, sync, Value::Null).await;
+    let game = app.create_game(json!({ "title": "Astro Bot" })).await;
+    let link = json!({ "platform": "playstation", "external_id": "PPSA1",
+                       "game_id": game.id, "finished_id": null });
+    let _: PlatformGame = app.ok(Method::PUT, "/api/platform-games/link", link).await;
+
+    Mock::given(method("GET"))
+        .and(path("/psn_api/trophy/v1/users/me/titles/trophyTitles"))
+        .and(query_param("npTitleIds", "PPSA1"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "titles": [{
+            "npTitleId": "PPSA1",
+            "trophyTitles": [{ "npCommunicationId": "N7", "npServiceName": "trophy2" }]
+        }] })),
+        )
+        .mount(&app.providers)
+        .await;
+    for (prefix, body) in [
+        (
+            "",
+            json!({ "trophies": [{ "trophyId": 3, "trophyType": "gold",
+                                     "trophyName": "Ouro", "trophyHidden": false }] }),
+        ),
+        (
+            "users/me/",
+            json!({ "trophies": [{ "trophyId": 3, "earned": false }] }),
+        ),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/psn_api/trophy/v1/{prefix}npCommunicationIds/N7/trophyGroups/all/trophies"
+            )))
+            .and(query_param("npServiceName", "trophy2"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&app.providers)
+            .await;
+    }
+
+    let uri = format!("/api/games/{}/achievements", game.id);
+    let report: AchievementReport = app.ok(Method::GET, &uri, Value::Null).await;
+    assert_eq!(report.errors, Vec::<String>::new());
+    let trophy = &report.sets[0].achievements[0];
+    assert_eq!(trophy.grade, Some(TrophyGrade::Gold));
+    assert!(!trophy.unlocked);
+}

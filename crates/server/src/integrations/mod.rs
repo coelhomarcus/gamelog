@@ -10,8 +10,8 @@ mod vndb;
 use std::time::Duration;
 
 use gamelog_shared::{
-    AchievementReport, AchievementSet, Artwork, ArtworkKind, IntegrationStatus, Platform,
-    PlatformGame, Provider, SearchResult, StorePrice, TimeToBeat,
+    AccountList, AchievementReport, AchievementSet, Artwork, ArtworkKind, IntegrationStatus,
+    Platform, PlatformGame, Provider, SearchResult, StorePrice, TimeToBeat,
 };
 use reqwest::{Client, RequestBuilder, redirect};
 use serde::de::DeserializeOwned;
@@ -208,18 +208,16 @@ impl Integrations {
     pub async fn achievements(&self, linked: &[PlatformGame]) -> AchievementReport {
         let mut report = AchievementReport::default();
         for game in linked {
+            // A wished-for game has nothing unlocked, and PSN knows it only by its store id.
+            if game.list == AccountList::Wishlist {
+                continue;
+            }
             let result = match game.platform {
                 Platform::Steam => match game.external_id.parse() {
                     Ok(app_id) => self.steam.achievements(app_id).await,
                     Err(_) => continue,
                 },
-                Platform::Playstation => match &game.trophy_id {
-                    Some(trophy_id) => {
-                        let ps5 = game.system.as_deref() == Some("PS5");
-                        self.playstation.trophies(trophy_id, ps5).await
-                    }
-                    None => continue,
-                },
+                Platform::Playstation => self.playstation.trophies(game).await,
                 Platform::Vndb => continue,
             };
             match result {
