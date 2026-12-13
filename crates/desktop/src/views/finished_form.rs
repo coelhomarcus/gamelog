@@ -23,7 +23,7 @@ use crate::{
         playthrough_fields::{RatingPicker, playthrough_dates},
         system_select::{SystemSelect, chosen_system, system_field, system_select},
     },
-    widgets::{cover, cover_image, field, form_footer, open_form_dialog, tag},
+    widgets::{cover, cover_image, dialog_title, field, form_footer, open_form_dialog, tag},
 };
 
 const COVER_WIDTH: Pixels = px(184.);
@@ -103,13 +103,17 @@ impl FinishedForm {
     }
 
     fn open(
-        heading: &'static str,
+        action: &'static str,
         game: Subject,
         entry_id: Option<i64>,
         input: FinishedInput,
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
+        let name = match &game {
+            Subject::Known(_, name) => name.clone(),
+            Subject::Account(source) => source.name.clone().into(),
+        };
         let form = cx.new(|cx| Self::new(game, entry_id, input, window, cx));
         let shown = form.clone();
         let edited = form.clone();
@@ -117,7 +121,7 @@ impl FinishedForm {
         open_form_dialog(window, cx, is_dirty, move |dialog, _, cx| {
             let on_enter = shown.clone();
             dialog
-                .title(heading)
+                .title(dialog_title(action, Some(name.clone())))
                 .w(theme::DIALOG_MD)
                 .centered()
                 .footer(Self::footer(&shown, cx))
@@ -290,20 +294,12 @@ impl FinishedForm {
     /// What the review is about: cover, title and who made the game.
     fn subject(&self, cx: &mut App) -> Div {
         let column = v_flex().flex_none().w(COVER_WIDTH).gap_3();
-        let title = |title: SharedString| {
-            div()
-                .text_base()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(color(theme::STRONG))
-                .line_clamp(3)
-                .child(title)
-        };
         match &self.game {
-            Subject::Known(id, name) => {
+            // The name is in the title of the dialog.
+            Subject::Known(id, _) => {
                 let game = AppState::get(cx).game(*id).map(|game| game.data.clone());
                 column
                     .children(game.as_ref().map(|game| cover(game, COVER_WIDTH, cx)))
-                    .child(title(name.clone()))
                     .children(game.and_then(|game| game.developer).map(|developer| {
                         div()
                             .text_sm()
@@ -319,7 +315,6 @@ impl FinishedForm {
                     COVER_WIDTH,
                     cx,
                 ))
-                .child(title(source.name.clone().into()))
                 .child(h_flex().child(tag(format::platform(source.platform)))),
         }
     }

@@ -18,14 +18,14 @@ use crate::{
     edit::Edit,
     format,
     state::{AppState, Route, notify_error, submit},
-    theme::{self, TypeScale as _, color},
+    theme::{self, color},
     toast,
     views::{
         date_field::DateField,
         playthrough_fields::{RatingPicker, playthrough_dates},
         system_select::{SystemSelect, chosen_system, system_field, system_select},
     },
-    widgets::{choice, choices, cover, field, form_footer, open_form_dialog},
+    widgets::{choice, choices, cover, dialog_title, field, form_footer, open_form_dialog},
 };
 
 type OnBack = Rc<dyn Fn(&mut App)>;
@@ -73,7 +73,7 @@ impl GameForm {
     }
 
     fn open(
-        heading: &'static str,
+        action: &'static str,
         id: Option<i64>,
         game: GameInput,
         window: &mut Window,
@@ -85,7 +85,7 @@ impl GameForm {
         open_form_dialog(window, cx, is_dirty, move |dialog, _, cx| {
             let on_enter = form.clone();
             dialog
-                .title(heading)
+                .title(Self::title(action, &form, cx))
                 .w(theme::DIALOG_MD)
                 .centered()
                 .footer(Self::footer(&form, cx))
@@ -321,21 +321,11 @@ impl GameForm {
             .into_iter()
             .chain(self.game.developer.clone())
             .collect();
-        v_flex()
-            .gap_1()
-            .child(
-                div()
-                    .text_step(theme::SUBHEADING)
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(color(theme::STRONG))
-                    .child(self.game.title.clone()),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(color(theme::MUTED))
-                    .child(details.join(", ")),
-            )
+        // The name is in the title of the dialog.
+        div()
+            .text_sm()
+            .text_color(color(theme::MUTED))
+            .child(details.join(", "))
     }
 
     /// "Zerado" is no status: it records a playthrough. An existing game does that on its page.
@@ -366,6 +356,14 @@ impl GameForm {
             ))
         });
         field("Situação", choices(finished.into_iter().chain(statuses)))
+    }
+
+    /// The title of the dialog that shows `form`. A game found in a search has its name there; a
+    /// typed one has it in a field.
+    pub fn title(action: &'static str, form: &Entity<Self>, cx: &App) -> AnyElement {
+        let this = form.read(cx);
+        let name = (this.id.is_some() || !this.is_typed).then(|| this.game.title.clone().into());
+        dialog_title(action, name)
     }
 
     /// The buttons, for the foot of the dialog that shows `form`.

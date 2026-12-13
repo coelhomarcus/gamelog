@@ -61,7 +61,10 @@ impl AddGame {
         open_form_dialog(window, cx, is_dirty, move |dialog, _, cx| {
             let on_enter = view.clone();
             dialog
-                .title("Adicionar jogo")
+                .title(match &view.read(cx).form {
+                    Some(form) => GameForm::title("Adicionar jogo", form, cx),
+                    None => "Adicionar jogo".into_any_element(),
+                })
                 .w(theme::DIALOG_MD)
                 .centered()
                 .footer(Self::footer(&view, cx))

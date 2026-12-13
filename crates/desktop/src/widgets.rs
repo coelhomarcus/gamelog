@@ -772,6 +772,34 @@ pub fn page_header(title: &'static str, subtitle: impl Into<SharedString>) -> Di
     )
 }
 
+/// The title of a dialog about one game: what is being done, over the name of the game. The name
+/// is not repeated in the body.
+pub fn dialog_title(action: &'static str, name: Option<SharedString>) -> AnyElement {
+    let Some(name) = name else {
+        return action.into_any_element();
+    };
+    v_flex()
+        // Clear of the close button in the corner.
+        .pr_8()
+        .gap_0p5()
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(color(theme::MUTED))
+                .child(action),
+        )
+        .child(
+            div()
+                .text_step(theme::SECTION)
+                .font_weight(FontWeight::BOLD)
+                .text_color(color(theme::STRONG))
+                .truncate()
+                .child(name),
+        )
+        .into_any_element()
+}
+
 pub fn section_title(title: impl Into<SharedString>) -> Div {
     div()
         .text_base()
