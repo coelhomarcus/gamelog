@@ -73,8 +73,9 @@ fn credential() -> Result<keyring::Entry> {
     Ok(keyring::Entry::new(APP_DIR, "api-token")?)
 }
 
-/// Tests point the app at a scratch directory and must not touch the real credentials.
-fn is_overridden() -> bool {
+/// Tests point the app at a scratch directory and must not touch the real credentials or the
+/// Windows startup entry.
+pub fn is_overridden() -> bool {
     env::var_os(CONFIG_DIR_VAR).is_some()
 }
 

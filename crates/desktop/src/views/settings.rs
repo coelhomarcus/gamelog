@@ -20,7 +20,7 @@ use gpui_kit::{prelude::*, *};
 
 use crate::{
     api::Api,
-    config, format,
+    autostart, config, format,
     state::{AppState, Phase, Route, notify_error, submit},
     theme::{self, color},
     views::{game_form::text_input, tiles::PAGE_PADDING},
@@ -34,6 +34,8 @@ pub struct SettingsView {
     token: Entity<InputState>,
     connecting: bool,
     importing: bool,
+    /// Read from the registry when the screen is built, since Windows settings can change it too.
+    autostart: bool,
     /// Shown until the next import, because the warnings need attention.
     report: Option<ImportReport>,
 }
@@ -63,6 +65,7 @@ impl SettingsView {
             }),
             connecting: false,
             importing: false,
+            autostart: autostart::is_enabled(),
             report: None,
         }
     }
@@ -244,8 +247,26 @@ impl SettingsView {
             .child(covers)
     }
 
-    fn preferences(&self, cx: &App) -> impl IntoElement {
-        section("Preferências").child(setting_row(
+    fn set_autostart(&mut self, enabled: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Err(error) = autostart::set_enabled(enabled) {
+            notify_error(format!("Não foi possível salvar: {error}"), window, cx);
+        }
+        self.autostart = autostart::is_enabled();
+        cx.notify();
+    }
+
+    fn preferences(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        section("Preferências")
+            .child(setting_row(
+                "Iniciar com o Windows",
+                "Abre o GameLog quando você entra no Windows.",
+                Switch::new("autostart")
+                    .checked(self.autostart)
+                    .on_click(cx.listener(|this, checked: &bool, window, cx| {
+                        this.set_autostart(*checked, window, cx);
+                    })),
+            ))
+            .child(setting_row(
             "Mostrar capas explícitas",
             "Capas marcadas como sexuais ou violentas pela fonte aparecem só com o título quando desligado.",
             Switch::new("explicit")
