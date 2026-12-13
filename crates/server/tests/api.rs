@@ -2420,9 +2420,11 @@ async fn ranks_what_the_friends_played_in_the_last_two_weeks() {
     for (id, reply) in [
         (
             "1",
-            json!({ "response": { "total_count": 2, "games": [
+            json!({ "response": { "total_count": 3, "games": [
                 { "appid": 10, "name": "Solo", "playtime_2weeks": 60 },
-                { "appid": 20, "name": "Together", "playtime_2weeks": 30 }
+                { "appid": 20, "name": "Together", "playtime_2weeks": 30 },
+                // Software, which the store says is not a game.
+                { "appid": 40, "name": "Wallpaper Engine", "playtime_2weeks": 900 }
             ] } }),
         ),
         // A profile that hides its games.
@@ -2459,8 +2461,9 @@ async fn ranks_what_the_friends_played_in_the_last_two_weeks() {
         "GET",
         "/steam_api/IStoreBrowseService/GetItems/v1",
         json!({ "response": { "store_items": [
-            { "appid": 20, "name": "Together", "assets": {
-                "asset_url_format": "steam/apps/20/${FILENAME}", "header": "h/header.jpg" } }
+            { "appid": 20, "name": "Together", "type": 0, "assets": {
+                "asset_url_format": "steam/apps/20/${FILENAME}", "header": "h/header.jpg" } },
+            { "appid": 40, "name": "Wallpaper Engine", "type": 6 }
         ]}}),
     )
     .await;

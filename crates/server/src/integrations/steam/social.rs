@@ -1,7 +1,7 @@
 //! The friends: who they are, what they own and what they played lately.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
 
@@ -11,7 +11,9 @@ use gamelog_shared::{Friend, FriendGame, FriendOwner, Presence, TrendingGame};
 use reqwest::StatusCode;
 use serde::Deserialize;
 
-use super::{ASSET_BASE, Envelope, Library, NAME, Played, Recent, Steam, account::OwnedGames};
+use super::{
+    ASSET_BASE, DETAILS_CHUNK, Envelope, Library, NAME, Played, Recent, Steam, account::OwnedGames,
+};
 use crate::{
     config::SteamCredentials,
     error::{Error, Result},
@@ -337,7 +339,28 @@ impl Steam {
                 *app,
             )
         });
-        ranked.truncate(MAX_TRENDING);
+        // The store says what each app is: friends run software too, which no one is "playing". It
+        // also gives the art. Asked in parts, the most played first, until there are enough.
+        let mut headers: HashMap<i64, String> = HashMap::new();
+        let mut kept: Vec<(i64, Played)> = Vec::new();
+        let mut ranked = ranked.into_iter().peekable();
+        while kept.len() < MAX_TRENDING && ranked.peek().is_some() {
+            let part: Vec<(i64, Played)> = ranked.by_ref().take(DETAILS_CHUNK).collect();
+            let apps: Vec<i64> = part.iter().map(|(app, _)| *app).collect();
+            // Without the store, all are kept, and the plain address is right for most games.
+            let items = self.store_items(&apps).await.unwrap_or_default();
+            let not_games: HashSet<i64> = (items.iter())
+                .filter(|item| !item.is_game())
+                .filter_map(|item| item.appid)
+                .collect();
+            headers.extend(items.into_iter().filter_map(|item| {
+                let header = item.assets.as_ref().and_then(|a| a.header.as_ref());
+                Some((item.appid?, item.asset(header)?))
+            }));
+            kept.extend(part.into_iter().filter(|(app, _)| !not_games.contains(app)));
+        }
+        kept.truncate(MAX_TRENDING);
+        let ranked = kept;
 
         let mut who: Vec<&str> = ranked
             .iter()
@@ -350,18 +373,6 @@ impl Steam {
             let players = self.players(credentials, &chunk.join(",")).await?;
             people.extend(players.into_iter().map(|p| (p.steamid.clone(), p)));
         }
-        let apps: Vec<i64> = ranked.iter().map(|(app, _)| *app).collect();
-        // The art is a bonus: without the store, the plain address is right for most games.
-        let headers: HashMap<i64, String> = match self.store_items(&apps).await {
-            Ok(items) => items
-                .into_iter()
-                .filter_map(|item| {
-                    let header = item.assets.as_ref().and_then(|a| a.header.as_ref());
-                    Some((item.appid?, item.asset(header)?))
-                })
-                .collect(),
-            Err(_) => HashMap::new(),
-        };
         Ok(ranked
             .into_iter()
             .map(|(app, (name, players))| {
