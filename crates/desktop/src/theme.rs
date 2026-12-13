@@ -107,5 +107,8 @@ pub fn init(cx: &mut App) {
         colors.button_active = color(0x342636);
         colors.button_foreground = color(TEXT);
         colors.danger = color(DANGER);
+        colors.danger_active = color(0xc4554a);
+        // The default is a red, which made the X of the window vanish into its red hover.
+        colors.danger_foreground = color(0xffffff);
     });
 }
