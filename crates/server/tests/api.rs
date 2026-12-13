@@ -2014,6 +2014,40 @@ async fn shows_a_steam_game_with_screenshots_and_reviews() {
 }
 
 #[tokio::test]
+async fn shows_a_steam_game_that_is_in_no_account() {
+    let app = TestApp::new().await;
+    app.mock(
+        "GET",
+        "/steam_api/IStoreBrowseService/GetItems/v1",
+        json!({ "response": { "store_items": [{
+            "appid": 30, "name": "Played by friends",
+            "basic_info": { "short_description": "Todos jogam.",
+                "developers": [{ "name": "Studio" }] },
+            "screenshots": { "all_ages_screenshots": [
+                { "filename": "steam/apps/30/a/ss_a.jpg?t=1", "ordinal": 1 }
+            ] }
+        }]}}),
+    )
+    .await;
+    app.mock(
+        "GET",
+        "/steam_api/IStoreService/GetTagList/v1/",
+        json!({ "response": { "tags": [] } }),
+    )
+    .await;
+
+    let uri = "/api/steam/apps/30/showcase?name=Played%20by%20friends";
+    let showcase: Showcase = app.ok(Method::GET, uri, Value::Null).await;
+    assert_eq!(showcase.summary.as_deref(), Some("Todos jogam."));
+    assert_eq!(showcase.developers, ["Studio"]);
+    assert_eq!(showcase.screenshots.len(), 1);
+    assert!(
+        app.library().await.platform_games.is_empty(),
+        "looking at a game adds it to no account"
+    );
+}
+
+#[tokio::test]
 async fn a_playstation_wish_gets_its_description_from_igdb() {
     let app = TestApp::new().await;
     app.mock_psn().await;

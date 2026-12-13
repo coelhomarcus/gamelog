@@ -44,8 +44,8 @@ pub enum Opens {
     Wish(Box<PlatformGame>),
     /// A game of IGDB not in the catalogue: the form to add it, filled in.
     Found(Box<SearchResult>),
-    /// A page outside the app, such as the one of a store.
-    Url(String),
+    /// A Steam game in none of the accounts.
+    Store(Box<wish_dialog::StoreGame>),
 }
 
 impl Opens {
@@ -56,7 +56,7 @@ impl Opens {
             Self::Found(result) => {
                 GameForm::open_new(found_game(result, GameStatus::Wishlist), window, cx);
             }
-            Self::Url(url) => cx.open_url(url),
+            Self::Store(game) => wish_dialog::open_store((**game).clone(), window, cx),
         }
     }
 }
@@ -245,27 +245,31 @@ impl Tile {
     /// when it is there, and its page on the store when it is not.
     pub fn trending(game: &TrendingGame, state: &AppState) -> Self {
         let app = game.steam_app_id;
+        let external_id = app.to_string();
+        let account = state
+            .library
+            .platform_games
+            .iter()
+            .filter(|known| known.platform == Platform::Steam)
+            .find(|known| known.external_id == external_id);
         let catalogued = state
             .library
             .games
             .iter()
             .find(|known| known.data.steam_app_id == Some(app))
             .map(|known| known.id)
-            .or_else(|| {
-                let external_id = app.to_string();
-                state
-                    .library
-                    .platform_games
-                    .iter()
-                    .filter(|known| known.platform == Platform::Steam)
-                    .find(|known| known.external_id == external_id)
-                    .and_then(|known| known.game_id)
-            });
+            .or_else(|| account?.game_id);
         Self {
             key: SharedString::from(format!("trending-{app}")).into(),
-            opens: match catalogued {
-                Some(id) => Opens::Game(id),
-                None => Opens::Url(format!("https://store.steampowered.com/app/{app}")),
+            opens: match (catalogued, account) {
+                (Some(id), _) => Opens::Game(id),
+                // Owned or wished on the account: adding it links it there.
+                (None, Some(account)) => Opens::Wish(Box::new(account.clone())),
+                (None, None) => Opens::Store(Box::new(wish_dialog::StoreGame {
+                    app_id: app,
+                    name: game.name.clone(),
+                    image_url: game.image_url.clone(),
+                })),
             },
             shape: Shape::Wide,
             title: game.name.clone(),

@@ -1,7 +1,10 @@
-//! A wished game of an account that is not in the catalogue, so it has no page. Laid out like the
-//! page of a store: the screenshots, what the game is, and what to do about it.
+//! A game not in the catalogue, so it has no page: wished on an account, or a Steam game the friends
+//! are playing. Laid out like the page of a store: the screenshots, what the game is, and what to do
+//! about it.
 
-use gamelog_shared::{AddPlatformGame, GameStatus, Platform, PlatformGame, Reviews, StorePrice};
+use gamelog_shared::{
+    AddPlatformGame, GameInput, GameStatus, Platform, PlatformGame, Provider, Reviews, StorePrice,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     WindowExt as _,
@@ -13,11 +16,13 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     api::Subject,
     format,
-    state::{AppState, Presentation, change, set_hidden},
+    state::{AppState, Presentation, Route, change, set_hidden, submit},
     theme::{self, color},
     views::{
+        add_game::{found_game, typed_game},
         friends,
         gallery::{DIALOG_FRAME, Gallery},
+        game_form::GameForm,
         link::LinkDialog,
         wishlist::account_price,
     },
@@ -30,22 +35,69 @@ const GAP: Pixels = px(22.);
 /// The description has no page of its own to go on, but it cannot push the facts away.
 const SUMMARY_LINES: usize = 9;
 
+/// A Steam game in none of the accounts, such as one the friends are playing.
+#[derive(Debug, Clone)]
+pub struct StoreGame {
+    pub app_id: i64,
+    pub name: String,
+    pub image_url: Option<String>,
+}
+
+/// What the dialog is about.
+enum Shown {
+    Account(PlatformGame),
+    Store(StoreGame),
+}
+
+impl Shown {
+    fn name(&self) -> &str {
+        match self {
+            Self::Account(game) => &game.name,
+            Self::Store(game) => &game.name,
+        }
+    }
+}
+
 pub fn open(game: PlatformGame, window: &mut Window, cx: &mut App) {
-    let subject = Subject::Account(game.platform, game.external_id.clone());
-    let steam_app = steam_app_of(&game, AppState::get(cx));
+    show(Shown::Account(game), window, cx);
+}
+
+pub fn open_store(game: StoreGame, window: &mut Window, cx: &mut App) {
+    show(Shown::Store(game), window, cx);
+}
+
+fn show(shown: Shown, window: &mut Window, cx: &mut App) {
+    let (subject, steam_app) = match &shown {
+        Shown::Account(game) => (
+            Subject::Account(game.platform, game.external_id.clone()),
+            steam_app_of(game, AppState::get(cx)),
+        ),
+        Shown::Store(game) => (
+            Subject::SteamApp(game.app_id, game.name.clone()),
+            Some(game.app_id),
+        ),
+    };
+    let store_app = match &shown {
+        Shown::Store(game) => Some(game.app_id),
+        Shown::Account(_) => None,
+    };
     AppState::global(cx).update(cx, |state, cx| {
         state.load_presentation(subject.clone(), cx);
         if let Some(app_id) = steam_app {
             state.load_owners(app_id, cx);
         }
+        // The wishlist's prices are already known; this one was never asked for.
+        if let Some(app_id) = store_app {
+            state.load_price(app_id, cx);
+        }
     });
-    let title = game.name.clone();
+    let title = SharedString::from(shown.name().to_owned());
     let view = cx.new(|cx| WishDialog {
         steam_app,
         gallery: cx.new(|cx| Gallery::new(subject.clone(), 0, false, cx)),
         _state_changed: cx.observe(&AppState::global(cx), |_, _, cx| cx.notify()),
         subject,
-        game,
+        shown,
     });
     let focus = view.read(cx).gallery.read(cx).focus_handle();
     crate::widgets::open_dialog(window, cx, move |dialog, window, _| {
@@ -78,7 +130,7 @@ fn content_width(window: &Window) -> Pixels {
 
 struct WishDialog {
     subject: Subject,
-    game: PlatformGame,
+    shown: Shown,
     /// The Steam app it is, to tell which friends own it.
     steam_app: Option<i64>,
     gallery: Entity<Gallery>,
@@ -88,26 +140,27 @@ struct WishDialog {
 impl WishDialog {
     /// What the game is, beside the screenshots.
     fn side(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let game = &self.game;
         let presentation = AppState::get(cx).presentations.get(&self.subject).cloned();
         let pending = matches!(presentation, None | Some(Presentation::Pending));
         let showcase = match presentation {
             Some(Presentation::Ready(showcase)) => showcase,
             _ => Default::default(),
         };
-        let shape = Shape::of(game.platform);
+        let (shape, image_url, explicit, wished_since) = match &self.shown {
+            Shown::Account(game) => (
+                Shape::of(game.platform),
+                game.image_url.as_deref(),
+                game.image_explicit,
+                game.added_at,
+            ),
+            // The friends' list gives the wide art of the store page.
+            Shown::Store(game) => (Shape::Wide, game.image_url.as_deref(), false, None),
+        };
         let width = match shape {
             Shape::Wide => SIDE_WIDTH,
             Shape::Square | Shape::Portrait => px(150.),
         };
-        let image = artwork(
-            &game.name,
-            game.image_url.as_deref(),
-            game.image_explicit,
-            shape,
-            width,
-            cx,
-        );
+        let image = artwork(self.shown.name(), image_url, explicit, shape, width, cx);
         let text = |value: String| div().child(value).into_any_element();
         let names = |names: Vec<String>| (!names.is_empty()).then(|| text(names.join(", ")));
         let facts = [
@@ -120,8 +173,7 @@ impl WishDialog {
             ("Distribuidora", names(showcase.publishers)),
             (
                 "Desejado desde",
-                game.added_at
-                    .map(|date| text(format::date(date.date_naive()))),
+                wished_since.map(|date| text(format::date(date.date_naive()))),
             ),
         ];
         let facts = facts.into_iter().filter_map(|(label, value)| {
@@ -178,34 +230,29 @@ impl WishDialog {
 
     /// The price and the ways into the catalogue.
     fn offer(&self, cx: &App) -> impl IntoElement + use<> {
-        let game = &self.game;
         let state = AppState::get(cx);
-        let price = account_price(game, state).cloned();
-        let title = format::fold(&game.name);
+        let title = format::fold(self.shown.name());
         let same_title = state
             .library
             .games
             .iter()
-            .any(|known| format::fold(&known.data.title) == title);
-        let link = {
-            let game = game.clone();
-            Button::new("link").on_click(move |_, window, cx| {
-                window.close_dialog(cx);
-                LinkDialog::open(game.clone(), window, cx);
-            })
-        };
-        let actions = if same_title {
-            // Adding it would make a second copy of that game.
-            vec![link.primary().label("Vincular ao catálogo")]
-        } else {
-            vec![
-                link.ghost().label("Já está no catálogo"),
-                add("keep", game, GameStatus::Wishlist).label("Guardar no catálogo"),
-                add("backlog", game, GameStatus::Backlog)
-                    .primary()
-                    .icon(IconName::Layers)
-                    .label("Pôr no backlog"),
-            ]
+            .find(|known| format::fold(&known.data.title) == title)
+            .map(|known| known.id);
+        let (price, actions, unpriced) = match &self.shown {
+            Shown::Account(game) => (
+                account_price(game, state).cloned(),
+                account_actions(game, same_title.is_some()),
+                match game.platform {
+                    Platform::Steam => "Sem preço na Steam agora",
+                    Platform::Playstation => "Na sua wishlist da PlayStation",
+                    Platform::Vndb => "Na sua wishlist do VNDB",
+                },
+            ),
+            Shown::Store(game) => (
+                state.prices.get(&game.app_id).cloned(),
+                store_actions(game, same_title),
+                "Sem preço na Steam agora",
+            ),
         };
         h_flex()
             .flex_wrap()
@@ -218,31 +265,38 @@ impl WishDialog {
                 Some(price) => price_tag(price).into_any_element(),
                 None => div()
                     .text_color(color(theme::MUTED))
-                    .child(match game.platform {
-                        Platform::Steam => "Sem preço na Steam agora",
-                        Platform::Playstation => "Na sua wishlist da PlayStation",
-                        Platform::Vndb => "Na sua wishlist do VNDB",
-                    })
+                    .child(unpriced)
                     .into_any_element(),
             })
             .child(h_flex().flex_wrap().gap_2().children(actions))
     }
 
     fn footer(&self) -> impl IntoElement + use<> {
-        let game = &self.game;
-        let page = match game.platform {
-            Platform::Steam => Some((
-                "Abrir na Steam",
-                format!("https://store.steampowered.com/app/{}", game.external_id),
-            )),
-            Platform::Vndb => Some((
-                "Abrir no VNDB",
-                format!("https://vndb.org/{}", game.external_id),
-            )),
-            // The wishlist mixes two kinds of id, each with an address of its own.
-            Platform::Playstation => None,
+        let (page, hide) = match &self.shown {
+            Shown::Account(game) => (
+                match game.platform {
+                    Platform::Steam => Some((
+                        "Abrir na Steam",
+                        format!("https://store.steampowered.com/app/{}", game.external_id),
+                    )),
+                    Platform::Vndb => Some((
+                        "Abrir no VNDB",
+                        format!("https://vndb.org/{}", game.external_id),
+                    )),
+                    // The wishlist mixes two kinds of id, each with an address of its own.
+                    Platform::Playstation => None,
+                },
+                Some(game.clone()),
+            ),
+            // Only a game of an account can be hidden from it.
+            Shown::Store(game) => (
+                Some((
+                    "Abrir na Steam",
+                    format!("https://store.steampowered.com/app/{}", game.app_id),
+                )),
+                None,
+            ),
         };
-        let hide = game.clone();
         h_flex()
             .gap_2()
             .children(page.map(|(label, url)| {
@@ -252,7 +306,7 @@ impl WishDialog {
                     .label(label)
                     .on_click(move |_, _, cx| cx.open_url(&url))
             }))
-            .child(
+            .children(hide.map(|hide| {
                 Button::new("hide")
                     .ghost()
                     .icon(IconName::EyeOff)
@@ -260,9 +314,85 @@ impl WishDialog {
                     .on_click(move |_, window, cx| {
                         window.close_dialog(cx);
                         set_hidden(&hide, true, window, cx);
-                    }),
-            )
+                    })
+            }))
     }
+}
+
+/// An account game joins the catalogue linked to the account, or is linked to a game already there.
+fn account_actions(game: &PlatformGame, same_title: bool) -> Vec<Button> {
+    let link = {
+        let game = game.clone();
+        Button::new("link").on_click(move |_, window, cx| {
+            window.close_dialog(cx);
+            LinkDialog::open(game.clone(), window, cx);
+        })
+    };
+    if same_title {
+        // Adding it would make a second copy of that game.
+        vec![link.primary().label("Vincular ao catálogo")]
+    } else {
+        vec![
+            link.ghost().label("Já está no catálogo"),
+            add("keep", game, GameStatus::Wishlist).label("Guardar no catálogo"),
+            add("backlog", game, GameStatus::Backlog)
+                .primary()
+                .icon(IconName::Layers)
+                .label("Pôr no backlog"),
+        ]
+    }
+}
+
+/// A game in no account has nothing to link: it joins the catalogue through the form.
+fn store_actions(game: &StoreGame, known: Option<i64>) -> Vec<Button> {
+    match known {
+        Some(id) => vec![
+            Button::new("open")
+                .primary()
+                .label("Abrir no catálogo")
+                .on_click(move |_, window, cx| {
+                    window.close_dialog(cx);
+                    AppState::navigate(Route::Game(id), cx);
+                }),
+        ],
+        None => vec![
+            fill("keep", game, GameStatus::Wishlist).label("Guardar no catálogo"),
+            fill("backlog", game, GameStatus::Backlog)
+                .primary()
+                .icon(IconName::Layers)
+                .label("Pôr no backlog"),
+        ],
+    }
+}
+
+/// Opens the form for a new game, filled in from the Steam store as the search would.
+fn fill(id: &'static str, game: &StoreGame, status: GameStatus) -> Button {
+    let game = game.clone();
+    Button::new(id).on_click(move |_, window, cx| {
+        window.close_dialog(cx);
+        let StoreGame { app_id, name, .. } = game.clone();
+        let query = name.clone();
+        submit(
+            window,
+            cx,
+            move |api| api.search(Provider::Steam, query),
+            move |result, window, cx| {
+                let app = app_id.to_string();
+                let found = result
+                    .ok()
+                    .and_then(|found| found.into_iter().find(|found| found.external_id == app));
+                let input = match found {
+                    Some(found) => found_game(&found, status),
+                    // Not found by its name: what is known is enough to start from.
+                    None => GameInput {
+                        steam_app_id: Some(app_id),
+                        ..typed_game(&name, status)
+                    },
+                };
+                GameForm::open_new(input, window, cx);
+            },
+        );
+    })
 }
 
 impl Render for WishDialog {

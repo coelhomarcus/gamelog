@@ -62,6 +62,7 @@ pub fn router(state: AppState) -> Router {
         .route("/accounts/profiles", get(account_profiles))
         .route("/accounts/friends", get(account_friends))
         .route("/steam/apps/{app_id}/friends", get(friends_owning))
+        .route("/steam/apps/{app_id}/showcase", get(steam_app_showcase))
         .route("/steam/friends/trending", get(friends_trending))
         .route("/platform-games/sync/{platform}", post(sync_platform))
         .route("/platform-games/add", post(add_platform_game))
@@ -320,6 +321,21 @@ async fn friends_owning(
     Path(app_id): Path<i64>,
 ) -> Result<Json<Vec<FriendOwner>>> {
     Ok(Json(state.integrations.friends_owning(app_id).await?))
+}
+
+#[derive(Deserialize)]
+struct SteamAppParams {
+    name: String,
+}
+
+/// A Steam game in no account, such as one the friends are playing.
+async fn steam_app_showcase(
+    State(state): State<AppState>,
+    Path(app_id): Path<i64>,
+    Query(params): Query<SteamAppParams>,
+) -> Result<Json<Showcase>> {
+    let found = showcase::of_steam_app(&state.integrations, app_id, &params.name).await?;
+    Ok(Json(found))
 }
 
 /// What the Steam friends played most in the last two weeks. Kept only in memory.

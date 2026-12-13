@@ -40,6 +40,21 @@ pub async fn of_account_game(integrations: &Integrations, game: &PlatformGame) -
     gather(integrations, source_of(game).into_iter().collect(), &named).await
 }
 
+/// A game of the Steam store that is in no account, such as one the friends are playing. The name
+/// stands in for the catalogue entry when the store page is not enough.
+pub async fn of_steam_app(
+    integrations: &Integrations,
+    app_id: i64,
+    name: &str,
+) -> Result<Showcase> {
+    let named = GameInput {
+        title: name.to_owned(),
+        platform: Some("PC".into()),
+        ..GameInput::default()
+    };
+    gather(integrations, vec![ShowcaseSource::Steam(app_id)], &named).await
+}
+
 fn source_of(game: &PlatformGame) -> Option<ShowcaseSource> {
     let id = &game.external_id;
     match game.platform {

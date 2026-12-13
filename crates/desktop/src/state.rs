@@ -451,7 +451,7 @@ impl AppState {
         let library = &self.library;
         self.presentations.retain(|subject, _| match subject {
             Subject::Game(id) => pages(before, *id) == pages(library, *id),
-            Subject::Account(..) => true,
+            Subject::Account(..) | Subject::SteamApp(..) => true,
         });
         if let Route::Game(id) = self.route {
             self.load_presentation(Subject::Game(id), cx);
@@ -665,6 +665,28 @@ impl AppState {
                     return;
                 }
             }
+        })
+        .detach();
+    }
+
+    /// Asks for the price of a Steam game outside the catalogue and the wishlist, such as one the
+    /// friends are playing. A failure only leaves it without a price.
+    pub fn load_price(&mut self, app_id: i64, cx: &mut Context<Self>) {
+        if self.prices.contains_key(&app_id) {
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        let request = api.spawn(move |api| api.steam_prices(vec![app_id]));
+        cx.spawn(async move |this, cx| {
+            let Ok(found) = flatten(request.await) else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.prices
+                    .extend(found.into_iter().map(|price| (price.steam_app_id, price)));
+                cx.notify();
+            })
+            .ok();
         })
         .detach();
     }

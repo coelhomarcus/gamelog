@@ -62,6 +62,8 @@ pub fn runtime() -> &'static Runtime {
 pub enum Subject {
     Game(i64),
     Account(Platform, String),
+    /// A Steam game in no account. The name stands in for the store page when it says too little.
+    SteamApp(i64, String),
 }
 
 #[derive(Clone)]
@@ -231,6 +233,12 @@ impl Api {
                         ("platform", platform.as_str()),
                         ("external_id", &external_id),
                     ]);
+                decode(request).await
+            }
+            Subject::SteamApp(app_id, name) => {
+                let request = self
+                    .request(Method::GET, &format!("steam/apps/{app_id}/showcase"))?
+                    .query(&[("name", &name)]);
                 decode(request).await
             }
         }
