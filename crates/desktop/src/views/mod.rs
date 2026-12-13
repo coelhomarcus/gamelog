@@ -4,6 +4,7 @@ pub mod finished_form;
 pub mod game_form;
 pub mod game_page;
 pub mod library;
+pub mod link;
 pub mod platforms;
 pub mod search;
 pub mod search_panel;

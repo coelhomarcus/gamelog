@@ -499,7 +499,7 @@ async fn account_games_link_to_playthroughs_and_links_survive_syncs() {
     let (status, _) = app.send(Method::PUT, link, wrong.into()).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    let first_time = entries(echoes).last().unwrap().id;
+    let first_time = entries(echoes).next_back().unwrap().id;
     let _: Value = app
         .ok(
             Method::PUT,

@@ -56,6 +56,7 @@ impl GameForm {
             dialog
                 .title(heading)
                 .w(px(620.))
+                .centered()
                 .overlay_closable(false)
                 .on_ok(move |_, window, cx| {
                     on_enter.update(cx, |form, cx| form.save(window, cx));

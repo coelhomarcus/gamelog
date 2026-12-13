@@ -23,6 +23,7 @@ use crate::{
     theme::{self, color},
     views::{
         finished_form::FinishedForm,
+        link::LinkDialog,
         tiles::{GRID_GAP, PAGE_PADDING, columns},
     },
     widgets::{Shape, artwork, chip, empty_state, layout_toggle, page_header, tag, toolbar},
@@ -33,7 +34,7 @@ const ROW_HEIGHT: Pixels = px(64.);
 pub struct PlatformView {
     platform: Platform,
     search: Entity<InputState>,
-    /// `None` shows every list.
+    /// `None` shows the games the user has played, see [`in_overview`].
     list: Option<AccountList>,
     only_new: bool,
     syncing: bool,
@@ -41,10 +42,27 @@ pub struct PlatformView {
     _search_changed: Subscription,
 }
 
-/// A platform game and, when it is not linked yet, the catalogue game with the same title.
+/// What "Todos" shows. The other lists are only seen by choosing them.
+fn in_overview(list: AccountList) -> bool {
+    matches!(
+        list,
+        AccountList::Library | AccountList::Playing | AccountList::Finished
+    )
+}
+
+/// Games of an account that count as the user's.
+pub fn overview(platform: Platform, state: &AppState) -> usize {
+    let games = state.library.platform_games.iter();
+    games
+        .filter(|game| game.platform == platform && in_overview(game.list))
+        .count()
+}
+
+/// An account game and what the catalogue says about it.
 struct Row {
     game: PlatformGame,
-    same_title: Option<i64>,
+    /// Not linked, but the catalogue has a game with this title.
+    same_title: bool,
     /// The linked game already has an entry in "Jogos Zerados".
     finished_here: bool,
 }
@@ -104,25 +122,32 @@ impl PlatformView {
     fn rows(&self, cx: &App) -> Vec<Row> {
         let state = AppState::get(cx);
         let query = self.search.read(cx).value();
-        let by_title: std::collections::HashMap<String, i64> = state
+        let titles: std::collections::HashSet<String> = state
             .library
             .games
             .iter()
-            .map(|game| (format::fold(&game.data.title), game.id))
+            .map(|game| format::fold(&game.data.title))
             .collect();
         state
             .library
             .platform_games
             .iter()
             .filter(|game| game.platform == self.platform)
-            .filter(|game| self.list.is_none_or(|list| game.list == list))
+            .filter(|game| match self.list {
+                Some(list) => game.list == list,
+                None => in_overview(game.list),
+            })
             .filter(|game| !self.only_new || game.game_id.is_none())
-            .filter(|game| format::matches(&game.name, &query))
+            .filter(|game| {
+                std::iter::once(&game.name)
+                    .chain(&game.alternative_titles)
+                    .any(|name| format::matches(name, &query))
+            })
             .map(|game| Row {
                 finished_here: game
                     .game_id
                     .is_some_and(|id| state.finished_of(id).next().is_some()),
-                same_title: by_title.get(&format::fold(&game.name)).copied(),
+                same_title: titles.contains(&format::fold(&game.name)),
                 game: game.clone(),
             })
             .collect()
@@ -130,7 +155,7 @@ impl PlatformView {
 }
 
 impl PlatformView {
-    fn filters(&self, total: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn filters(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let games = &AppState::get(cx).library.platform_games;
         let lists: Vec<(Option<AccountList>, String)> = AccountList::ALL
             .into_iter()
@@ -148,8 +173,10 @@ impl PlatformView {
                 (Some(list), format!("{label} {count}"))
             })
             .collect();
-        // One list alone would only repeat the total.
-        let lists = if lists.len() > 1 || self.list.is_some() {
+        // One list alone would only repeat "Todos", unless that leaves it out.
+        let repeats = lists.len() == 1 && lists[0].0.is_some_and(in_overview);
+        let lists = if !repeats || self.list.is_some() {
+            let total = overview(self.platform, AppState::get(cx));
             std::iter::once((None, format!("Todos {total}")))
                 .chain(lists)
                 .collect()
@@ -293,7 +320,7 @@ impl Render for PlatformView {
                 ),
             )
             .when(!disconnected, |this| {
-                this.child(toolbar(self.filters(total, cx), layout_toggle(cx)).px(PAGE_PADDING))
+                this.child(toolbar(self.filters(cx), layout_toggle(cx)).px(PAGE_PADDING))
             })
             .child(body)
     }
@@ -451,7 +478,7 @@ pub fn account_details(game: &PlatformGame) -> Vec<String> {
 }
 
 /// The buttons of a game. On a card there is room for one label, so the main action comes first
-/// and the other one is only an icon.
+/// and the others are only icons.
 fn row_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
     let secondary = |button: Button, icon: IconName, label: &'static str| {
         if on_card {
@@ -460,30 +487,57 @@ fn row_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
             button.ghost().label(label)
         }
     };
-    let arrange = |main: Button, other: Button| {
+    let arrange = |main: Button, others: Vec<Button>| -> Vec<Button> {
         if on_card {
-            vec![main.small().flex_1(), other]
+            std::iter::once(main.small().compact().flex_1())
+                .chain(others)
+                .collect()
         } else {
-            vec![other, main]
+            others.into_iter().chain([main]).collect()
         }
     };
-    let alone = |main: Button| vec![if on_card { main.small().flex_1() } else { main }];
+    let open_link = |button: Button| {
+        let item = row.game.clone();
+        button.on_click(move |_, window, cx| LinkDialog::open(item.clone(), window, cx))
+    };
+    let link_icon = |tooltip: &'static str| {
+        let button = Button::new(("link", index))
+            .icon(IconName::Link)
+            .tooltip(tooltip);
+        open_link(if on_card {
+            button.small()
+        } else {
+            button.ghost()
+        })
+    };
 
     let finished_there = row.game.list == AccountList::Finished;
     if let Some(id) = row.game.game_id {
         let open = Button::new(("open", index))
             .on_click(move |_, _, cx| AppState::navigate(Route::Game(id), cx));
         const LABEL: &str = "Ver no catálogo";
-        if !finished_there || row.finished_here {
-            return alone(open.ghost().label(LABEL));
+        // Finished there, and the user has not said which playthrough that was.
+        if finished_there && row.game.finished_id.is_none() {
+            let main = if row.finished_here {
+                open_link(Button::new(("which", index)).label("Qual registro é?"))
+            } else {
+                add_finished(index, &row.game)
+            };
+            return arrange(main, vec![secondary(open, IconName::ArrowRight, LABEL)]);
         }
-        return arrange(
-            add_finished(index, &row.game),
-            secondary(open, IconName::ArrowRight, LABEL),
-        );
+        return arrange(open.ghost().label(LABEL), vec![link_icon("Mudar vínculo")]);
     }
-    let add = |id: &'static str, game_id, status| {
-        let request = add_request(&row.game, game_id, status);
+    if row.same_title {
+        let main = Button::new(("same-title", index)).label("Vincular ao catálogo");
+        return arrange(open_link(main), vec![]);
+    }
+    let add = |id: &'static str, status| {
+        let request = AddPlatformGame {
+            platform: row.game.platform,
+            external_id: row.game.external_id.clone(),
+            game_id: None,
+            status,
+        };
         Button::new((id, index)).on_click(move |_, window, cx| {
             let request = request.clone();
             change(window, cx, "Catálogo atualizado", move |api| {
@@ -491,10 +545,7 @@ fn row_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
             });
         })
     };
-    if let Some(id) = row.same_title {
-        return alone(add("link", Some(id), None).label("Vincular ao catálogo"));
-    }
-    let with_status = |status, label: &'static str| add("add-to", None, Some(status)).label(label);
+    let with_status = |status, label: &'static str| add("add-to", Some(status)).label(label);
     let main = match row.game.list {
         AccountList::Finished => add_finished(index, &row.game),
         AccountList::Wishlist => with_status(GameStatus::Wishlist, "Pôr nos desejos"),
@@ -505,7 +556,10 @@ fn row_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
     };
     arrange(
         main,
-        secondary(add("add", None, None), IconName::Plus, "Só catalogar"),
+        vec![
+            link_icon("Já está no catálogo com outro nome"),
+            secondary(add("add", None), IconName::Plus, "Só catalogar"),
+        ],
     )
 }
 
@@ -515,17 +569,4 @@ fn add_finished(index: usize, game: &PlatformGame) -> Button {
     Button::new(("finish", index))
         .label("Pôr nos zerados")
         .on_click(move |_, window, cx| FinishedForm::open_from_account(&source, window, cx))
-}
-
-fn add_request(
-    game: &PlatformGame,
-    game_id: Option<i64>,
-    status: Option<GameStatus>,
-) -> AddPlatformGame {
-    AddPlatformGame {
-        platform: game.platform,
-        external_id: game.external_id.clone(),
-        game_id,
-        status,
-    }
 }

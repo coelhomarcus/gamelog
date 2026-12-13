@@ -38,6 +38,8 @@ enum Details {
         on: Option<NaiveDate>,
         days: Option<i64>,
         rating: Option<u8>,
+        /// 2 for the second time, and so on.
+        time: usize,
     },
     Catalogued {
         status: Option<GameStatus>,
@@ -59,11 +61,12 @@ impl Tile {
         }
     }
 
-    pub fn finished(entry: &FinishedEntry, game: &Game) -> Self {
+    pub fn finished(entry: &FinishedEntry, game: &Game, time: usize) -> Self {
         let details = Details::Finished {
             on: entry.data.finished_on,
             days: format::duration(&entry.data),
             rating: entry.data.rating,
+            time,
         };
         Self::new(entry.id, game, entry.data.platform.clone(), details)
     }
@@ -126,9 +129,12 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
         .text_xs()
         .text_color(color(theme::MUTED));
     let details = match tile.details {
-        Details::Finished { on, rating, .. } => details
+        Details::Finished {
+            on, rating, time, ..
+        } => details
             .children(on.map(format::short_date))
             .children(tile.system.map(tag))
+            .children(replay(time))
             .child(div().flex_1())
             .children(rating.map(rating_badge)),
         Details::Catalogued { status, .. } => details
@@ -169,6 +175,10 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
                 )
                 .child(details),
         )
+}
+
+fn replay(time: usize) -> Option<Div> {
+    (time > 1).then(|| tag(format!("{time}ª vez")).text_color(color(theme::ACCENT)))
 }
 
 fn list_heading(details: &Details) -> impl IntoElement + use<> {
@@ -240,9 +250,19 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
                     })),
             ),
         )
-        .child(cell().children(tile.system.map(tag)))
+        .child(
+            cell()
+                .gap_2()
+                .children(tile.system.map(tag))
+                .children(match tile.details {
+                    Details::Finished { time, .. } => replay(time),
+                    Details::Catalogued { .. } => None,
+                }),
+        )
         .map(|this| match tile.details {
-            Details::Finished { on, days, rating } => this
+            Details::Finished {
+                on, days, rating, ..
+            } => this
                 .child(cell().children(on.map(format::date)))
                 .child(cell().children(days.map(format::days)))
                 .child(cell().children(rating.map(|rating| stars(rating, px(14.))))),

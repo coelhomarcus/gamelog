@@ -56,6 +56,8 @@ provider; it only talks to our backend. Provider credentials live only on the se
 3. Account syncs (Steam, PlayStation, VNDB) write only to `platform_games`. A synced game
    enters the catalogue only when the user clicks to add it. `AccountList::Finished` is what
    VNDB says; it may prefill the form for "Jogos Zerados", which the user still has to save.
+   A sync may link what it recognises without doubt (`matching::recognize`): `game_id` is the
+   game and `finished_id` the playthrough. What the user linked or unlinked is never changed.
 4. Automatic metadata matching accepts a single unambiguous title match. When in doubt it
    does nothing and lets the user choose.
 5. Never invent data. Unknown dates and ratings stay empty.

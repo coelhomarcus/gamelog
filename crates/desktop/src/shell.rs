@@ -5,7 +5,7 @@ use std::sync::{Arc, LazyLock};
 use gamelog_shared::{GameInput, GameStatus, Platform};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon, Sizable as _, TitleBar,
+    Icon, Sizable as _, TitleBar, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputState},
@@ -19,14 +19,21 @@ use crate::{
     state::{AppState, Phase, Route},
     theme::{self, color},
     views::{
-        finished::FinishedView, game_form::text_input, game_page, library::LibraryView,
-        platforms::PlatformView, search::SearchView, settings::SettingsView, stats::StatsView,
+        finished::FinishedView,
+        game_form::text_input,
+        game_page,
+        library::LibraryView,
+        platforms::{PlatformView, overview},
+        search::SearchView,
+        settings::SettingsView,
+        stats::StatsView,
     },
     widgets::{cover, empty_state},
 };
 
 pub const SIDEBAR_WIDTH: Pixels = px(228.);
 const TITLE_BAR_HEIGHT: Pixels = px(56.);
+const SEARCH_WIDTH: Pixels = px(520.);
 const MAX_PLAYING: usize = 6;
 
 static LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
@@ -46,11 +53,19 @@ pub struct Shell {
     settings: Entity<SettingsView>,
     last_route: Route,
     _state_changed: Subscription,
+    _shortcuts: Subscription,
 }
 
 impl Shell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search_input = text_input("", "Buscar no catálogo ou adicionar um jogo", window, cx);
+        let input = search_input.downgrade();
+        let shortcuts = cx.observe_keystrokes(move |_, event, window, cx| {
+            let key = &event.keystroke;
+            if key.key == "k" && key.modifiers.control && !window.has_active_dialog(cx) {
+                input.update(cx, |input, cx| input.focus(window, cx)).ok();
+            }
+        });
         Self {
             finished: cx.new(|_| FinishedView::default()),
             library: cx.new(|_| LibraryView::new()),
@@ -70,6 +85,7 @@ impl Shell {
                 },
             ),
             last_route: AppState::get(cx).route,
+            _shortcuts: shortcuts,
             search_input,
         }
     }
@@ -90,7 +106,20 @@ impl Shell {
         }
     }
 
-    fn title_bar(&self) -> impl IntoElement {
+    fn title_bar(&self, window: &Window, cx: &App) -> impl IntoElement + use<> {
+        // The search is centred in the window, not in what the logo and the window buttons leave.
+        let side = ((window.viewport_size().width - SEARCH_WIDTH) / 2.).max(px(0.));
+        let is_empty = self.search_input.read(cx).value().is_empty();
+        let shortcut = || {
+            div()
+                .px_1p5()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(color(theme::BORDER))
+                .text_xs()
+                .text_color(color(theme::MUTED))
+                .child("Ctrl K")
+        };
         TitleBar::new()
             .h(TITLE_BAR_HEIGHT)
             .pl_0()
@@ -99,7 +128,7 @@ impl Shell {
             .child(
                 h_flex()
                     .flex_none()
-                    .w(SIDEBAR_WIDTH)
+                    .w(side)
                     .pl_6()
                     .gap_2p5()
                     .child(img(LOGO.clone()).size(px(26.)))
@@ -112,29 +141,25 @@ impl Shell {
                     ),
             )
             .child(
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .px_8()
-                    .gap_2()
-                    .child(
-                        // Without this, Windows takes the clicks as window dragging.
-                        div().occlude().flex_1().max_w(px(560.)).child(
-                            Input::new(&self.search_input)
-                                .prefix(Icon::new(IconName::Search).size_4())
-                                .cleanable(true),
-                        ),
-                    )
-                    .child(
-                        div().occlude().child(
-                            Button::new("reload")
-                                .ghost()
-                                .small()
-                                .icon(Icon::new(IconName::RefreshCw).size_4())
-                                .tooltip("Atualizar")
-                                .on_click(|_, _, cx| reload(cx)),
-                        ),
+                // Without this, Windows takes the clicks as window dragging.
+                div().occlude().flex_none().w(SEARCH_WIDTH).child(
+                    Input::new(&self.search_input)
+                        .prefix(Icon::new(IconName::Search).size_4())
+                        .cleanable(true)
+                        .when(is_empty, |this| this.suffix(shortcut())),
+                ),
+            )
+            .child(
+                h_flex().flex_1().justify_end().pr_2().child(
+                    div().occlude().child(
+                        Button::new("reload")
+                            .ghost()
+                            .small()
+                            .icon(Icon::new(IconName::RefreshCw).size_4())
+                            .tooltip("Atualizar")
+                            .on_click(|_, _, cx| reload(cx)),
                     ),
+                ),
             )
     }
 
@@ -152,8 +177,7 @@ impl Shell {
             .collect();
         let playing = state.count_with_status(GameStatus::Playing);
         let account = |platform: Platform, icon: IconName| {
-            let games = state.library.platform_games.iter();
-            let count = games.filter(|game| game.platform == platform).count();
+            let count = overview(platform, state);
             nav_item(
                 Route::Platform(platform),
                 icon,
@@ -285,7 +309,7 @@ impl Render for Shell {
             .size_full()
             .bg(color(theme::BACKGROUND))
             .text_color(color(theme::TEXT))
-            .child(self.title_bar())
+            .child(self.title_bar(window, cx))
             .child(
                 h_flex()
                     .flex_1()

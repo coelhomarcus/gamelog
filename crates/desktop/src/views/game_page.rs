@@ -17,8 +17,13 @@ use crate::{
     state::{AppState, change},
     theme::{self, color},
     views::{
-        artwork_picker::ArtworkPicker, finished_form::FinishedForm, game_form::GameForm,
-        game_form::text_input, platforms::account_details, search_panel::SearchPanel,
+        artwork_picker::ArtworkPicker,
+        finished_form::FinishedForm,
+        game_form::GameForm,
+        game_form::text_input,
+        link::{AccountPicker, LinkDialog},
+        platforms::account_details,
+        search_panel::SearchPanel,
         tiles::PAGE_PADDING,
     },
     widgets::{
@@ -54,9 +59,9 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         .min_w_0()
         .gap_8()
         .children(text_section("Sobre", game.data.summary.as_ref()))
-        .child(playthroughs(&game, finished.clone()))
+        .child(playthroughs(&game, finished.clone(), &accounts))
         .children(text_section("Anotações", Some(&game.data.notes)))
-        .children(activity(accounts, cx));
+        .child(activity(id, accounts, cx));
     let facts = facts(&game);
 
     v_flex()
@@ -431,11 +436,16 @@ fn open_metadata_search(game: Game, window: &mut Window, cx: &mut App) {
         dialog
             .title("Buscar informações")
             .w(px(860.))
+            .centered()
             .child(div().h(px(540.)).child(panel.clone()))
     });
 }
 
-fn playthroughs(game: &Game, entries: Vec<FinishedEntry>) -> impl IntoElement + use<> {
+fn playthroughs(
+    game: &Game,
+    entries: Vec<FinishedEntry>,
+    accounts: &[PlatformGame],
+) -> impl IntoElement + use<> {
     let title = game.data.title.clone();
     let is_empty = entries.is_empty();
     v_flex()
@@ -455,14 +465,46 @@ fn playthroughs(game: &Game, entries: Vec<FinishedEntry>) -> impl IntoElement + 
         .children(
             entries
                 .into_iter()
-                .map(|entry| playthrough(entry, title.clone())),
+                .map(|entry| playthrough(entry, title.clone(), accounts)),
         )
 }
 
 /// One time the game was finished, laid out as a review.
-fn playthrough(entry: FinishedEntry, title: String) -> impl IntoElement {
+fn playthrough(
+    entry: FinishedEntry,
+    title: String,
+    accounts: &[PlatformGame],
+) -> impl IntoElement + use<> {
     let id = entry.id;
     let data = entry.data.clone();
+    let game_id = data.game_id;
+    let sources = accounts
+        .iter()
+        .filter(|item| item.finished_id == Some(id))
+        .map(|item| {
+            let name = format::platform(item.platform);
+            let label = if item.playtime_minutes > 0 {
+                format!("{name} · {}", format::playtime(item.playtime_minutes))
+            } else {
+                name.to_owned()
+            };
+            let item = item.clone();
+            h_flex()
+                .id(SharedString::from(format!(
+                    "source-{id}-{name}-{}",
+                    item.external_id
+                )))
+                .px_1p5()
+                .gap_1()
+                .rounded(px(4.))
+                .text_xs()
+                .text_color(color(theme::ACCENT))
+                .bg(color(theme::PRIMARY).opacity(0.18))
+                .cursor_pointer()
+                .on_click(move |_, window, cx| LinkDialog::open(item.clone(), window, cx))
+                .child(Icon::new(IconName::Link).size_3())
+                .child(label)
+        });
     let days = format::duration(&data).map(format::days);
     let dates = match (data.started_on, data.finished_on) {
         (Some(start), Some(finish)) if start == finish => format::date(finish),
@@ -494,7 +536,14 @@ fn playthrough(entry: FinishedEntry, title: String) -> impl IntoElement {
                         .child("Zerado"),
                 ),
         )
-        .children(data.platform.map(tag));
+        .children(data.platform.map(tag))
+        .children(sources);
+    let link = Button::new(("link-entry", id as u64))
+        .ghost()
+        .compact()
+        .icon(IconName::Link)
+        .tooltip("Vincular a um jogo das suas contas")
+        .on_click(move |_, window, cx| AccountPicker::open(game_id, Some(id), window, cx));
     let edit = Button::new(("edit-entry", id as u64))
         .ghost()
         .compact()
@@ -527,7 +576,14 @@ fn playthrough(entry: FinishedEntry, title: String) -> impl IntoElement {
     };
     panel()
         .gap_3()
-        .child(h_flex().gap_1().child(summary).child(edit).child(remove))
+        .child(
+            h_flex()
+                .gap_1()
+                .child(summary)
+                .child(link)
+                .child(edit)
+                .child(remove),
+        )
         .when(!data.notes.is_empty(), |this| {
             this.child(div().line_height(relative(1.55)).child(data.notes))
         })
@@ -541,13 +597,12 @@ fn playthrough(entry: FinishedEntry, title: String) -> impl IntoElement {
         )
 }
 
-fn activity(games: Vec<PlatformGame>, cx: &mut App) -> Option<impl IntoElement + use<>> {
-    if games.is_empty() {
-        return None;
-    }
+fn activity(game_id: i64, games: Vec<PlatformGame>, cx: &mut App) -> impl IntoElement + use<> {
+    let is_empty = games.is_empty();
     let rows: Vec<_> = games
         .into_iter()
-        .map(|game| {
+        .enumerate()
+        .map(|(index, game)| {
             let shape = Shape::of(game.platform);
             let image = artwork(
                 &game.name,
@@ -557,31 +612,68 @@ fn activity(games: Vec<PlatformGame>, cx: &mut App) -> Option<impl IntoElement +
                 shape.row_width(),
                 cx,
             );
-            h_flex().gap_4().child(image).child(
-                v_flex()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(color(theme::STRONG))
-                            .child(format::platform(game.platform)),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_wrap()
-                            .gap_x_3()
-                            .text_sm()
-                            .text_color(color(theme::MUTED))
-                            .children(account_details(&game)),
-                    ),
-            )
+            h_flex()
+                .gap_4()
+                .child(image)
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(color(theme::STRONG))
+                                        .child(game.name.clone()),
+                                )
+                                .child(tag(format::platform(game.platform))),
+                        )
+                        .child(
+                            h_flex()
+                                .flex_wrap()
+                                .gap_x_3()
+                                .text_sm()
+                                .text_color(color(theme::MUTED))
+                                .children(account_details(&game)),
+                        ),
+                )
+                .child(
+                    Button::new(("account-link", index))
+                        .ghost()
+                        .compact()
+                        .icon(IconName::Link)
+                        .tooltip("Mudar vínculo")
+                        .on_click(move |_, window, cx| LinkDialog::open(game.clone(), window, cx)),
+                )
         })
         .collect();
-    Some(
-        v_flex()
-            .gap_3()
-            .child(section_title("Nas suas contas"))
-            .child(panel().children(rows)),
-    )
+    v_flex()
+        .gap_3()
+        .child(
+            h_flex()
+                .justify_between()
+                .child(section_title("Nas suas contas"))
+                .child(
+                    Button::new("link-account")
+                        .ghost()
+                        .icon(IconName::Link)
+                        .label("Vincular conta")
+                        .on_click(move |_, window, cx| {
+                            AccountPicker::open(game_id, None, window, cx);
+                        }),
+                ),
+        )
+        .when(is_empty, |this| {
+            this.child(
+                div()
+                    .text_color(color(theme::MUTED))
+                    .child("Nenhum jogo das suas contas está ligado a esse."),
+            )
+        })
+        .when(!is_empty, |this| this.child(panel().children(rows)))
 }
 
 fn text_section(title: &'static str, text: Option<&String>) -> Option<impl IntoElement + use<>> {

@@ -41,6 +41,7 @@ impl ArtworkPicker {
             dialog
                 .title("Imagens do SteamGridDB")
                 .w(px(820.))
+                .centered()
                 .child(picker.clone())
         });
     }

@@ -491,6 +491,7 @@ pub fn confirm_removal(
     window.open_alert_dialog(cx, move |alert, _, _| {
         let on_confirm = on_confirm.clone();
         alert
+            .centered()
             .title(title.clone())
             .description(description.clone())
             .button_props(

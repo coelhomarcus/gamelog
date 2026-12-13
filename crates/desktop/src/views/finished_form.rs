@@ -1,7 +1,10 @@
 //! Dialog to record or edit a finished playthrough.
 
 use chrono::Local;
-use gamelog_shared::{AddPlatformGame, FinishedEntry, FinishedInput, GameInput, PlatformGame};
+use gamelog_shared::{
+    AddPlatformGame, FinishedEntry, FinishedInput, GameInput, LinkPlatformGame, Platform,
+    PlatformGame,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, Icon, WindowExt as _,
@@ -37,6 +40,8 @@ enum Subject {
 pub struct FinishedForm {
     game: Subject,
     entry_id: Option<i64>,
+    /// The account game the new entry stands for.
+    source: Option<(Platform, String)>,
     title: Entity<InputState>,
     started_on: Entity<InputState>,
     finished_on: Entity<InputState>,
@@ -72,7 +77,10 @@ impl FinishedForm {
         let input = FinishedInput {
             started_on: source.started_on,
             finished_on: source.finished_on,
-            platform: known.and_then(|game| game.data.platform.clone()),
+            platform: source
+                .system
+                .clone()
+                .or_else(|| known?.data.platform.clone()),
             rating: source.rating,
             ..Default::default()
         };
@@ -80,21 +88,19 @@ impl FinishedForm {
             Some(game) => Subject::Known(game.id, game.data.title.clone().into()),
             None => Subject::Account(Box::new(source.clone())),
         };
-        Self::open("Registrar jogo zerado", game, None, input, window, cx);
+        let form = Self::open("Registrar jogo zerado", game, None, input, window, cx);
+        form.update(cx, |form, _| {
+            form.source = Some((source.platform, source.external_id.clone()));
+        });
     }
+
     pub fn open_edit(entry: FinishedEntry, window: &mut Window, cx: &mut App) {
         let Some(game) = AppState::get(cx).game(entry.data.game_id) else {
             return;
         };
         let game = Subject::Known(game.id, game.data.title.clone().into());
-        Self::open(
-            "Editar registro",
-            game,
-            Some(entry.id),
-            entry.data,
-            window,
-            cx,
-        );
+        let id = Some(entry.id);
+        Self::open("Editar registro", game, id, entry.data, window, cx);
     }
 
     fn open(
@@ -104,20 +110,23 @@ impl FinishedForm {
         input: FinishedInput,
         window: &mut Window,
         cx: &mut App,
-    ) {
+    ) -> Entity<Self> {
         let form = cx.new(|cx| Self::new(game, entry_id, input, window, cx));
+        let shown = form.clone();
         window.open_dialog(cx, move |dialog, _, _| {
-            let on_enter = form.clone();
+            let on_enter = shown.clone();
             dialog
                 .title(heading)
                 .w(px(760.))
+                .centered()
                 .overlay_closable(false)
                 .on_ok(move |_, window, cx| {
                     on_enter.update(cx, |form, cx| form.save(window, cx));
                     false
                 })
-                .child(form.clone())
+                .child(shown.clone())
         });
+        form
     }
 
     fn new(
@@ -147,6 +156,7 @@ impl FinishedForm {
         Self {
             game,
             entry_id,
+            source: None,
             title,
             started_on: date_input(input.started_on, window, cx),
             finished_on: date_input(input.finished_on, window, cx),
@@ -217,6 +227,7 @@ impl FinishedForm {
             }
         };
         let entry_id = self.entry_id;
+        let source = self.source.clone();
         self.saving = true;
         cx.notify();
 
@@ -240,10 +251,22 @@ impl FinishedForm {
                         id
                     }
                 };
-                match entry_id {
-                    Some(id) => api.update_finished(id, input).await,
-                    None => api.create_finished(input).await,
+                if let Some(id) = entry_id {
+                    return api.update_finished(id, input).await;
                 }
+                let entry = api.create_finished(input).await?;
+                if let Some((platform, external_id)) = source {
+                    let link = LinkPlatformGame {
+                        platform,
+                        external_id,
+                        game_id: Some(entry.data.game_id),
+                        finished_id: Some(entry.id),
+                    };
+                    // The entry is already saved. Reporting this as a failure would invite
+                    // the user to save it twice; the link can be made later.
+                    api.link_platform_game(link).await.ok();
+                }
+                Ok(entry)
             },
             move |result, window, cx| {
                 form.update(cx, |form, cx| {

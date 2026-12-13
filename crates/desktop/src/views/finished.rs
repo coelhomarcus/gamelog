@@ -1,6 +1,6 @@
 //! "Jogos Zerados": every finished playthrough, grouped by the year it ended.
 
-use std::cmp::Reverse;
+use std::{cmp::Reverse, collections::HashMap};
 
 use chrono::{Datelike, Local, NaiveDate};
 use gamelog_shared::{FinishedEntry, Game};
@@ -59,7 +59,14 @@ impl FinishedView {
     fn playthroughs(&self, cx: &App) -> Vec<Playthrough> {
         let state = AppState::get(cx);
         let games = state.games_by_id();
-        // The library comes with the latest finish first.
+        // The library comes with the latest finish first, so count from the end.
+        let mut times: HashMap<i64, usize> = HashMap::new();
+        let mut time_of: HashMap<i64, usize> = HashMap::new();
+        for entry in state.library.finished.iter().rev() {
+            let time = times.entry(entry.data.game_id).or_default();
+            *time += 1;
+            time_of.insert(entry.id, *time);
+        }
         let mut found: Vec<Playthrough> = state
             .library
             .finished
@@ -74,7 +81,7 @@ impl FinishedView {
                 Some(Playthrough {
                     finished_on: entry.data.finished_on,
                     rating: entry.data.rating,
-                    tile: Tile::finished(entry, game),
+                    tile: Tile::finished(entry, game, time_of[&entry.id]),
                 })
             })
             .collect();
