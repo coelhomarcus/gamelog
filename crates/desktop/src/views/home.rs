@@ -64,6 +64,15 @@ impl Render for HomeView {
             .map(|wish| Tile::wished(wish, state).shaped(Shape::Wide))
             .collect();
 
+        let trending: Vec<Tile> = match &state.trending {
+            Some((_, Loaded::Ready(games))) => games
+                .iter()
+                .take(wide_count)
+                .map(|game| Tile::trending(game, state))
+                .collect(),
+            _ => vec![],
+        };
+
         // One added to the catalogue since they were read is no longer a suggestion.
         let catalogued: HashSet<String> = state
             .library
@@ -100,6 +109,13 @@ impl Render for HomeView {
                 subtitle: None,
                 link: Some(("Ver desejados", Route::Wishlist)),
                 tiles: on_sale,
+            },
+            Section {
+                id: "home-trending",
+                title: "Em alta entre amigos",
+                subtitle: Some("O que seus amigos da Steam mais jogaram nas últimas duas semanas"),
+                link: None,
+                tiles: trending,
             },
             Section {
                 id: "home-recommended",

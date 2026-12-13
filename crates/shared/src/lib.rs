@@ -590,6 +590,24 @@ pub struct FriendOwner {
     pub playtime_minutes: i64,
 }
 
+/// A game the Steam friends played in the last two weeks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrendingGame {
+    pub steam_app_id: i64,
+    pub name: String,
+    /// The wide art of the store.
+    pub image_url: Option<String>,
+    /// Who played it, most first. Their `playtime_minutes` are those of the two weeks.
+    pub players: Vec<FriendOwner>,
+}
+
+impl TrendingGame {
+    /// Minutes all the friends played it in the two weeks.
+    pub fn minutes(&self) -> i64 {
+        self.players.iter().map(|p| p.playtime_minutes).sum()
+    }
+}
+
 /// What a game costs on Steam now, in cents of `currency`. Free games have none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorePrice {

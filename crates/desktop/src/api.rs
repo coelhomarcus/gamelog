@@ -15,7 +15,7 @@ use gamelog_shared::{
     ArtworkKind, ArtworkSource, ErrorBody, FinishedEntry, FinishedInput, FriendOwner, Game,
     GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport,
     Platform, PlatformGame, Provider, Recommendation, SearchResult, Showcase, SimilarGame,
-    StorePrice, SyncReport,
+    StorePrice, SyncReport, TrendingGame,
 };
 use reqwest::{Client, Method, RequestBuilder, StatusCode, Url};
 use serde::{Serialize, de::DeserializeOwned};
@@ -249,6 +249,11 @@ impl Api {
     /// The Steam friends who own an app, and how long each played it.
     pub async fn friends_owning(self, app_id: i64) -> ApiResult<Vec<FriendOwner>> {
         self.get(&format!("steam/apps/{app_id}/friends")).await
+    }
+
+    /// The games the Steam friends played most in the last two weeks.
+    pub async fn friends_trending(self) -> ApiResult<Vec<TrendingGame>> {
+        self.get("steam/friends/trending").await
     }
 
     /// Name and avatar of the connected accounts that have them.

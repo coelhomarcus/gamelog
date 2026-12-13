@@ -16,7 +16,7 @@ use std::{
 use gamelog_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, AchievementSet, Artwork,
     ArtworkGame, ArtworkKind, ArtworkSource, FriendOwner, FriendsProblem, IntegrationStatus,
-    Platform, PlatformGame, Provider, SearchResult, Showcase, StorePrice, TimeToBeat,
+    Platform, PlatformGame, Provider, SearchResult, Showcase, StorePrice, TimeToBeat, TrendingGame,
 };
 use reqwest::{Client, RequestBuilder, StatusCode, redirect};
 use serde::de::DeserializeOwned;
@@ -414,6 +414,11 @@ impl Integrations {
     /// none: the bar of friends already says why.
     pub async fn friends_owning(&self, app_id: i64) -> Result<Vec<FriendOwner>> {
         Ok(self.steam.friends_owning(app_id).await?.unwrap_or_default())
+    }
+
+    /// The games the Steam friends played most in the last two weeks.
+    pub async fn friends_trending(&self) -> Result<Vec<TrendingGame>> {
+        self.steam.trending().await
     }
 
     /// Achievements and trophies of the account games linked to one catalogue game. An account

@@ -4,7 +4,8 @@ use std::rc::Rc;
 
 use chrono::NaiveDate;
 use gamelog_shared::{
-    FinishedEntry, Game, GameStatus, PlatformGame, Recommendation, Release, SearchResult,
+    FinishedEntry, Game, GameStatus, Platform, PlatformGame, Recommendation, Release, SearchResult,
+    TrendingGame,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -43,6 +44,8 @@ pub enum Opens {
     Wish(Box<PlatformGame>),
     /// A game of IGDB not in the catalogue: the form to add it, filled in.
     Found(Box<SearchResult>),
+    /// A page outside the app, such as the one of a store.
+    Url(String),
 }
 
 impl Opens {
@@ -53,6 +56,7 @@ impl Opens {
             Self::Found(result) => {
                 GameForm::open_new(found_game(result, GameStatus::Wishlist), window, cx);
             }
+            Self::Url(url) => cx.open_url(url),
         }
     }
 }
@@ -94,6 +98,8 @@ enum Details {
         /// When it entered the list, where that is known.
         since: Option<NaiveDate>,
     },
+    /// A game the Steam friends played lately: how many of them, and for how long together.
+    Trending { players: usize, minutes: i64 },
     /// A game the user may like, and why.
     Recommended { because: Option<String> },
     /// A wished game not out yet.
@@ -232,6 +238,47 @@ impl Tile {
             discount: None,
             details: Details::Recommended { because },
             menu: TileMenu::default(),
+        }
+    }
+
+    /// A game the Steam friends played in the last two weeks. It opens its page in the catalogue
+    /// when it is there, and its page on the store when it is not.
+    pub fn trending(game: &TrendingGame, state: &AppState) -> Self {
+        let app = game.steam_app_id;
+        let catalogued = state
+            .library
+            .games
+            .iter()
+            .find(|known| known.data.steam_app_id == Some(app))
+            .map(|known| known.id)
+            .or_else(|| {
+                let external_id = app.to_string();
+                state
+                    .library
+                    .platform_games
+                    .iter()
+                    .filter(|known| known.platform == Platform::Steam)
+                    .find(|known| known.external_id == external_id)
+                    .and_then(|known| known.game_id)
+            });
+        Self {
+            key: SharedString::from(format!("trending-{app}")).into(),
+            opens: match catalogued {
+                Some(id) => Opens::Game(id),
+                None => Opens::Url(format!("https://store.steampowered.com/app/{app}")),
+            },
+            shape: Shape::Wide,
+            title: game.name.clone(),
+            developer: None,
+            cover_url: game.image_url.clone(),
+            cover_explicit: false,
+            system: None,
+            discount: None,
+            details: Details::Trending {
+                players: game.players.len(),
+                minutes: game.minutes(),
+            },
+            menu: catalogued.map(TileMenu::game).unwrap_or_default(),
         }
     }
 
@@ -401,7 +448,8 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
         Details::Catalogued { .. }
         | Details::Wished { .. }
         | Details::Upcoming { .. }
-        | Details::Recommended { .. } => tile.discount.map(discount_badge),
+        | Details::Recommended { .. }
+        | Details::Trending { .. } => tile.discount.map(discount_badge),
     };
     let details = h_flex()
         .h(px(20.))
@@ -438,6 +486,17 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
         Details::Recommended { because } => {
             details.children(because.map(|because| div().truncate().child(because)))
         }
+        Details::Trending { players, minutes } => details
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_1()
+                    .text_color(color(theme::TEXT))
+                    .child(Icon::new(IconName::Users).size_3())
+                    .child(format::count(players, "amigo", "amigos")),
+            )
+            .child(div().flex_1())
+            .child(format::playtime(minutes)),
     };
     v_flex()
         .id(tile.key)
@@ -509,6 +568,7 @@ fn list_heading(details: &Details) -> impl IntoElement + use<> {
         Details::Wished { .. } => ["Plataforma", "Preço", "Desejado desde", ""],
         Details::Upcoming { .. } => ["Plataforma", "Lançamento", "Preço", ""],
         Details::Recommended { .. } => ["Plataforma", "Por quê", "", ""],
+        Details::Trending { .. } => ["Plataforma", "Amigos", "Em duas semanas", ""],
     };
     h_flex()
         .px_3()
@@ -589,7 +649,8 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
                     Details::Catalogued { .. }
                     | Details::Wished { .. }
                     | Details::Upcoming { .. }
-                    | Details::Recommended { .. } => None,
+                    | Details::Recommended { .. }
+                    | Details::Trending { .. } => None,
                 }),
         )
         .map(|this| match tile.details {
@@ -608,6 +669,9 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
             Details::Upcoming { release, price } => this
                 .child(cell().text_color(color(theme::TEXT)).child(release))
                 .child(cell().children(price)),
+            Details::Trending { players, minutes } => this
+                .child(cell().child(format::count(players, "amigo", "amigos")))
+                .child(cell().child(format::playtime(minutes))),
             Details::Recommended { because } => this.child(
                 cell().children(because.map(|because| div().min_w_0().truncate().child(because))),
             ),

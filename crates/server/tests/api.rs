@@ -22,7 +22,8 @@ use gamelog_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, Artwork, ArtworkGame, Backup,
     DatePrecision, FinishedEntry, FriendOwner, FriendsProblem, Game, GameStatus, IntegrationStatus,
     Kinship, Library, MatchReport, Platform, PlatformGame, Presence, Recommendation, SearchResult,
-    Showcase, SimilarGame, StorePrice, SyncReport, TimeSource, TimeToBeat, TrophyGrade,
+    Showcase, SimilarGame, StorePrice, SyncReport, TimeSource, TimeToBeat, TrendingGame,
+    TrophyGrade,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -2182,6 +2183,90 @@ async fn tells_which_friends_own_a_game_and_skips_private_profiles() {
         .ok(Method::GET, "/api/steam/apps/99/friends", Value::Null)
         .await;
     assert!(none.is_empty());
+}
+
+#[tokio::test]
+async fn ranks_what_the_friends_played_in_the_last_two_weeks() {
+    let app = TestApp::new().await;
+    app.mock(
+        "GET",
+        "/steam_api/ISteamUser/GetFriendList/v1/",
+        json!({ "friendslist": { "friends": [
+            { "steamid": "1" }, { "steamid": "2" }, { "steamid": "3" }
+        ] } }),
+    )
+    .await;
+    for (id, reply) in [
+        (
+            "1",
+            json!({ "response": { "total_count": 2, "games": [
+                { "appid": 10, "name": "Solo", "playtime_2weeks": 60 },
+                { "appid": 20, "name": "Together", "playtime_2weeks": 30 }
+            ] } }),
+        ),
+        // A profile that hides its games.
+        ("2", json!({ "response": {} })),
+        (
+            "3",
+            json!({ "response": { "total_count": 2, "games": [
+                { "appid": 20, "name": "Together", "playtime_2weeks": 300 },
+                { "appid": 30, "name": "Idle", "playtime_2weeks": 0 }
+            ] } }),
+        ),
+    ] {
+        Mock::given(method("GET"))
+            .and(path("/steam_api/IPlayerService/GetRecentlyPlayedGames/v1/"))
+            .and(query_param("steamid", id))
+            .respond_with(ResponseTemplate::new(200).set_body_json(reply))
+            // Kept in memory for the second look.
+            .expect(1)
+            .mount(&app.providers)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path("/steam_api/ISteamUser/GetPlayerSummaries/v2/"))
+        .and(query_param("steamids", "1,3"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "response": { "players": [
+                { "steamid": "1", "personaname": "Ana" },
+                { "steamid": "3", "personaname": "Caio" }
+            ] } })),
+        )
+        .mount(&app.providers)
+        .await;
+    app.mock(
+        "GET",
+        "/steam_api/IStoreBrowseService/GetItems/v1",
+        json!({ "response": { "store_items": [
+            { "appid": 20, "name": "Together", "assets": {
+                "asset_url_format": "steam/apps/20/${FILENAME}", "header": "h/header.jpg" } }
+        ]}}),
+    )
+    .await;
+
+    let uri = "/api/steam/friends/trending";
+    let trending: Vec<TrendingGame> = app.ok(Method::GET, uri, Value::Null).await;
+    let again: Vec<TrendingGame> = app.ok(Method::GET, uri, Value::Null).await;
+    assert_eq!(trending, again);
+    let summary: Vec<(&str, Vec<(&str, i64)>)> = trending
+        .iter()
+        .map(|game| {
+            let players = game.players.iter();
+            let players = players.map(|p| (p.name.as_str(), p.playtime_minutes));
+            (game.name.as_str(), players.collect())
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("Together", vec![("Caio", 300), ("Ana", 30)]),
+            ("Solo", vec![("Ana", 60)]),
+        ]
+    );
+    assert_eq!(trending[0].minutes(), 330);
+    let image = |index: usize| trending[index].image_url.as_deref().unwrap();
+    assert!(image(0).ends_with("/steam/apps/20/h/header.jpg"));
+    assert!(image(1).ends_with("/steam/apps/10/header.jpg"));
 }
 
 #[tokio::test]

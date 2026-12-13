@@ -16,7 +16,7 @@ use gamelog_shared::{
     ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, FinishedEntry, FinishedInput, FriendOwner,
     Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
     MatchReport, Platform, PlatformGame, Provider, Recommendation, SearchResult, Showcase,
-    SimilarGame, StorePrice, SyncReport,
+    SimilarGame, StorePrice, SyncReport, TrendingGame,
 };
 use serde::Deserialize;
 use subtle::ConstantTimeEq;
@@ -62,6 +62,7 @@ pub fn router(state: AppState) -> Router {
         .route("/accounts/profiles", get(account_profiles))
         .route("/accounts/friends", get(account_friends))
         .route("/steam/apps/{app_id}/friends", get(friends_owning))
+        .route("/steam/friends/trending", get(friends_trending))
         .route("/platform-games/sync/{platform}", post(sync_platform))
         .route("/platform-games/add", post(add_platform_game))
         .route("/platform-games/link", put(link_platform_game))
@@ -319,6 +320,11 @@ async fn friends_owning(
     Path(app_id): Path<i64>,
 ) -> Result<Json<Vec<FriendOwner>>> {
     Ok(Json(state.integrations.friends_owning(app_id).await?))
+}
+
+/// What the Steam friends played most in the last two weeks. Kept only in memory.
+async fn friends_trending(State(state): State<AppState>) -> Result<Json<Vec<TrendingGame>>> {
+    Ok(Json(state.integrations.friends_trending().await?))
 }
 
 async fn steam_prices(

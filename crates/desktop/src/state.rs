@@ -1,11 +1,14 @@
 //! The in-memory copy of the library and the actions shared by every screen.
 
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use gamelog_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, FinishedEntry, FriendOwner,
     Game, GameStatus, HidePlatformGame, IntegrationStatus, Library, Platform, PlatformGame,
-    Recommendation, Showcase, SimilarGame, StorePrice,
+    Recommendation, Showcase, SimilarGame, StorePrice, TrendingGame,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task, Window};
 
@@ -17,6 +20,9 @@ use crate::{
 
 /// The server keeps its answer for a little less.
 const FRIENDS_INTERVAL: Duration = Duration::from_secs(60);
+/// What the friends played lately is asked again after this, at the next reload. The server keeps
+/// it for as long.
+const TRENDING_LIFETIME: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
@@ -138,6 +144,8 @@ pub struct AppState {
     pub recommendations: Option<Loaded<Vec<Recommendation>>>,
     /// The Steam friends who own each app looked at since the app started. Only in memory.
     pub owners: HashMap<i64, Loaded<Vec<FriendOwner>>>,
+    /// What the Steam friends played lately, and when it was asked. Only in memory.
+    pub trending: Option<(Instant, Loaded<Vec<TrendingGame>>)>,
     api: Option<Api>,
 }
 
@@ -179,6 +187,7 @@ impl AppState {
             similar: HashMap::new(),
             recommendations: None,
             owners: HashMap::new(),
+            trending: None,
             api,
         });
         state.update(cx, |state, cx| {
@@ -211,6 +220,7 @@ impl AppState {
             similar: HashMap::new(),
             recommendations: None,
             owners: HashMap::new(),
+            trending: None,
             api: None,
         }
     }
@@ -240,6 +250,38 @@ impl AppState {
                 }
             }
         });
+    }
+
+    /// Reads what the Steam friends played lately, unless it was read in the last hour.
+    fn load_trending(&mut self, cx: &mut Context<Self>) {
+        let fresh = |(since, loaded): &(Instant, Loaded<_>)| {
+            matches!(loaded, Loaded::Pending)
+                || (matches!(loaded, Loaded::Ready(_)) && since.elapsed() < TRENDING_LIFETIME)
+        };
+        if !self.integrations.steam || self.trending.as_ref().is_some_and(fresh) {
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        // What was shown stays until the new answer arrives.
+        let shown = match self.trending.take() {
+            Some((since, Loaded::Ready(games))) => (since, Loaded::Ready(games)),
+            _ => (Instant::now(), Loaded::Pending),
+        };
+        self.trending = Some(shown);
+        let request = api.spawn(Api::friends_trending);
+        cx.spawn(async move |this, cx| {
+            let result = flatten(request.await);
+            this.update(cx, |this, cx| {
+                let loaded = match result {
+                    Ok(games) => Loaded::Ready(games),
+                    Err(error) => Loaded::Failed(error.to_string().into()),
+                };
+                this.trending = Some((Instant::now(), loaded));
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Reads the games to play next, once per run unless it failed.
@@ -502,6 +544,10 @@ impl AppState {
             let integrations = flatten(integrations.await);
             let outcome = library.as_ref().map(|_| ()).map_err(ApiError::clone);
             this.update(cx, |this, cx| {
+                // First: what is read next depends on which accounts are connected.
+                if let Ok(integrations) = integrations {
+                    this.integrations = integrations;
+                }
                 match library {
                     Ok(library) => {
                         let before = std::mem::replace(&mut this.library, library);
@@ -511,11 +557,9 @@ impl AppState {
                         this.load_profiles(cx);
                         this.load_friends(cx).detach();
                         this.load_recommendations(cx);
+                        this.load_trending(cx);
                     }
                     Err(error) => this.phase = Phase::Failed(error.to_string().into()),
-                }
-                if let Ok(integrations) = integrations {
-                    this.integrations = integrations;
                 }
                 cx.notify();
             })
