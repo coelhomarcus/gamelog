@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use gamelog_shared::{FinishedEntry, Game, GameStatus, Kinship, PlatformGame, Reviews, StorePrice};
+use gamelog_shared::{FinishedEntry, Game, GameStatus, PlatformGame, Reviews, StorePrice};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, WindowExt as _,
@@ -20,7 +20,7 @@ use crate::{
     format,
     launcher::Start,
     shell::page_width,
-    state::{AppState, Loaded, Presentation, change, install_on_steam, play},
+    state::{AppState, Presentation, change, install_on_steam, play},
     theme::{self, TypeScale as _, color},
     views::{
         artwork_picker::ArtworkPicker, finished_form::FinishedForm, friends, game_form::GameForm,
@@ -37,7 +37,6 @@ mod about;
 mod achievements;
 mod playthroughs;
 mod sessions;
-mod similar;
 mod time_to_beat;
 
 use self::{
@@ -45,7 +44,6 @@ use self::{
     achievements::{achievement_columns, achievements_section},
     playthroughs::{activity, playthroughs},
     sessions::sessions,
-    similar::similar_section,
     time_to_beat::time_to_beat,
 };
 
@@ -78,13 +76,6 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
     let achievements = state.achievements.get(&id).cloned();
     let presentation = state.presentations.get(&Subject::Game(id)).cloned();
     let steam_app = state.steam_app_of(id);
-    let similar: Vec<(Game, Kinship)> = match state.similar.get(&id) {
-        Some(Loaded::Ready(found)) => found
-            .iter()
-            .filter_map(|similar| Some((state.game(similar.game_id)?.clone(), similar.kinship)))
-            .collect(),
-        _ => vec![],
-    };
     let reviews = match &presentation {
         Some(Presentation::Ready(showcase)) => showcase.reviews.clone(),
         _ => None,
@@ -120,7 +111,6 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
             cx,
         ))
         .child(activity(id, accounts, cx))
-        .children(similar_section(similar, cx))
         // Last: the pictures are to look at once the rest is read.
         .children(presentation.and_then(|entry| screenshots(id, entry, text_width, cx)));
     let facts = facts(&game)

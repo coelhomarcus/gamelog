@@ -14,7 +14,7 @@ use gamelog_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, AddPlatformGame, ArtworkKind,
     ArtworkSource, FinishedEntry, FriendOwner, Game, GameStatus, HidePlatformGame,
     IntegrationStatus, Library, Platform, PlatformGame, PlaySession, Recommendation, Showcase,
-    SimilarGame, StorePrice, TranslationRequest, TrendingGame,
+    StorePrice, TranslationRequest, TrendingGame,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task, Window};
 
@@ -166,8 +166,6 @@ pub struct AppState {
     pub presentations: HashMap<Subject, Presentation>,
     /// Descriptions put into Portuguese, by their original text.
     pub translations: HashMap<String, Translated>,
-    /// Games of the catalogue like each game opened since the app started.
-    pub similar: HashMap<i64, Loaded<Vec<SimilarGame>>>,
     /// Games to play next. Read once per run: they change only with new ratings.
     pub recommendations: Option<Loaded<Vec<Recommendation>>>,
     /// The Steam friends who own each app looked at since the app started. Only in memory.
@@ -229,7 +227,6 @@ impl AppState {
             achievements: HashMap::new(),
             presentations: HashMap::new(),
             translations: HashMap::new(),
-            similar: HashMap::new(),
             recommendations: None,
             owners: HashMap::new(),
             trending: None,
@@ -272,7 +269,6 @@ impl AppState {
             achievements: HashMap::new(),
             presentations: HashMap::new(),
             translations: HashMap::new(),
-            similar: HashMap::new(),
             recommendations: None,
             owners: HashMap::new(),
             trending: None,
@@ -306,7 +302,6 @@ impl AppState {
                 state.look_up_time_to_beat(id, false, cx);
                 state.load_achievements(id, false, cx);
                 state.load_presentation(Subject::Game(id), cx);
-                state.load_similar(id, cx);
                 if let Some(app_id) = state.steam_app_of(id) {
                     state.load_owners(app_id, cx);
                 }
@@ -400,30 +395,6 @@ impl AppState {
                     Err(error) => Loaded::Failed(error.to_string().into()),
                 };
                 this.owners.insert(app_id, entry);
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// Reads the games of the catalogue like this one. Once per run, unless it failed.
-    pub fn load_similar(&mut self, id: i64, cx: &mut Context<Self>) {
-        if let Some(Loaded::Pending | Loaded::Ready(_)) = self.similar.get(&id) {
-            return;
-        }
-        let Some(api) = self.api.clone() else { return };
-        self.similar.insert(id, Loaded::Pending);
-        cx.notify();
-        let request = api.spawn(move |api| api.similar_games(id));
-        cx.spawn(async move |this, cx| {
-            let result = flatten(request.await);
-            this.update(cx, |this, cx| {
-                let entry = match result {
-                    Ok(found) => Loaded::Ready(found),
-                    Err(error) => Loaded::Failed(error.to_string().into()),
-                };
-                this.similar.insert(id, entry);
                 cx.notify();
             })
             .ok();

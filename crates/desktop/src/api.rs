@@ -15,7 +15,7 @@ use gamelog_shared::{
     ArtworkKind, ArtworkSource, ErrorBody, FinishedEntry, FinishedInput, FriendOwner, Game,
     GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport,
     Platform, PlatformGame, PlaySession, PlaySessionInput, Provider, Recommendation, SearchResult,
-    Showcase, SimilarGame, StorePrice, SyncReport, Translation, TranslationRequest, TrendingGame,
+    Showcase, StorePrice, SyncReport, Translation, TranslationRequest, TrendingGame,
 };
 use reqwest::{Client, Method, RequestBuilder, StatusCode, Url};
 use serde::{Serialize, de::DeserializeOwned};
@@ -251,11 +251,6 @@ impl Api {
                 decode(request).await
             }
         }
-    }
-
-    /// Games of the catalogue like this one, by what IGDB says.
-    pub async fn similar_games(self, game_id: i64) -> ApiResult<Vec<SimilarGame>> {
-        self.get(&format!("games/{game_id}/similar")).await
     }
 
     /// Games to play next, from what IGDB says of the best rated ones.
