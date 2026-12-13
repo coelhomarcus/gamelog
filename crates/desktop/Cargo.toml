@@ -11,12 +11,15 @@ chrono.workspace = true
 gpui-kit = "0.13"
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 keyring = { version = "3", features = ["windows-native"] }
+raw-window-handle = "0.6"
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["sync"] }
+tray-icon = { version = "0.28", default-features = false }
 windows-registry = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["ico", "png"] }

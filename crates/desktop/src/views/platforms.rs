@@ -16,12 +16,10 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::*, *};
 
 use crate::{
-    api::ApiError,
     config::Layout,
     format,
-    state::{AppState, Route, SettingsTab, change, set_hidden, submit},
+    state::{AppState, Route, SettingsTab, change, set_hidden, sync_account},
     theme::{self, color},
-    toast,
     views::{
         finished_form::FinishedForm,
         link::LinkDialog,
@@ -93,45 +91,18 @@ impl PlatformView {
     }
 
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let platform = self.platform;
         if std::mem::replace(&mut self.syncing, true) {
             return;
         }
         cx.notify();
         let view = cx.entity().downgrade();
-        submit(
-            window,
-            cx,
-            move |api| api.sync_platform(platform),
-            move |result, window, cx| {
-                view.update(cx, |view, cx| {
-                    view.syncing = false;
-                    cx.notify();
-                })
-                .ok();
-                if let Ok(report) = &result {
-                    let message = format!(
-                        "{}: {}",
-                        format::platform(platform),
-                        format::count(report.total, "jogo encontrado", "jogos encontrados")
-                    );
-                    toast::success(message, window, cx);
-                    if let Some(error) = &report.wishlist_error {
-                        let message = format!("A wishlist não foi atualizada. {error}");
-                        toast::warning(message, window, cx);
-                    }
-                    if let Some(error) = &report.family_error {
-                        let message =
-                            format!("Os jogos da Família Steam não foram atualizados. {error}");
-                        toast::warning(message, window, cx);
-                    }
-                    AppState::global(cx).update(cx, |state, cx| state.reload(cx));
-                } else if matches!(result, Err(ApiError::Upstream(_))) {
-                    // The server may have just learned that the sign-in expired.
-                    AppState::global(cx).update(cx, |state, cx| state.reload(cx));
-                }
-            },
-        );
+        sync_account(self.platform, window, cx, move |cx| {
+            view.update(cx, |view, cx| {
+                view.syncing = false;
+                cx.notify();
+            })
+            .ok();
+        });
     }
 
     /// Whether the filter besides the list keeps a game.
@@ -287,11 +258,7 @@ impl PlatformView {
 impl Render for PlatformView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = AppState::get(cx);
-        let configured = match self.platform {
-            Platform::Steam => state.integrations.steam,
-            Platform::Playstation => state.integrations.playstation,
-            Platform::Vndb => state.integrations.vndb,
-        };
+        let configured = state.is_configured(self.platform);
         let total = state
             .library
             .platform_games

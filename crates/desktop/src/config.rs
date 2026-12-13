@@ -27,6 +27,8 @@ pub struct Config {
     pub friends_collapsed: bool,
     /// Show covers their source flagged as sexual or violent.
     pub show_explicit_covers: bool,
+    /// Closing the window quits instead of leaving the app in the notification area.
+    pub quit_on_close: bool,
 }
 
 impl Config {

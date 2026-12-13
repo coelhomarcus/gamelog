@@ -11,6 +11,7 @@ mod state;
 mod systems;
 mod theme;
 mod toast;
+mod tray;
 mod views;
 mod widgets;
 
@@ -29,6 +30,10 @@ fn main() {
             toast::init(cx);
             images::init(cx);
             AppState::init(cx);
+            // The app still works without the icon; closing the window then quits it.
+            if let Err(error) = tray::init(cx) {
+                eprintln!("cannot create the tray icon: {error:#}");
+            }
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
@@ -40,6 +45,13 @@ fn main() {
             };
             gpui_kit::open_window(options, cx, |window, cx| {
                 window.set_window_title("GameLog");
+                window.on_window_should_close(cx, |window, cx| {
+                    if AppState::get(cx).config.quit_on_close || !tray::is_present(cx) {
+                        return true;
+                    }
+                    tray::hide(window);
+                    false
+                });
                 cx.new(|cx| Shell::new(window, cx))
             })
             .detach_and_log_err(cx);

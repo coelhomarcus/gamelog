@@ -12,7 +12,7 @@ use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task
 use crate::{
     api::{Api, ApiError, ApiResult, Subject},
     config::{self, Config},
-    toast,
+    format, toast,
 };
 
 /// The server keeps its answer for a little less.
@@ -332,6 +332,15 @@ impl AppState {
 
     pub fn api(&self) -> Option<Api> {
         self.api.clone()
+    }
+
+    /// The server has the credentials to sync this account.
+    pub fn is_configured(&self, platform: Platform) -> bool {
+        match platform {
+            Platform::Steam => self.integrations.steam,
+            Platform::Playstation => self.integrations.playstation,
+            Platform::Vndb => self.integrations.vndb,
+        }
     }
 
     pub fn connect(&mut self, api: Api, cx: &mut Context<Self>) {
@@ -657,6 +666,60 @@ pub fn change<T, F>(
             AppState::global(cx).update(cx, |state, cx| state.reload(cx));
         }
     });
+}
+
+/// Syncs one account, tells how it went and reloads the library. `done` runs either way.
+pub fn sync_account(
+    platform: Platform,
+    window: &mut Window,
+    cx: &mut App,
+    done: impl FnOnce(&mut App) + 'static,
+) {
+    submit(
+        window,
+        cx,
+        move |api| api.sync_platform(platform),
+        move |result, window, cx| {
+            done(cx);
+            if let Ok(report) = &result {
+                let message = format!(
+                    "{}: {}",
+                    format::platform(platform),
+                    format::count(report.total, "jogo encontrado", "jogos encontrados")
+                );
+                toast::success(message, window, cx);
+                if let Some(error) = &report.wishlist_error {
+                    let message = format!("A wishlist não foi atualizada. {error}");
+                    toast::warning(message, window, cx);
+                }
+                if let Some(error) = &report.family_error {
+                    let message =
+                        format!("Os jogos da Família Steam não foram atualizados. {error}");
+                    toast::warning(message, window, cx);
+                }
+                AppState::global(cx).update(cx, |state, cx| state.reload(cx));
+            } else if matches!(result, Err(ApiError::Upstream(_))) {
+                // The server may have just learned that the sign-in expired.
+                AppState::global(cx).update(cx, |state, cx| state.reload(cx));
+            }
+        },
+    );
+}
+
+/// [`sync_account`] for every account the server can sync.
+pub fn sync_accounts(window: &mut Window, cx: &mut App) {
+    let state = AppState::get(cx);
+    let platforms: Vec<_> = Platform::ALL
+        .into_iter()
+        .filter(|&platform| state.is_configured(platform))
+        .collect();
+    if platforms.is_empty() {
+        notify_error("Nenhuma conta está conectada.", window, cx);
+        return;
+    }
+    for platform in platforms {
+        sync_account(platform, window, cx, |_| {});
+    }
 }
 
 /// Hides an account game from its account, or brings it back.

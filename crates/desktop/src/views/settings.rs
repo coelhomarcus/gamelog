@@ -454,15 +454,34 @@ impl SettingsView {
     }
 
     fn application(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        section("Aplicativo").child(setting_row(
-            "Iniciar com o Windows",
-            "Abre o GameLog quando você entra no Windows.",
-            Switch::new("autostart")
-                .checked(self.autostart)
-                .on_click(cx.listener(|this, checked: &bool, window, cx| {
-                    this.set_autostart(*checked, window, cx);
-                })),
-        ))
+        let quit_on_close = AppState::get(cx).config.quit_on_close;
+        section("Aplicativo")
+            .child(setting_row(
+                "Iniciar com o Windows",
+                "Abre o GameLog quando você entra no Windows.",
+                Switch::new("autostart")
+                    .checked(self.autostart)
+                    .on_click(cx.listener(|this, checked: &bool, window, cx| {
+                        this.set_autostart(*checked, window, cx);
+                    })),
+            ))
+            .child(setting_row(
+                "Fechar para a bandeja",
+                "Fechar a janela deixa o GameLog na área de notificação. Para sair, use Sair no menu do ícone.",
+                Switch::new("close-to-tray")
+                    .checked(!quit_on_close)
+                    .on_click(|checked, window, cx| {
+                        let quit_on_close = !*checked;
+                        let saved = AppState::global(cx).update(cx, |state, cx| {
+                            state.config.quit_on_close = quit_on_close;
+                            cx.notify();
+                            state.config.save()
+                        });
+                        if let Err(error) = saved {
+                            notify_error(format!("Não foi possível salvar: {error}"), window, cx);
+                        }
+                    }),
+            ))
     }
 
     fn tabs(&self, cx: &App) -> impl IntoElement + use<> {
