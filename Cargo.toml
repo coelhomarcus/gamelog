@@ -11,6 +11,7 @@ publish = false
 gamelog-shared = { path = "crates/shared" }
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+jiff = "1"
 reqwest = { version = "0.13", default-features = false, features = ["form", "json", "query", "rustls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

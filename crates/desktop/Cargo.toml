@@ -10,6 +10,7 @@ gamelog-shared.workspace = true
 chrono.workspace = true
 gpui-kit = "0.13"
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+jiff.workspace = true
 keyring = { version = "3", features = ["windows-native"] }
 raw-window-handle = "0.6"
 reqwest.workspace = true

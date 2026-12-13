@@ -21,6 +21,7 @@ use crate::{
     theme::{self, TypeScale as _, color},
     toast,
     views::{
+        date_field::DateField,
         playthrough_fields::{RatingPicker, playthrough_dates},
         system_select::{SystemSelect, chosen_system, system_field, system_select},
     },
@@ -49,8 +50,8 @@ pub struct GameForm {
     is_finished: bool,
     title: Entity<InputState>,
     system: Entity<SystemSelect>,
-    started_on: Entity<InputState>,
-    finished_on: Entity<InputState>,
+    started_on: Entity<DateField>,
+    finished_on: Entity<DateField>,
     rating: Entity<RatingPicker>,
     cover_url: Entity<InputState>,
     notes: Entity<TextareaState>,
@@ -154,14 +155,9 @@ impl GameForm {
     }
 
     fn fields(&self, cx: &App) -> Fields {
-        let texts = [
-            &self.title,
-            &self.started_on,
-            &self.finished_on,
-            &self.cover_url,
-        ]
-        .map(|input| input.read(cx).value());
-        let [title, started_on, finished_on, cover_url] = texts;
+        let [title, cover_url] = [&self.title, &self.cover_url].map(|input| input.read(cx).value());
+        let [started_on, finished_on] =
+            [&self.started_on, &self.finished_on].map(|date| date.read(cx).text(cx));
         (
             [
                 title,
@@ -200,8 +196,9 @@ impl GameForm {
         if title.is_empty() {
             return Err("O jogo precisa de um título.");
         }
-        let parse = |date: &Entity<InputState>| {
-            format::parse_date(&date.read(cx).value())
+        let parse = |date: &Entity<DateField>| {
+            date.read(cx)
+                .date(cx)
                 .map_err(|()| "Use datas no formato dd/mm/aaaa.")
         };
         let started_on = parse(&self.started_on)?;
@@ -437,7 +434,7 @@ impl Render for GameForm {
                     .gap_4()
                     .child(system_field(&self.system).flex_1().min_w_0())
                     .when(!self.is_finished, |this| {
-                        this.child(field("Começou em", Input::new(&self.started_on)).w(px(150.)))
+                        this.child(field("Começou em", self.started_on.clone()).w(px(170.)))
                     }),
             )
             .when(self.is_typed, |this| {
@@ -471,15 +468,6 @@ pub fn text_input(
     })
 }
 
-pub fn date_input(
-    date: Option<NaiveDate>,
-    window: &mut Window,
-    cx: &mut App,
-) -> Entity<InputState> {
-    cx.new(|cx| {
-        InputState::new(window, cx)
-            .mask_pattern("99/99/9999")
-            .placeholder("dd/mm/aaaa")
-            .default_value(date.map(format::date).unwrap_or_default())
-    })
+pub fn date_input(date: Option<NaiveDate>, window: &mut Window, cx: &mut App) -> Entity<DateField> {
+    cx.new(|cx| DateField::new(date, window, cx))
 }

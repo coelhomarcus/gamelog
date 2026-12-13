@@ -2132,6 +2132,7 @@ dependencies = [
  "gamelog-shared",
  "gpui-kit",
  "image",
+ "jiff 1.1.1",
  "keyring",
  "raw-window-handle",
  "reqwest",

@@ -5,13 +5,12 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
-    input::{Input, InputState},
 };
 use gpui_kit::{prelude::*, *};
 
 use crate::{
-    format,
     theme::{self, TypeScale as _, color},
+    views::date_field::DateField,
     widgets::{field, star},
 };
 
@@ -103,20 +102,20 @@ impl Render for RatingPicker {
     }
 }
 
-pub fn playthrough_dates(started_on: &Entity<InputState>, finished_on: &Entity<InputState>) -> Div {
+pub fn playthrough_dates(started_on: &Entity<DateField>, finished_on: &Entity<DateField>) -> Div {
     let field_to_fill = finished_on.clone();
     h_flex()
         .items_end()
         .gap_3()
-        .child(field("Início", Input::new(started_on)).flex_1())
-        .child(field("Término", Input::new(finished_on)).flex_1())
+        .child(field("Início", started_on.clone()).flex_1())
+        .child(field("Término", finished_on.clone()).flex_1())
         .child(
             Button::new("today")
                 .label("Hoje")
                 .tooltip("Terminei hoje")
                 .on_click(move |_, window, cx| {
-                    let today = format::date(Local::now().date_naive());
-                    field_to_fill.update(cx, |input, cx| input.set_value(today, window, cx));
+                    let today = Local::now().date_naive();
+                    field_to_fill.update(cx, |field, cx| field.set(today, window, cx));
                 }),
         )
 }

@@ -27,6 +27,8 @@ fn main() {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(|cx| {
             gpui_kit::init(cx);
+            // The text the components carry themselves, like the months of the calendar.
+            gpui_kit::component::set_locale("pt-BR");
             theme::init(cx);
             toast::init(cx);
             images::init(cx);

@@ -6,7 +6,7 @@ use gamelog_shared::{
 };
 use gpui_kit::component::{
     WindowExt as _, h_flex,
-    input::{InputState, Textarea, TextareaState},
+    input::{Textarea, TextareaState},
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
@@ -18,6 +18,7 @@ use crate::{
     theme::{self, color},
     toast,
     views::{
+        date_field::DateField,
         game_form::date_input,
         playthrough_fields::{RatingPicker, playthrough_dates},
         system_select::{SystemSelect, chosen_system, system_field, system_select},
@@ -42,8 +43,8 @@ pub struct FinishedForm {
     entry_id: Option<i64>,
     /// The account game the new entry stands for.
     source: Option<(Platform, String)>,
-    started_on: Entity<InputState>,
-    finished_on: Entity<InputState>,
+    started_on: Entity<DateField>,
+    finished_on: Entity<DateField>,
     system: Entity<SystemSelect>,
     notes: Entity<TextareaState>,
     rating: Entity<RatingPicker>,
@@ -160,8 +161,8 @@ impl FinishedForm {
     fn fields(&self, cx: &App) -> Fields {
         (
             [
-                self.started_on.read(cx).value(),
-                self.finished_on.read(cx).value(),
+                self.started_on.read(cx).text(cx),
+                self.finished_on.read(cx).text(cx),
                 self.notes.read(cx).value(),
             ],
             chosen_system(&self.system, cx),
@@ -179,8 +180,8 @@ impl FinishedForm {
             return;
         }
         let dates = (
-            format::parse_date(&self.started_on.read(cx).value()),
-            format::parse_date(&self.finished_on.read(cx).value()),
+            self.started_on.read(cx).date(cx),
+            self.finished_on.read(cx).date(cx),
         );
         let (Ok(started_on), Ok(finished_on)) = dates else {
             return notify_error("Use datas no formato dd/mm/aaaa.", window, cx);

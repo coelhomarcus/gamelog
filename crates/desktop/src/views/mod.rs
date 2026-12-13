@@ -2,6 +2,7 @@ pub mod add_game;
 pub mod artwork_picker;
 pub mod backlog;
 pub mod banner;
+pub mod date_field;
 pub mod finished_form;
 pub mod friends;
 pub mod gallery;
