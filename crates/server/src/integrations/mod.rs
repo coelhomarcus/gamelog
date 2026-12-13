@@ -2,6 +2,7 @@
 
 mod hltb;
 mod igdb;
+mod iidb;
 mod playstation;
 mod steam;
 mod steamgriddb;
@@ -10,10 +11,11 @@ mod vndb;
 use std::time::{Duration, Instant};
 
 use gamelog_shared::{
-    AccountList, AccountProfile, AchievementReport, AchievementSet, Artwork, ArtworkKind,
-    IntegrationStatus, Platform, PlatformGame, Provider, SearchResult, StorePrice, TimeToBeat,
+    AccountList, AccountProfile, AchievementReport, AchievementSet, Artwork, ArtworkGame,
+    ArtworkKind, ArtworkSource, IntegrationStatus, Platform, PlatformGame, Provider, SearchResult,
+    StorePrice, TimeToBeat,
 };
-use reqwest::{Client, RequestBuilder, redirect};
+use reqwest::{Client, RequestBuilder, StatusCode, redirect};
 use serde::de::DeserializeOwned;
 use tokio::sync::Mutex;
 
@@ -55,6 +57,7 @@ pub struct Endpoints {
     pub psn_account: String,
     pub psn_store: String,
     pub steamgriddb: String,
+    pub iidb: String,
     pub hltb: String,
 }
 
@@ -71,6 +74,7 @@ impl Default for Endpoints {
             psn_account: "https://dms.api.playstation.com/api".into(),
             psn_store: "https://web.np.playstation.com/api/graphql/v1".into(),
             steamgriddb: "https://www.steamgriddb.com/api/v2".into(),
+            iidb: "https://iidb-api.iisu.network/api/v1".into(),
             hltb: "https://howlongtobeat.com".into(),
         }
     }
@@ -90,6 +94,7 @@ impl Endpoints {
             psn_account: format!("{base}/psn_account"),
             psn_store: format!("{base}/psn_store"),
             steamgriddb: format!("{base}/steamgriddb"),
+            iidb: format!("{base}/iidb"),
             hltb: format!("{base}/hltb"),
         }
     }
@@ -120,6 +125,7 @@ pub struct Integrations {
     steam: steam::Steam,
     playstation: playstation::PlayStation,
     steamgriddb: steamgriddb::SteamGridDb,
+    iidb: iidb::Iidb,
     hltb: hltb::Hltb,
     /// Profiles change rarely, and the PlayStation one costs a sign-in.
     profiles: Mutex<Option<(Instant, Vec<AccountProfile>)>>,
@@ -166,6 +172,7 @@ impl Integrations {
                 endpoints.steamgriddb,
                 credentials.steamgriddb_key,
             ),
+            iidb: iidb::Iidb::new(http.clone(), endpoints.iidb, credentials.iidb_key),
             hltb: hltb::Hltb::new(http, endpoints.hltb),
             profiles: Mutex::new(None),
         })
@@ -179,6 +186,7 @@ impl Integrations {
             playstation: self.playstation.is_configured(),
             playstation_expired: self.playstation.is_refused(),
             steamgriddb: self.steamgriddb.is_configured(),
+            iidb: self.iidb.is_configured(),
         }
     }
 
@@ -199,13 +207,41 @@ impl Integrations {
         }
     }
 
+    /// Games of an image source that may be the one searched for.
+    pub async fn artwork_games(
+        &self,
+        source: ArtworkSource,
+        title: &str,
+    ) -> Result<Vec<ArtworkGame>> {
+        match source {
+            ArtworkSource::Steamgriddb => self.steamgriddb.games(title).await,
+            ArtworkSource::Iidb => self.iidb.games(title).await,
+        }
+    }
+
+    /// Images of `game`, an id of `source`. Without one, of the first game found.
     pub async fn artwork(
         &self,
+        source: ArtworkSource,
         kind: ArtworkKind,
+        game: Option<i64>,
         title: &str,
         steam_app_id: Option<i64>,
     ) -> Result<Vec<Artwork>> {
-        self.steamgriddb.artwork(kind, title, steam_app_id).await
+        if source == ArtworkSource::Steamgriddb {
+            return self
+                .steamgriddb
+                .artwork(kind, game, title, steam_app_id)
+                .await;
+        }
+        let game = match game {
+            Some(id) => Some(id),
+            None => self.iidb.games(title).await?.first().map(|game| game.id),
+        };
+        match game {
+            Some(id) => self.iidb.artwork(kind, id).await,
+            None => Ok(vec![]),
+        }
     }
 
     /// Metadata for a known Steam app.
@@ -318,8 +354,21 @@ async fn fetch_json<T: DeserializeOwned>(
     provider: &'static str,
     request: RequestBuilder,
 ) -> Result<T> {
+    fetch_known(provider, request)
+        .await?
+        .ok_or_else(|| Error::upstream(provider, "HTTP 404 Not Found"))
+}
+
+/// Like [`fetch_json`], for what the provider may not know: it answers 404, which is `None`.
+async fn fetch_known<T: DeserializeOwned>(
+    provider: &'static str,
+    request: RequestBuilder,
+) -> Result<Option<T>> {
     let response = request.send().await.map_err(|e| Error::http(provider, e))?;
     let status = response.status();
+    if status == StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
     if !status.is_success() {
         let hint = match status.as_u16() {
             401 | 403 => " (check the credentials on the server)",
@@ -328,5 +377,9 @@ async fn fetch_json<T: DeserializeOwned>(
         };
         return Err(Error::upstream(provider, format!("HTTP {status}{hint}")));
     }
-    response.json().await.map_err(|e| Error::http(provider, e))
+    response
+        .json()
+        .await
+        .map(Some)
+        .map_err(|e| Error::http(provider, e))
 }

@@ -86,6 +86,7 @@ provider; it only talks to our backend. Provider credentials live only on the se
 | Steam        | Store search, prices, games, family, wishlist, achievements | `STEAM_API_KEY`, `STEAM_ID` (sync only) |
 | PlayStation  | Games, trophies, wishlist      | `PSN_NPSSO` (unofficial API, expires ~60 d)  |
 | SteamGridDB  | Alternative covers and heroes  | `STEAMGRIDDB_API_KEY`                        |
+| iiDB         | Alternative covers and heroes  | `IIDB_API_KEY`                               |
 | HowLongToBeat | Time to beat when IGDB has none | None (private site API, renamed at times)   |
 
 A missing credential disables that provider with a clear error; it never stops the server.

@@ -1,8 +1,9 @@
-use gamelog_shared::{Artwork, ArtworkKind};
+use chrono::{DateTime, Datelike};
+use gamelog_shared::{Artwork, ArtworkGame, ArtworkKind};
 use reqwest::{Client, RequestBuilder, Url};
 use serde::{Deserialize, de::DeserializeOwned};
 
-use super::fetch_json;
+use super::fetch_known;
 use crate::error::{Error, Result};
 
 const NAME: &str = "SteamGridDB";
@@ -21,6 +22,9 @@ struct Reply<T> {
 #[derive(Deserialize)]
 struct FoundGame {
     id: i64,
+    name: String,
+    /// In seconds since 1970.
+    release_date: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -40,56 +44,84 @@ impl SteamGridDb {
         self.key.is_some()
     }
 
-    /// Looks the game up by Steam app id when there is one, otherwise by title.
+    /// Looks the game up by its id here, by Steam app id, or by title when neither is known.
     pub async fn artwork(
         &self,
         kind: ArtworkKind,
+        game: Option<i64>,
         title: &str,
         steam_app_id: Option<i64>,
     ) -> Result<Vec<Artwork>> {
-        let key = self.key.as_ref().ok_or(Error::NotConfigured(NAME))?;
-        let target = match steam_app_id {
-            Some(id) => format!("steam/{id}"),
-            None => match self.find(key, title).await? {
-                Some(id) => format!("game/{id}"),
-                None => return Ok(vec![]),
-            },
+        let by_steam = match (game, steam_app_id) {
+            (None, Some(id)) => self.images(kind, &format!("steam/{id}")).await?,
+            _ => None,
         };
+        if let Some(images) = by_steam {
+            return Ok(images);
+        }
+        let game = match game {
+            Some(id) => Some(id),
+            None => self.games(title).await?.first().map(|game| game.id),
+        };
+        match game {
+            Some(id) => Ok(self
+                .images(kind, &format!("game/{id}"))
+                .await?
+                .unwrap_or_default()),
+            None => Ok(vec![]),
+        }
+    }
+
+    /// `None` when SteamGridDB does not know the game.
+    async fn images(&self, kind: ArtworkKind, target: &str) -> Result<Option<Vec<Artwork>>> {
         let (collection, dimensions) = match kind {
             ArtworkKind::Cover => ("grids", "600x900,342x482,660x930"),
             ArtworkKind::Hero => ("heroes", "1920x620,3840x1240,1600x650"),
         };
-        let images: Vec<Image> = self
+        let images: Option<Vec<Image>> = self
             .get(
-                key,
                 self.http
                     .get(format!("{}/{collection}/{target}", self.api))
                     .query(&[("dimensions", dimensions), ("types", "static")]),
             )
             .await?;
-        Ok(images
-            .into_iter()
-            .map(|image| Artwork {
-                url: image.url,
-                thumb_url: image.thumb,
-                explicit: image.nsfw,
-            })
-            .collect())
+        Ok(images.map(|images| {
+            images
+                .into_iter()
+                .map(|image| Artwork {
+                    url: image.url,
+                    thumb_url: image.thumb,
+                    explicit: image.nsfw,
+                })
+                .collect()
+        }))
     }
 
-    async fn find(&self, key: &str, title: &str) -> Result<Option<i64>> {
+    pub async fn games(&self, title: &str) -> Result<Vec<ArtworkGame>> {
         let mut url = Url::parse(&format!("{}/search/autocomplete", self.api))
             .map_err(|e| Error::upstream(NAME, e.to_string()))?;
         // The title is a path segment here, so it needs path escaping.
         if let Ok(mut segments) = url.path_segments_mut() {
             segments.push(title);
         }
-        let games: Vec<FoundGame> = self.get(key, self.http.get(url)).await?;
-        Ok(games.first().map(|game| game.id))
+        let games: Option<Vec<FoundGame>> = self.get(self.http.get(url)).await?;
+        Ok(games
+            .unwrap_or_default()
+            .into_iter()
+            .map(|game| ArtworkGame {
+                id: game.id,
+                name: game.name,
+                year: game
+                    .release_date
+                    .and_then(|seconds| DateTime::from_timestamp(seconds, 0))
+                    .map(|date| date.year()),
+            })
+            .collect())
     }
 
-    async fn get<T: DeserializeOwned>(&self, key: &str, request: RequestBuilder) -> Result<T> {
-        let reply: Reply<T> = fetch_json(NAME, request.bearer_auth(key)).await?;
-        Ok(reply.data)
+    async fn get<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<Option<T>> {
+        let key = self.key.as_ref().ok_or(Error::NotConfigured(NAME))?;
+        let reply: Option<Reply<T>> = fetch_known(NAME, request.bearer_auth(key)).await?;
+        Ok(reply.map(|reply| reply.data))
     }
 }

@@ -12,10 +12,10 @@ use axum::{
     routing::{delete, get, post, put},
 };
 use gamelog_shared::{
-    AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkKind, BACKUP_VERSION,
-    Backup, FinishedEntry, FinishedInput, Game, GameInput, GameStatus, HidePlatformGame,
-    IntegrationStatus, Library, LinkPlatformGame, MatchReport, Platform, PlatformGame, Provider,
-    SearchResult, StorePrice, SyncReport,
+    AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame, ArtworkKind,
+    ArtworkSource, BACKUP_VERSION, Backup, FinishedEntry, FinishedInput, Game, GameInput,
+    GameStatus, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport,
+    Platform, PlatformGame, Provider, SearchResult, StorePrice, SyncReport,
 };
 use serde::Deserialize;
 use subtle::ConstantTimeEq;
@@ -53,6 +53,7 @@ pub fn router(state: AppState) -> Router {
         .route("/integrations", get(integrations))
         .route("/search", get(search))
         .route("/artwork", get(artwork))
+        .route("/artwork/games", get(artwork_games))
         .route("/prices/steam", post(steam_prices))
         .route("/accounts/profiles", get(account_profiles))
         .route("/platform-games/sync/{platform}", post(sync_platform))
@@ -197,8 +198,34 @@ async fn search(
 }
 
 #[derive(Deserialize)]
+struct ArtworkGameParams {
+    #[serde(default)]
+    source: ArtworkSource,
+    title: String,
+}
+
+async fn artwork_games(
+    State(state): State<AppState>,
+    Query(params): Query<ArtworkGameParams>,
+) -> Result<Json<Vec<ArtworkGame>>> {
+    let title = params.title.trim();
+    if title.is_empty() {
+        return Ok(Json(vec![]));
+    }
+    let games = state
+        .integrations
+        .artwork_games(params.source, title)
+        .await?;
+    Ok(Json(games))
+}
+
+#[derive(Deserialize)]
 struct ArtworkParams {
+    #[serde(default)]
+    source: ArtworkSource,
     kind: ArtworkKind,
+    /// One of those `artwork/games` found.
+    game: Option<i64>,
     title: String,
     steam_app_id: Option<i64>,
 }
@@ -209,7 +236,13 @@ async fn artwork(
 ) -> Result<Json<Vec<Artwork>>> {
     let images = state
         .integrations
-        .artwork(params.kind, &params.title, params.steam_app_id)
+        .artwork(
+            params.source,
+            params.kind,
+            params.game,
+            &params.title,
+            params.steam_app_id,
+        )
         .await?;
     Ok(Json(images))
 }

@@ -19,9 +19,9 @@ use gamelog_server::{
     sync,
 };
 use gamelog_shared::{
-    AccountList, AccountProfile, AchievementReport, Artwork, Backup, FinishedEntry, Game,
-    GameStatus, IntegrationStatus, Library, MatchReport, Platform, PlatformGame, SearchResult,
-    StorePrice, SyncReport, TimeSource, TimeToBeat, TrophyGrade,
+    AccountList, AccountProfile, AchievementReport, Artwork, ArtworkGame, Backup, FinishedEntry,
+    Game, GameStatus, IntegrationStatus, Library, MatchReport, Platform, PlatformGame,
+    SearchResult, StorePrice, SyncReport, TimeSource, TimeToBeat, TrophyGrade,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -61,6 +61,7 @@ impl TestApp {
                 locale: "pt-BR".into(),
             }),
             steamgriddb_key: Some("sgdb-key".into()),
+            iidb_key: Some("iidb-key".into()),
             steam_country: None,
         })
         .await
@@ -808,6 +809,112 @@ async fn finds_artwork_by_title() {
         )
         .await;
     assert_eq!(images.len(), 1);
+}
+
+#[tokio::test]
+async fn offers_the_games_of_steamgriddb_to_choose_from() {
+    let app = TestApp::new().await;
+    app.mock(
+        "GET",
+        "/steamgriddb/search/autocomplete/Ys",
+        json!({ "success": true, "data": [
+            { "id": 1, "name": "Ys Origin", "release_date": 1166745600 },
+            { "id": 2, "name": "Ys I" },
+        ]}),
+    )
+    .await;
+    app.mock(
+        "GET",
+        "/steamgriddb/grids/game/2",
+        json!({ "success": true, "data": [
+            { "url": "https://cdn.example/a.png", "thumb": "https://cdn.example/a.jpg" }
+        ]}),
+    )
+    .await;
+    let games: Vec<ArtworkGame> = app
+        .ok(Method::GET, "/api/artwork/games?title=Ys", Value::Null)
+        .await;
+    assert_eq!(games.len(), 2);
+    assert_eq!(games[0].year, Some(2006));
+    assert_eq!(games[1].year, None);
+
+    // The game picked wins over the Steam app the catalogue knows.
+    let images: Vec<Artwork> = app
+        .ok(
+            Method::GET,
+            "/api/artwork?kind=cover&title=Ys&steam_app_id=9&game=2",
+            Value::Null,
+        )
+        .await;
+    assert_eq!(images.len(), 1);
+
+    // A Steam app SteamGridDB does not know is looked up by title. The mock answers 404 to it.
+    app.mock(
+        "GET",
+        "/steamgriddb/grids/game/1",
+        json!({ "success": true, "data": [] }),
+    )
+    .await;
+    let images: Vec<Artwork> = app
+        .ok(
+            Method::GET,
+            "/api/artwork?kind=cover&title=Ys&steam_app_id=9",
+            Value::Null,
+        )
+        .await;
+    assert!(images.is_empty());
+}
+
+#[tokio::test]
+async fn finds_artwork_on_iidb() {
+    let app = TestApp::new().await;
+    Mock::given(method("GET"))
+        .and(path("/iidb/search/parents"))
+        .and(query_param("q", "Ape Escape 3"))
+        .and(has_header("x-api-key", "iidb-key"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "query": "Ape Escape 3", "normalized_query": "ape escape 3",
+            "results": [{ "parent_id": 46185, "name": "Ape Escape 3", "initial_release_year": 2005 }]
+        })))
+        .mount(&app.providers)
+        .await;
+    for (kind, thumbnail) in [
+        ("hero", Some("https://cdn.example/hero.webp")),
+        ("banner", None),
+    ] {
+        Mock::given(method("GET"))
+            .and(path("/iidb/assets/parents/46185/gallery"))
+            .and(query_param("asset_type", kind))
+            .and(query_param("animated", "false"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "parent_id": 46185, "name": "Ape Escape 3", "type": kind,
+                "items": [{
+                    "id": 1, "type": kind, "thumbnail_url": thumbnail,
+                    "url": format!("https://cdn.example/{kind}.png"),
+                }],
+                "page": { "limit": 50, "total": 1, "has_more": false }
+            })))
+            .mount(&app.providers)
+            .await;
+    }
+    let games: Vec<ArtworkGame> = app
+        .ok(
+            Method::GET,
+            "/api/artwork/games?source=iidb&title=Ape%20Escape%203",
+            Value::Null,
+        )
+        .await;
+    assert_eq!(games[0].id, 46185);
+    let images: Vec<Artwork> = app
+        .ok(
+            Method::GET,
+            "/api/artwork?source=iidb&kind=hero&title=x&game=46185",
+            Value::Null,
+        )
+        .await;
+    assert_eq!(images[0].thumb_url, "https://cdn.example/hero.webp");
+    // An image without a preview shows itself.
+    assert_eq!(images[1].thumb_url, "https://cdn.example/banner.png");
 }
 
 #[tokio::test]

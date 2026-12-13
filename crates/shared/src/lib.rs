@@ -219,7 +219,7 @@ pub struct PlatformGame {
     #[serde(default)]
     pub alternative_titles: Vec<String>,
     pub game_id: Option<i64>,
-    /// The playthrough in "Jogos Zerados" this stands for, as told by the user.
+    /// The playthrough in "Zerados" this stands for, as told by the user.
     #[serde(default)]
     pub finished_id: Option<i64>,
     /// The user undid the link, so syncs leave it alone.
@@ -373,7 +373,25 @@ pub enum ArtworkKind {
     Hero,
 }
 
-/// An image offered by SteamGridDB.
+/// Where images to choose from come from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArtworkSource {
+    #[default]
+    Steamgriddb,
+    Iidb,
+}
+
+/// A game of an [`ArtworkSource`], found by name.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArtworkGame {
+    /// The id at the source.
+    pub id: i64,
+    pub name: String,
+    pub year: Option<i32>,
+}
+
+/// An image offered by an [`ArtworkSource`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Artwork {
     pub url: String,
@@ -458,6 +476,8 @@ pub struct IntegrationStatus {
     #[serde(default)]
     pub playstation_expired: bool,
     pub steamgriddb: bool,
+    #[serde(default)]
+    pub iidb: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

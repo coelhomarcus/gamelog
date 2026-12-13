@@ -20,6 +20,7 @@ pub struct Credentials {
     pub steam: Option<SteamCredentials>,
     pub playstation: Option<PlayStationCredentials>,
     pub steamgriddb_key: Option<String>,
+    pub iidb_key: Option<String>,
     /// Store country for Steam prices, such as `br`. Not a secret, but it travels with the rest
     /// of the provider settings.
     pub steam_country: Option<String>,
@@ -82,6 +83,7 @@ impl Config {
                     locale: var("PSN_LOCALE").unwrap_or_else(|| "pt-BR".into()),
                 }),
                 steamgriddb_key: var("STEAMGRIDDB_API_KEY"),
+                iidb_key: var("IIDB_API_KEY"),
                 steam_country: var("STEAM_COUNTRY").map(|country| country.to_lowercase()),
             },
         })
