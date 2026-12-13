@@ -1396,6 +1396,43 @@ async fn steam_prices_come_in_reais_and_are_kept_for_a_while() {
     }
 }
 
+#[tokio::test]
+async fn steam_prices_survive_a_part_the_store_refuses() {
+    let app = TestApp::new().await;
+    // The first 100 ids go together, the 101st alone.
+    Mock::given(method("GET"))
+        .and(path("/steam_store/appdetails"))
+        .and(query_param("appids", "101"))
+        .respond_with(ResponseTemplate::new(500))
+        .with_priority(1)
+        .mount(&app.providers)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/steam_store/appdetails"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "10": { "success": true, "data": { "price_overview": {
+                "currency": "BRL", "initial": 19990, "final": 19990, "discount_percent": 0,
+                "initial_formatted": "R$ 199,90", "final_formatted": "R$ 199,90" } } }
+        })))
+        .mount(&app.providers)
+        .await;
+
+    let ids: Vec<i64> = (1..=101).collect();
+    let prices: Vec<StorePrice> = app.ok(Method::POST, "/api/prices/steam", json!(ids)).await;
+    assert_eq!(prices.len(), 1);
+    assert_eq!(prices[0].steam_app_id, 10);
+
+    // With every part refused, the failure is the answer.
+    let (status, _) = app
+        .send(
+            Method::POST,
+            "/api/prices/steam",
+            Body::from(json!([101]).to_string()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+}
+
 impl TestApp {
     /// What Steam answers when asked with the family licences.
     async fn mock_family(&self, games: Value) {

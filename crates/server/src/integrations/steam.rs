@@ -439,42 +439,71 @@ impl Steam {
 
     /// Current prices in the store of `STEAM_COUNTRY`. Free games, and games the store does not
     /// sell, are left out. Answers are kept for a while, since the store limits how often it
-    /// may be asked.
+    /// may be asked. A part of the list the store refuses only goes without prices.
     pub async fn prices(&self, app_ids: &[i64]) -> Result<Vec<StorePrice>> {
-        let mut cached = self.prices.lock().await;
-        cached.retain(|_, (fetched, _)| fetched.elapsed() < PRICE_LIFETIME);
-        let missing: Vec<i64> = app_ids
-            .iter()
-            .copied()
-            .filter(|id| !cached.contains_key(id))
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
+        let missing: Vec<i64> = {
+            let mut cached = self.prices.lock().await;
+            cached.retain(|_, (fetched, _)| fetched.elapsed() < PRICE_LIFETIME);
+            let mut seen = HashSet::new();
+            app_ids
+                .iter()
+                .copied()
+                .filter(|id| !cached.contains_key(id) && seen.insert(*id))
+                .collect()
+        };
+        // The cache is not held while the store answers, which for a long wishlist takes a
+        // while: the price of a single game asked meanwhile would wait for all of it.
+        let mut failure = None;
+        let mut answered = false;
         for chunk in missing.chunks(PRICE_CHUNK) {
-            let ids: Vec<String> = chunk.iter().map(i64::to_string).collect();
-            let reply: HashMap<String, AppDetails> = fetch_json(
-                NAME,
-                self.http.get(format!("{}/appdetails", self.store)).query(&[
-                    ("appids", ids.join(",").as_str()),
-                    ("cc", self.country.as_str()),
-                    ("filters", "price_overview"),
-                ]),
-            )
-            .await?;
-            let now = Instant::now();
-            for id in chunk {
+            match self.price_chunk(chunk).await {
+                Ok(found) => {
+                    answered = true;
+                    let now = Instant::now();
+                    let mut cached = self.prices.lock().await;
+                    cached.extend(found.into_iter().map(|(id, price)| (id, (now, price))));
+                }
+                Err(error) => {
+                    tracing::warn!(%error, ids = chunk.len(), "Steam prices not read");
+                    failure = Some(error);
+                }
+            }
+        }
+        let cached = self.prices.lock().await;
+        let found: Vec<StorePrice> = app_ids
+            .iter()
+            .filter_map(|id| cached.get(id).and_then(|(_, price)| price.clone()))
+            .collect();
+        // With no answer at all, an empty list would claim that nothing has a price.
+        match failure {
+            Some(error) if !answered && found.is_empty() => Err(error),
+            _ => Ok(found),
+        }
+    }
+
+    /// The prices of up to [`PRICE_CHUNK`] apps, `None` for those the store does not sell.
+    async fn price_chunk(&self, chunk: &[i64]) -> Result<Vec<(i64, Option<StorePrice>)>> {
+        let ids: Vec<String> = chunk.iter().map(i64::to_string).collect();
+        let reply: HashMap<String, AppDetails> = fetch_json(
+            NAME,
+            self.http.get(format!("{}/appdetails", self.store)).query(&[
+                ("appids", ids.join(",").as_str()),
+                ("cc", self.country.as_str()),
+                ("filters", "price_overview"),
+            ]),
+        )
+        .await?;
+        Ok(chunk
+            .iter()
+            .map(|id| {
                 let price = reply
                     .get(&id.to_string())
                     .filter(|details| details.success)
                     .and_then(|details| details.data.get("price_overview"))
                     .and_then(|overview| serde_json::from_value(overview.clone()).ok())
                     .map(|overview: PriceOverview| overview.into_price(*id));
-                cached.insert(*id, (now, price));
-            }
-        }
-        Ok(app_ids
-            .iter()
-            .filter_map(|id| cached.get(id).and_then(|(_, price)| price.clone()))
+                (*id, price)
+            })
             .collect())
     }
 
