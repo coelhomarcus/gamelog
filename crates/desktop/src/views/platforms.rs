@@ -645,7 +645,7 @@ fn catalogue_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
     let with_status = |status, label: &'static str| add("add-to", Some(status)).label(label);
     let main = match row.game.list {
         AccountList::Finished => add_finished(index, &row.game),
-        AccountList::Wishlist => with_status(GameStatus::Wishlist, "Pôr nos desejos"),
+        AccountList::Wishlist => with_status(GameStatus::Wishlist, "Guardar no catálogo"),
         AccountList::Playing => with_status(GameStatus::Playing, "Pôr em jogando"),
         AccountList::Paused => with_status(GameStatus::Paused, "Pôr em pausados"),
         AccountList::Dropped => with_status(GameStatus::Dropped, "Pôr em largados"),

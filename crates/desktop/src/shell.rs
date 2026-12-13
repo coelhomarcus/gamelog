@@ -17,10 +17,11 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     format,
     images::{self, ImageSize, Picture},
-    state::{AppState, Phase, Route, Shelf, notify_error},
+    state::{AppState, Phase, Route, notify_error},
     theme::{self, color},
     toast,
     views::{
+        backlog::BacklogView,
         game_form::text_input,
         game_page,
         home::HomeView,
@@ -28,9 +29,9 @@ use crate::{
         platforms::{PlatformView, overview},
         search::SearchView,
         settings::SettingsView,
-        shelf::ShelfView,
         stats::StatsView,
         tiles,
+        wishlist::{WishlistView, wishes},
     },
     widgets::{ICON_BUTTON, REFRESH_TURN, cover, empty_state, placeholder, refresh_button},
 };
@@ -55,8 +56,8 @@ pub struct Shell {
     search_input: Entity<InputState>,
     home: Entity<HomeView>,
     library: Entity<LibraryView>,
-    backlog: Entity<ShelfView>,
-    wishlist: Entity<ShelfView>,
+    backlog: Entity<BacklogView>,
+    wishlist: Entity<WishlistView>,
     search: Entity<SearchView>,
     steam: Entity<PlatformView>,
     playstation: Entity<PlatformView>,
@@ -85,8 +86,8 @@ impl Shell {
         Self {
             focus_handle: cx.focus_handle(),
             home: cx.new(HomeView::new),
-            backlog: cx.new(|_| ShelfView::new(Shelf::Backlog)),
-            wishlist: cx.new(|_| ShelfView::new(Shelf::Wishlist)),
+            backlog: cx.new(|_| BacklogView::new()),
+            wishlist: cx.new(|_| WishlistView::new()),
             library: cx.new(|_| LibraryView::new()),
             search: cx.new(|cx| SearchView::new(search_input.clone(), cx)),
             steam: cx.new(|cx| PlatformView::new(Platform::Steam, window, cx)),
@@ -251,11 +252,12 @@ impl Shell {
             account(Platform::Playstation, IconName::Gamepad2),
             account(Platform::Vndb, IconName::BookOpen),
         ];
-        let backlog = state.on_shelf(Shelf::Backlog).count();
-        let wished = state.on_shelf(Shelf::Wishlist).count();
-        let on_sale = state
-            .on_shelf(Shelf::Wishlist)
-            .filter(|game| state.on_sale(game).is_some())
+        let backlog = state.count_with_status(GameStatus::Backlog);
+        let wishes = wishes(state);
+        let wished = wishes.len();
+        let on_sale = wishes
+            .iter()
+            .filter(|wish| wish.discount(state).is_some())
             .count();
         let collection = [
             nav_item(
@@ -266,7 +268,7 @@ impl Shell {
                 route,
             ),
             nav_item(
-                Route::Shelf(Shelf::Backlog),
+                Route::Backlog,
                 IconName::Layers,
                 "Backlog",
                 (backlog > 0).then_some(backlog),
@@ -274,7 +276,7 @@ impl Shell {
             ),
             // The sales take the place of the count: they are what makes one open the page.
             nav_item(
-                Route::Shelf(Shelf::Wishlist),
+                Route::Wishlist,
                 IconName::Heart,
                 "Desejados",
                 (wished > 0 && on_sale == 0).then_some(wished),
@@ -386,8 +388,8 @@ impl Shell {
             Phase::Ready => match route {
                 Route::Home => self.home.clone().into_any_element(),
                 Route::Library => self.library.clone().into_any_element(),
-                Route::Shelf(Shelf::Backlog) => self.backlog.clone().into_any_element(),
-                Route::Shelf(Shelf::Wishlist) => self.wishlist.clone().into_any_element(),
+                Route::Backlog => self.backlog.clone().into_any_element(),
+                Route::Wishlist => self.wishlist.clone().into_any_element(),
                 Route::Search => self.search.clone().into_any_element(),
                 Route::Platform(Platform::Steam) => self.steam.clone().into_any_element(),
                 Route::Platform(Platform::Vndb) => self.vndb.clone().into_any_element(),

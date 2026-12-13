@@ -9,7 +9,8 @@ run on a private server. One user, no accounts.
   finished ones.
 - **Biblioteca**: every game. The finished ones come first, by year, with dates, platform, rating
   and notes. Those are only edited by hand; no sync ever writes to them.
-- **Backlog** and **Desejados**: what is left to play and what is wished for.
+- **Backlog**: what is left to play.
+- **Desejados**: the wishlists of Steam, PlayStation and VNDB, and the wished games on none of them.
 - **Integrations**: IGDB, VNDB, Steam, PlayStation, SteamGridDB, iiDB and HowLongToBeat.
 
 Architecture and conventions are in [CLAUDE.md](CLAUDE.md).

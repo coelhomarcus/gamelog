@@ -1,5 +1,6 @@
 pub mod add_game;
 pub mod artwork_picker;
+pub mod backlog;
 pub mod banner;
 pub mod finished_form;
 pub mod game_form;
@@ -12,7 +13,7 @@ pub mod playthrough_fields;
 pub mod search;
 pub mod search_panel;
 pub mod settings;
-pub mod shelf;
 pub mod stats;
 pub mod system_select;
 pub mod tiles;
+pub mod wishlist;

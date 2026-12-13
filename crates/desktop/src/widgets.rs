@@ -544,6 +544,21 @@ pub fn section_title(title: impl Into<SharedString>) -> Div {
         .child(title.into())
 }
 
+/// The name of a group of games, how many they are, and a line to the end of the page.
+pub fn group_heading(title: impl Into<SharedString>, count: usize) -> Div {
+    h_flex()
+        .gap_3()
+        .child(
+            div()
+                .text_size(px(22.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(color(theme::STRONG))
+                .child(title.into()),
+        )
+        .child(tag(count.to_string()))
+        .child(div().flex_1().h(px(1.)).bg(color(theme::BORDER)))
+}
+
 /// A labelled form field.
 pub fn field(label: impl Into<SharedString>, control: impl IntoElement) -> Div {
     v_flex()

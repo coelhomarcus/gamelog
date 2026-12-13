@@ -1,9 +1,11 @@
-//! Games of the catalogue as a grid of covers or as a list.
+//! Games as a grid of covers or as a list.
+
+use std::rc::Rc;
 
 use chrono::NaiveDate;
-use gamelog_shared::{FinishedEntry, Game, GameStatus};
+use gamelog_shared::{FinishedEntry, Game, GameStatus, PlatformGame};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{Icon, h_flex, scroll::ScrollableElement as _, v_flex};
 use gpui_kit::{prelude::*, *};
 
 use crate::{
@@ -12,23 +14,45 @@ use crate::{
     shell::SIDEBAR_WIDTH,
     state::{AppState, Route},
     theme::{self, color},
+    views::wishlist::{self, Wish},
     widgets::{
-        Shape, cover_image, discount_badge, placeholder, rating_badge, stars, status_badge,
-        system_tag, tag,
+        Shape, artwork, discount_badge, placeholder, rating_badge, stars, status_badge, system_tag,
+        tag,
     },
 };
 
 /// Space on each side of a screen.
 pub const PAGE_PADDING: Pixels = px(32.);
 pub const GRID_GAP: Pixels = px(18.);
+/// Between two lines of cards, which end in text.
+const LINE_GAP: Pixels = px(22.);
 const LIST_COVER: Pixels = px(36.);
 const COLUMN: Pixels = px(120.);
 
+/// What a click on a tile opens.
+#[derive(Clone)]
+pub enum Opens {
+    Game(i64),
+    /// A wished game of an account that is not in the catalogue, so it has no page.
+    Wish(Box<PlatformGame>),
+}
+
+impl Opens {
+    fn open(&self, window: &mut Window, cx: &mut App) {
+        match self {
+            Self::Game(id) => AppState::navigate(Route::Game(*id), cx),
+            Self::Wish(game) => wishlist::open_wish((**game).clone(), window, cx),
+        }
+    }
+}
+
 /// What one tile shows, copied out of the state so rendering can load images.
+#[derive(Clone)]
 pub struct Tile {
     /// Unique on the screen. A game finished twice has two tiles, or three if it is being replayed.
     key: ElementId,
-    game_id: i64,
+    opens: Opens,
+    shape: Shape,
     pub title: String,
     developer: Option<String>,
     cover_url: Option<String>,
@@ -39,6 +63,7 @@ pub struct Tile {
     details: Details,
 }
 
+#[derive(Clone)]
 enum Details {
     Finished {
         on: Option<NaiveDate>,
@@ -51,21 +76,27 @@ enum Details {
         about: About,
         released: Option<NaiveDate>,
     },
+    Wished {
+        price: Option<String>,
+        /// When it entered the list, where that is known.
+        since: Option<NaiveDate>,
+    },
 }
 
 /// What matters about a game that is not finished, which depends on the page it is on.
+#[derive(Clone)]
 enum About {
     Status(Option<GameStatus>),
     /// How long the story takes.
     Time(Option<String>),
-    Price(Option<String>),
 }
 
 impl Tile {
     fn new(key: ElementId, game: &Game, system: Option<String>, details: Details) -> Self {
         Self {
             key,
-            game_id: game.id,
+            opens: Opens::Game(game.id),
+            shape: Shape::Portrait,
             title: game.data.title.clone(),
             developer: game.data.developer.clone(),
             cover_url: game.data.cover_url.clone(),
@@ -101,11 +132,49 @@ impl Tile {
         Self::unfinished(game, About::Time(time.map(format::hours)), state)
     }
 
-    pub fn wished(game: &Game, state: &AppState) -> Self {
-        let price = state
-            .price_of(game)
-            .map(|price| price.current_formatted.clone());
-        Self::unfinished(game, About::Price(price), state)
+    /// A game of an account comes with the art of that account, since those go together.
+    pub fn wished(wish: &Wish, state: &AppState) -> Self {
+        let details = Details::Wished {
+            price: wish
+                .price(state)
+                .map(|price| price.current_formatted.clone()),
+            since: wish.since(),
+        };
+        let tile = match wish {
+            Wish::Catalogue(game) => {
+                let key = ("game", game.id as u64).into();
+                Self::new(key, game, game.data.platform.clone(), details)
+            }
+            Wish::Account(game) => Self {
+                key: SharedString::from(format!(
+                    "wish-{}-{}",
+                    game.platform.as_str(),
+                    game.external_id
+                ))
+                .into(),
+                opens: match game.game_id {
+                    Some(id) => Opens::Game(id),
+                    None => Opens::Wish(Box::new((*game).clone())),
+                },
+                shape: Shape::of(game.platform),
+                title: game.name.clone(),
+                developer: None,
+                cover_url: game.image_url.clone(),
+                cover_explicit: game.image_explicit,
+                system: None,
+                discount: None,
+                details,
+            },
+        };
+        Self {
+            discount: wish.discount(state),
+            ..tile
+        }
+    }
+
+    /// For a line where tiles of several shapes meet.
+    pub fn shaped(self, shape: Shape) -> Self {
+        Self { shape, ..self }
     }
 
     fn unfinished(game: &Game, about: About, state: &AppState) -> Self {
@@ -140,10 +209,15 @@ pub fn columns(shape: Shape, window: &Window) -> (usize, Pixels) {
     (count as usize, width.floor())
 }
 
+/// Tiles shown together have the same shape.
+fn shape_of(tiles: &[Tile]) -> Shape {
+    tiles.first().map_or(Shape::Portrait, |tile| tile.shape)
+}
+
 pub fn render(tiles: Vec<Tile>, window: &Window, cx: &mut App) -> Div {
     match AppState::get(cx).config.layout {
         Layout::Grid => {
-            let (_, width) = columns(Shape::Portrait, window);
+            let (_, width) = columns(shape_of(&tiles), window);
             let cards: Vec<_> = tiles
                 .into_iter()
                 .map(|tile| card(tile, width, cx))
@@ -153,7 +227,7 @@ pub fn render(tiles: Vec<Tile>, window: &Window, cx: &mut App) -> Div {
                 .flex_wrap()
                 .items_start()
                 .gap_x(GRID_GAP)
-                .gap_y(px(22.))
+                .gap_y(LINE_GAP)
                 .children(cards)
         }
         Layout::List => {
@@ -164,9 +238,79 @@ pub fn render(tiles: Vec<Tile>, window: &Window, cx: &mut App) -> Div {
     }
 }
 
+/// How many tiles fill `lines` lines of cards, or the rows that take about as much room.
+pub fn tiles_in(lines: usize, shape: Shape, window: &Window, cx: &App) -> usize {
+    match AppState::get(cx).config.layout {
+        Layout::Grid => lines * columns(shape, window).0,
+        Layout::List => lines * 3,
+    }
+}
+
+/// [`render`] for a whole page of tiles, however many: only the visible ones are drawn. It brings
+/// its own scrolling and padding.
+pub fn page(
+    tiles: Vec<Tile>,
+    scroll: &UniformListScrollHandle,
+    window: &Window,
+    cx: &mut App,
+) -> Div {
+    let tiles = Rc::new(tiles);
+    let heading = tiles.first().map(|tile| list_heading(&tile.details));
+    let (heading, list) = match AppState::get(cx).config.layout {
+        Layout::List => {
+            let list = uniform_list("tile-rows", tiles.len(), move |range, _, cx| {
+                range
+                    .map(|index| {
+                        div()
+                            .w_full()
+                            .px(PAGE_PADDING)
+                            .child(row(tiles[index].clone(), cx))
+                    })
+                    .collect()
+            });
+            (heading, list)
+        }
+        Layout::Grid => {
+            let (columns, width) = columns(shape_of(&tiles), window);
+            let lines = tiles.len().div_ceil(columns);
+            let list = uniform_list("tile-lines", lines, move |range, _, cx| {
+                range
+                    .map(|line| {
+                        let cards: Vec<_> = tiles
+                            .iter()
+                            .skip(line * columns)
+                            .take(columns)
+                            .map(|tile| card(tile.clone(), width, cx))
+                            .collect();
+                        h_flex()
+                            .items_start()
+                            .px(PAGE_PADDING)
+                            .pb(LINE_GAP)
+                            .gap(GRID_GAP)
+                            .children(cards)
+                    })
+                    .collect()
+            });
+            (None, list)
+        }
+    };
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .children(heading.map(|heading| div().flex_none().px(PAGE_PADDING).child(heading)))
+        .child(
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(list.track_scroll(scroll).size_full())
+                .vertical_scrollbar(scroll),
+        )
+}
+
 /// Tiles side by side, always as cards. Give it at most as many as `columns` says.
 pub fn line(tiles: Vec<Tile>, window: &Window, cx: &mut App) -> Div {
-    let (_, width) = columns(Shape::Portrait, window);
+    let (_, width) = columns(shape_of(&tiles), window);
     let cards: Vec<_> = tiles
         .into_iter()
         .map(|tile| card(tile, width, cx))
@@ -179,18 +323,18 @@ pub fn line(tiles: Vec<Tile>, window: &Window, cx: &mut App) -> Div {
 }
 
 fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
-    let game_id = tile.game_id;
-    let image = cover_image(
+    let image = artwork(
         &tile.title,
         tile.cover_url.as_deref(),
         tile.cover_explicit,
+        tile.shape,
         width,
         cx,
     );
     // On the cover: the line below has no room left for it on the narrowest cards.
     let badge = match tile.details {
         Details::Finished { time, .. } => replay(time),
-        Details::Catalogued { .. } => tile.discount.map(discount_badge),
+        Details::Catalogued { .. } | Details::Wished { .. } => tile.discount.map(discount_badge),
     };
     let details = h_flex()
         .h(px(20.))
@@ -206,6 +350,13 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
         Details::Catalogued { about, .. } => details
             .children(about_badge(about))
             .children(tile.system.map(system_tag)),
+        Details::Wished { price, since } => details
+            // The day is worth the little room there is only when there is no price.
+            .children(match (price, since) {
+                (Some(price), _) => Some(price),
+                (None, since) => since.map(|date| format!("Desde {}", format::date(date))),
+            })
+            .children(tile.system.map(system_tag)),
     };
     v_flex()
         .id(tile.key)
@@ -213,7 +364,7 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
         .w(width)
         .gap_2()
         .cursor_pointer()
-        .on_click(move |_, _, cx| AppState::navigate(Route::Game(game_id), cx))
+        .on_click(move |_, window, cx| tile.opens.open(window, cx))
         .child(
             div()
                 .relative()
@@ -260,7 +411,6 @@ fn about_badge(about: About) -> Option<Div> {
                 .child(Icon::new(IconName::Clock).size_3())
                 .child(time)
         }),
-        About::Price(price) => price.map(|price| div().flex_none().child(price)),
     }
 }
 
@@ -271,10 +421,10 @@ fn list_heading(details: &Details) -> impl IntoElement + use<> {
             let about = match about {
                 About::Status(_) => "Situação",
                 About::Time(_) => "Tempo para zerar",
-                About::Price(_) => "Preço",
             };
             ["Plataforma", about, "Lançamento", ""]
         }
+        Details::Wished { .. } => ["Plataforma", "Preço", "Desejado desde", ""],
     };
     h_flex()
         .px_3()
@@ -294,7 +444,6 @@ fn list_heading(details: &Details) -> impl IntoElement + use<> {
 }
 
 fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
-    let game_id = tile.game_id;
     let cell = || {
         h_flex()
             .flex_none()
@@ -302,11 +451,16 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
             .text_sm()
             .text_color(color(theme::MUTED))
     };
-    let image = cover_image(
+    let list_width = match tile.shape {
+        Shape::Portrait => LIST_COVER,
+        other => other.row_width(),
+    };
+    let image = artwork(
         &tile.title,
         tile.cover_url.as_deref(),
         tile.cover_explicit,
-        LIST_COVER,
+        tile.shape,
+        list_width,
         cx,
     );
     h_flex()
@@ -318,7 +472,7 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
         .border_color(color(theme::BORDER))
         .cursor_pointer()
         .hover(|this| this.bg(color(theme::SURFACE)))
-        .on_click(move |_, _, cx| AppState::navigate(Route::Game(game_id), cx))
+        .on_click(move |_, window, cx| tile.opens.open(window, cx))
         .child(
             h_flex().flex_1().min_w_0().gap_4().child(image).child(
                 v_flex()
@@ -347,7 +501,7 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
                 .children(tile.discount.map(discount_badge))
                 .children(match tile.details {
                     Details::Finished { time, .. } => replay(time),
-                    Details::Catalogued { .. } => None,
+                    Details::Catalogued { .. } | Details::Wished { .. } => None,
                 }),
         )
         .map(|this| match tile.details {
@@ -360,6 +514,9 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
             Details::Catalogued { about, released } => this
                 .child(cell().children(about_badge(about)))
                 .child(cell().children(released.map(format::date))),
+            Details::Wished { price, since } => this
+                .child(cell().children(price))
+                .child(cell().children(since.map(format::date))),
         })
 }
 
@@ -391,7 +548,7 @@ pub fn skeleton(window: &Window) -> Div {
             h_flex()
                 .flex_wrap()
                 .gap_x(GRID_GAP)
-                .gap_y(px(22.))
+                .gap_y(LINE_GAP)
                 .children((0..count * 3).map(card)),
         )
 }

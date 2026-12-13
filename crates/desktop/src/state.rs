@@ -14,19 +14,14 @@ use crate::{
     toast,
 };
 
-/// The pages that list games of the catalogue.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Shelf {
-    Backlog,
-    Wishlist,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
     Home,
     /// The whole catalogue.
     Library,
-    Shelf(Shelf),
+    Backlog,
+    /// What is wished for, in the accounts and in the catalogue.
+    Wishlist,
     /// Results of the search bar.
     Search,
     Platform(Platform),
@@ -83,7 +78,7 @@ pub struct AppState {
     pub matching: Option<MatchProgress>,
     /// Games whose time to beat was looked up since the app started.
     pub time_lookups: HashMap<i64, Lookup>,
-    /// Steam prices of the catalogue, by app id. Empty until they arrive.
+    /// Steam prices of the catalogue and the wishlist, by app id. Empty until they arrive.
     pub prices: HashMap<i64, StorePrice>,
     /// The prices were asked for and have not arrived.
     pub prices_pending: bool,
@@ -301,34 +296,51 @@ impl AppState {
         .detach();
     }
 
-    /// Asks for the Steam prices of the catalogue. Prices are a bonus, so a failure leaves the
-    /// ones already known and says nothing.
+    /// Asks for the Steam prices of the catalogue, then of the Steam wishlist. Prices are a bonus, so
+    /// a failure leaves the ones already known and says nothing.
     fn load_prices(&mut self, cx: &mut Context<Self>) {
         let Some(api) = self.api.clone() else { return };
-        let app_ids: Vec<i64> = self
+        let catalogue: Vec<i64> = self
             .library
             .games
             .iter()
             .filter_map(|game| game.data.steam_app_id)
             .collect();
-        if app_ids.is_empty() {
-            return;
-        }
-        self.prices_pending = true;
-        let request = api.spawn(move |api| api.steam_prices(app_ids));
+        let wished: Vec<i64> = self
+            .library
+            .platform_games
+            .iter()
+            .filter(|game| game.platform == Platform::Steam && game.list == AccountList::Wishlist)
+            .filter_map(|game| game.external_id.parse().ok())
+            .filter(|id| !catalogue.contains(id))
+            // As many as the server takes at once.
+            .take(2000)
+            .collect();
+        self.prices_pending = !catalogue.is_empty();
         cx.spawn(async move |this, cx| {
-            let result = flatten(request.await);
-            this.update(cx, |this, cx| {
-                this.prices_pending = false;
-                if let Ok(prices) = result {
-                    this.prices = prices
-                        .into_iter()
-                        .map(|price| (price.steam_app_id, price))
-                        .collect();
+            // Apart, so that a long wishlist the store refuses to price does not cost the rest.
+            for app_ids in [catalogue, wished] {
+                if app_ids.is_empty() {
+                    continue;
                 }
-                cx.notify();
-            })
-            .ok();
+                let asked = app_ids.clone();
+                let request = api.spawn(move |api| api.steam_prices(app_ids));
+                let result = flatten(request.await);
+                let shown = this.update(cx, |this, cx| {
+                    this.prices_pending = false;
+                    if let Ok(found) = result {
+                        // The answer leaves out what the store no longer sells.
+                        this.prices.retain(|id, _| !asked.contains(id));
+                        let found = found.into_iter();
+                        this.prices
+                            .extend(found.map(|price| (price.steam_app_id, price)));
+                    }
+                    cx.notify();
+                });
+                if shown.is_err() {
+                    return;
+                }
+            }
         })
         .detach();
     }
@@ -427,19 +439,15 @@ impl AppState {
             .filter(move |game| game.game_id == Some(game_id))
     }
 
-    pub fn on_shelf(&self, shelf: Shelf) -> impl Iterator<Item = &Game> {
-        self.library.games.iter().filter(move |game| match shelf {
-            Shelf::Backlog => game.data.status == Some(GameStatus::Backlog),
-            Shelf::Wishlist => game.data.status == Some(GameStatus::Wishlist),
-        })
-    }
-
-    pub fn count_with_status(&self, status: GameStatus) -> usize {
+    pub fn with_status(&self, status: GameStatus) -> impl Iterator<Item = &Game> {
         self.library
             .games
             .iter()
-            .filter(|game| game.data.status == Some(status))
-            .count()
+            .filter(move |game| game.data.status == Some(status))
+    }
+
+    pub fn count_with_status(&self, status: GameStatus) -> usize {
+        self.with_status(status).count()
     }
 
     /// Systems already used in the catalogue, most used first.

@@ -18,14 +18,13 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     format,
     state::AppState,
-    theme::{self, color},
     views::{
         add_game::AddGame,
         tiles::{self, PAGE_PADDING, Tile},
     },
     widgets::{
-        chip, empty_state, layout_toggle, page_header, scroll_area, sort_menu, system_chip, tag,
-        toolbar,
+        chip, empty_state, group_heading, layout_toggle, page_header, scroll_area, sort_menu,
+        system_chip, toolbar,
     },
 };
 
@@ -286,7 +285,7 @@ impl Render for LibraryView {
                         v_flex()
                             .flex_none()
                             .gap_4()
-                            .child(group_heading(group, tiles.len()))
+                            .child(group_heading(group.title(), tiles.len()))
                             .child(tiles::render(tiles, window, cx))
                     })
                     .collect()
@@ -357,20 +356,6 @@ fn group(items: Vec<Item>) -> Vec<(Group, Vec<Tile>)> {
         }
     }
     groups
-}
-
-fn group_heading(group: Group, count: usize) -> impl IntoElement {
-    h_flex()
-        .gap_3()
-        .child(
-            div()
-                .text_size(px(22.))
-                .font_weight(FontWeight::BOLD)
-                .text_color(color(theme::STRONG))
-                .child(group.title()),
-        )
-        .child(tag(count.to_string()))
-        .child(div().flex_1().h(px(1.)).bg(color(theme::BORDER)))
 }
 
 #[cfg(test)]

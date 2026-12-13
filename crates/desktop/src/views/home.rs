@@ -12,13 +12,14 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::*, *};
 
 use crate::{
-    state::{AppState, Route, Shelf},
+    state::{AppState, Route},
     theme::{self, color},
     views::{
+        backlog::shortest_first,
         banner::Banner,
         library,
-        shelf::shortest_first,
         tiles::{self, PAGE_PADDING, Tile},
+        wishlist::wishes,
     },
     widgets::{Shape, empty_state, scroll_area, section_title},
 };
@@ -43,7 +44,7 @@ impl Render for HomeView {
         // Only a line of each is shown, however many there are.
         let (count, _) = tiles::columns(Shape::Portrait, window);
 
-        let mut backlog: Vec<&Game> = state.on_shelf(Shelf::Backlog).collect();
+        let mut backlog: Vec<&Game> = state.with_status(GameStatus::Backlog).collect();
         backlog.sort_by_key(|game| Reverse((game.created_at, game.id)));
         shortest_first(&mut backlog);
         let backlog: Vec<Tile> = backlog
@@ -52,15 +53,15 @@ impl Render for HomeView {
             .map(|game| Tile::to_play(game, state))
             .collect();
 
-        let mut on_sale: Vec<&Game> = state
-            .on_shelf(Shelf::Wishlist)
-            .filter(|game| state.on_sale(game).is_some())
-            .collect();
-        on_sale.sort_by_key(|game| Reverse(state.discount(game)));
+        let mut on_sale = wishes(state);
+        on_sale.retain(|wish| wish.discount(state).is_some());
+        on_sale.sort_by_key(|wish| Reverse(wish.discount(state)));
+        // Nearly all come from the Steam wishlist, whose art is wide.
+        let (wide_count, _) = tiles::columns(Shape::Wide, window);
         let on_sale: Vec<Tile> = on_sale
-            .into_iter()
-            .take(count)
-            .map(|game| Tile::wished(game, state))
+            .iter()
+            .take(wide_count)
+            .map(|wish| Tile::wished(wish, state).shaped(Shape::Wide))
             .collect();
 
         let finished: Vec<Tile> = library::latest(state)
@@ -74,7 +75,7 @@ impl Render for HomeView {
                 title: "Próximos do backlog",
                 subtitle: Some("Os mais curtos primeiro"),
                 link: "Ver backlog",
-                target: Route::Shelf(Shelf::Backlog),
+                target: Route::Backlog,
                 tiles: backlog,
             },
             Section {
@@ -82,7 +83,7 @@ impl Render for HomeView {
                 title: "Desejados em promoção",
                 subtitle: None,
                 link: "Ver desejados",
-                target: Route::Shelf(Shelf::Wishlist),
+                target: Route::Wishlist,
                 tiles: on_sale,
             },
             Section {
