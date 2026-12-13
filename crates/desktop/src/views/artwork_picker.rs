@@ -3,11 +3,13 @@
 use gamelog_shared::{Artwork, ArtworkGame, ArtworkKind, ArtworkSource, GameInput};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon, WindowExt as _,
+    Icon, IndexPath, WindowExt as _,
     button::Button,
     h_flex,
     input::{Input, InputEvent, InputState},
     scroll::ScrollableElement as _,
+    searchable_list::{SearchableListItem, SearchableVec},
+    select::{Select, SelectEvent, SelectState},
     spinner::Spinner,
     v_flex,
 };
@@ -22,6 +24,40 @@ use crate::{
     widgets::{choice, choices, empty_state},
 };
 
+type GameSelect = SelectState<SearchableVec<GameOption>>;
+
+/// A game of the source, told from others of the same name by its year.
+#[derive(Clone)]
+struct GameOption {
+    id: i64,
+    label: SharedString,
+}
+
+impl From<ArtworkGame> for GameOption {
+    fn from(game: ArtworkGame) -> Self {
+        let label = match game.year {
+            Some(year) => format!("{} ({year})", game.name),
+            None => game.name,
+        };
+        Self {
+            id: game.id,
+            label: label.into(),
+        }
+    }
+}
+
+impl SearchableListItem for GameOption {
+    type Value = i64;
+
+    fn title(&self) -> SharedString {
+        self.label.clone()
+    }
+
+    fn value(&self) -> &i64 {
+        &self.id
+    }
+}
+
 pub struct ArtworkPicker {
     game_id: i64,
     game: GameInput,
@@ -31,8 +67,9 @@ pub struct ArtworkPicker {
     /// Set once the user searches. Until then the Steam app id, when there is one, is a safer
     /// way to find the game than its title.
     searched: bool,
-    /// Games of the source with that title.
-    matches: Vec<ArtworkGame>,
+    /// The games of the source with that title, to correct the choice when the first one is not
+    /// the right one. `None` when there are none to choose from.
+    games: Option<Entity<GameSelect>>,
     /// Which of them the images are of.
     selected: Option<i64>,
     /// `None` while loading.
@@ -55,19 +92,23 @@ impl ArtworkPicker {
                     ArtworkSource::Steamgriddb
                 },
                 kind: ArtworkKind::Cover,
-                _typing: cx.subscribe(&title, |this: &mut Self, _, event, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. }) {
-                        this.search(cx);
-                    }
-                }),
+                _typing: cx.subscribe_in(
+                    &title,
+                    window,
+                    |this: &mut Self, _, event, window, cx| {
+                        if matches!(event, InputEvent::PressEnter { .. }) {
+                            this.search(window, cx);
+                        }
+                    },
+                ),
                 title,
                 searched: false,
-                matches: vec![],
+                games: None,
                 selected: None,
                 images: None,
                 request: None,
             };
-            picker.find_game(cx);
+            picker.find_game(window, cx);
             picker
         });
         window.open_dialog(cx, move |dialog, _, _| {
@@ -81,17 +122,17 @@ impl ArtworkPicker {
         });
     }
 
-    fn search(&mut self, cx: &mut Context<Self>) {
+    fn search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.title.read(cx).value().trim().is_empty() {
             return;
         }
         self.searched = true;
-        self.find_game(cx);
+        self.find_game(window, cx);
     }
 
     /// Finds the game at the source, then its images.
-    fn find_game(&mut self, cx: &mut Context<Self>) {
-        self.matches.clear();
+    fn find_game(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.games = None;
         self.selected = None;
         let knows_steam = self.source == ArtworkSource::Steamgriddb;
         if !self.searched && knows_steam && self.game.steam_app_id.is_some() {
@@ -107,22 +148,36 @@ impl ArtworkPicker {
         };
         let request = api.spawn(move |api| api.artwork_games(source, title));
         self.images = None;
-        self.request = Some(cx.spawn(async move |this, cx| {
+        self.request = Some(cx.spawn_in(window, async move |this, cx| {
             let found = flatten(request.await);
-            this.update(cx, |this, cx| match found {
-                Ok(games) => {
-                    this.selected = games.first().map(|game| game.id);
-                    this.matches = games;
-                    match this.selected {
-                        Some(_) => this.fetch_images(cx),
-                        None => this.show(Ok(vec![]), cx),
-                    }
-                }
+            this.update_in(cx, |this, window, cx| match found {
+                Ok(games) if games.is_empty() => this.show(Ok(vec![]), cx),
+                Ok(games) => this.offer(games, window, cx),
                 Err(error) => this.show(Err(error), cx),
             })
             .ok();
         }));
         cx.notify();
+    }
+
+    /// Shows the images of the first game and lets the user choose another.
+    fn offer(&mut self, games: Vec<ArtworkGame>, window: &mut Window, cx: &mut Context<Self>) {
+        self.selected = games.first().map(|game| game.id);
+        let options: Vec<GameOption> = games.into_iter().map(GameOption::from).collect();
+        let select = cx.new(|cx| {
+            let first = Some(IndexPath::default());
+            SelectState::new(SearchableVec::new(options), first, window, cx)
+        });
+        cx.subscribe(&select, |this, _, event, cx| {
+            let SelectEvent::Confirm(id) = event;
+            if this.selected != *id {
+                this.selected = *id;
+                this.fetch_images(cx);
+            }
+        })
+        .detach();
+        self.games = Some(select);
+        self.fetch_images(cx);
     }
 
     fn fetch_images(&mut self, cx: &mut Context<Self>) {
@@ -145,14 +200,14 @@ impl ArtworkPicker {
         cx.notify();
     }
 
-    fn set_source(&mut self, source: ArtworkSource, cx: &mut Context<Self>) {
+    fn set_source(&mut self, source: ArtworkSource, window: &mut Window, cx: &mut Context<Self>) {
         if self.source != source {
             self.source = source;
-            self.find_game(cx);
+            self.find_game(window, cx);
         }
     }
 
-    fn set_kind(&mut self, kind: ArtworkKind, cx: &mut Context<Self>) {
+    fn set_kind(&mut self, kind: ArtworkKind, window: &mut Window, cx: &mut Context<Self>) {
         if self.kind == kind {
             return;
         }
@@ -161,7 +216,7 @@ impl ArtworkPicker {
         if self.selected.is_some() {
             self.fetch_images(cx);
         } else {
-            self.find_game(cx);
+            self.find_game(window, cx);
         }
     }
 
@@ -191,8 +246,9 @@ impl ArtworkPicker {
             .flex_none()
             .justify_between()
             .child(choices(kinds.into_iter().map(|(kind, id, label)| {
-                choice(id, label, self.kind == kind)
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_kind(kind, cx)))
+                choice(id, label, self.kind == kind).on_click(
+                    cx.listener(move |this, _, window, cx| this.set_kind(kind, window, cx)),
+                )
             })))
             .child(choices(sources.into_iter().map(|source| {
                 choice(
@@ -200,7 +256,9 @@ impl ArtworkPicker {
                     source_name(source),
                     self.source == source,
                 )
-                .on_click(cx.listener(move |this, _, _, cx| this.set_source(source, cx)))
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.set_source(source, window, cx)),
+                )
             })))
     }
 
@@ -220,39 +278,17 @@ impl ArtworkPicker {
             .child(
                 Button::new("search")
                     .label("Buscar")
-                    .on_click(cx.listener(|this, _, _, cx| this.search(cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.search(window, cx))),
             )
     }
 
-    /// The games found, to correct the choice when the first one is not the right one.
-    fn games(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        if self.matches.is_empty() {
-            return None;
-        }
-        let games: Vec<_> = self
-            .matches
-            .iter()
-            .map(|game| {
-                let id = game.id;
-                let label = match game.year {
-                    Some(year) => format!("{} ({year})", game.name),
-                    None => game.name.clone(),
-                };
-                choice(("game", id as u64), label, self.selected == Some(id)).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        this.selected = Some(id);
-                        this.fetch_images(cx);
-                    },
-                ))
-            })
-            .collect();
+    fn game_field(&self) -> Option<impl IntoElement + use<>> {
+        let games = self.games.as_ref()?;
+        // The select fills the height it is given, which here would be that of the gallery.
         Some(
             div()
-                .id("games")
                 .flex_none()
-                .max_h(px(104.))
-                .overflow_y_scroll()
-                .child(v_flex().child(choices(games))),
+                .child(Select::new(games).title_prefix("Imagens de ")),
         )
     }
 
@@ -352,7 +388,7 @@ impl Render for ArtworkPicker {
             .gap_4()
             .child(self.options(cx))
             .child(self.search_field(cx))
-            .children(self.games(cx))
+            .children(self.game_field())
             .child(self.gallery(cx))
     }
 }
