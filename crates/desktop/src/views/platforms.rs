@@ -462,9 +462,10 @@ pub fn account_details(game: &PlatformGame) -> Vec<String> {
                 None => "Na wishlist".to_owned(),
             },
         });
-    } else if game.shared {
-        details.push("Da Família Steam".to_owned());
     } else {
+        if game.shared {
+            details.push("Família Steam".to_owned());
+        }
         details.push(format::playtime(game.playtime_minutes));
     }
     details.extend(
