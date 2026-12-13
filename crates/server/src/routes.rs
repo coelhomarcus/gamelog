@@ -12,10 +12,10 @@ use axum::{
     routing::{delete, get, post, put},
 };
 use gamelog_shared::{
-    AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame, ArtworkKind,
-    ArtworkSource, BACKUP_VERSION, Backup, FinishedEntry, FinishedInput, Game, GameInput,
-    GameStatus, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport,
-    Platform, PlatformGame, Provider, SearchResult, Showcase, StorePrice, SyncReport,
+    AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame,
+    ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, FinishedEntry, FinishedInput, Game,
+    GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
+    MatchReport, Platform, PlatformGame, Provider, SearchResult, Showcase, StorePrice, SyncReport,
 };
 use serde::Deserialize;
 use subtle::ConstantTimeEq;
@@ -57,6 +57,7 @@ pub fn router(state: AppState) -> Router {
         .route("/artwork/games", get(artwork_games))
         .route("/prices/steam", post(steam_prices))
         .route("/accounts/profiles", get(account_profiles))
+        .route("/accounts/friends", get(account_friends))
         .route("/platform-games/sync/{platform}", post(sync_platform))
         .route("/platform-games/add", post(add_platform_game))
         .route("/platform-games/link", put(link_platform_game))
@@ -282,6 +283,10 @@ const MAX_PRICED_APPS: usize = 2000;
 
 async fn account_profiles(State(state): State<AppState>) -> Json<Vec<AccountProfile>> {
     Json(state.integrations.profiles().await)
+}
+
+async fn account_friends(State(state): State<AppState>) -> Json<Vec<AccountFriends>> {
+    Json(state.integrations.friends().await)
 }
 
 async fn steam_prices(

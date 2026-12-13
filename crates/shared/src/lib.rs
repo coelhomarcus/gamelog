@@ -450,6 +450,55 @@ pub struct AccountProfile {
     pub avatar_url: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Presence {
+    Online,
+    Away,
+    /// Or hiding it: the platforms do not tell the two apart.
+    Offline,
+}
+
+/// The game a friend has open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FriendGame {
+    pub name: String,
+    /// Only for games of the Steam store.
+    pub steam_app_id: Option<i64>,
+}
+
+/// A friend the user has on a connected account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Friend {
+    /// The id at the platform.
+    pub id: String,
+    pub name: String,
+    pub avatar_url: Option<String>,
+    pub presence: Presence,
+    pub game: Option<FriendGame>,
+    /// The console in use, such as "PS5".
+    pub system: Option<String>,
+    pub last_seen: Option<DateTime<Utc>>,
+}
+
+/// Why the friends of an account could not be read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FriendsProblem {
+    /// The friend list of the user is not public, which Steam requires.
+    PrivateList,
+    /// The platform refused the sign-in.
+    Expired,
+    Failed(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountFriends {
+    pub platform: Platform,
+    pub friends: Vec<Friend>,
+    pub problem: Option<FriendsProblem>,
+}
+
 /// What a game costs on Steam now, in cents of `currency`. Free games have none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorePrice {

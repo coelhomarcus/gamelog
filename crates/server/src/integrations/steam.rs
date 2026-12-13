@@ -5,10 +5,10 @@ use std::{
 
 use chrono::{DateTime, NaiveDate};
 use gamelog_shared::{
-    AccountList, Achievement, Platform, PlatformGame, Provider, Reviews, Screenshot, SearchResult,
-    Showcase, StorePrice,
+    AccountList, Achievement, Friend, FriendGame, Platform, PlatformGame, Presence, Provider,
+    Reviews, Screenshot, SearchResult, Showcase, StorePrice,
 };
-use reqwest::Client;
+use reqwest::{Client, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
@@ -23,6 +23,10 @@ const NAME: &str = "Steam";
 /// What the user reads is in Portuguese, as Steam calls it.
 const STORE_LANGUAGE: &str = "brazilian";
 const SHOWN_TAGS: usize = 8;
+/// People rarely make friends, and what they are doing is asked apart.
+const FRIEND_LIST_LIFETIME: Duration = Duration::from_secs(60 * 60);
+/// Ids per request for player summaries, the most Steam takes.
+const PLAYERS_CHUNK: usize = 100;
 /// How errors of the family library are signed, apart from the rest of Steam.
 const FAMILY: &str = "Steam family";
 const ASSET_BASE: &str = "https://shared.akamai.steamstatic.com/store_item_assets";
@@ -43,6 +47,8 @@ pub struct Steam {
     country: String,
     /// When each app was asked, and its price then.
     prices: Mutex<HashMap<i64, (Instant, Option<StorePrice>)>>,
+    /// When the friend list was read, and the ids on it.
+    friends: Mutex<Option<(Instant, Vec<String>)>>,
     /// Names of the tags players give to games. Empty until the first one is needed.
     tags: Mutex<HashMap<i64, String>>,
 }
@@ -247,6 +253,7 @@ impl Steam {
             country,
             prices: Mutex::new(HashMap::new()),
             tags: Mutex::new(HashMap::new()),
+            friends: Mutex::new(None),
         }
     }
 
@@ -857,8 +864,61 @@ struct PlayerSummaries {
 
 #[derive(Deserialize)]
 struct PlayerSummary {
+    #[serde(default)]
+    steamid: String,
     personaname: String,
     avatarfull: Option<String>,
+    #[serde(default)]
+    personastate: u8,
+    /// The name of the game being played. Absent when the player hides it.
+    gameextrainfo: Option<String>,
+    gameid: Option<String>,
+    lastlogoff: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct FriendListReply {
+    friendslist: FriendList,
+}
+
+#[derive(Deserialize)]
+struct FriendList {
+    #[serde(default)]
+    friends: Vec<FriendId>,
+}
+
+#[derive(Deserialize)]
+struct FriendId {
+    steamid: String,
+}
+
+impl From<PlayerSummary> for Friend {
+    fn from(player: PlayerSummary) -> Self {
+        let game = player.gameextrainfo.map(|name| FriendGame {
+            name,
+            // A program the player added by hand has an id far above those of the store.
+            steam_app_id: player
+                .gameid
+                .and_then(|id| id.parse::<u32>().ok())
+                .map(i64::from),
+        });
+        Self {
+            id: player.steamid,
+            name: player.personaname,
+            avatar_url: player.avatarfull,
+            presence: match player.personastate {
+                0 if game.is_none() => Presence::Offline,
+                3 | 4 => Presence::Away,
+                _ => Presence::Online,
+            },
+            game,
+            system: None,
+            last_seen: player
+                .lastlogoff
+                .filter(|seconds| *seconds > 0)
+                .and_then(|seconds| DateTime::from_timestamp(seconds, 0)),
+        }
+    }
 }
 
 impl Steam {
@@ -868,19 +928,8 @@ impl Steam {
             .credentials
             .as_ref()
             .ok_or(Error::NotConfigured(NAME))?;
-        let reply: Envelope<PlayerSummaries> = fetch_json(
-            NAME,
-            self.http
-                .get(format!("{}/ISteamUser/GetPlayerSummaries/v2/", self.api))
-                .query(&[
-                    ("key", credentials.api_key.as_str()),
-                    ("steamids", credentials.steam_id.as_str()),
-                ]),
-        )
-        .await?;
-        let player = reply
-            .response
-            .players
+        let players = self.players(credentials, &credentials.steam_id).await?;
+        let player = players
             .into_iter()
             .next()
             .ok_or_else(|| Error::upstream(NAME, "no profile for STEAM_ID"))?;
@@ -888,5 +937,71 @@ impl Steam {
             name: player.personaname,
             avatar_url: player.avatarfull,
         })
+    }
+
+    /// `ids` are separated by commas.
+    async fn players(
+        &self,
+        credentials: &SteamCredentials,
+        ids: &str,
+    ) -> Result<Vec<PlayerSummary>> {
+        let reply: Envelope<PlayerSummaries> = fetch_json(
+            NAME,
+            self.http
+                .get(format!("{}/ISteamUser/GetPlayerSummaries/v2/", self.api))
+                .query(&[("key", credentials.api_key.as_str()), ("steamids", ids)]),
+        )
+        .await?;
+        Ok(reply.response.players)
+    }
+
+    /// The friends of `STEAM_ID` and what they are doing, or `None` when the list is private.
+    pub async fn friends(&self) -> Result<Option<Vec<Friend>>> {
+        let credentials = self
+            .credentials
+            .as_ref()
+            .ok_or(Error::NotConfigured(NAME))?;
+        let Some(ids) = self.friend_ids(credentials).await? else {
+            return Ok(None);
+        };
+        let mut friends = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(PLAYERS_CHUNK) {
+            let players = self.players(credentials, &chunk.join(",")).await?;
+            friends.extend(players.into_iter().map(Friend::from));
+        }
+        Ok(Some(friends))
+    }
+
+    async fn friend_ids(&self, credentials: &SteamCredentials) -> Result<Option<Vec<String>>> {
+        let mut cached = self.friends.lock().await;
+        if let Some((fetched, ids)) = cached.as_ref()
+            && fetched.elapsed() < FRIEND_LIST_LIFETIME
+        {
+            return Ok(Some(ids.clone()));
+        }
+        let response = self
+            .http
+            .get(format!("{}/ISteamUser/GetFriendList/v1/", self.api))
+            .query(&[
+                ("key", credentials.api_key.as_str()),
+                ("steamid", credentials.steam_id.as_str()),
+                ("relationship", "friend"),
+            ])
+            .send()
+            .await
+            .map_err(|e| Error::http(NAME, e))?;
+        match response.status() {
+            // A wrong key is 403. This is a list only its owner may see.
+            StatusCode::UNAUTHORIZED => return Ok(None),
+            status if !status.is_success() => {
+                return Err(Error::upstream(NAME, format!("HTTP {status}")));
+            }
+            _ => {}
+        }
+        let reply: FriendListReply = response.json().await.map_err(|e| Error::http(NAME, e))?;
+        let friends = reply.friendslist.friends.into_iter();
+        let ids: Vec<String> = friends.map(|friend| friend.steamid).collect();
+        *cached = Some((Instant::now(), ids.clone()));
+        Ok(Some(ids))
     }
 }

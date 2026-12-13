@@ -8,12 +8,15 @@ mod steam;
 mod steamgriddb;
 mod vndb;
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use gamelog_shared::{
-    AccountList, AccountProfile, AchievementReport, AchievementSet, Artwork, ArtworkGame,
-    ArtworkKind, ArtworkSource, IntegrationStatus, Platform, PlatformGame, Provider, SearchResult,
-    Showcase, StorePrice, TimeToBeat,
+    AccountFriends, AccountList, AccountProfile, AchievementReport, AchievementSet, Artwork,
+    ArtworkGame, ArtworkKind, ArtworkSource, FriendsProblem, IntegrationStatus, Platform,
+    PlatformGame, Provider, SearchResult, Showcase, StorePrice, TimeToBeat,
 };
 use reqwest::{Client, RequestBuilder, StatusCode, redirect};
 use serde::de::DeserializeOwned;
@@ -42,6 +45,11 @@ pub struct Profile {
 
 /// How long a full set of account profiles is kept.
 const PROFILE_LIFETIME: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// How long what the friends are doing is kept. The app asks every minute.
+const FRIENDS_LIFETIME: Duration = Duration::from_secs(50);
+/// A private list or an expired sign-in does not fix itself in a minute.
+const FRIENDS_RETRY: Duration = Duration::from_secs(5 * 60);
 
 /// Base URLs, replaced by a mock server in tests.
 #[derive(Clone)]
@@ -141,6 +149,7 @@ pub struct Integrations {
     hltb: hltb::Hltb,
     /// Profiles change rarely, and the PlayStation one costs a sign-in.
     profiles: Mutex<Option<(Instant, Vec<AccountProfile>)>>,
+    friends: Mutex<HashMap<Platform, (Instant, AccountFriends)>>,
 }
 
 impl Integrations {
@@ -187,6 +196,7 @@ impl Integrations {
             iidb: iidb::Iidb::new(http.clone(), endpoints.iidb, credentials.iidb_key),
             hltb: hltb::Hltb::new(http, endpoints.hltb),
             profiles: Mutex::new(None),
+            friends: Mutex::default(),
         })
     }
 
@@ -317,6 +327,71 @@ impl Integrations {
             *cached = Some((Instant::now(), profiles.clone()));
         }
         profiles
+    }
+
+    /// What the friends on each configured account are doing. An account that fails says why, and
+    /// the other is still read.
+    pub async fn friends(&self) -> Vec<AccountFriends> {
+        let mut cached = self.friends.lock().await;
+        let is_due = |platform| {
+            cached.get(&platform).is_none_or(|(since, account)| {
+                let lifetime = match account.problem {
+                    Some(FriendsProblem::PrivateList | FriendsProblem::Expired) => FRIENDS_RETRY,
+                    Some(FriendsProblem::Failed(_)) | None => FRIENDS_LIFETIME,
+                };
+                since.elapsed() >= lifetime
+            })
+        };
+        let read_steam = self.steam.is_configured() && is_due(Platform::Steam);
+        let read_playstation = self.playstation.is_configured() && is_due(Platform::Playstation);
+        let (steam, playstation) = tokio::join!(
+            async {
+                if !read_steam {
+                    return None;
+                }
+                Some(match self.steam.friends().await {
+                    Ok(Some(friends)) => Ok(friends),
+                    Ok(None) => Err(FriendsProblem::PrivateList),
+                    Err(error) => Err(FriendsProblem::Failed(error.to_string())),
+                })
+            },
+            async {
+                if !read_playstation {
+                    return None;
+                }
+                Some(self.playstation.friends().await.map_err(|error| {
+                    if self.playstation.is_refused() {
+                        FriendsProblem::Expired
+                    } else {
+                        FriendsProblem::Failed(error.to_string())
+                    }
+                }))
+            },
+        );
+        let found = [
+            (Platform::Steam, steam),
+            (Platform::Playstation, playstation),
+        ];
+        for (platform, result) in found {
+            let Some(result) = result else { continue };
+            let (friends, problem) = match result {
+                Ok(friends) => (friends, None),
+                Err(problem) => {
+                    tracing::warn!(?platform, ?problem, "could not read the friends");
+                    (vec![], Some(problem))
+                }
+            };
+            let account = AccountFriends {
+                platform,
+                friends,
+                problem,
+            };
+            cached.insert(platform, (Instant::now(), account));
+        }
+        [Platform::Steam, Platform::Playstation]
+            .iter()
+            .filter_map(|platform| Some(cached.get(platform)?.1.clone()))
+            .collect()
     }
 
     /// Achievements and trophies of the account games linked to one catalogue game. An account

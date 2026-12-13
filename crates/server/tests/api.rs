@@ -19,9 +19,10 @@ use gamelog_server::{
     sync,
 };
 use gamelog_shared::{
-    AccountList, AccountProfile, AchievementReport, Artwork, ArtworkGame, Backup, FinishedEntry,
-    Game, GameStatus, IntegrationStatus, Library, MatchReport, Platform, PlatformGame,
-    SearchResult, Showcase, StorePrice, SyncReport, TimeSource, TimeToBeat, TrophyGrade,
+    AccountFriends, AccountList, AccountProfile, AchievementReport, Artwork, ArtworkGame, Backup,
+    FinishedEntry, FriendsProblem, Game, GameStatus, IntegrationStatus, Library, MatchReport,
+    Platform, PlatformGame, Presence, SearchResult, Showcase, StorePrice, SyncReport, TimeSource,
+    TimeToBeat, TrophyGrade,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -1879,4 +1880,130 @@ async fn a_visual_novel_flags_its_explicit_screenshots() {
     let shots = &showcase.screenshots;
     assert_eq!(shots[0].thumb_url, "https://t.vndb.org/sf.t/1.jpg");
     assert!(!shots[0].explicit && shots[1].explicit);
+}
+
+#[tokio::test]
+async fn shows_what_the_friends_are_doing() {
+    let app = TestApp::new().await;
+    app.mock_psn().await;
+    app.mock(
+        "GET",
+        "/steam_api/ISteamUser/GetFriendList/v1/",
+        json!({ "friendslist": { "friends": [
+            { "steamid": "1" }, { "steamid": "2" }, { "steamid": "3" }
+        ] } }),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/steam_api/ISteamUser/GetPlayerSummaries/v2/"))
+        .and(query_param("steamids", "1,2,3"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "response": { "players": [
+                { "steamid": "1", "personaname": "Ana", "personastate": 1,
+                  "gameextrainfo": "Space Courier", "gameid": "20" },
+                { "steamid": "2", "personaname": "Bia", "personastate": 3 },
+                { "steamid": "3", "personaname": "Caio", "personastate": 0,
+                  "lastlogoff": 1700000000 }
+            ] } })),
+        )
+        .expect(1)
+        .mount(&app.providers)
+        .await;
+    app.mock(
+        "GET",
+        "/psn_api/userProfile/v1/internal/users/me/friends",
+        json!({ "friends": ["10", "11"], "totalItemCount": 2 }),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path(
+            "/psn_api/userProfile/v2/internal/users/basicPresences",
+        ))
+        .and(query_param("accountIds", "10,11"))
+        .and(has_header("authorization", "Bearer jwt"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "basicPresences": [
+                { "accountId": "10", "availability": "unavailable",
+                  "primaryPlatformInfo": { "onlineStatus": "offline", "platform": "PS4",
+                                           "lastOnlineDate": "2025-04-06T18:36:00.377Z" } },
+                { "accountId": "11", "availability": "availableToPlay",
+                  "primaryPlatformInfo": { "onlineStatus": "online", "platform": "ps5" },
+                  "gameTitleInfoList": [{ "npTitleId": "CUSA1_00", "titleName": "Rust" }] }
+            ] })),
+        )
+        .mount(&app.providers)
+        .await;
+    for (id, name) in [("10", "davi_psn"), ("11", "eva_psn")] {
+        app.mock(
+            "GET",
+            &format!("/psn_api/userProfile/v1/internal/users/{id}/profiles"),
+            json!({ "onlineId": name, "avatars": [] }),
+        )
+        .await;
+    }
+
+    let uri = "/api/accounts/friends";
+    let accounts: Vec<AccountFriends> = app.ok(Method::GET, uri, Value::Null).await;
+    let [steam, playstation] = &accounts[..] else {
+        panic!("two accounts: {accounts:?}");
+    };
+    assert_eq!((&steam.problem, &playstation.problem), (&None, &None));
+    let doing = |account: &AccountFriends| -> Vec<(String, Presence, Option<String>)> {
+        let friends = account.friends.iter().cloned();
+        friends
+            .map(|f| (f.name, f.presence, f.game.map(|game| game.name)))
+            .collect()
+    };
+    assert_eq!(
+        doing(steam),
+        [
+            ("Ana".into(), Presence::Online, Some("Space Courier".into())),
+            ("Bia".into(), Presence::Away, None),
+            ("Caio".into(), Presence::Offline, None),
+        ]
+    );
+    let game = steam.friends[0].game.as_ref().unwrap();
+    assert_eq!(game.steam_app_id, Some(20));
+    assert!(steam.friends[2].last_seen.is_some());
+    assert_eq!(
+        doing(playstation),
+        [
+            ("eva_psn".into(), Presence::Online, Some("Rust".into())),
+            ("davi_psn".into(), Presence::Offline, None),
+        ]
+    );
+    assert_eq!(playstation.friends[0].system.as_deref(), Some("PS5"));
+
+    // Kept for a while: Steam is asked once.
+    let again: Vec<AccountFriends> = app.ok(Method::GET, uri, Value::Null).await;
+    assert_eq!(again, accounts);
+}
+
+#[tokio::test]
+async fn says_why_the_friends_of_an_account_are_missing() {
+    let app = TestApp::new().await;
+    Mock::given(method("GET"))
+        .and(path("/steam_api/ISteamUser/GetFriendList/v1/"))
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&app.providers)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/psn_auth/authorize"))
+        .respond_with(ResponseTemplate::new(302).insert_header(
+            "location",
+            "com.scee.psxandroid.scecompcall://redirect/?error=login_required",
+        ))
+        .mount(&app.providers)
+        .await;
+    let accounts: Vec<AccountFriends> = app
+        .ok(Method::GET, "/api/accounts/friends", Value::Null)
+        .await;
+    let problems: Vec<_> = accounts.into_iter().map(|a| a.problem).collect();
+    assert_eq!(
+        problems,
+        [
+            Some(FriendsProblem::PrivateList),
+            Some(FriendsProblem::Expired)
+        ]
+    );
 }
