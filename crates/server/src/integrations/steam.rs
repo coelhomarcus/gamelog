@@ -163,6 +163,12 @@ struct Release {
     steam_release_date: Option<i64>,
     /// Set (non-zero) when the game came out elsewhere before Steam.
     original_release_date: Option<i64>,
+    #[serde(default)]
+    is_coming_soon: bool,
+    /// How much of `steam_release_date` the store shows for a game not out yet: `date_full`,
+    /// `date_month`, `date_quarter`, `date_year`, or `text_comingsoon` and `text_tba` when the
+    /// date means nothing yet.
+    coming_soon_display: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -512,6 +518,7 @@ impl Steam {
                 Some(PlatformGame {
                     list: AccountList::Wishlist,
                     image_url: item.asset(header),
+                    release: item.release(),
                     added_at: added
                         .get(&id)
                         .filter(|seconds| **seconds > 0)
@@ -592,6 +599,31 @@ impl StoreItem {
             .filter(|seconds| *seconds > 0)
             .or(release.steam_release_date)?;
         DateTime::from_timestamp(seconds, 0).map(|date| date.date_naive())
+    }
+
+    /// When the game comes out, no more precise than the store shows it. A game not out yet keeps
+    /// only the part of its date the store displays; one shown as "coming soon" has none.
+    fn release(&self) -> Option<gamelog_shared::Release> {
+        use gamelog_shared::{DatePrecision, Release};
+        let release = self.release.as_ref()?;
+        if !release.is_coming_soon {
+            return self.release_date().map(Release::on);
+        }
+        let precision = match release.coming_soon_display.as_deref() {
+            Some("date_full") | None => DatePrecision::Day,
+            Some("date_month") => DatePrecision::Month,
+            Some("date_quarter") => DatePrecision::Quarter,
+            Some("date_year") => DatePrecision::Year,
+            Some(_) => return Some(Release::coming()),
+        };
+        let date = release
+            .steam_release_date
+            .filter(|seconds| *seconds > 0)
+            .and_then(|seconds| DateTime::from_timestamp(seconds, 0));
+        Some(match date {
+            Some(date) => Release::within(date.date_naive(), precision),
+            None => Release::coming(),
+        })
     }
 
     fn into_showcase(self, tags: Vec<String>) -> Showcase {

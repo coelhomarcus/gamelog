@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use chrono::NaiveDate;
-use gamelog_shared::{FinishedEntry, Game, GameStatus, PlatformGame};
+use gamelog_shared::{FinishedEntry, Game, GameStatus, PlatformGame, Release};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, scroll::ScrollableElement as _, v_flex};
 use gpui_kit::{prelude::*, *};
@@ -80,6 +80,12 @@ enum Details {
         price: Option<String>,
         /// When it entered the list, where that is known.
         since: Option<NaiveDate>,
+    },
+    /// A wished game not out yet.
+    Upcoming {
+        /// As precise as the store says.
+        release: String,
+        price: Option<String>,
     },
 }
 
@@ -169,6 +175,20 @@ impl Tile {
         Self {
             discount: wish.discount(state),
             ..tile
+        }
+    }
+
+    /// A wished game in the calendar of releases.
+    pub fn upcoming(wish: &Wish, release: Release, state: &AppState) -> Self {
+        let details = Details::Upcoming {
+            release: format::release(release),
+            price: wish
+                .price(state)
+                .map(|price| price.current_formatted.clone()),
+        };
+        Self {
+            details,
+            ..Self::wished(wish, state)
         }
     }
 
@@ -334,7 +354,9 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
     // On the cover: the line below has no room left for it on the narrowest cards.
     let badge = match tile.details {
         Details::Finished { time, .. } => replay(time),
-        Details::Catalogued { .. } | Details::Wished { .. } => tile.discount.map(discount_badge),
+        Details::Catalogued { .. } | Details::Wished { .. } | Details::Upcoming { .. } => {
+            tile.discount.map(discount_badge)
+        }
     };
     let details = h_flex()
         .h(px(20.))
@@ -357,6 +379,17 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
                 (None, since) => since.map(|date| format!("Desde {}", format::date(date))),
             })
             .children(tile.system.map(system_tag)),
+        Details::Upcoming { release, price } => details
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_1()
+                    .text_color(color(theme::TEXT))
+                    .child(Icon::new(IconName::Calendar).size_3())
+                    .child(release),
+            )
+            .child(div().flex_1())
+            .children(price),
     };
     v_flex()
         .id(tile.key)
@@ -425,6 +458,7 @@ fn list_heading(details: &Details) -> impl IntoElement + use<> {
             ["Plataforma", about, "Lançamento", ""]
         }
         Details::Wished { .. } => ["Plataforma", "Preço", "Desejado desde", ""],
+        Details::Upcoming { .. } => ["Plataforma", "Lançamento", "Preço", ""],
     };
     h_flex()
         .px_3()
@@ -501,7 +535,9 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
                 .children(tile.discount.map(discount_badge))
                 .children(match tile.details {
                     Details::Finished { time, .. } => replay(time),
-                    Details::Catalogued { .. } | Details::Wished { .. } => None,
+                    Details::Catalogued { .. }
+                    | Details::Wished { .. }
+                    | Details::Upcoming { .. } => None,
                 }),
         )
         .map(|this| match tile.details {
@@ -517,6 +553,9 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
             Details::Wished { price, since } => this
                 .child(cell().children(price))
                 .child(cell().children(since.map(format::date))),
+            Details::Upcoming { release, price } => this
+                .child(cell().text_color(color(theme::TEXT)).child(release))
+                .child(cell().children(price)),
         })
 }
 

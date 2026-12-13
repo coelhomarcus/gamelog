@@ -4,7 +4,9 @@
 use std::{cmp::Reverse, collections::HashSet};
 
 use chrono::NaiveDate;
-use gamelog_shared::{AccountList, Game, GameStatus, Library, Platform, PlatformGame, StorePrice};
+use gamelog_shared::{
+    AccountList, Game, GameStatus, Library, Platform, PlatformGame, Release, StorePrice,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, Sizable as _,
@@ -94,13 +96,6 @@ impl Wish<'_> {
         }
     }
 
-    fn title(&self) -> &str {
-        match self {
-            Self::Account(game) => &game.name,
-            Self::Catalogue(game) => &game.data.title,
-        }
-    }
-
     /// When it entered the list. Not every account says.
     pub fn since(&self) -> Option<NaiveDate> {
         match self {
@@ -122,6 +117,33 @@ impl Wish<'_> {
         self.price(state)
             .map(|price| price.discount_percent)
             .filter(|percent| *percent > 0)
+    }
+
+    /// When it comes out. The store of the account knows best; the catalogue has only a day, which
+    /// the user or a provider gave.
+    pub fn release(&self, state: &AppState) -> Option<Release> {
+        let catalogued = |game: &Game| game.data.release_date.map(Release::on);
+        match self {
+            Self::Account(game) => game
+                .release
+                .or_else(|| state.game(game.game_id?).and_then(catalogued)),
+            Self::Catalogue(game) => catalogued(game),
+        }
+    }
+
+    /// The catalogue game it is, when there is one.
+    pub fn game_id(&self) -> Option<i64> {
+        match self {
+            Self::Account(game) => game.game_id,
+            Self::Catalogue(game) => Some(game.id),
+        }
+    }
+
+    pub fn title(&self) -> &str {
+        match self {
+            Self::Account(game) => &game.name,
+            Self::Catalogue(game) => &game.data.title,
+        }
     }
 }
 

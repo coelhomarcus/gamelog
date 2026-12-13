@@ -26,6 +26,8 @@ pub enum Route {
     Backlog,
     /// What is wished for, in the accounts and in the catalogue.
     Wishlist,
+    /// The wished games not out yet.
+    Upcoming,
     /// Results of the search bar.
     Search,
     Platform(Platform),
@@ -167,6 +169,30 @@ impl AppState {
             state.watch_friends(cx);
         });
         cx.set_global(GlobalState(state));
+    }
+
+    /// A state holding `library`, with no server behind it.
+    #[cfg(test)]
+    pub fn for_tests(library: Library) -> Self {
+        Self {
+            config: Config::default(),
+            phase: Phase::Ready,
+            route: Route::Home,
+            previous_route: Route::Home,
+            settings_tab: SettingsTab::General,
+            library,
+            integrations: IntegrationStatus::default(),
+            matching: None,
+            time_lookups: HashMap::new(),
+            prices: HashMap::new(),
+            prices_pending: false,
+            profiles: Vec::new(),
+            friends: Friends::Pending,
+            friends_over: false,
+            achievements: HashMap::new(),
+            presentations: HashMap::new(),
+            api: None,
+        }
     }
 
     pub fn global(cx: &App) -> Entity<Self> {

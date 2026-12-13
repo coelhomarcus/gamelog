@@ -20,9 +20,9 @@ use gamelog_server::{
 };
 use gamelog_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, Artwork, ArtworkGame, Backup,
-    FinishedEntry, FriendsProblem, Game, GameStatus, IntegrationStatus, Library, MatchReport,
-    Platform, PlatformGame, Presence, SearchResult, Showcase, StorePrice, SyncReport, TimeSource,
-    TimeToBeat, TrophyGrade,
+    DatePrecision, FinishedEntry, FriendsProblem, Game, GameStatus, IntegrationStatus, Library,
+    MatchReport, Platform, PlatformGame, Presence, SearchResult, Showcase, StorePrice, SyncReport,
+    TimeSource, TimeToBeat, TrophyGrade,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -686,6 +686,81 @@ async fn reads_the_steam_wishlist_without_owned_games() {
     assert!(wanted.added_at.is_some());
     let owned = games.iter().find(|g| g.external_id == "10").unwrap();
     assert_eq!(owned.list, AccountList::Library);
+}
+
+#[tokio::test]
+async fn wished_games_keep_only_as_much_of_the_release_date_as_the_store_shows() {
+    let app = TestApp::new().await;
+    app.mock_steam(
+        json!([]),
+        json!({ "items": [
+            { "appid": 1 }, { "appid": 2 }, { "appid": 3 }, { "appid": 4 }, { "appid": 5 }
+        ]}),
+    )
+    .await;
+    // 2027-05-20 and 2026-03-01, in seconds.
+    let (may, march) = (1_810_771_200, 1_772_323_200);
+    app.mock(
+        "GET",
+        "/steam_api/IStoreBrowseService/GetItems/v1",
+        json!({ "response": { "store_items": [
+            { "appid": 1, "name": "Out", "release": { "steam_release_date": march } },
+            { "appid": 2, "name": "Quarter", "release": { "steam_release_date": may,
+                "is_coming_soon": true, "coming_soon_display": "date_quarter" } },
+            { "appid": 3, "name": "Day", "release": { "steam_release_date": may,
+                "is_coming_soon": true, "coming_soon_display": "date_full" } },
+            { "appid": 4, "name": "Someday", "release": { "steam_release_date": may,
+                "is_coming_soon": true, "coming_soon_display": "text_tba" } },
+            { "appid": 5, "name": "Unknown" }
+        ]}}),
+    )
+    .await;
+    let _: Value = app
+        .ok(Method::POST, "/api/platform-games/sync/steam", Value::Null)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/vndb/user"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Reader": { "id": "u2" } })))
+        .mount(&app.providers)
+        .await;
+    let entry = |id: &str, released: Value| {
+        json!({ "id": id, "vote": null, "added": 1700000000, "started": null, "finished": null,
+                "labels": [{ "id": 5 }], "vn": { "title": id, "image": null, "released": released } })
+    };
+    Mock::given(method("POST"))
+        .and(path("/vndb/ulist"))
+        .and(body_string_contains("vn.released"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "results": [
+            entry("v1", json!("2027-03")),
+            entry("v2", json!("2028")),
+            entry("v3", json!("TBA")),
+            entry("v4", Value::Null),
+        ], "more": false })),
+        )
+        .mount(&app.providers)
+        .await;
+    let _: Value = app
+        .ok(Method::POST, "/api/platform-games/sync/vndb", Value::Null)
+        .await;
+
+    let games = app.library().await.platform_games;
+    let release = |id: &str| {
+        let game = games.iter().find(|game| game.external_id == id).unwrap();
+        game.release
+            .map(|release| (release.date.map(|date| date.to_string()), release.precision))
+    };
+    let on = |date: &str, precision| Some((Some(date.to_owned()), precision));
+    assert_eq!(release("1"), on("2026-03-01", DatePrecision::Day));
+    assert_eq!(release("2"), on("2027-04-01", DatePrecision::Quarter));
+    assert_eq!(release("3"), on("2027-05-20", DatePrecision::Day));
+    assert_eq!(release("4"), Some((None, DatePrecision::Day)));
+    assert_eq!(release("5"), None);
+    assert_eq!(release("v1"), on("2027-03-01", DatePrecision::Month));
+    assert_eq!(release("v2"), on("2028-01-01", DatePrecision::Year));
+    assert_eq!(release("v3"), Some((None, DatePrecision::Day)));
+    assert_eq!(release("v4"), None);
 }
 
 #[tokio::test]

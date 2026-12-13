@@ -7,7 +7,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use gamelog_shared::{
     AccountList, BACKUP_VERSION, Backup, FinishedEntry, FinishedInput, Game, GameInput, GameStatus,
     HiddenPlatformGame, HidePlatformGame, Library, LinkPlatformGame, Platform, PlatformGame,
-    TimeToBeat,
+    Release, TimeToBeat,
 };
 use sqlx::{
     FromRow, PgConnection, PgPool, QueryBuilder,
@@ -147,6 +147,7 @@ struct PlatformGameRow {
     hidden: bool,
     shared: bool,
     trophy_id: Option<String>,
+    release: Option<Json<Release>>,
 }
 
 impl PlatformGameRow {
@@ -173,6 +174,7 @@ impl PlatformGameRow {
             hidden: self.hidden,
             shared: self.shared,
             trophy_id: self.trophy_id,
+            release: self.release.map(|release| release.0),
         })
     }
 }
@@ -429,7 +431,7 @@ impl Db {
                 "INSERT INTO platform_games (platform, external_id, name, list, image_url,
                      image_explicit, playtime_minutes, last_played_at, trophy_progress, system,
                      added_at, started_on, finished_on, rating, alternative_titles, game_id,
-                     finished_id, unlinked, shared, trophy_id) ",
+                     finished_id, unlinked, shared, trophy_id, release) ",
             );
             insert.push_values(chunk, |mut row, game| {
                 let (game_id, finished_id, unlinked) =
@@ -453,7 +455,8 @@ impl Db {
                     .push_bind(finished_id)
                     .push_bind(unlinked)
                     .push_bind(game.shared)
-                    .push_bind(&game.trophy_id);
+                    .push_bind(&game.trophy_id)
+                    .push_bind(game.release.map(Json));
             });
             insert
                 .push(" ON CONFLICT DO NOTHING")
@@ -714,7 +717,7 @@ impl Db {
                 "INSERT INTO platform_games (platform, external_id, name, list, image_url,
                      image_explicit, playtime_minutes, last_played_at, trophy_progress, system,
                      added_at, started_on, finished_on, rating, alternative_titles, game_id,
-                     finished_id, unlinked, shared, trophy_id) ",
+                     finished_id, unlinked, shared, trophy_id, release) ",
             );
             insert.push_values(chunk, |mut row, game| {
                 row.push_bind(game.platform.as_str())
@@ -736,7 +739,8 @@ impl Db {
                     .push_bind(game.finished_id)
                     .push_bind(game.unlinked)
                     .push_bind(game.shared)
-                    .push_bind(&game.trophy_id);
+                    .push_bind(&game.trophy_id)
+                    .push_bind(game.release.map(Json));
             });
             insert.build().execute(&mut *transaction).await?;
         }

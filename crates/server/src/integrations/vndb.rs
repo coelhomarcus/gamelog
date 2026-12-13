@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, NaiveDate};
 use gamelog_shared::{
-    AccountList, Platform, PlatformGame, Provider, Screenshot, SearchResult, Showcase,
+    AccountList, DatePrecision, Platform, PlatformGame, Provider, Release, Screenshot,
+    SearchResult, Showcase,
 };
 use reqwest::{Client, RequestBuilder, header};
 use serde::Deserialize;
@@ -84,6 +85,8 @@ struct ListedNovel {
     #[serde(flatten)]
     names: Names,
     image: Option<Image>,
+    /// `2027-03-15`, `2027-03`, `2027` or `TBA`.
+    released: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -189,7 +192,7 @@ impl Vndb {
                 "user": user,
                 "fields": "vote, added, started, finished, labels.id, vn.title, \
                            vn.alttitle, vn.titles.title, vn.titles.latin, vn.aliases, \
-                           vn.image.url, vn.image.sexual, vn.image.violence",
+                           vn.image.url, vn.image.sexual, vn.image.violence, vn.released",
                 "sort": "added",
                 "reverse": true,
                 "results": LIST_PAGE_SIZE,
@@ -255,6 +258,7 @@ impl ListEntry {
             finished_on: self.finished.as_deref().and_then(|date| date.parse().ok()),
             rating: self.vote.map(|vote| ((vote + 5) / 10).clamp(1, 10)),
             alternative_titles: self.vn.names.into_list(),
+            release: self.vn.released.as_deref().and_then(release),
             ..PlatformGame::new(Platform::Vndb, self.id, self.vn.title)
         })
     }
@@ -328,6 +332,19 @@ fn system_name(code: &str) -> String {
 }
 
 /// Release dates may be partial ("2002-03", "2002") or words ("TBA").
+/// A release date with only the parts VNDB knows. `TBA` is announced without a date.
+fn release(value: &str) -> Option<Release> {
+    if value.eq_ignore_ascii_case("tba") {
+        return Some(Release::coming());
+    }
+    let precision = match value.split('-').count() {
+        1 => DatePrecision::Year,
+        2 => DatePrecision::Month,
+        _ => DatePrecision::Day,
+    };
+    Some(Release::within(parse_release(value)?, precision))
+}
+
 fn parse_release(value: &str) -> Option<NaiveDate> {
     let mut parts = value.split('-');
     let year = parts.next()?.parse().ok()?;

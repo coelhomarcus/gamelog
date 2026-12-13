@@ -234,6 +234,85 @@ pub struct PlatformGame {
     /// The PlayStation trophy list of the game (`npCommunicationId`).
     #[serde(default)]
     pub trophy_id: Option<String>,
+    /// When the store says the game comes out. Only some stores say, and only for some lists.
+    #[serde(default)]
+    pub release: Option<Release>,
+}
+
+/// How much of a release date a store gives.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DatePrecision {
+    #[default]
+    Day,
+    Month,
+    Quarter,
+    Year,
+}
+
+/// When a game comes out, as precisely as its store says and no more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Release {
+    /// The first day of the period the store gives. `None` when the store says only that the
+    /// game is coming.
+    pub date: Option<NaiveDate>,
+    #[serde(default)]
+    pub precision: DatePrecision,
+}
+
+impl Release {
+    pub fn on(date: NaiveDate) -> Self {
+        Self {
+            date: Some(date),
+            precision: DatePrecision::Day,
+        }
+    }
+
+    /// Announced, with no date.
+    pub fn coming() -> Self {
+        Self {
+            date: None,
+            precision: DatePrecision::Day,
+        }
+    }
+
+    /// A date of the period, made into the first day of it.
+    pub fn within(date: NaiveDate, precision: DatePrecision) -> Self {
+        use chrono::Datelike as _;
+        let month = match precision {
+            DatePrecision::Day | DatePrecision::Month => date.month(),
+            DatePrecision::Quarter => (date.month0() / 3) * 3 + 1,
+            DatePrecision::Year => 1,
+        };
+        let day = if precision == DatePrecision::Day {
+            date.day()
+        } else {
+            1
+        };
+        Self {
+            date: NaiveDate::from_ymd_opt(date.year(), month, day),
+            precision,
+        }
+    }
+
+    /// The last day of the period, when there is one.
+    pub fn last_day(&self) -> Option<NaiveDate> {
+        let date = self.date?;
+        let months = match self.precision {
+            DatePrecision::Day => return Some(date),
+            DatePrecision::Month => 1,
+            DatePrecision::Quarter => 3,
+            DatePrecision::Year => 12,
+        };
+        date.checked_add_months(chrono::Months::new(months))?
+            .pred_opt()
+    }
+
+    /// Not out yet as of `today`: announced without a date, or due today or later. A game due
+    /// some time in a period counts as coming until the period ends.
+    pub fn is_upcoming(&self, today: NaiveDate) -> bool {
+        self.last_day().is_none_or(|last| last >= today)
+    }
 }
 
 impl PlatformGame {
@@ -260,6 +339,7 @@ impl PlatformGame {
             hidden: false,
             shared: false,
             trophy_id: None,
+            release: None,
         }
     }
 }
@@ -620,6 +700,27 @@ mod tests {
             assert_eq!(json, format!("\"{}\"", status.as_str()));
         }
         assert_eq!(GameStatus::parse("finished"), None);
+    }
+
+    #[test]
+    fn a_release_in_a_period_is_coming_until_the_period_ends() {
+        let day = |text: &str| text.parse::<NaiveDate>().unwrap();
+        let quarter = Release::within(day("2027-05-20"), DatePrecision::Quarter);
+        assert_eq!(quarter.date, Some(day("2027-04-01")));
+        assert_eq!(quarter.last_day(), Some(day("2027-06-30")));
+        assert!(quarter.is_upcoming(day("2027-06-30")));
+        assert!(!quarter.is_upcoming(day("2027-07-01")));
+
+        let year = Release::within(day("2027-12-31"), DatePrecision::Year);
+        assert_eq!(year.date, Some(day("2027-01-01")));
+        assert_eq!(year.last_day(), Some(day("2027-12-31")));
+
+        let month = Release::within(day("2027-02-14"), DatePrecision::Month);
+        assert_eq!(month.last_day(), Some(day("2027-02-28")));
+
+        assert!(Release::on(day("2026-12-13")).is_upcoming(day("2026-12-13")));
+        assert!(!Release::on(day("2026-12-12")).is_upcoming(day("2026-12-13")));
+        assert!(Release::coming().is_upcoming(day("2030-01-01")));
     }
 
     #[test]

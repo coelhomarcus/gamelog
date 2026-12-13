@@ -31,6 +31,7 @@ use crate::{
         settings::SettingsView,
         stats::StatsView,
         tiles,
+        upcoming::{UpcomingView, today, upcoming},
         wishlist::{WishlistView, wishes},
     },
     widgets::{
@@ -66,6 +67,7 @@ pub struct Shell {
     library: Entity<LibraryView>,
     backlog: Entity<BacklogView>,
     wishlist: Entity<WishlistView>,
+    upcoming: Entity<UpcomingView>,
     search: Entity<SearchView>,
     steam: Entity<PlatformView>,
     playstation: Entity<PlatformView>,
@@ -97,6 +99,7 @@ impl Shell {
             home: cx.new(HomeView::new),
             backlog: cx.new(|_| BacklogView::new()),
             wishlist: cx.new(|_| WishlistView::new()),
+            upcoming: cx.new(|_| UpcomingView::new()),
             library: cx.new(|_| LibraryView::new()),
             search: cx.new(|cx| SearchView::new(search_input.clone(), cx)),
             steam: cx.new(|cx| PlatformView::new(Platform::Steam, window, cx)),
@@ -282,6 +285,7 @@ impl Shell {
             .iter()
             .filter(|wish| wish.discount(state).is_some())
             .count();
+        let coming = upcoming(state, today()).len();
         let collection = [
             nav_item(
                 Route::Library,
@@ -314,6 +318,13 @@ impl Shell {
                         .child(format!("{on_sale} em promo")),
                 )
             }),
+            nav_item(
+                Route::Upcoming,
+                IconName::CalendarDays,
+                "Lançamentos",
+                (coming > 0).then_some(coming),
+                route,
+            ),
             nav_item(
                 Route::Stats,
                 IconName::ChartColumn,
@@ -413,6 +424,7 @@ impl Shell {
                 Route::Library => self.library.clone().into_any_element(),
                 Route::Backlog => self.backlog.clone().into_any_element(),
                 Route::Wishlist => self.wishlist.clone().into_any_element(),
+                Route::Upcoming => self.upcoming.clone().into_any_element(),
                 Route::Search => self.search.clone().into_any_element(),
                 Route::Platform(Platform::Steam) => self.steam.clone().into_any_element(),
                 Route::Platform(Platform::Vndb) => self.vndb.clone().into_any_element(),
