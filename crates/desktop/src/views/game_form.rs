@@ -24,7 +24,7 @@ use crate::{
         playthrough_fields::{RatingPicker, playthrough_dates},
         system_select::{SystemSelect, chosen_system, system_field, system_select},
     },
-    widgets::{choice, choices, cover, field},
+    widgets::{choice, choices, cover, field, form_footer},
 };
 
 /// Width of the dialogs that show this form.
@@ -71,13 +71,14 @@ impl GameForm {
         cx: &mut App,
     ) {
         let form = cx.new(|cx| Self::new(id, game, None, window, cx));
-        crate::widgets::open_dialog(window, cx, move |dialog, _, _| {
+        crate::widgets::open_dialog(window, cx, move |dialog, _, cx| {
             let on_enter = form.clone();
             dialog
                 .title(heading)
                 .w(FORM_WIDTH)
                 .centered()
                 .overlay_closable(false)
+                .footer(Self::footer(&form, cx))
                 .on_ok(move |_, window, cx| {
                     on_enter.update(cx, |form, cx| form.save(window, cx));
                     false
@@ -328,6 +329,27 @@ impl GameForm {
         });
         field("Situação", choices(finished.into_iter().chain(statuses)))
     }
+
+    /// The buttons, for the foot of the dialog that shows `form`.
+    pub fn footer(form: &Entity<Self>, cx: &App) -> Div {
+        let this = form.read(cx);
+        let back = this
+            .on_back
+            .clone()
+            .filter(|_| this.id.is_none())
+            .map(|back| {
+                Button::new("back")
+                    .ghost()
+                    .icon(IconName::ArrowLeft)
+                    .label("Voltar à busca")
+                    .disabled(this.saving)
+                    .on_click(move |_, _, cx| back(cx))
+            });
+        let form = form.clone();
+        form_footer(back, this.saving, move |window, cx| {
+            form.update(cx, |form, cx| form.save(window, cx));
+        })
+    }
 }
 
 impl Render for GameForm {
@@ -347,7 +369,6 @@ impl Render for GameForm {
                     },
                 ))
         });
-        let back = self.on_back.clone().filter(|_| self.id.is_none());
         v_flex()
             .pt_2()
             .gap_4()
@@ -392,33 +413,6 @@ impl Render for GameForm {
                 },
                 Textarea::new(&self.notes),
             ))
-            .child(
-                h_flex()
-                    .gap_2()
-                    .children(back.map(|back| {
-                        Button::new("back")
-                            .ghost()
-                            .icon(IconName::ArrowLeft)
-                            .label("Voltar à busca")
-                            .disabled(self.saving)
-                            .on_click(move |_, _, cx| back(cx))
-                    }))
-                    .child(div().flex_1())
-                    .child(
-                        Button::new("cancel")
-                            .ghost()
-                            .label("Cancelar")
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        Button::new("save")
-                            .primary()
-                            .label("Salvar")
-                            .loading(self.saving)
-                            .disabled(self.saving)
-                            .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
-                    ),
-            )
     }
 }
 

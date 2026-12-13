@@ -52,13 +52,14 @@ impl AddGame {
                 form: None,
             }
         });
-        crate::widgets::open_dialog(window, cx, move |dialog, _, _| {
+        crate::widgets::open_dialog(window, cx, move |dialog, _, cx| {
             let on_enter = view.clone();
             dialog
                 .title("Adicionar jogo")
                 .w(FORM_WIDTH)
                 .centered()
                 .overlay_closable(false)
+                .footer(Self::footer(&view, cx))
                 .on_ok(move |_, window, cx| {
                     // During the search, the field itself answers to Enter.
                     if let Some(form) = on_enter.read(cx).form.clone() {
@@ -72,6 +73,36 @@ impl AddGame {
         window.defer(cx, move |window, cx| {
             focus.update(cx, |input, cx| input.focus(window, cx));
         });
+    }
+
+    /// The buttons, for the foot of the dialog that shows `view`: those of the form once there is
+    /// one, and during the search the way to type the game in.
+    fn footer(view: &Entity<Self>, cx: &App) -> AnyElement {
+        if let Some(form) = &view.read(cx).form {
+            return GameForm::footer(form, cx).into_any_element();
+        }
+        let view = view.clone();
+        h_flex()
+            .w_full()
+            .justify_between()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(color(theme::MUTED))
+                    .child("Não achou o jogo?"),
+            )
+            .child(
+                Button::new("type-it")
+                    .icon(IconName::Pencil)
+                    .label("Adicionar manualmente")
+                    .on_click(move |_, window, cx| {
+                        view.update(cx, |this, cx| {
+                            let title = this.query.read(cx).value();
+                            this.fill_in(typed_game(&title, this.status), window, cx);
+                        });
+                    }),
+            )
+            .into_any_element()
     }
 
     fn fill_in(&mut self, game: GameInput, window: &mut Window, cx: &mut Context<Self>) {
@@ -114,34 +145,13 @@ pub fn typed_game(title: &str, status: GameStatus) -> GameInput {
 }
 
 impl Render for AddGame {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         if let Some(form) = &self.form {
             return form.clone().into_any_element();
         }
         v_flex()
             .h(px(540.))
-            .gap_3()
             .child(div().flex_1().min_h_0().child(self.search.clone()))
-            .child(
-                h_flex()
-                    .flex_none()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(color(theme::MUTED))
-                            .child("Não achou o jogo?"),
-                    )
-                    .child(
-                        Button::new("type-it")
-                            .icon(IconName::Pencil)
-                            .label("Adicionar manualmente")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let title = this.query.read(cx).value();
-                                this.fill_in(typed_game(&title, this.status), window, cx);
-                            })),
-                    ),
-            )
             .into_any_element()
     }
 }

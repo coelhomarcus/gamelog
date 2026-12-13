@@ -7,7 +7,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, Icon, WindowExt as _,
     button::{Button, ButtonVariant, ButtonVariants as _},
-    dialog::{Dialog, DialogButtonProps, DialogEntrance},
+    dialog::{Dialog, DialogButtonProps, DialogClose, DialogEntrance},
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
@@ -84,6 +84,32 @@ pub fn open_dialog(
     window.open_dialog(cx, move |dialog, window, cx| {
         build(dialog.entrance(DialogEntrance::Fade), window, cx)
     });
+}
+
+/// The buttons under a form. Given to [`Dialog::footer`] they stay outside the part that scrolls,
+/// so a short window never hides "Salvar". `leading` goes on the other side, away from them.
+pub fn form_footer(
+    leading: Option<Button>,
+    saving: bool,
+    on_save: impl Fn(&mut Window, &mut App) + 'static,
+) -> Div {
+    h_flex()
+        .w_full()
+        .gap_2()
+        .children(leading)
+        .child(div().flex_1())
+        .child(
+            // Closes the way Esc does, so whatever the dialog checks before closing applies.
+            DialogClose::new().trigger(|button| button.ghost().label("Cancelar")),
+        )
+        .child(
+            Button::new("save")
+                .primary()
+                .label("Salvar")
+                .loading(saving)
+                .disabled(saving)
+                .on_click(move |_, window, cx| on_save(window, cx)),
+        )
 }
 
 pub fn cover(game: &GameInput, width: Pixels, cx: &mut App) -> Div {

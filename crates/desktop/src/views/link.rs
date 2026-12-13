@@ -10,6 +10,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, WindowExt as _,
     button::{Button, ButtonVariants as _},
+    dialog::DialogClose,
     h_flex,
     input::{Input, InputEvent, InputState},
     scroll::ScrollableElement as _,
@@ -165,11 +166,12 @@ impl LinkDialog {
             }
             view
         });
-        crate::widgets::open_dialog(window, cx, move |dialog, _, _| {
+        crate::widgets::open_dialog(window, cx, move |dialog, _, cx| {
             dialog
                 .title("Vincular ao catálogo")
                 .w(px(600.))
                 .centered()
+                .footer(view.read(cx).footer())
                 .child(view.clone())
         });
     }
@@ -364,6 +366,41 @@ fn names_of(game: &GameInput, details: String) -> Div {
     names(game.title.clone(), details)
 }
 
+impl LinkDialog {
+    /// The buttons, for the foot of the dialog: they stay in sight however long the list is.
+    fn footer(&self) -> Div {
+        let item = &self.item;
+        let link = |game_id, finished_id| LinkPlatformGame {
+            platform: item.platform,
+            external_id: item.external_id.clone(),
+            game_id,
+            finished_id,
+        };
+        let undo = item.game_id.map(|_| link(None, None));
+        let save = self
+            .game_id
+            .map(|game_id| link(Some(game_id), self.finished_id));
+        h_flex()
+            .w_full()
+            .gap_2()
+            .children(undo.map(|link| {
+                Button::new("unlink")
+                    .ghost()
+                    .icon(IconName::Unlink)
+                    .label("Desvincular")
+                    .on_click(move |_, window, cx| save_link(link.clone(), window, cx))
+            }))
+            .child(div().flex_1())
+            .child(DialogClose::new().trigger(|button| button.ghost().label("Cancelar")))
+            .children(save.map(|link| {
+                Button::new("save")
+                    .primary()
+                    .label("Salvar vínculo")
+                    .on_click(move |_, window, cx| save_link(link.clone(), window, cx))
+            }))
+    }
+}
+
 impl Render for LinkDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let item = &self.item;
@@ -378,44 +415,11 @@ impl Render for LinkDialog {
             .bg(color(theme::RAISED))
             .child(account_image(item, cx))
             .child(names(item.name.clone(), details));
-        let link = |game_id, finished_id| LinkPlatformGame {
-            platform: item.platform,
-            external_id: item.external_id.clone(),
-            game_id,
-            finished_id,
-        };
-        let undo = item.game_id.map(|_| link(None, None));
-        let save = self
-            .game_id
-            .map(|game_id| link(Some(game_id), self.finished_id));
         let body = match self.game_id {
             Some(id) => self.playthroughs(id, cx).into_any_element(),
             None => self.game_search(cx).into_any_element(),
         };
-        v_flex().pt_2().gap_5().child(header).child(body).child(
-            h_flex()
-                .gap_2()
-                .children(undo.map(|link| {
-                    Button::new("unlink")
-                        .ghost()
-                        .icon(IconName::Unlink)
-                        .label("Desvincular")
-                        .on_click(move |_, window, cx| save_link(link.clone(), window, cx))
-                }))
-                .child(div().flex_1())
-                .child(
-                    Button::new("cancel")
-                        .ghost()
-                        .label("Cancelar")
-                        .on_click(|_, window, cx| window.close_dialog(cx)),
-                )
-                .children(save.map(|link| {
-                    Button::new("save")
-                        .primary()
-                        .label("Salvar vínculo")
-                        .on_click(move |_, window, cx| save_link(link.clone(), window, cx))
-                })),
-        )
+        v_flex().pt_2().gap_5().child(header).child(body)
     }
 }
 

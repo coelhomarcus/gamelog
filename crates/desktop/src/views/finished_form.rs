@@ -5,9 +5,7 @@ use gamelog_shared::{
     AddPlatformGame, FinishedEntry, FinishedInput, LinkPlatformGame, Platform, PlatformGame,
 };
 use gpui_kit::component::{
-    Disableable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
-    h_flex,
+    WindowExt as _, h_flex,
     input::{InputState, Textarea, TextareaState},
     v_flex,
 };
@@ -24,7 +22,7 @@ use crate::{
         playthrough_fields::{RatingPicker, playthrough_dates},
         system_select::{SystemSelect, chosen_system, system_field, system_select},
     },
-    widgets::{cover, cover_image, field, tag},
+    widgets::{cover, cover_image, field, form_footer, tag},
 };
 
 const COVER_WIDTH: Pixels = px(184.);
@@ -108,13 +106,14 @@ impl FinishedForm {
     ) -> Entity<Self> {
         let form = cx.new(|cx| Self::new(game, entry_id, input, window, cx));
         let shown = form.clone();
-        crate::widgets::open_dialog(window, cx, move |dialog, _, _| {
+        crate::widgets::open_dialog(window, cx, move |dialog, _, cx| {
             let on_enter = shown.clone();
             dialog
                 .title(heading)
                 .w(px(760.))
                 .centered()
                 .overlay_closable(false)
+                .footer(Self::footer(&shown, cx))
                 .on_ok(move |_, window, cx| {
                     on_enter.update(cx, |form, cx| form.save(window, cx));
                     false
@@ -252,6 +251,15 @@ impl FinishedForm {
         );
     }
 
+    /// The buttons, for the foot of the dialog that shows `form`.
+    fn footer(form: &Entity<Self>, cx: &App) -> Div {
+        let saving = form.read(cx).saving;
+        let form = form.clone();
+        form_footer(None, saving, move |window, cx| {
+            form.update(cx, |form, cx| form.save(window, cx));
+        })
+    }
+
     /// What the review is about: cover, title and who made the game.
     fn subject(&self, cx: &mut App) -> Div {
         let column = v_flex().flex_none().w(COVER_WIDTH).gap_3();
@@ -300,34 +308,11 @@ impl Render for FinishedForm {
             .child(playthrough_dates(&self.started_on, &self.finished_on))
             .child(system_field(&self.system))
             .child(field("Avaliação", Textarea::new(&self.notes)));
-        v_flex()
+        h_flex()
             .pt_2()
+            .items_start()
             .gap_6()
-            .child(
-                h_flex()
-                    .items_start()
-                    .gap_6()
-                    .child(self.subject(cx))
-                    .child(controls),
-            )
-            .child(
-                h_flex()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        Button::new("cancel")
-                            .ghost()
-                            .label("Cancelar")
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        Button::new("save")
-                            .primary()
-                            .label("Salvar")
-                            .loading(self.saving)
-                            .disabled(self.saving)
-                            .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
-                    ),
-            )
+            .child(self.subject(cx))
+            .child(controls)
     }
 }
