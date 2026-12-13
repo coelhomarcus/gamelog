@@ -65,18 +65,33 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
     let price_pending = price.is_none() && state.prices_pending && game.data.steam_app_id.is_some();
     let achievements = state.achievements.get(&id).cloned();
     let is_wide = window.viewport_size().width >= WIDE_WINDOW;
-    let achievement_columns = achievement_columns(window.viewport_size().width, is_wide);
+    let text_width = text_column_width(window.viewport_size().width, is_wide);
+    let achievement_columns = achievement_columns(text_width);
 
     let text = v_flex()
         .flex_1()
         .min_w_0()
         .gap_8()
-        .children(text_section("Sobre", game.data.summary.as_ref()))
+        .children(text_section(
+            id,
+            "Sobre",
+            game.data.summary.as_ref(),
+            text_width,
+            window,
+            cx,
+        ))
         .child(playthroughs(&game, finished.clone(), &accounts))
         .children(
             achievements.map(|entry| achievements_section(id, entry, achievement_columns, cx)),
         )
-        .children(text_section("Anotações", Some(&game.data.notes)))
+        .children(text_section(
+            id,
+            "Anotações",
+            Some(&game.data.notes),
+            text_width,
+            window,
+            cx,
+        ))
         .child(activity(id, accounts, cx));
     let facts = facts(&game)
         .children(price.map(steam_price))
@@ -873,15 +888,65 @@ fn activity(game_id: i64, games: Vec<PlatformGame>, cx: &mut App) -> impl IntoEl
         .when(!is_empty, |this| this.child(panel().children(rows)))
 }
 
-fn text_section(title: &'static str, text: Option<&String>) -> Option<impl IntoElement + use<>> {
+/// Widest a text gets, so lines stay easy to read.
+const TEXT_MAX_WIDTH: Pixels = px(760.);
+/// Lines of a long text shown before "Ler mais".
+const TEXT_LINES: usize = 6;
+
+fn text_section(
+    id: i64,
+    title: &'static str,
+    text: Option<&String>,
+    column_width: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<impl IntoElement + use<>> {
     let text = text.filter(|text| !text.trim().is_empty())?.clone();
+    let long = estimated_lines(&text, column_width.min(TEXT_MAX_WIDTH)) > TEXT_LINES;
+    // Lives while the page is shown, so a text opens collapsed each time the game is opened.
+    let open = window.use_keyed_state(
+        SharedString::from(format!("text-{id}-{title}")),
+        cx,
+        |_, _| false,
+    );
+    let is_open = *open.read(cx);
     Some(
         v_flex()
             .gap_2()
-            .max_w(px(760.))
+            .max_w(TEXT_MAX_WIDTH)
             .child(section_title(title))
-            .child(div().line_height(relative(1.6)).child(text)),
+            .child(
+                div()
+                    .line_height(relative(1.6))
+                    .when(long && !is_open, |this| this.line_clamp(TEXT_LINES))
+                    .child(text),
+            )
+            .when(long, |this| {
+                this.child(
+                    div().child(
+                        Button::new(SharedString::from(format!("read-more-{title}")))
+                            .ghost()
+                            .small()
+                            .label(if is_open { "Ler menos" } else { "Ler mais" })
+                            .on_click(move |_, _, cx| {
+                                open.update(cx, |open, cx| {
+                                    *open = !*open;
+                                    cx.notify();
+                                });
+                            }),
+                    ),
+                )
+            }),
     )
+}
+
+/// Roughly how many lines a text takes at a width. The text is laid out only when painted, so
+/// this counts characters: Figtree at the body size averages about 7 px each.
+fn estimated_lines(text: &str, width: Pixels) -> usize {
+    let per_line = (f32::from(width) / 7.).max(1.);
+    text.lines()
+        .map(|line| ((line.chars().count() as f32 / per_line).ceil() as usize).max(1))
+        .sum()
 }
 
 /// Space between achievements in the grid.
@@ -891,14 +956,20 @@ const ACHIEVEMENT_MAX: Pixels = px(72.);
 /// Rows of achievements shown before the user asks for more.
 const ACHIEVEMENT_ROWS: usize = 2;
 
+/// Width of the column with the description, notes and achievements. The page lays its columns
+/// out from the window width, so this follows from it.
+fn text_column_width(window_width: Pixels, is_wide: bool) -> Pixels {
+    let facts = if is_wide { px(210. + 40.) } else { px(0.) };
+    // Page padding, cover column and its gap, and the facts column.
+    window_width - SIDEBAR_WIDTH - PAGE_PADDING * 2. - SIDE_WIDTH - px(32.) - facts
+}
+
 /// Columns of the achievement grid and the side of each achievement: as few columns as keep each achievement at most `ACHIEVEMENT_MAX`,
 /// so they fill the row without growing without end. The page lays its columns out from the
 /// window width, so the width of the grid follows from it.
-fn achievement_columns(window_width: Pixels, is_wide: bool) -> (usize, Pixels) {
-    let facts = if is_wide { px(210. + 40.) } else { px(0.) };
-    // Page padding, cover column and its gap, the facts column, and panel padding and border.
-    let grid =
-        window_width - SIDEBAR_WIDTH - PAGE_PADDING * 2. - SIDE_WIDTH - px(32.) - facts - px(42.);
+fn achievement_columns(text_width: Pixels) -> (usize, Pixels) {
+    // The panel takes its padding and border.
+    let grid = text_width - px(42.);
     let columns = ((grid + ACHIEVEMENT_GAP) / (ACHIEVEMENT_MAX + ACHIEVEMENT_GAP))
         .ceil()
         .max(1.);
@@ -1207,4 +1278,18 @@ fn achievement_tile(
             })
             .build(window, cx)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    // Not a glob: GPUI exports its own `test` attribute.
+    use super::{estimated_lines, px};
+
+    #[test]
+    fn counts_wrapped_lines_and_paragraphs() {
+        // 70 px is ten characters a line.
+        assert_eq!(estimated_lines("short", px(70.)), 1);
+        assert_eq!(estimated_lines(&"a".repeat(25), px(70.)), 3);
+        assert_eq!(estimated_lines("one\n\ntwo", px(70.)), 3);
+    }
 }
