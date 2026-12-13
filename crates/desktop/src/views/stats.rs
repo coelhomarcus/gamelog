@@ -16,6 +16,8 @@ use crate::{
 };
 
 const CHART_HEIGHT: f32 = 150.;
+/// The genres listed, the most played first.
+const MAX_GENRES: usize = 8;
 
 #[derive(Default)]
 pub struct StatsView {
@@ -32,6 +34,8 @@ struct Stats {
     years: Vec<(i32, usize)>,
     months: HashMap<(i32, u32), usize>,
     systems: Vec<(String, usize)>,
+    /// Playthroughs of games of each genre. A game has several, so these add up to more than the total.
+    genres: Vec<(String, usize)>,
     longest: Vec<(String, i64)>,
     /// Playthroughs with each rating, from 1 to 10.
     ratings: [usize; 10],
@@ -44,6 +48,7 @@ impl Stats {
         let mut years: BTreeMap<i32, usize> = BTreeMap::new();
         let mut months: HashMap<(i32, u32), usize> = HashMap::new();
         let mut systems: HashMap<String, usize> = HashMap::new();
+        let mut genres: HashMap<String, usize> = HashMap::new();
         let mut durations: Vec<(String, i64)> = Vec::new();
         for entry in finished.iter().map(|entry| &entry.data) {
             if let Some(date) = entry.finished_on {
@@ -52,6 +57,13 @@ impl Stats {
             }
             if let Some(system) = &entry.platform {
                 *systems.entry(system.clone()).or_default() += 1;
+            }
+            for genre in games
+                .get(&entry.game_id)
+                .into_iter()
+                .flat_map(|game| &game.data.genres)
+            {
+                *genres.entry(genre.clone()).or_default() += 1;
             }
             let days = entry
                 .started_on
@@ -74,6 +86,9 @@ impl Stats {
         }
         let mut systems: Vec<_> = systems.into_iter().collect();
         systems.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let mut genres: Vec<_> = genres.into_iter().collect();
+        genres.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        genres.truncate(MAX_GENRES);
         durations.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
         let years = match (years.keys().next(), years.keys().next_back()) {
@@ -93,6 +108,7 @@ impl Stats {
             years,
             months,
             systems,
+            genres,
             longest: durations.into_iter().take(8).collect(),
             ratings: by_rating,
         }
@@ -148,6 +164,11 @@ impl Render for StatsView {
             .systems
             .iter()
             .map(|(system, count)| (system.clone(), *count as i64, count.to_string()))
+            .collect();
+        let genres: Vec<_> = stats
+            .genres
+            .iter()
+            .map(|(genre, count)| (genre.clone(), *count as i64, count.to_string()))
             .collect();
         let longest = stats
             .longest
@@ -217,6 +238,10 @@ impl Render for StatsView {
                         .items_start()
                         .gap_4()
                         .child(bar_list("Por plataforma", systems).flex_1())
+                        // Games typed by hand have no genre, and a catalogue of them has none to show.
+                        .children(
+                            (!genres.is_empty()).then(|| bar_list("Por gênero", genres).flex_1()),
+                        )
                         .child(bar_list("Os que levaram mais dias", longest).flex_1()),
                 ),
         )
