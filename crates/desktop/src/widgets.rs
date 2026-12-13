@@ -730,6 +730,22 @@ pub fn avatar(url: Option<&str>, name: &str, cx: &mut App) -> AnyElement {
     }
 }
 
+/// The corner mark of a game Steam has on this computer, ready to play.
+pub fn installed_badge(id: impl Into<ElementId>) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .flex_none()
+        .size(px(22.))
+        .justify_center()
+        .rounded(theme::RADIUS_XS)
+        .bg(color(theme::BACKGROUND).opacity(0.85))
+        .text_color(color(theme::SUCCESS))
+        .child(Icon::new(IconName::Play).size_3())
+        .tooltip(|window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new("Instalado").build(window, cx)
+        })
+}
+
 /// "-50%", for a game on sale.
 pub fn discount_badge(percent: u8) -> Div {
     div()

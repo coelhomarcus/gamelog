@@ -40,6 +40,8 @@ const SORTS: [(Sort, &str); 4] = [
 pub struct BacklogView {
     /// Only what Steam sells for less right now.
     only_on_sale: bool,
+    /// Only what Steam has on this computer, ready to start.
+    only_installed: bool,
     sort: Sort,
     scroll: ScrollHandle,
 }
@@ -48,6 +50,7 @@ impl BacklogView {
     pub fn new() -> Self {
         Self {
             only_on_sale: false,
+            only_installed: false,
             sort: Sort::Added,
             scroll: ScrollHandle::new(),
         }
@@ -58,6 +61,7 @@ impl BacklogView {
         let mut games: Vec<&Game> = state
             .with_status(GameStatus::Backlog)
             .filter(|game| !self.only_on_sale || state.on_sale(game).is_some())
+            .filter(|game| !self.only_installed || state.installed_of(game.id).is_some())
             .collect();
         match self.sort {
             Sort::Added => games.sort_by_key(|game| Reverse((game.created_at, game.id))),
@@ -69,6 +73,25 @@ impl BacklogView {
             .into_iter()
             .map(|game| Tile::to_play(game, state))
             .collect()
+    }
+
+    /// Not there while none of the backlog is installed.
+    fn installed_filter(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let state = AppState::get(cx);
+        let installed = state
+            .with_status(GameStatus::Backlog)
+            .filter(|game| state.installed_of(game.id).is_some())
+            .count();
+        (installed > 0 || self.only_installed).then(|| {
+            let label = format!("Instalados {installed}");
+            toggle("installed", label, self.only_installed).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.only_installed = !this.only_installed;
+                    this.scroll.set_offset(Point::default());
+                    cx.notify();
+                },
+            ))
+        })
     }
 
     /// Not there while nothing is on sale.
@@ -145,6 +168,7 @@ impl Render for BacklogView {
                         .child(shown),
                     h_flex()
                         .gap_2()
+                        .children(self.installed_filter(cx))
                         .children(self.sale_filter(cx))
                         .child(sort_menu(&SORTS, self.sort, move |sort, cx| {
                             view.update(cx, |view, cx| {

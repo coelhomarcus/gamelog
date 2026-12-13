@@ -27,7 +27,7 @@ use crate::{
     },
     widgets::{
         choice, choices, empty_state, group_heading, layout_toggle, page_header, scroll_area,
-        sort_menu, system_choice, toolbar,
+        sort_menu, system_choice, toggle, toolbar,
     },
 };
 
@@ -117,6 +117,8 @@ pub struct LibraryView {
     system: Option<SharedString>,
     /// Only the games of this genre, chosen on the page of a game.
     genre: Option<SharedString>,
+    /// Only what Steam has on this computer, ready to start.
+    only_installed: bool,
     sort: Sort,
     scroll: ScrollHandle,
     _genre_asked: Subscription,
@@ -176,10 +178,15 @@ impl LibraryView {
             filter: Filter::default(),
             system: None,
             genre: None,
+            only_installed: false,
             sort: Sort::default(),
             scroll: ScrollHandle::new(),
             _genre_asked: asked,
         }
+    }
+
+    fn is_shown(&self, game: &Game, state: &AppState) -> bool {
+        self.of_genre(game) && (!self.only_installed || state.installed_of(game.id).is_some())
     }
 
     fn of_genre(&self, game: &Game) -> bool {
@@ -209,7 +216,7 @@ impl LibraryView {
             .filter(|(entry, game, _)| {
                 !matches!(self.filter, Filter::Status(_))
                     && self.on_system(&entry.data.platform)
-                    && self.of_genre(game)
+                    && self.is_shown(game, state)
             })
             .map(|(entry, game, tile)| Item {
                 group: Group::finished(entry.data.finished_on),
@@ -224,7 +231,7 @@ impl LibraryView {
                 Filter::Finished => false,
                 Filter::Status(status) => game.data.status == Some(status),
             })
-            .filter(|game| self.on_system(&game.data.platform) && self.of_genre(game))
+            .filter(|game| self.on_system(&game.data.platform) && self.is_shown(game, state))
             .map(|game| Item {
                 group: Group::unfinished(game.data.status),
                 rating: None,
@@ -250,7 +257,9 @@ impl LibraryView {
         let state = AppState::get(cx);
         // How many of the chosen system each one shows.
         let finished = latest(state)
-            .filter(|(entry, game, _)| self.on_system(&entry.data.platform) && self.of_genre(game))
+            .filter(|(entry, game, _)| {
+                self.on_system(&entry.data.platform) && self.is_shown(game, state)
+            })
             .count();
         let mut filters = vec![
             // Without a number: a game finished twice is here twice, so it would not match the header.
@@ -261,7 +270,7 @@ impl LibraryView {
             let filter = Filter::Status(status);
             let count = state
                 .with_status(status)
-                .filter(|game| self.on_system(&game.data.platform) && self.of_genre(game))
+                .filter(|game| self.on_system(&game.data.platform) && self.is_shown(game, state))
                 .count();
             if state.count_with_status(status) > 0 || self.filter == filter {
                 filters.push((filter, format!("{} {count}", format::status_group(status))));
@@ -281,6 +290,24 @@ impl LibraryView {
                     ))
                 }),
         )
+    }
+
+    /// Not there while Steam has none of the catalogue on this computer.
+    fn installed_filter(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let state = AppState::get(cx);
+        let installed = (state.library.games.iter())
+            .filter(|game| state.installed_of(game.id).is_some())
+            .count();
+        (installed > 0 || self.only_installed).then(|| {
+            let label = format!("Instalados {installed}");
+            toggle("installed", label, self.only_installed).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.only_installed = !this.only_installed;
+                    this.scroll.set_offset(Point::default());
+                    cx.notify();
+                },
+            ))
+        })
     }
 
     fn choose_system(&mut self, system: Option<SharedString>, cx: &mut Context<Self>) {
@@ -394,6 +421,7 @@ impl Render for LibraryView {
                         self.filters(cx),
                         h_flex()
                             .gap_2()
+                            .children(self.installed_filter(cx))
                             .child(sort_menu(&SORTS, self.sort, move |sort, cx| {
                                 view.update(cx, |view, cx| {
                                     view.sort = sort;

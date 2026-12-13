@@ -23,8 +23,8 @@ use crate::{
         add_game::found_game, game_form::GameForm, tile_menu::TileMenu, wish_dialog, wishlist::Wish,
     },
     widgets::{
-        Shape, artwork, discount_badge, placeholder, rating_badge, stars, status_badge, system_tag,
-        tag,
+        Shape, artwork, discount_badge, installed_badge, placeholder, rating_badge, stars,
+        status_badge, system_tag, tag,
     },
 };
 
@@ -438,6 +438,7 @@ pub fn line(tiles: Vec<Tile>, window: &Window, cx: &mut App) -> Div {
 
 fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
     let menu = tile.menu.clone();
+    let installed = is_installed(&tile, cx);
     let image = artwork(
         &tile.title,
         tile.cover_url.as_deref(),
@@ -514,6 +515,9 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
                 .relative()
                 .child(image)
                 .children(badge.map(|badge| badge.absolute().top_2().left_2()))
+                .children(
+                    installed.then(|| installed_badge("installed").absolute().top_2().right_2()),
+                )
                 // Drawn over the image, so it does not change size when the outline shows up.
                 .child(
                     div()
@@ -540,6 +544,11 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
                 .child(details),
         )
         .map(|tile| with_menu(tile, menu))
+}
+
+/// Only a game of the catalogue: the others have no page that offers to play them.
+fn is_installed(tile: &Tile, cx: &App) -> bool {
+    matches!(tile.opens, Opens::Game(id) if AppState::get(cx).installed_of(id).is_some())
 }
 
 fn replay(time: usize) -> Option<Div> {
@@ -593,6 +602,7 @@ fn list_heading(details: &Details) -> impl IntoElement + use<> {
 
 fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
     let menu = tile.menu.clone();
+    let installed = is_installed(&tile, cx);
     let cell = || {
         h_flex()
             .flex_none()
@@ -628,11 +638,16 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
                     .flex_1()
                     .min_w_0()
                     .child(
-                        div()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(color(theme::STRONG))
-                            .child(tile.title),
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(color(theme::STRONG))
+                                    .child(tile.title),
+                            )
+                            .children(installed.then(|| installed_badge("installed"))),
                     )
                     .children(tile.developer.map(|developer| {
                         div()
