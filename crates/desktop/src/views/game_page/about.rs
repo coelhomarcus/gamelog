@@ -19,10 +19,10 @@ use crate::{
     widgets::{placeholder, section_title},
 };
 
-/// Widest a text gets, so lines stay easy to read.
-const TEXT_MAX_WIDTH: Pixels = px(760.);
 /// Lines of a long text shown before "Ler mais".
 const TEXT_LINES: usize = 6;
+/// Of the size of the text, as the body of a text section is set.
+const LINE_HEIGHT: f32 = 1.6;
 
 /// The summary, which may be read in Portuguese when it is in English.
 pub(super) fn about_section(
@@ -66,7 +66,10 @@ pub(super) fn text_section(
     cx: &mut App,
 ) -> Option<impl IntoElement + use<>> {
     let text = text.filter(|text| !text.trim().is_empty())?.clone();
-    let long = line_count(&text, column_width.min(TEXT_MAX_WIDTH), window, cx) > TEXT_LINES;
+    let long = line_count(&text, column_width, window, cx) > TEXT_LINES;
+    // GPUI clamps each paragraph on its own, so a text of short paragraphs would never be cut:
+    // the height is what cuts it.
+    let clamped = Theme::global(cx).font_size * LINE_HEIGHT * TEXT_LINES as f32;
     // Lives while the page is shown, so a text opens collapsed each time the game is opened.
     let open = window.use_keyed_state(
         SharedString::from(format!("text-{id}-{title}")),
@@ -77,7 +80,7 @@ pub(super) fn text_section(
     Some(
         v_flex()
             .gap_2()
-            .max_w(TEXT_MAX_WIDTH)
+            .w(column_width)
             .child(
                 h_flex()
                     .justify_between()
@@ -87,8 +90,10 @@ pub(super) fn text_section(
             )
             .child(
                 div()
-                    .line_height(relative(1.6))
-                    .when(long && !is_open, |this| this.line_clamp(TEXT_LINES))
+                    .line_height(relative(LINE_HEIGHT))
+                    .when(long && !is_open, |this| {
+                        this.max_h(clamped).overflow_hidden()
+                    })
                     .child(text),
             )
             .children(around.note)
