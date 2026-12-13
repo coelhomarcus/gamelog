@@ -2,6 +2,7 @@
 
 use std::sync::{Arc, LazyLock};
 
+use chrono::NaiveDate;
 use gamelog_shared::{GameInput, GameStatus, Platform};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -59,6 +60,57 @@ static LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
     Arc::new(Image::from_bytes(ImageFormat::Svg, svg))
 });
 
+/// What the sidebar counts. The window redraws for every image that arrives, so these are worked
+/// out again only when the library, the prices or the day change.
+#[derive(Default)]
+struct Counts {
+    /// The revision of the state and the day they were counted for.
+    key: Option<(u64, NaiveDate)>,
+    playing: Vec<(i64, GameInput)>,
+    total: usize,
+    backlog: usize,
+    wished: usize,
+    on_sale: usize,
+    coming: usize,
+    accounts: Vec<(Platform, usize)>,
+}
+
+impl Counts {
+    fn of(state: &AppState, key: (u64, NaiveDate)) -> Self {
+        let wishes = wishes(state);
+        Self {
+            key: Some(key),
+            playing: state
+                .library
+                .games
+                .iter()
+                .filter(|game| game.data.status == Some(GameStatus::Playing))
+                .take(MAX_PLAYING)
+                .map(|game| (game.id, game.data.clone()))
+                .collect(),
+            total: state.library.games.len(),
+            backlog: state.count_with_status(GameStatus::Backlog),
+            wished: wishes.len(),
+            on_sale: wishes
+                .iter()
+                .filter(|wish| wish.discount(state).is_some())
+                .count(),
+            coming: upcoming(state, key.1).len(),
+            accounts: Platform::ALL
+                .into_iter()
+                .map(|platform| (platform, overview(platform, state)))
+                .collect(),
+        }
+    }
+
+    fn account(&self, platform: Platform) -> usize {
+        self.accounts
+            .iter()
+            .find_map(|(other, count)| (*other == platform).then_some(*count))
+            .unwrap_or(0)
+    }
+}
+
 pub struct Shell {
     /// Takes the focus on a click outside any field, so the search bar lets go of it.
     focus_handle: FocusHandle,
@@ -80,6 +132,7 @@ pub struct Shell {
     hovered_account: Option<Platform>,
     /// The user asked to reload the catalogue and the answer has not arrived.
     reloading: bool,
+    counts: Counts,
     _state_changed: Subscription,
     _shortcuts: Subscription,
 }
@@ -120,6 +173,7 @@ impl Shell {
             last_route: AppState::get(cx).route,
             hovered_account: None,
             reloading: false,
+            counts: Counts::default(),
             _shortcuts: shortcuts,
             search_input,
         }
@@ -241,17 +295,17 @@ impl Shell {
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let state = AppState::get(cx);
         let route = state.route;
-        let current: Vec<(i64, GameInput)> = state
-            .library
-            .games
-            .iter()
-            .filter(|game| game.data.status == Some(GameStatus::Playing))
-            .take(MAX_PLAYING)
-            .map(|game| (game.id, game.data.clone()))
-            .collect();
-        let total = state.library.games.len();
+        let Counts {
+            total,
+            backlog,
+            wished,
+            on_sale,
+            coming,
+            ..
+        } = self.counts;
+        let current = self.counts.playing.clone();
         let account = |platform: Platform| {
-            let count = overview(platform, state);
+            let count = self.counts.account(platform);
             let expired =
                 platform == Platform::Playstation && state.integrations.playstation_expired;
             nav_item(
@@ -278,14 +332,6 @@ impl Shell {
             account(Platform::Playstation),
             account(Platform::Vndb),
         ];
-        let backlog = state.count_with_status(GameStatus::Backlog);
-        let wishes = wishes(state);
-        let wished = wishes.len();
-        let on_sale = wishes
-            .iter()
-            .filter(|wish| wish.discount(state).is_some())
-            .count();
-        let coming = upcoming(state, today()).len();
         let collection = [
             nav_item(
                 Route::Library,
@@ -442,6 +488,11 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         images::begin_frame(cx);
+        let state = AppState::get(cx);
+        let key = (state.revision, today());
+        if self.counts.key != Some(key) {
+            self.counts = Counts::of(state, key);
+        }
         let friends = friends::mode(window, cx);
         // GPUI moves the focus only to an element that tracks it, so without this a click on
         // empty space leaves the search bar focused.

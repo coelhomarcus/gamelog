@@ -162,6 +162,9 @@ pub struct AppState {
     pub owners: HashMap<i64, Loaded<Vec<FriendOwner>>>,
     /// What the Steam friends played lately, and when it was asked. Only in memory.
     pub trending: Option<(Instant, Loaded<Vec<TrendingGame>>)>,
+    /// Grows whenever the library or the prices change, so that what is worked out from them
+    /// can be kept until then.
+    pub revision: u64,
     api: Option<Api>,
 }
 
@@ -205,6 +208,7 @@ impl AppState {
             recommendations: None,
             owners: HashMap::new(),
             trending: None,
+            revision: 0,
             api,
         });
         state.update(cx, |state, cx| {
@@ -239,6 +243,7 @@ impl AppState {
             recommendations: None,
             owners: HashMap::new(),
             trending: None,
+            revision: 0,
             api: None,
         }
     }
@@ -608,6 +613,7 @@ impl AppState {
             }
             edit::apply(&mut self.library, edit);
         }
+        self.revision += 1;
         self.forget_old_presentations(&before, cx);
         cx.notify();
     }
@@ -635,6 +641,7 @@ impl AppState {
                 match library {
                     Ok(library) => {
                         let before = std::mem::replace(&mut this.library, library);
+                        this.revision += 1;
                         this.forget_old_presentations(&before, cx);
                         this.phase = Phase::Ready;
                         this.load_prices(cx);
@@ -742,6 +749,7 @@ impl AppState {
                         let found = found.into_iter();
                         this.prices
                             .extend(found.map(|price| (price.steam_app_id, price)));
+                        this.revision += 1;
                     }
                     cx.notify();
                 });
@@ -768,6 +776,7 @@ impl AppState {
             this.update(cx, |this, cx| {
                 this.prices
                     .extend(found.into_iter().map(|price| (price.steam_app_id, price)));
+                this.revision += 1;
                 cx.notify();
             })
             .ok();
@@ -823,6 +832,7 @@ impl AppState {
                             progress.matched += 1;
                             if let Some(game) = this.library.games.iter_mut().find(|g| g.id == id) {
                                 *game = found;
+                                this.revision += 1;
                             }
                         }
                         cx.notify();
