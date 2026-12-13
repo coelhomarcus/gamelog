@@ -475,9 +475,9 @@ impl Render for SettingsView {
                     .px(PAGE_PADDING)
                     .when(connected, |this| {
                         this.child(
-                            Button::new("to-finished")
-                                .label("Ver jogos zerados")
-                                .on_click(|_, _, cx| AppState::navigate(Route::Finished, cx)),
+                            Button::new("to-home")
+                                .label("Ir para o início")
+                                .on_click(|_, _, cx| AppState::navigate(Route::Home, cx)),
                         )
                     }),
             )

@@ -14,10 +14,19 @@ use crate::{
     toast,
 };
 
+/// The pages that list games of the catalogue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shelf {
+    Backlog,
+    Wishlist,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
-    Finished,
+    Home,
+    /// The whole catalogue.
     Library,
+    Shelf(Shelf),
     /// Results of the search bar.
     Search,
     Platform(Platform),
@@ -99,7 +108,7 @@ impl AppState {
             Phase::Setup
         };
         let route = if api.is_some() {
-            Route::Finished
+            Route::Home
         } else {
             Route::Settings
         };
@@ -107,7 +116,7 @@ impl AppState {
             config,
             phase,
             route,
-            previous_route: Route::Finished,
+            previous_route: Route::Home,
             library: Library::default(),
             integrations: IntegrationStatus::default(),
             matching: None,
@@ -223,7 +232,7 @@ impl AppState {
 
     pub fn back(cx: &mut App) {
         let previous = match Self::get(cx).previous_route {
-            Route::Game(_) => Route::Finished,
+            Route::Game(_) => Route::Home,
             route => route,
         };
         Self::navigate(previous, cx);
@@ -334,6 +343,11 @@ impl AppState {
             .filter(|price| price.discount_percent > 0)
     }
 
+    /// Percent off right now.
+    pub fn discount(&self, game: &Game) -> Option<u8> {
+        self.on_sale(game).map(|price| price.discount_percent)
+    }
+
     /// Looks up metadata for every game without a cover, one at a time to stay within the
     /// providers' rate limits.
     pub fn match_missing_covers(&mut self, cx: &mut Context<Self>) {
@@ -411,6 +425,13 @@ impl AppState {
             .platform_games
             .iter()
             .filter(move |game| game.game_id == Some(game_id))
+    }
+
+    pub fn on_shelf(&self, shelf: Shelf) -> impl Iterator<Item = &Game> {
+        self.library.games.iter().filter(move |game| match shelf {
+            Shelf::Backlog => game.data.status == Some(GameStatus::Backlog),
+            Shelf::Wishlist => game.data.status == Some(GameStatus::Wishlist),
+        })
     }
 
     pub fn count_with_status(&self, status: GameStatus) -> usize {

@@ -1,4 +1,4 @@
-//! The carousel on top of "Jogos Zerados": the last finished game, then the ones being played.
+//! The carousel on top of the home page: the games being played or, without any, the last finished.
 
 use std::time::Duration;
 
@@ -66,7 +66,7 @@ impl Banner {
             rotation: None,
             _state_changed: cx.observe(&AppState::global(cx), |this, state, cx| {
                 // Nobody reports the pointer leaving a banner that is no longer on screen.
-                if state.read(cx).route != Route::Finished {
+                if state.read(cx).route != Route::Home {
                     this.hovered = false;
                     this.previous = None;
                     this.rotation = None;
@@ -231,19 +231,11 @@ impl Render for Banner {
 }
 
 fn slides(state: &AppState) -> Vec<Slide> {
-    // The library comes with the latest finish first.
-    let finished = state.library.finished.first().and_then(|entry| {
-        Some(Slide {
-            game: state.game(entry.data.game_id)?.clone(),
-            kind: SlideKind::Finished(entry.clone()),
-        })
-    });
-    let shown = finished.as_ref().map(|slide| slide.game.id);
-    let playing = state
+    let playing: Vec<_> = state
         .library
         .games
         .iter()
-        .filter(|game| game.data.status == Some(GameStatus::Playing) && Some(game.id) != shown)
+        .filter(|game| game.data.status == Some(GameStatus::Playing))
         .map(|game| Slide {
             game: game.clone(),
             kind: SlideKind::Playing {
@@ -252,8 +244,19 @@ fn slides(state: &AppState) -> Vec<Slide> {
                     .map(|linked| linked.playtime_minutes)
                     .sum(),
             },
-        });
-    finished.into_iter().chain(playing).collect()
+        })
+        .collect();
+    if !playing.is_empty() {
+        return playing;
+    }
+    // The library comes with the latest finish first.
+    let finished = state.library.finished.first().and_then(|entry| {
+        Some(Slide {
+            game: state.game(entry.data.game_id)?.clone(),
+            kind: SlideKind::Finished(entry.clone()),
+        })
+    });
+    finished.into_iter().collect()
 }
 
 /// A slide: the art of the game with its title and details over it.

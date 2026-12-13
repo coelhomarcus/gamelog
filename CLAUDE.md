@@ -49,7 +49,7 @@ provider; it only talks to our backend. Provider credentials live only on the se
 
 ## Domain rules
 
-1. **"Jogos Zerados" (finished games) is curated by hand.** Rows in `finished_entries` are
+1. **"Zerados" (finished games) is curated by hand.** Rows in `finished_entries` are
    created, edited and deleted only by an explicit user action. Syncs, metadata matching
    and any future automation must never write to that table. Restoring a backup
    (`POST /api/restore`) is such an action: it replaces every table in one transaction.
@@ -58,7 +58,7 @@ provider; it only talks to our backend. Provider credentials live only on the se
    `FinishedEntry`.
 3. Account syncs (Steam, PlayStation, VNDB) write only to `platform_games`. A synced game
    enters the catalogue only when the user clicks to add it. `AccountList::Finished` is what
-   VNDB says; it may prefill the form for "Jogos Zerados", which the user still has to save.
+   VNDB says; it may prefill the form for "Zerados", which the user still has to save.
    A sync may link what it recognises without doubt (`matching::recognize`): `game_id` is the
    game and `finished_id` the playthrough. What the user linked or unlinked is never changed.
    The scheduled sync ignores an empty account: it is more likely a failure of the provider.

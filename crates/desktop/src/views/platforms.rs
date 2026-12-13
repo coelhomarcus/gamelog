@@ -70,7 +70,7 @@ struct Row {
     game: PlatformGame,
     /// Not linked, but the catalogue has a game with this title.
     same_title: bool,
-    /// The linked game already has an entry in "Jogos Zerados".
+    /// The linked game already has an entry in "Zerados".
     finished_here: bool,
 }
 
@@ -665,6 +665,6 @@ fn add_finished(index: usize, game: &PlatformGame) -> Button {
     let source = game.clone();
     Button::new(("finish", index))
         .label("Zerei")
-        .tooltip("Registrar em Jogos Zerados")
+        .tooltip("Registrar como zerado")
         .on_click(move |_, window, cx| FinishedForm::open_from_account(&source, window, cx))
 }

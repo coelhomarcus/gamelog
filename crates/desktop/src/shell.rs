@@ -17,17 +17,18 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     format,
     images::{self, ImageSize, Picture},
-    state::{AppState, Phase, Route, notify_error},
+    state::{AppState, Phase, Route, Shelf, notify_error},
     theme::{self, color},
     toast,
     views::{
-        finished::FinishedView,
         game_form::text_input,
         game_page,
+        home::HomeView,
         library::LibraryView,
         platforms::{PlatformView, overview},
         search::SearchView,
         settings::SettingsView,
+        shelf::ShelfView,
         stats::StatsView,
         tiles,
     },
@@ -37,7 +38,8 @@ use crate::{
 pub const SIDEBAR_WIDTH: Pixels = px(228.);
 const TITLE_BAR_HEIGHT: Pixels = px(56.);
 const SEARCH_WIDTH: Pixels = px(520.);
-const MAX_PLAYING: usize = 6;
+/// The others are in the carousel of the home page.
+const MAX_PLAYING: usize = 5;
 const AVATAR_SIZE: Pixels = px(30.);
 /// From one overlapped avatar to the next.
 const AVATAR_STEP: Pixels = px(22.);
@@ -51,8 +53,10 @@ pub struct Shell {
     /// Takes the focus on a click outside any field, so the search bar lets go of it.
     focus_handle: FocusHandle,
     search_input: Entity<InputState>,
-    finished: Entity<FinishedView>,
+    home: Entity<HomeView>,
     library: Entity<LibraryView>,
+    backlog: Entity<ShelfView>,
+    wishlist: Entity<ShelfView>,
     search: Entity<SearchView>,
     steam: Entity<PlatformView>,
     playstation: Entity<PlatformView>,
@@ -80,7 +84,9 @@ impl Shell {
         });
         Self {
             focus_handle: cx.focus_handle(),
-            finished: cx.new(FinishedView::new),
+            home: cx.new(HomeView::new),
+            backlog: cx.new(|_| ShelfView::new(Shelf::Backlog)),
+            wishlist: cx.new(|_| ShelfView::new(Shelf::Wishlist)),
             library: cx.new(|_| LibraryView::new()),
             search: cx.new(|cx| SearchView::new(search_input.clone(), cx)),
             steam: cx.new(|cx| PlatformView::new(Platform::Steam, window, cx)),
@@ -208,7 +214,6 @@ impl Shell {
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let state = AppState::get(cx);
         let route = state.route;
-        let finished = state.library.finished.len();
         let current: Vec<(i64, GameInput)> = state
             .library
             .games
@@ -217,7 +222,7 @@ impl Shell {
             .take(MAX_PLAYING)
             .map(|game| (game.id, game.data.clone()))
             .collect();
-        let playing = state.count_with_status(GameStatus::Playing);
+        let total = state.library.games.len();
         let account = |platform: Platform, icon: IconName| {
             let count = overview(platform, state);
             let expired =
@@ -246,64 +251,105 @@ impl Shell {
             account(Platform::Playstation, IconName::Gamepad2),
             account(Platform::Vndb, IconName::BookOpen),
         ];
-        let shortcuts: Vec<_> = current
-            .into_iter()
-            .map(|(id, game)| game_shortcut(id, game, route, cx))
-            .collect();
-
-        v_flex()
-            .flex_none()
-            .w(SIDEBAR_WIDTH)
-            .h_full()
-            .px_3()
-            .pt_3()
-            .pb_3()
-            .gap_0p5()
-            .border_r_1()
-            .border_color(color(theme::BORDER))
-            .child(nav_heading("Coleção"))
-            .child(nav_item(
-                Route::Finished,
-                IconName::Trophy,
-                "Jogos Zerados",
-                Some(finished),
-                route,
-            ))
-            .child(nav_item(
+        let backlog = state.on_shelf(Shelf::Backlog).count();
+        let wished = state.on_shelf(Shelf::Wishlist).count();
+        let on_sale = state
+            .on_shelf(Shelf::Wishlist)
+            .filter(|game| state.on_sale(game).is_some())
+            .count();
+        let collection = [
+            nav_item(
                 Route::Library,
                 IconName::LibraryBig,
                 "Biblioteca",
-                (playing > 0).then_some(playing),
+                (total > 0).then_some(total),
                 route,
-            ))
-            .child(nav_item(
+            ),
+            nav_item(
+                Route::Shelf(Shelf::Backlog),
+                IconName::Layers,
+                "Backlog",
+                (backlog > 0).then_some(backlog),
+                route,
+            ),
+            // The sales take the place of the count: they are what makes one open the page.
+            nav_item(
+                Route::Shelf(Shelf::Wishlist),
+                IconName::Heart,
+                "Desejados",
+                (wished > 0 && on_sale == 0).then_some(wished),
+                route,
+            )
+            .when(on_sale > 0, |this| {
+                this.child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(color(theme::SUCCESS))
+                        .child(format!("{on_sale} em promo")),
+                )
+            }),
+            nav_item(
                 Route::Stats,
                 IconName::ChartColumn,
                 "Estatísticas",
                 None,
                 route,
-            ))
-            .child(nav_heading("Contas").mt_4())
-            .children(account_items)
+            ),
+        ];
+        let shortcuts: Vec<_> = current
+            .into_iter()
+            .map(|(id, game)| game_shortcut(id, game, route, cx))
+            .collect();
+        let has_shortcuts = !shortcuts.is_empty();
+
+        v_flex()
+            .flex_none()
+            .w(SIDEBAR_WIDTH)
+            .h_full()
+            .py_3()
+            .gap_0p5()
+            .border_r_1()
+            .border_color(color(theme::BORDER))
             .child(
+                // A small window has no room for everything, so this part scrolls.
                 v_flex()
+                    .id("sidebar-nav")
                     .flex_1()
                     .min_h_0()
-                    .overflow_hidden()
+                    .overflow_y_scroll()
+                    .px_3()
                     .gap_0p5()
-                    .when(!shortcuts.is_empty(), |this| {
-                        this.child(nav_heading("Jogando agora").mt_4())
+                    .child(nav_item(
+                        Route::Home,
+                        IconName::House,
+                        "Início",
+                        None,
+                        route,
+                    ))
+                    .when(has_shortcuts, |this| {
+                        this.child(nav_heading("Jogando agora").mt_3())
                     })
-                    .children(shortcuts),
+                    .children(shortcuts)
+                    .child(nav_heading("Coleção").mt_3())
+                    .children(collection)
+                    .child(nav_heading("Contas").mt_3())
+                    .children(account_items),
             )
-            .child(nav_item(
-                Route::Settings,
-                IconName::Settings,
-                "Configurações",
-                None,
-                route,
-            ))
-            .children(self.account_group(cx))
+            .child(
+                v_flex()
+                    .flex_none()
+                    .px_3()
+                    .gap_0p5()
+                    .child(nav_item(
+                        Route::Settings,
+                        IconName::Settings,
+                        "Configurações",
+                        None,
+                        route,
+                    ))
+                    .children(self.account_group(cx)),
+            )
     }
 
     fn content(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -338,8 +384,10 @@ impl Shell {
                     .into_any_element()
             }
             Phase::Ready => match route {
-                Route::Finished => self.finished.clone().into_any_element(),
+                Route::Home => self.home.clone().into_any_element(),
                 Route::Library => self.library.clone().into_any_element(),
+                Route::Shelf(Shelf::Backlog) => self.backlog.clone().into_any_element(),
+                Route::Shelf(Shelf::Wishlist) => self.wishlist.clone().into_any_element(),
                 Route::Search => self.search.clone().into_any_element(),
                 Route::Platform(Platform::Steam) => self.steam.clone().into_any_element(),
                 Route::Platform(Platform::Vndb) => self.vndb.clone().into_any_element(),
@@ -383,6 +431,7 @@ impl Render for Shell {
 
 fn nav_heading(label: &'static str) -> Div {
     div()
+        .flex_none()
         .px_3()
         .pt_2()
         .pb_1()

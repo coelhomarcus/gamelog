@@ -2,7 +2,8 @@
 
 use chrono::NaiveDate;
 use gamelog_shared::{FinishedEntry, Game, GameStatus};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 
 use crate::{
@@ -25,8 +26,8 @@ const COLUMN: Pixels = px(120.);
 
 /// What one tile shows, copied out of the state so rendering can load images.
 pub struct Tile {
-    /// Unique on the screen. A game finished twice has two tiles.
-    key: u64,
+    /// Unique on the screen. A game finished twice has two tiles, or three if it is being replayed.
+    key: ElementId,
     game_id: i64,
     pub title: String,
     developer: Option<String>,
@@ -47,15 +48,23 @@ enum Details {
         time: usize,
     },
     Catalogued {
-        status: Option<GameStatus>,
+        about: About,
         released: Option<NaiveDate>,
     },
 }
 
+/// What matters about a game that is not finished, which depends on the page it is on.
+enum About {
+    Status(Option<GameStatus>),
+    /// How long the story takes.
+    Time(Option<String>),
+    Price(Option<String>),
+}
+
 impl Tile {
-    fn new(key: i64, game: &Game, system: Option<String>, details: Details) -> Self {
+    fn new(key: ElementId, game: &Game, system: Option<String>, details: Details) -> Self {
         Self {
-            key: key as u64,
+            key,
             game_id: game.id,
             title: game.data.title.clone(),
             developer: game.data.developer.clone(),
@@ -74,17 +83,44 @@ impl Tile {
             rating: entry.data.rating,
             time,
         };
-        Self::new(entry.id, game, entry.data.platform.clone(), details)
+        Self::new(
+            ("playthrough", entry.id as u64).into(),
+            game,
+            entry.data.platform.clone(),
+            details,
+        )
     }
 
-    pub fn catalogued(game: &Game, discount: Option<u8>) -> Self {
+    pub fn catalogued(game: &Game, state: &AppState) -> Self {
+        Self::unfinished(game, About::Status(game.data.status), state)
+    }
+
+    /// A game of the backlog, where the status goes without saying.
+    pub fn to_play(game: &Game, state: &AppState) -> Self {
+        let time = game.time_to_beat.as_ref().and_then(|time| time.main);
+        Self::unfinished(game, About::Time(time.map(format::hours)), state)
+    }
+
+    pub fn wished(game: &Game, state: &AppState) -> Self {
+        let price = state
+            .price_of(game)
+            .map(|price| price.current_formatted.clone());
+        Self::unfinished(game, About::Price(price), state)
+    }
+
+    fn unfinished(game: &Game, about: About, state: &AppState) -> Self {
         let details = Details::Catalogued {
-            status: game.data.status,
+            about,
             released: game.data.release_date,
         };
         Self {
-            discount,
-            ..Self::new(game.id, game, game.data.platform.clone(), details)
+            discount: state.discount(game),
+            ..Self::new(
+                ("game", game.id as u64).into(),
+                game,
+                game.data.platform.clone(),
+                details,
+            )
         }
     }
 }
@@ -128,6 +164,20 @@ pub fn render(tiles: Vec<Tile>, window: &Window, cx: &mut App) -> Div {
     }
 }
 
+/// Tiles side by side, always as cards. Give it at most as many as `columns` says.
+pub fn line(tiles: Vec<Tile>, window: &Window, cx: &mut App) -> Div {
+    let (_, width) = columns(Shape::Portrait, window);
+    let cards: Vec<_> = tiles
+        .into_iter()
+        .map(|tile| card(tile, width, cx))
+        .collect();
+    h_flex()
+        .flex_none()
+        .items_start()
+        .gap(GRID_GAP)
+        .children(cards)
+}
+
 fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
     let game_id = tile.game_id;
     let image = cover_image(
@@ -153,12 +203,12 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
             .children(tile.system.map(system_tag))
             .child(div().flex_1())
             .children(rating.map(rating_badge)),
-        Details::Catalogued { status, .. } => details
-            .children(status.map(status_badge))
+        Details::Catalogued { about, .. } => details
+            .children(about_badge(about))
             .children(tile.system.map(system_tag)),
     };
     v_flex()
-        .id(("tile", tile.key))
+        .id(tile.key)
         .group("tile")
         .w(width)
         .gap_2()
@@ -200,10 +250,31 @@ fn replay(time: usize) -> Option<Div> {
     (time > 1).then(|| tag(format!("{time}ª vez")).text_color(color(theme::ACCENT)))
 }
 
+fn about_badge(about: About) -> Option<Div> {
+    match about {
+        About::Status(status) => status.map(status_badge),
+        About::Time(time) => time.map(|time| {
+            h_flex()
+                .flex_none()
+                .gap_1()
+                .child(Icon::new(IconName::Clock).size_3())
+                .child(time)
+        }),
+        About::Price(price) => price.map(|price| div().flex_none().child(price)),
+    }
+}
+
 fn list_heading(details: &Details) -> impl IntoElement + use<> {
     let names = match details {
         Details::Finished { .. } => ["Plataforma", "Terminado em", "Duração", "Nota"],
-        Details::Catalogued { .. } => ["Plataforma", "Situação", "Lançamento", ""],
+        Details::Catalogued { about, .. } => {
+            let about = match about {
+                About::Status(_) => "Situação",
+                About::Time(_) => "Tempo para zerar",
+                About::Price(_) => "Preço",
+            };
+            ["Plataforma", about, "Lançamento", ""]
+        }
     };
     h_flex()
         .px_3()
@@ -239,7 +310,7 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
         cx,
     );
     h_flex()
-        .id(("tile", tile.key))
+        .id(tile.key)
         .px_3()
         .py_2()
         .gap_4()
@@ -286,8 +357,8 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
                 .child(cell().children(on.map(format::date)))
                 .child(cell().children(days.map(format::days)))
                 .child(cell().children(rating.map(|rating| stars(rating, px(14.))))),
-            Details::Catalogued { status, released } => this
-                .child(cell().children(status.map(status_badge)))
+            Details::Catalogued { about, released } => this
+                .child(cell().children(about_badge(about)))
                 .child(cell().children(released.map(format::date))),
         })
 }

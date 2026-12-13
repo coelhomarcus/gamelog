@@ -390,8 +390,8 @@ fn tools(game: &Game) -> impl IntoElement + use<> {
                         "O jogo sai do catálogo. Não dá para desfazer.".to_owned()
                     } else {
                         format!(
-                            "O jogo sai do catálogo, junto com {} em Jogos Zerados. Não dá para desfazer.",
-                            format::count(finished, "registro", "registros")
+                            "O jogo sai do catálogo, junto com {}. Não dá para desfazer.",
+                            format::count(finished, "registro de zerado", "registros de zerado")
                         )
                     };
                     confirm_removal(

@@ -5,9 +5,11 @@
 A personal game catalogue: a native Windows app in Rust (GPUI) and a Rust backend meant to
 run on a private server. One user, no accounts.
 
-- **Jogos Zerados**: every finished game, with dates, platform, rating and notes. Only
-  edited by hand; no sync ever writes to it.
-- **Biblioteca**: what is being played, waiting, wished for, paused or dropped.
+- **Início**: what is being played, what could come next, wished games on sale and the last
+  finished ones.
+- **Biblioteca**: every game. The finished ones come first, by year, with dates, platform, rating
+  and notes. Those are only edited by hand; no sync ever writes to them.
+- **Backlog** and **Desejados**: what is left to play and what is wished for.
 - **Integrations**: IGDB, VNDB, Steam, PlayStation, SteamGridDB, iiDB and HowLongToBeat.
 
 Architecture and conventions are in [CLAUDE.md](CLAUDE.md).
