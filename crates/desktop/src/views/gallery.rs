@@ -2,7 +2,7 @@
 
 use gamelog_shared::Screenshot;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, WindowExt as _, h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::{Icon, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::{prelude::*, *};
 
 use crate::{
@@ -43,7 +43,7 @@ pub fn open_viewer(
     let title = title.into();
     let gallery = cx.new(|cx| Gallery::new(subject, index, true, cx));
     let focus = gallery.read(cx).focus_handle.clone();
-    window.open_dialog(cx, move |dialog, window, _| {
+    crate::widgets::open_dialog(window, cx, move |dialog, window, _| {
         dialog
             .title(title.clone())
             .w(viewer_width(window) + DIALOG_FRAME)

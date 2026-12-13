@@ -107,7 +107,7 @@ impl FinishedForm {
     ) -> Entity<Self> {
         let form = cx.new(|cx| Self::new(game, entry_id, input, window, cx));
         let shown = form.clone();
-        window.open_dialog(cx, move |dialog, _, _| {
+        crate::widgets::open_dialog(window, cx, move |dialog, _, _| {
             let on_enter = shown.clone();
             dialog
                 .title(heading)

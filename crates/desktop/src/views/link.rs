@@ -165,7 +165,7 @@ impl LinkDialog {
             }
             view
         });
-        window.open_dialog(cx, move |dialog, _, _| {
+        crate::widgets::open_dialog(window, cx, move |dialog, _, _| {
             dialog
                 .title("Vincular ao catálogo")
                 .w(px(600.))
@@ -447,7 +447,7 @@ impl AccountPicker {
                 search,
             }
         });
-        window.open_dialog(cx, move |dialog, _, _| {
+        crate::widgets::open_dialog(window, cx, move |dialog, _, _| {
             dialog
                 .title("Vincular a um jogo das contas")
                 .w(px(600.))

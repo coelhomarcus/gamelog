@@ -7,7 +7,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, Icon, WindowExt as _,
     button::{Button, ButtonVariant, ButtonVariants as _},
-    dialog::DialogButtonProps,
+    dialog::{Dialog, DialogButtonProps, DialogEntrance},
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
@@ -74,6 +74,18 @@ impl Shape {
 }
 
 /// A portrait cover.
+/// Opens a dialog the way every dialog of the app opens. gpui-component slides dialogs down from
+/// the top of the window by default; a fade where the dialog rests feels less abrupt.
+pub fn open_dialog(
+    window: &mut Window,
+    cx: &mut App,
+    build: impl Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static,
+) {
+    window.open_dialog(cx, move |dialog, window, cx| {
+        build(dialog.entrance(DialogEntrance::Fade), window, cx)
+    });
+}
+
 pub fn cover(game: &GameInput, width: Pixels, cx: &mut App) -> Div {
     cover_image(
         &game.title,

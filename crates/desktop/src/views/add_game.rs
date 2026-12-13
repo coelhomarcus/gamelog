@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gamelog_shared::{GameInput, GameStatus, SearchResult};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{WindowExt as _, button::Button, h_flex, input::InputState, v_flex};
+use gpui_kit::component::{button::Button, h_flex, input::InputState, v_flex};
 use gpui_kit::{prelude::*, *};
 
 use crate::{
@@ -52,7 +52,7 @@ impl AddGame {
                 form: None,
             }
         });
-        window.open_dialog(cx, move |dialog, _, _| {
+        crate::widgets::open_dialog(window, cx, move |dialog, _, _| {
             let on_enter = view.clone();
             dialog
                 .title("Adicionar jogo")

@@ -48,7 +48,7 @@ pub fn open(game: PlatformGame, window: &mut Window, cx: &mut App) {
         game,
     });
     let focus = view.read(cx).gallery.read(cx).focus_handle();
-    window.open_dialog(cx, move |dialog, window, _| {
+    crate::widgets::open_dialog(window, cx, move |dialog, window, _| {
         dialog
             .title(title.clone())
             .w(content_width(window) + DIALOG_FRAME)

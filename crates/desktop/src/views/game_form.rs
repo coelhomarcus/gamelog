@@ -70,7 +70,7 @@ impl GameForm {
         cx: &mut App,
     ) {
         let form = cx.new(|cx| Self::new(id, game, None, window, cx));
-        window.open_dialog(cx, move |dialog, _, _| {
+        crate::widgets::open_dialog(window, cx, move |dialog, _, _| {
             let on_enter = form.clone();
             dialog
                 .title(heading)

@@ -111,7 +111,7 @@ impl ArtworkPicker {
             picker.find_game(window, cx);
             picker
         });
-        window.open_dialog(cx, move |dialog, _, _| {
+        crate::widgets::open_dialog(window, cx, move |dialog, _, _| {
             dialog
                 .title("Trocar imagens")
                 .w(px(820.))

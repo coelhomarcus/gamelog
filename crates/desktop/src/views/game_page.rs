@@ -686,7 +686,7 @@ fn open_metadata_search(game: Game, window: &mut Window, cx: &mut App) {
         )
         .with_input()
     });
-    window.open_dialog(cx, move |dialog, _, _| {
+    crate::widgets::open_dialog(window, cx, move |dialog, _, _| {
         dialog
             .title("Buscar informações")
             .w(px(860.))
