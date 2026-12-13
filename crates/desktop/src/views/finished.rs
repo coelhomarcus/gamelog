@@ -358,6 +358,7 @@ fn banner(width: Pixels, cx: &mut App) -> Option<impl IntoElement + use<>> {
             )
             .child(
                 div()
+                    .id("outline")
                     .absolute()
                     .inset_0()
                     .rounded(BANNER_RADIUS)

@@ -281,6 +281,7 @@ fn column_chart(id: &'static str, data: Vec<(String, usize)>) -> impl IntoElemen
                         )
                         .child(
                             div()
+                                .id("bar")
                                 .w_full()
                                 .max_w(px(44.))
                                 .h(px(height))

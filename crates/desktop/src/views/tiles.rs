@@ -170,6 +170,8 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
                 // Drawn over the image, so it does not change size when the outline shows up.
                 .child(
                     div()
+                        // Without an id GPUI never repaints it when the pointer leaves.
+                        .id("outline")
                         .absolute()
                         .inset_0()
                         .rounded(px(8.))

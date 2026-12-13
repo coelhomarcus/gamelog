@@ -354,6 +354,8 @@ fn render_card(
     const PADDING: Pixels = px(8.);
     let game = &row.game;
     v_flex()
+        // Without an id GPUI never repaints the hover when the pointer leaves.
+        .id(("account-card", index))
         .flex_none()
         .w(width)
         .p(PADDING)
@@ -402,6 +404,7 @@ fn render_row(index: usize, row: &Row, cx: &mut App) -> AnyElement {
         .px(PAGE_PADDING)
         .child(
             h_flex()
+                .id(("account-row", index))
                 .h(ROW_HEIGHT)
                 .px_3()
                 .gap_4()
