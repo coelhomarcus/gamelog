@@ -153,7 +153,7 @@ impl Shell {
             backlog: cx.new(|_| BacklogView::new()),
             wishlist: cx.new(|_| WishlistView::new()),
             upcoming: cx.new(|_| UpcomingView::new()),
-            library: cx.new(|_| LibraryView::new()),
+            library: cx.new(LibraryView::new),
             search: cx.new(|cx| SearchView::new(search_input.clone(), cx)),
             steam: cx.new(|cx| PlatformView::new(Platform::Steam, window, cx)),
             playstation: cx.new(|cx| PlatformView::new(Platform::Playstation, window, cx)),

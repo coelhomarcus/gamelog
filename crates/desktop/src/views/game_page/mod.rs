@@ -21,7 +21,8 @@ use crate::{
     theme::{self, TypeScale as _, color},
     views::{
         artwork_picker::ArtworkPicker, finished_form::FinishedForm, friends, game_form::GameForm,
-        game_form::text_input, search_panel::SearchPanel, tiles::PAGE_PADDING, wish_dialog,
+        game_form::text_input, library::show_genre, search_panel::SearchPanel, tiles::PAGE_PADDING,
+        wish_dialog,
     },
     widgets::{
         Backdrop, aspect_ratio, backdrop, confirm_removal, cover, dialog_body_height,
@@ -435,24 +436,34 @@ fn facts(game: &Game) -> Div {
     let data = &game.data;
     let heading =
         |label: &'static str| div().text_sm().text_color(color(theme::MUTED)).child(label);
-    let tags =
-        |label: &'static str, values: Vec<Div>| {
-            (!values.is_empty()).then(|| {
-                v_flex().gap_2().child(heading(label)).child(
-                    h_flex()
-                        .flex_wrap()
-                        .gap_1p5()
-                        .children(values.into_iter().map(|value| {
-                            value
-                                .px_2()
-                                .py_1()
-                                .border_1()
-                                .border_color(color(theme::BORDER))
-                                .text_color(color(theme::TEXT))
-                        })),
-                )
-            })
-        };
+    let framed = |value: Div| {
+        value
+            .px_2()
+            .py_1()
+            .border_1()
+            .border_color(color(theme::BORDER))
+            .text_color(color(theme::TEXT))
+    };
+    let tags = |label: &'static str, values: Vec<AnyElement>| {
+        (!values.is_empty()).then(|| {
+            v_flex()
+                .gap_2()
+                .child(heading(label))
+                .child(h_flex().flex_wrap().gap_1p5().children(values))
+        })
+    };
+    let plain = |value: Div| framed(value).into_any_element();
+    // A genre leads to the other games of the catalogue that have it.
+    let genres = data.genres.iter().enumerate().map(|(index, genre)| {
+        let shown = SharedString::from(genre.clone());
+        framed(tag(genre.clone()))
+            .id(("genre", index))
+            .cursor_pointer()
+            .hover(|this| this.border_color(color(theme::PRIMARY)))
+            .tooltip(|window, cx| Tooltip::new("Ver na biblioteca").build(window, cx))
+            .on_click(move |_, _, cx| show_genre(shown.clone(), cx))
+            .into_any_element()
+    });
     let pages = [
         data.steam_app_id
             .map(|id| ("Steam", format!("https://store.steampowered.com/app/{id}"))),
@@ -465,20 +476,23 @@ fn facts(game: &Game) -> Div {
         .gap_5()
         .children(tags(
             "Plataforma",
-            data.platform.clone().map(system_tag).into_iter().collect(),
+            data.platform
+                .clone()
+                .map(system_tag)
+                .map(plain)
+                .into_iter()
+                .collect(),
         ))
         .children(tags(
             "Começou em",
             data.started_on
                 .map(format::date)
                 .map(tag)
+                .map(plain)
                 .into_iter()
                 .collect(),
         ))
-        .children(tags(
-            "Gêneros",
-            data.genres.iter().cloned().map(tag).collect(),
-        ))
+        .children(tags("Gêneros", genres.collect()))
         .children((!pages.is_empty()).then(|| {
             v_flex()
                 .items_start()

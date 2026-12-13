@@ -10,14 +10,17 @@ use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use gamelog_shared::{FinishedEntry, Game, GameStatus};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
+    Icon,
     button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
+    h_flex,
+    tooltip::Tooltip,
+    v_flex,
 };
 use gpui_kit::{prelude::*, *};
 
 use crate::{
     format,
-    state::AppState,
+    state::{AppState, Route},
     views::{
         add_game::AddGame,
         tiles::{self, PAGE_PADDING, Tile},
@@ -112,8 +115,22 @@ struct Item {
 pub struct LibraryView {
     filter: Filter,
     system: Option<SharedString>,
+    /// Only the games of this genre, chosen on the page of a game.
+    genre: Option<SharedString>,
     sort: Sort,
     scroll: ScrollHandle,
+    _genre_asked: Subscription,
+}
+
+/// Asks the library to show the games of a genre.
+pub struct ShowGenre(SharedString);
+
+impl EventEmitter<ShowGenre> for AppState {}
+
+/// Opens the library on the games of `genre`, with no other filter in the way.
+pub fn show_genre(genre: SharedString, cx: &mut App) {
+    AppState::global(cx).update(cx, |_, cx| cx.emit(ShowGenre(genre)));
+    AppState::navigate(Route::Library, cx);
 }
 
 /// Every playthrough with its game and its tile, the latest finish first.
@@ -149,13 +166,35 @@ fn unfinished(state: &AppState) -> impl Iterator<Item = &Game> {
 }
 
 impl LibraryView {
-    pub fn new() -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let asked = cx.subscribe(&AppState::global(cx), |this, _, ShowGenre(genre), cx| {
+            this.filter = Filter::All;
+            this.system = None;
+            this.choose_genre(Some(genre.clone()), cx);
+        });
         Self {
             filter: Filter::default(),
             system: None,
+            genre: None,
             sort: Sort::default(),
             scroll: ScrollHandle::new(),
+            _genre_asked: asked,
         }
+    }
+
+    fn of_genre(&self, game: &Game) -> bool {
+        self.genre.as_ref().is_none_or(|wanted| {
+            game.data
+                .genres
+                .iter()
+                .any(|genre| genre == wanted.as_ref())
+        })
+    }
+
+    fn choose_genre(&mut self, genre: Option<SharedString>, cx: &mut Context<Self>) {
+        self.genre = genre;
+        self.scroll.set_offset(Point::default());
+        cx.notify();
     }
 
     fn on_system(&self, system: &Option<String>) -> bool {
@@ -167,8 +206,10 @@ impl LibraryView {
     fn items(&self, cx: &App) -> Vec<Item> {
         let state = AppState::get(cx);
         let playthroughs = latest(state)
-            .filter(|(entry, ..)| {
-                !matches!(self.filter, Filter::Status(_)) && self.on_system(&entry.data.platform)
+            .filter(|(entry, game, _)| {
+                !matches!(self.filter, Filter::Status(_))
+                    && self.on_system(&entry.data.platform)
+                    && self.of_genre(game)
             })
             .map(|(entry, game, tile)| Item {
                 group: Group::finished(entry.data.finished_on),
@@ -183,7 +224,7 @@ impl LibraryView {
                 Filter::Finished => false,
                 Filter::Status(status) => game.data.status == Some(status),
             })
-            .filter(|game| self.on_system(&game.data.platform))
+            .filter(|game| self.on_system(&game.data.platform) && self.of_genre(game))
             .map(|game| Item {
                 group: Group::unfinished(game.data.status),
                 rating: None,
@@ -209,7 +250,7 @@ impl LibraryView {
         let state = AppState::get(cx);
         // How many of the chosen system each one shows.
         let finished = latest(state)
-            .filter(|(entry, ..)| self.on_system(&entry.data.platform))
+            .filter(|(entry, game, _)| self.on_system(&entry.data.platform) && self.of_genre(game))
             .count();
         let mut filters = vec![
             // Without a number: a game finished twice is here twice, so it would not match the header.
@@ -220,7 +261,7 @@ impl LibraryView {
             let filter = Filter::Status(status);
             let count = state
                 .with_status(status)
-                .filter(|game| self.on_system(&game.data.platform))
+                .filter(|game| self.on_system(&game.data.platform) && self.of_genre(game))
                 .count();
             if state.count_with_status(status) > 0 || self.filter == filter {
                 filters.push((filter, format!("{} {count}", format::status_group(status))));
@@ -265,7 +306,20 @@ impl LibraryView {
             }))
             .into_any_element()
         });
-        let options: Vec<AnyElement> = std::iter::once(every).chain(systems).collect();
+        // The genre is chosen elsewhere, so here it can only be taken away.
+        let genre = self.genre.clone().map(|genre| {
+            choice("genre", format!("Gênero: {genre}"), true)
+                .gap_1p5()
+                .child(Icon::new(IconName::X).size_3p5())
+                .tooltip(|window, cx| Tooltip::new("Mostrar todos os gêneros").build(window, cx))
+                .on_click(cx.listener(|this, _, _, cx| this.choose_genre(None, cx)))
+                .into_any_element()
+        });
+        let options: Vec<AnyElement> = genre
+            .into_iter()
+            .chain(std::iter::once(every))
+            .chain(systems)
+            .collect();
         choices(options)
     }
 }
