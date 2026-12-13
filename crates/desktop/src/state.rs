@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use gamelog_shared::{
-    AccountList, AchievementReport, FinishedEntry, Game, GameStatus, HidePlatformGame,
-    IntegrationStatus, Library, Platform, PlatformGame, StorePrice,
+    AccountList, AccountProfile, AchievementReport, FinishedEntry, Game, GameStatus,
+    HidePlatformGame, IntegrationStatus, Library, Platform, PlatformGame, StorePrice,
 };
 use gpui_kit::component::{WindowExt as _, notification::Notification};
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Window};
@@ -78,6 +78,8 @@ pub struct AppState {
     pub prices: HashMap<i64, StorePrice>,
     /// The prices were asked for and have not arrived.
     pub prices_pending: bool,
+    /// The connected accounts as the sidebar shows them.
+    pub profiles: Vec<AccountProfile>,
     /// Achievements of the games opened since the app started.
     pub achievements: HashMap<i64, Achievements>,
     api: Option<Api>,
@@ -112,6 +114,7 @@ impl AppState {
             time_lookups: HashMap::new(),
             prices: HashMap::new(),
             prices_pending: false,
+            profiles: Vec::new(),
             achievements: HashMap::new(),
             api,
         });
@@ -250,6 +253,7 @@ impl AppState {
                         this.library = library;
                         this.phase = Phase::Ready;
                         this.load_prices(cx);
+                        this.load_profiles(cx);
                     }
                     Err(error) => this.phase = Phase::Failed(error.to_string().into()),
                 }
@@ -265,6 +269,23 @@ impl AppState {
 
     /// Asks for the Steam prices of the catalogue. Prices are a bonus, so a failure leaves the
     /// ones already known and says nothing.
+    /// A bonus: without it the sidebar just has no avatars.
+    fn load_profiles(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else { return };
+        let request = api.spawn(|api| api.account_profiles());
+        cx.spawn(async move |this, cx| {
+            let Ok(profiles) = flatten(request.await) else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.profiles = profiles;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn load_prices(&mut self, cx: &mut Context<Self>) {
         let Some(api) = self.api.clone() else { return };
         let app_ids: Vec<i64> = self

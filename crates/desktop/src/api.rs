@@ -11,9 +11,10 @@ use std::{
 };
 
 use gamelog_shared::{
-    AchievementReport, AddPlatformGame, Artwork, ArtworkKind, ErrorBody, FinishedEntry,
-    FinishedInput, Game, GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
-    MatchReport, Platform, PlatformGame, Provider, SearchResult, StorePrice, SyncReport,
+    AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkKind, ErrorBody,
+    FinishedEntry, FinishedInput, Game, GameInput, HidePlatformGame, IntegrationStatus, Library,
+    LinkPlatformGame, MatchReport, Platform, PlatformGame, Provider, SearchResult, StorePrice,
+    SyncReport,
 };
 use reqwest::{Client, Method, RequestBuilder, StatusCode, Url};
 use serde::{Serialize, de::DeserializeOwned};
@@ -191,6 +192,11 @@ impl Api {
 
     pub async fn achievements(&self, game_id: i64) -> ApiResult<AchievementReport> {
         self.get(&format!("games/{game_id}/achievements")).await
+    }
+
+    /// Name and avatar of the connected accounts that have them.
+    pub async fn account_profiles(self) -> ApiResult<Vec<AccountProfile>> {
+        self.get("accounts/profiles").await
     }
 
     /// Prices of the apps Steam sells. Free ones are left out.

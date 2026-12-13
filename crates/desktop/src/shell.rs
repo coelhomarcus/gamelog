@@ -14,7 +14,8 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::*, *};
 
 use crate::{
-    format, images,
+    format,
+    images::{self, ImageSize, Picture},
     state::{AppState, Phase, Route},
     theme::{self, color},
     views::{
@@ -28,13 +29,14 @@ use crate::{
         stats::StatsView,
         tiles,
     },
-    widgets::{cover, empty_state},
+    widgets::{cover, empty_state, placeholder},
 };
 
 pub const SIDEBAR_WIDTH: Pixels = px(228.);
 const TITLE_BAR_HEIGHT: Pixels = px(56.);
 const SEARCH_WIDTH: Pixels = px(520.);
 const MAX_PLAYING: usize = 6;
+const AVATAR_SIZE: Pixels = px(30.);
 
 static LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
     let svg = include_bytes!("../assets/logo.svg").to_vec();
@@ -54,6 +56,8 @@ pub struct Shell {
     stats: Entity<StatsView>,
     settings: Entity<SettingsView>,
     last_route: Route,
+    /// The account whose avatar the pointer is on, named beside the group.
+    hovered_account: Option<Platform>,
     _state_changed: Subscription,
     _shortcuts: Subscription,
 }
@@ -88,6 +92,7 @@ impl Shell {
                 },
             ),
             last_route: AppState::get(cx).route,
+            hovered_account: None,
             _shortcuts: shortcuts,
             search_input,
         }
@@ -252,6 +257,7 @@ impl Shell {
                 None,
                 route,
             ))
+            .children(self.account_group(cx))
     }
 
     fn content(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -412,4 +418,98 @@ fn nav_item(
                 .text_color(color(theme::MUTED))
                 .child(count.to_string())
         }))
+}
+
+impl Shell {
+    /// The avatars of the connected accounts, overlapped, with the name of one beside them: the
+    /// one under the pointer, or the first. A click opens that account.
+    fn account_group(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let profiles = AppState::get(cx).profiles.clone();
+        let named = self
+            .hovered_account
+            .and_then(|platform| profiles.iter().find(|p| p.platform == platform))
+            .or(profiles.first())?
+            .clone();
+        let avatars: Vec<_> = profiles
+            .iter()
+            .enumerate()
+            .map(|(index, profile)| {
+                let platform = profile.platform;
+                let picture = profile
+                    .avatar_url
+                    .as_deref()
+                    .map(|url| images::picture(url, ImageSize::Thumb, cx));
+                let face = match picture {
+                    Some(Picture::Ready(image)) => img(image)
+                        .size_full()
+                        .rounded_full()
+                        .object_fit(ObjectFit::Cover)
+                        .into_any_element(),
+                    Some(Picture::Loading) => {
+                        placeholder().size_full().rounded_full().into_any_element()
+                    }
+                    Some(Picture::Missing) | None => div()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color(theme::STRONG))
+                        .child(profile.name.chars().next().unwrap_or('?').to_string())
+                        .into_any_element(),
+                };
+                div()
+                    // Without an id GPUI never reports the pointer leaving.
+                    .id(("account-avatar", index))
+                    .flex_none()
+                    .size(AVATAR_SIZE)
+                    .rounded_full()
+                    .border_2()
+                    .border_color(color(theme::BACKGROUND))
+                    .bg(color(theme::RAISED))
+                    .when(index > 0, |this| this.ml(px(-8.)))
+                    .cursor_pointer()
+                    .child(face)
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        if *hovered {
+                            this.hovered_account = Some(platform);
+                        } else if this.hovered_account == Some(platform) {
+                            this.hovered_account = None;
+                        }
+                        cx.notify();
+                    }))
+                    .on_click(move |_, _, cx| AppState::navigate(Route::Platform(platform), cx))
+            })
+            .collect();
+        Some(
+            h_flex()
+                .flex_none()
+                .mt_2()
+                .px_3()
+                .pt_3()
+                .gap_3()
+                .border_t_1()
+                .border_color(color(theme::BORDER))
+                .child(h_flex().flex_none().children(avatars))
+                .child(
+                    v_flex()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(color(theme::STRONG))
+                                .child(named.name),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(color(theme::MUTED))
+                                .child(format::platform(named.platform)),
+                        ),
+                ),
+        )
+    }
 }
