@@ -1,0 +1,3 @@
+# sqlx compares the hash of applied migrations, so line endings must be the same everywhere.
+* text=auto eol=lf
+*.ico binary

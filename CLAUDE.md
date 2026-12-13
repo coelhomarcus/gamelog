@@ -1,0 +1,126 @@
+# CLAUDE.md
+
+Personal game catalogue ("my own Backloggd"). **Single user, forever**: no accounts, no
+multi-tenancy, no social features. Do not add abstractions for users that will never exist.
+
+## Stack
+
+| Part     | Technology                                                             |
+| -------- | ---------------------------------------------------------------------- |
+| Desktop  | Rust + **GPUI** (through `gpui-kit`), native Windows app               |
+| Backend  | Rust + Axum + SQLx + PostgreSQL, deployed on a VPS with Dokploy        |
+| Shared   | Plain Rust crate with the DTOs both sides speak                        |
+
+Hard constraints:
+
+- The desktop app is GPUI only. **No Tauri, Electron, webview, HTML, CSS or JavaScript.**
+- Everything, client and server, is Rust.
+- PostgreSQL is external: the server only connects to `DATABASE_URL`. Deployment is the
+  `Dockerfile` alone. No docker-compose, no database in this repository.
+
+## Layout
+
+```
+crates/
+  shared/    Domain types and API DTOs (serde). No I/O.
+  server/    HTTP API, database, third-party integrations.
+    migrations/          SQL migrations, applied on startup. See "Database".
+    src/db.rs            The only module that contains SQL.
+    src/routes.rs        HTTP handlers. Thin: validate, call db/integrations, reply.
+    src/importer.rs      CSV import of the original catalogue.
+    src/matching.rs      Title normalisation and conservative auto-matching.
+    src/integrations/    One module per provider, each with an overridable base URL.
+  desktop/   GPUI application.
+    src/api.rs           HTTP client. Runs on a Tokio runtime, awaited from GPUI tasks.
+    src/state.rs         `AppState` entity: the in-memory copy of the library.
+    src/images.rs        Cover download, downscale and disk cache.
+    src/views/           One module per screen or dialog.
+    assets/              `logo.svg` and the `icon.ico` made from it by `examples/render_icon.rs`.
+docs/        The owner's source data. Read-only, and never committed: the repository is public.
+```
+
+Dependency direction: `desktop -> shared <- server`. The desktop app never talks to a game
+provider; it only talks to our backend. Provider credentials live only on the server.
+
+## Domain rules
+
+1. **"Jogos Zerados" (finished games) is curated by hand.** Rows in `finished_entries` are
+   created, edited and deleted only by an explicit user action. Syncs, metadata matching
+   and any future automation must never write to that table. `GameStatus` has no `Finished`
+   variant on purpose: do not add one. `tests/api.rs` guards this rule.
+2. A game may be finished many times (replays, other platforms): one `Game`, many
+   `FinishedEntry`.
+3. Platform syncs (Steam, PlayStation) write only to `platform_games`. A synced game enters
+   the catalogue only when the user clicks to add it.
+4. Automatic metadata matching accepts a single unambiguous title match. When in doubt it
+   does nothing and lets the user choose.
+5. Never invent data. Unknown dates and ratings stay empty.
+
+## Database
+
+- Migrations are embedded in the binary and run on every start, so on every deploy, before the
+  server accepts requests. A failed migration stops the start.
+- To change the schema, add `crates/server/migrations/NNNN_description.sql` with the next
+  number. Never edit or delete one that was already applied: sqlx checks their hashes.
+- Keep migrations compatible with the previous version of the server, which may still be
+  running while the new one starts.
+- `tests/api.rs` needs a PostgreSQL in `TEST_DATABASE_URL`. Each test works in the temporary
+  schema of its own connection, so it leaves nothing behind.
+
+## Integrations
+
+| Provider     | Used for                       | Credentials (server env)                     |
+| ------------ | ------------------------------ | -------------------------------------------- |
+| IGDB         | Metadata, covers               | `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET`       |
+| VNDB         | Visual novel metadata, covers  | none                                         |
+| Steam        | Store search, owned games      | `STEAM_API_KEY`, `STEAM_ID` (sync only)      |
+| PlayStation  | Played games, trophies         | `PSN_NPSSO` (unofficial API, expires ~60 d)  |
+| SteamGridDB  | Alternative covers and heroes  | `STEAMGRIDDB_API_KEY`                        |
+
+A missing credential disables that provider with a clear error; it never stops the server.
+
+## Conventions
+
+- **Code, comments, identifiers, docs, logs, API errors and commits are in English.**
+  The only Portuguese (pt-BR) in the repository is text shown in the desktop UI and the
+  owner's data in `docs/`.
+- Comments explain *why*, not *what*.
+- `cargo fmt` and `cargo clippy --workspace --all-targets -- -D warnings` must be clean.
+- No `unwrap()`/`expect()` outside tests and startup code.
+- Never block the GPUI main thread: I/O goes through `api.rs` or `images.rs`.
+- Every integration is tested against a mock server (`wiremock`), never the live API.
+
+## Commits
+
+Always in English, following [Conventional Commits](https://www.conventionalcommits.org):
+
+```
+<type>(<scope>): <imperative summary, lower case, no trailing period>
+```
+
+- Types: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`, `ci`, `chore`.
+- Scopes: `desktop`, `server`, `shared`, or omitted for repo-wide changes.
+- One logical change per commit. Breaking changes use `!` and a `BREAKING CHANGE:` footer.
+
+Examples: `feat(desktop): add cover picker`, `fix(server): reject finish date before start date`.
+
+## Commands
+
+```powershell
+cargo run -p gamelog-server          # API on http://127.0.0.1:8080, reads .env
+cargo run -p gamelog-desktop         # Desktop app
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo build --release -p gamelog-desktop   # target/release/gamelog-desktop.exe
+```
+
+Building needs the MSVC toolchain (Visual Studio Build Tools with the Windows SDK).
+
+## Configuration and secrets
+
+- Server: environment variables, documented in `.env.example`. `API_TOKEN` and `DATABASE_URL` are
+  mandatory.
+- Desktop: server URL in `%APPDATA%\GameLog\config.json`; the token in Windows
+  Credential Manager. `GAMELOG_CONFIG_DIR` overrides the directory for tests, in which case
+  the token is read from `GAMELOG_API_TOKEN` and Credential Manager is left alone.
+- Never commit `.env`, tokens or database files.

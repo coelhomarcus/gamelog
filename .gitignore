@@ -1,0 +1,6 @@
+/target
+/data
+.env
+
+# The owner's play history. This repository is public.
+/docs/*.csv
