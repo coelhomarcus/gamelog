@@ -460,6 +460,7 @@ mod tests {
                 },
             ],
             finished: vec![],
+            ..Default::default()
         };
         let wishes = gather(&library);
         let of = |source| -> Vec<&str> {

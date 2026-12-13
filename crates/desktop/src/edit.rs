@@ -249,6 +249,7 @@ mod tests {
             games: vec![game(1, "Celeste"), game(2, "Hades")],
             finished: vec![entry(10, 1, None), entry(20, 2, None)],
             platform_games: vec![account("a", Some(1), Some(10)), account("b", Some(2), None)],
+            ..Default::default()
         };
         apply(&mut library, Edit::GameRemoved(1));
         assert_eq!(titles(&library), ["Hades"]);

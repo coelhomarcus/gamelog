@@ -15,8 +15,9 @@ use gamelog_shared::{
     AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame,
     ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, FinishedEntry, FinishedInput, FriendOwner,
     Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
-    MatchReport, Platform, PlatformGame, Provider, Recommendation, SearchResult, Showcase,
-    SimilarGame, StorePrice, SyncReport, Translation, TranslationRequest, TrendingGame,
+    MatchReport, Platform, PlatformGame, PlaySession, PlaySessionInput, Provider, Recommendation,
+    SearchResult, Showcase, SimilarGame, StorePrice, SyncReport, Translation, TranslationRequest,
+    TrendingGame,
 };
 use serde::Deserialize;
 use subtle::ConstantTimeEq;
@@ -55,6 +56,8 @@ pub fn router(state: AppState) -> Router {
         .route("/finished", post(create_finished))
         .route("/finished/{id}", put(update_finished))
         .route("/finished/{id}", delete(delete_finished))
+        .route("/sessions", post(record_session))
+        .route("/sessions/{id}", delete(delete_session))
         .route("/integrations", get(integrations))
         .route("/search", get(search))
         .route("/artwork", get(artwork))
@@ -232,6 +235,35 @@ async fn update_finished(
 async fn delete_finished(State(state): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode> {
     state.db.delete_finished(id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Longer than any sitting, short enough to catch a clock gone wrong.
+const MAX_SESSION_HOURS: i64 = 48;
+
+async fn record_session(
+    State(state): State<AppState>,
+    Json(input): Json<PlaySessionInput>,
+) -> Result<(StatusCode, Json<PlaySession>)> {
+    check_session(&input)?;
+    let session = state.db.record_session(&input).await?;
+    Ok((StatusCode::CREATED, Json(session)))
+}
+
+async fn delete_session(State(state): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode> {
+    state.db.delete_session(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn check_session(input: &PlaySessionInput) -> Result<()> {
+    if input.ended_at <= input.started_at {
+        return Err(Error::Invalid("a session must end after it starts".into()));
+    }
+    if input.ended_at - input.started_at > chrono::Duration::hours(MAX_SESSION_HOURS) {
+        return Err(Error::Invalid(format!(
+            "a session cannot last more than {MAX_SESSION_HOURS} hours"
+        )));
+    }
+    Ok(())
 }
 
 async fn integrations(State(state): State<AppState>) -> Json<IntegrationStatus> {
@@ -577,6 +609,20 @@ fn check_backup(backup: &Backup) -> Result<()> {
                 game.platform.as_str(),
                 game.external_id
             ));
+        }
+    }
+    let mut sessions = HashSet::new();
+    let mut starts = HashSet::new();
+    for session in &backup.play_sessions {
+        let data = &session.data;
+        if !sessions.insert(session.id) || !starts.insert((data.game_id, data.started_at)) {
+            return invalid(format!("play session {} appears twice", session.id));
+        }
+        if !games.contains(&data.game_id) {
+            return invalid(format!("play session {} has no game", session.id));
+        }
+        if data.ended_at <= data.started_at {
+            return invalid(format!("play session {} ends before it starts", session.id));
         }
     }
     Ok(())

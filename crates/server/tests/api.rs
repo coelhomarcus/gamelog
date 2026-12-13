@@ -21,9 +21,9 @@ use gamelog_server::{
 use gamelog_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, Artwork, ArtworkGame, Backup,
     DatePrecision, FinishedEntry, FriendOwner, FriendsProblem, Game, GameStatus, IntegrationStatus,
-    Kinship, Library, MatchReport, Platform, PlatformGame, Presence, Recommendation, SearchResult,
-    Showcase, SimilarGame, StorePrice, SyncReport, TimeSource, TimeToBeat, Translation,
-    TrendingGame, TrophyGrade,
+    Kinship, Library, MatchReport, Platform, PlatformGame, PlaySession, Presence, Recommendation,
+    SearchResult, Showcase, SimilarGame, StorePrice, SyncReport, TimeSource, TimeToBeat,
+    Translation, TrendingGame, TrophyGrade,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -1750,8 +1750,18 @@ async fn backup_round_trips_through_restore() {
         )
         .await;
 
+    let _: PlaySession = app
+        .ok(
+            Method::POST,
+            "/api/sessions",
+            json!({ "game_id": echoes, "started_at": "2026-11-20T19:00:00Z",
+                    "ended_at": "2026-11-20T20:10:00Z" }),
+        )
+        .await;
+
     let mut backup: Backup = app.ok(Method::GET, "/api/backup", Value::Null).await;
     assert_eq!((backup.games.len(), backup.finished.len()), (5, 5));
+    assert_eq!(backup.play_sessions.len(), 1);
     assert_eq!(backup.hidden_platform_games.len(), 1);
     // What the API cannot set without more mocks.
     backup.games[0].time_to_beat = Some(TimeToBeat {
@@ -1798,6 +1808,67 @@ async fn backup_round_trips_through_restore() {
         .ok(Method::POST, "/api/finished", json!({ "game_id": game.id }))
         .await;
     assert!(entry.id > max_entry);
+    let session: PlaySession = other
+        .ok(
+            Method::POST,
+            "/api/sessions",
+            json!({ "game_id": game.id, "started_at": "2026-12-01T10:00:00Z",
+                    "ended_at": "2026-12-01T11:00:00Z" }),
+        )
+        .await;
+    assert!(session.id > backup.play_sessions[0].id);
+}
+
+#[tokio::test]
+async fn play_sessions_are_kept_once_and_go_with_their_game() {
+    let app = TestApp::new().await;
+    let game = app.create_game(json!({ "title": "Hades" })).await;
+    let session = |start: &str, end: &str| json!({ "game_id": game.id, "started_at": start, "ended_at": end });
+    let first: PlaySession = app
+        .ok(
+            Method::POST,
+            "/api/sessions",
+            session("2026-12-01T20:00:00Z", "2026-12-01T21:30:00Z"),
+        )
+        .await;
+    assert_eq!(first.data.minutes(), 90);
+    // Sent again after a failure, later: still the one session.
+    let again: PlaySession = app
+        .ok(
+            Method::POST,
+            "/api/sessions",
+            session("2026-12-01T20:00:00Z", "2026-12-01T22:00:00Z"),
+        )
+        .await;
+    assert_eq!((again.id, again.data.minutes()), (first.id, 120));
+    let other: PlaySession = app
+        .ok(
+            Method::POST,
+            "/api/sessions",
+            session("2026-12-02T10:00:00Z", "2026-12-02T10:45:00Z"),
+        )
+        .await;
+    assert_eq!(app.library().await.sessions, [other.clone(), again]);
+
+    for broken in [
+        session("2026-12-03T10:00:00Z", "2026-12-03T10:00:00Z"),
+        session("2026-12-03T10:00:00Z", "2026-12-06T10:00:00Z"),
+        json!({ "game_id": 999_999, "started_at": "2026-12-03T10:00:00Z",
+                "ended_at": "2026-12-03T11:00:00Z" }),
+    ] {
+        let (status, _) = app
+            .send(Method::POST, "/api/sessions", broken.to_string().into())
+            .await;
+        assert!(status.is_client_error(), "{broken}: {status}");
+    }
+
+    let uri = format!("/api/sessions/{}", other.id);
+    let (status, _) = app.send(Method::DELETE, &uri, Body::empty()).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(app.library().await.sessions.len(), 1);
+    let uri = format!("/api/games/{}", game.id);
+    app.send(Method::DELETE, &uri, Body::empty()).await;
+    assert!(app.library().await.sessions.is_empty());
 }
 
 #[tokio::test]
@@ -1821,8 +1892,23 @@ async fn rejects_a_broken_backup_and_keeps_the_catalogue() {
     wrong_playthrough.platform_games.push(account);
     let mut empty_title = backup.clone();
     empty_title.games[0].data.title = " ".into();
+    let mut orphan_session = backup.clone();
+    orphan_session.play_sessions.push(PlaySession {
+        id: 1,
+        data: gamelog_shared::PlaySessionInput {
+            game_id: 999_999,
+            started_at: "2026-12-01T10:00:00Z".parse().unwrap(),
+            ended_at: "2026-12-01T11:00:00Z".parse().unwrap(),
+        },
+    });
 
-    for broken in [newer, orphan, wrong_playthrough, empty_title] {
+    for broken in [
+        newer,
+        orphan,
+        wrong_playthrough,
+        empty_title,
+        orphan_session,
+    ] {
         let body = serde_json::to_string(&broken).unwrap();
         let (status, bytes) = app.send(Method::POST, "/api/restore", body.into()).await;
         assert_eq!(

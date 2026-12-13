@@ -378,6 +378,9 @@ pub struct Library {
     pub games: Vec<Game>,
     pub finished: Vec<FinishedEntry>,
     pub platform_games: Vec<PlatformGame>,
+    /// The latest first. Missing from servers older than the sessions.
+    #[serde(default)]
+    pub sessions: Vec<PlaySession>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -732,7 +735,7 @@ pub struct MatchReport {
 
 /// Version of [`Backup`] this build writes. Raise it when a change would make an older
 /// server read a backup wrongly; a server refuses backups newer than it knows.
-pub const BACKUP_VERSION: u32 = 1;
+pub const BACKUP_VERSION: u32 = 2;
 
 /// Everything the database holds, as `GET /api/backup` returns it and `POST /api/restore`
 /// takes it back. Ids are kept, so the links between games, playthroughs and account games
@@ -746,6 +749,30 @@ pub struct Backup {
     /// Their `hidden` flag is ignored on restore: `hidden_platform_games` is what counts.
     pub platform_games: Vec<PlatformGame>,
     pub hidden_platform_games: Vec<HiddenPlatformGame>,
+    /// Not in backups of version 1, which had no sessions.
+    #[serde(default)]
+    pub play_sessions: Vec<PlaySession>,
+}
+
+/// A stretch of time a game ran on the user's computer, as the desktop app measured it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaySession {
+    pub id: i64,
+    #[serde(flatten)]
+    pub data: PlaySessionInput,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaySessionInput {
+    pub game_id: i64,
+    pub started_at: DateTime<Utc>,
+    pub ended_at: DateTime<Utc>,
+}
+
+impl PlaySessionInput {
+    pub fn minutes(&self) -> i64 {
+        (self.ended_at - self.started_at).num_minutes()
+    }
 }
 
 /// An account game the user hid. It may name a game that is no longer in the account.

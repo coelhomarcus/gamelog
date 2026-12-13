@@ -7,7 +7,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use gamelog_shared::{
     AccountList, BACKUP_VERSION, Backup, FinishedEntry, FinishedInput, Game, GameInput, GameStatus,
     HiddenPlatformGame, HidePlatformGame, Library, LinkPlatformGame, Platform, PlatformGame,
-    Release, TimeToBeat,
+    PlaySession, PlaySessionInput, Release, TimeToBeat,
 };
 use sqlx::{
     FromRow, PgConnection, PgPool, QueryBuilder,
@@ -125,6 +125,27 @@ impl From<FinishedRow> for FinishedEntry {
 }
 
 #[derive(FromRow)]
+struct SessionRow {
+    id: i64,
+    game_id: i64,
+    started_at: DateTime<Utc>,
+    ended_at: DateTime<Utc>,
+}
+
+impl From<SessionRow> for PlaySession {
+    fn from(row: SessionRow) -> Self {
+        Self {
+            id: row.id,
+            data: PlaySessionInput {
+                game_id: row.game_id,
+                started_at: row.started_at,
+                ended_at: row.ended_at,
+            },
+        }
+    }
+}
+
+#[derive(FromRow)]
 struct PlatformGameRow {
     platform: String,
     external_id: String,
@@ -228,7 +249,12 @@ impl Db {
         ))
         .fetch_all(&self.pool)
         .await?;
+        let sessions: Vec<SessionRow> =
+            sqlx::query_as("SELECT * FROM play_sessions ORDER BY started_at DESC, id DESC")
+                .fetch_all(&self.pool)
+                .await?;
         Ok(Library {
+            sessions: sessions.into_iter().map(PlaySession::from).collect(),
             games: games.into_iter().map(Game::from).collect(),
             finished: finished.into_iter().map(FinishedEntry::from).collect(),
             platform_games: platform_games
@@ -403,6 +429,31 @@ impl Db {
             .execute(&self.pool)
             .await?;
         found(result.rows_affected(), "finished entry")
+    }
+
+    /// Records a session. Sent again, as the desktop does after a failure, it only takes the later end.
+    pub async fn record_session(&self, input: &PlaySessionInput) -> Result<PlaySession> {
+        self.game(input.game_id).await?;
+        let row: SessionRow = sqlx::query_as(
+            "INSERT INTO play_sessions (game_id, started_at, ended_at) VALUES ($1, $2, $3)
+             ON CONFLICT (game_id, started_at)
+             DO UPDATE SET ended_at = GREATEST(play_sessions.ended_at, EXCLUDED.ended_at)
+             RETURNING *",
+        )
+        .bind(input.game_id)
+        .bind(input.started_at)
+        .bind(input.ended_at)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(row.into())
+    }
+
+    pub async fn delete_session(&self, id: i64) -> Result<()> {
+        let result = sqlx::query("DELETE FROM play_sessions WHERE id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        found(result.rows_affected(), "play session")
     }
 
     /// Replaces what `platform` reported before, keeping the links the user made.
@@ -675,8 +726,12 @@ impl Db {
         )
         .fetch_all(&mut *transaction)
         .await?;
+        let sessions: Vec<SessionRow> = sqlx::query_as("SELECT * FROM play_sessions ORDER BY id")
+            .fetch_all(&mut *transaction)
+            .await?;
         transaction.commit().await?;
         Ok(Backup {
+            play_sessions: sessions.into_iter().map(PlaySession::from).collect(),
             version: BACKUP_VERSION,
             created_at: Utc::now(),
             games: games.into_iter().map(Game::from).collect(),
@@ -706,6 +761,7 @@ impl Db {
             lock_account(&mut transaction, platform).await?;
         }
         for delete in [
+            "DELETE FROM play_sessions",
             "DELETE FROM hidden_platform_games",
             "DELETE FROM platform_games",
             "DELETE FROM finished_entries",
@@ -810,6 +866,20 @@ impl Db {
             insert.build().execute(&mut *transaction).await?;
         }
 
+        for chunk in backup.play_sessions.chunks(INSERT_CHUNK) {
+            let mut insert = QueryBuilder::new(
+                "INSERT INTO play_sessions (id, game_id, started_at, ended_at)
+                 OVERRIDING SYSTEM VALUE ",
+            );
+            insert.push_values(chunk, |mut row, session| {
+                row.push_bind(session.id)
+                    .push_bind(session.data.game_id)
+                    .push_bind(session.data.started_at)
+                    .push_bind(session.data.ended_at);
+            });
+            insert.build().execute(&mut *transaction).await?;
+        }
+
         // The ids were given, so the identities must move past them for new rows.
         for reset in [
             "SELECT setval(pg_get_serial_sequence('games', 'id'), COALESCE(MAX(id), 0) + 1, false)
@@ -817,6 +887,9 @@ impl Db {
             "SELECT setval(pg_get_serial_sequence('finished_entries', 'id'),
                  COALESCE(MAX(id), 0) + 1, false)
              FROM finished_entries",
+            "SELECT setval(pg_get_serial_sequence('play_sessions', 'id'),
+                 COALESCE(MAX(id), 0) + 1, false)
+             FROM play_sessions",
         ] {
             sqlx::query(reset).execute(&mut *transaction).await?;
         }

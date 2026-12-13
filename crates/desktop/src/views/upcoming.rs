@@ -189,6 +189,7 @@ mod tests {
                 wished("unknown", None, None),
             ],
             finished: vec![],
+            ..Default::default()
         };
         let state = AppState::for_tests(library);
         let found = upcoming(&state, day("2026-12-13"));

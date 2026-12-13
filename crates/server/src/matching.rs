@@ -396,6 +396,7 @@ mod tests {
                 item("50", "Prey"),
                 item("51", "PREY"),
             ],
+            sessions: vec![],
         };
         let links = recognize(Platform::Steam, &library);
         let links: Vec<_> = links
