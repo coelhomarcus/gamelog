@@ -37,6 +37,8 @@ const TITLE_BAR_HEIGHT: Pixels = px(56.);
 const SEARCH_WIDTH: Pixels = px(520.);
 const MAX_PLAYING: usize = 6;
 const AVATAR_SIZE: Pixels = px(30.);
+/// From one overlapped avatar to the next.
+const AVATAR_STEP: Pixels = px(22.);
 
 static LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
     let svg = include_bytes!("../assets/logo.svg").to_vec();
@@ -431,7 +433,8 @@ impl Shell {
             .and_then(|platform| profiles.iter().find(|p| p.platform == platform))
             .or(profiles.first())?
             .clone();
-        let avatars: Vec<_> = profiles
+        let width = AVATAR_STEP * profiles.len().saturating_sub(1) as f32 + AVATAR_SIZE;
+        let mut avatars: Vec<_> = profiles
             .iter()
             .enumerate()
             .map(|(index, profile)| {
@@ -463,13 +466,16 @@ impl Shell {
                 div()
                     // Without an id GPUI never reports the pointer leaving.
                     .id(("account-avatar", index))
-                    .flex_none()
+                    .absolute()
+                    .top_0()
+                    .left(AVATAR_STEP * index as f32)
+                    // Where two overlap, the pointer is only on the one in front.
+                    .occlude()
                     .size(AVATAR_SIZE)
                     .rounded_full()
                     .border_2()
                     .border_color(color(theme::BACKGROUND))
                     .bg(color(theme::RAISED))
-                    .when(index > 0, |this| this.ml(px(-8.)))
                     .cursor_pointer()
                     .child(face)
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
@@ -483,6 +489,14 @@ impl Shell {
                     .on_click(move |_, _, cx| AppState::navigate(Route::Platform(platform), cx))
             })
             .collect();
+        // GPUI paints in order, so the last one is in front.
+        if let Some(front) = profiles
+            .iter()
+            .position(|profile| Some(profile.platform) == self.hovered_account)
+        {
+            let avatar = avatars.remove(front);
+            avatars.push(avatar);
+        }
         Some(
             h_flex()
                 .flex_none()
@@ -492,7 +506,14 @@ impl Shell {
                 .gap_3()
                 .border_t_1()
                 .border_color(color(theme::BORDER))
-                .child(h_flex().flex_none().children(avatars))
+                .child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .w(width)
+                        .h(AVATAR_SIZE)
+                        .children(avatars),
+                )
                 .child(
                     v_flex()
                         .min_w_0()
