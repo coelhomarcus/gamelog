@@ -15,8 +15,8 @@ use std::{
 
 use gamelog_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, AchievementSet, Artwork,
-    ArtworkGame, ArtworkKind, ArtworkSource, FriendsProblem, IntegrationStatus, Platform,
-    PlatformGame, Provider, SearchResult, Showcase, StorePrice, TimeToBeat,
+    ArtworkGame, ArtworkKind, ArtworkSource, FriendOwner, FriendsProblem, IntegrationStatus,
+    Platform, PlatformGame, Provider, SearchResult, Showcase, StorePrice, TimeToBeat,
 };
 use reqwest::{Client, RequestBuilder, StatusCode, redirect};
 use serde::de::DeserializeOwned;
@@ -408,6 +408,12 @@ impl Integrations {
             .iter()
             .filter_map(|platform| Some(cached.get(platform)?.1.clone()))
             .collect()
+    }
+
+    /// The Steam friends who own an app and how long each played it. A private friend list gives
+    /// none: the bar of friends already says why.
+    pub async fn friends_owning(&self, app_id: i64) -> Result<Vec<FriendOwner>> {
+        Ok(self.steam.friends_owning(app_id).await?.unwrap_or_default())
     }
 
     /// Achievements and trophies of the account games linked to one catalogue game. An account

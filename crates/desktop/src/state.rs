@@ -3,8 +3,8 @@
 use std::{collections::HashMap, time::Duration};
 
 use gamelog_shared::{
-    AccountFriends, AccountList, AccountProfile, AchievementReport, FinishedEntry, Game,
-    GameStatus, HidePlatformGame, IntegrationStatus, Library, Platform, PlatformGame,
+    AccountFriends, AccountList, AccountProfile, AchievementReport, FinishedEntry, FriendOwner,
+    Game, GameStatus, HidePlatformGame, IntegrationStatus, Library, Platform, PlatformGame,
     Recommendation, Showcase, SimilarGame, StorePrice,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task, Window};
@@ -136,6 +136,8 @@ pub struct AppState {
     pub similar: HashMap<i64, Loaded<Vec<SimilarGame>>>,
     /// Games to play next. Read once per run: they change only with new ratings.
     pub recommendations: Option<Loaded<Vec<Recommendation>>>,
+    /// The Steam friends who own each app looked at since the app started. Only in memory.
+    pub owners: HashMap<i64, Loaded<Vec<FriendOwner>>>,
     api: Option<Api>,
 }
 
@@ -176,6 +178,7 @@ impl AppState {
             presentations: HashMap::new(),
             similar: HashMap::new(),
             recommendations: None,
+            owners: HashMap::new(),
             api,
         });
         state.update(cx, |state, cx| {
@@ -207,6 +210,7 @@ impl AppState {
             presentations: HashMap::new(),
             similar: HashMap::new(),
             recommendations: None,
+            owners: HashMap::new(),
             api: None,
         }
     }
@@ -231,6 +235,9 @@ impl AppState {
                 state.load_achievements(id, false, cx);
                 state.load_presentation(Subject::Game(id), cx);
                 state.load_similar(id, cx);
+                if let Some(app_id) = state.steam_app_of(id) {
+                    state.load_owners(app_id, cx);
+                }
             }
         });
     }
@@ -250,6 +257,45 @@ impl AppState {
                     Ok(found) => Loaded::Ready(found),
                     Err(error) => Loaded::Failed(error.to_string().into()),
                 });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The Steam app of a catalogue game: its own, or that of a Steam game linked to it.
+    pub fn steam_app_of(&self, game_id: i64) -> Option<i64> {
+        self.game(game_id)?.data.steam_app_id.or_else(|| {
+            self.platform_games_of(game_id)
+                .filter(|game| game.platform == Platform::Steam)
+                .find_map(|game| game.external_id.parse().ok())
+        })
+    }
+
+    /// Reads which Steam friends own an app. Once per run unless it failed, and only with Steam
+    /// connected.
+    pub fn load_owners(&mut self, app_id: i64, cx: &mut Context<Self>) {
+        if !self.integrations.steam
+            || matches!(
+                self.owners.get(&app_id),
+                Some(Loaded::Pending | Loaded::Ready(_))
+            )
+        {
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        self.owners.insert(app_id, Loaded::Pending);
+        cx.notify();
+        let request = api.spawn(move |api| api.friends_owning(app_id));
+        cx.spawn(async move |this, cx| {
+            let result = flatten(request.await);
+            this.update(cx, |this, cx| {
+                let entry = match result {
+                    Ok(found) => Loaded::Ready(found),
+                    Err(error) => Loaded::Failed(error.to_string().into()),
+                };
+                this.owners.insert(app_id, entry);
                 cx.notify();
             })
             .ok();

@@ -20,9 +20,9 @@ use gamelog_server::{
 };
 use gamelog_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, Artwork, ArtworkGame, Backup,
-    DatePrecision, FinishedEntry, FriendsProblem, Game, GameStatus, IntegrationStatus, Kinship,
-    Library, MatchReport, Platform, PlatformGame, Presence, Recommendation, SearchResult, Showcase,
-    SimilarGame, StorePrice, SyncReport, TimeSource, TimeToBeat, TrophyGrade,
+    DatePrecision, FinishedEntry, FriendOwner, FriendsProblem, Game, GameStatus, IntegrationStatus,
+    Kinship, Library, MatchReport, Platform, PlatformGame, Presence, Recommendation, SearchResult,
+    Showcase, SimilarGame, StorePrice, SyncReport, TimeSource, TimeToBeat, TrophyGrade,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -2107,6 +2107,81 @@ async fn a_visual_novel_flags_its_explicit_screenshots() {
     let shots = &showcase.screenshots;
     assert_eq!(shots[0].thumb_url, "https://t.vndb.org/sf.t/1.jpg");
     assert!(!shots[0].explicit && shots[1].explicit);
+}
+
+#[tokio::test]
+async fn tells_which_friends_own_a_game_and_skips_private_profiles() {
+    let app = TestApp::new().await;
+    app.mock(
+        "GET",
+        "/steam_api/ISteamUser/GetFriendList/v1/",
+        json!({ "friendslist": { "friends": [
+            { "steamid": "1" }, { "steamid": "2" }, { "steamid": "3" }, { "steamid": "4" }
+        ] } }),
+    )
+    .await;
+    for (id, reply, status) in [
+        (
+            "1",
+            json!({ "response": { "game_count": 2, "games": [
+                { "appid": 10, "playtime_forever": 90 }, { "appid": 30, "playtime_forever": 5 }
+            ] } }),
+            200,
+        ),
+        // A profile that hides its games.
+        ("2", json!({ "response": {} }), 200),
+        (
+            "3",
+            json!({ "response": { "games": [{ "appid": 10, "playtime_forever": 600 }] } }),
+            200,
+        ),
+        ("4", json!({}), 500),
+    ] {
+        Mock::given(method("GET"))
+            .and(path("/steam_api/IPlayerService/GetOwnedGames/v1/"))
+            .and(query_param("steamid", id))
+            .respond_with(ResponseTemplate::new(status).set_body_json(reply))
+            // Read once, then kept in memory; the one that failed is asked again.
+            .expect(if status == 200 { 1 } else { 3 })
+            .mount(&app.providers)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path("/steam_api/ISteamUser/GetPlayerSummaries/v2/"))
+        .and(query_param("steamids", "1,3"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "response": { "players": [
+                { "steamid": "1", "personaname": "Ana" },
+                { "steamid": "3", "personaname": "Caio", "avatarfull": "https://a/c.jpg" }
+            ] } })),
+        )
+        .mount(&app.providers)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/steam_api/ISteamUser/GetPlayerSummaries/v2/"))
+        .and(query_param("steamids", "1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({ "response": { "players": [{ "steamid": "1", "personaname": "Ana" }] } }),
+        ))
+        .mount(&app.providers)
+        .await;
+
+    let owners: Vec<FriendOwner> = app
+        .ok(Method::GET, "/api/steam/apps/10/friends", Value::Null)
+        .await;
+    let owners: Vec<(&str, i64)> = owners
+        .iter()
+        .map(|owner| (owner.name.as_str(), owner.playtime_minutes))
+        .collect();
+    assert_eq!(owners, [("Caio", 600), ("Ana", 90)]);
+    let owners: Vec<FriendOwner> = app
+        .ok(Method::GET, "/api/steam/apps/30/friends", Value::Null)
+        .await;
+    assert_eq!(owners.len(), 1);
+    let none: Vec<FriendOwner> = app
+        .ok(Method::GET, "/api/steam/apps/99/friends", Value::Null)
+        .await;
+    assert!(none.is_empty());
 }
 
 #[tokio::test]

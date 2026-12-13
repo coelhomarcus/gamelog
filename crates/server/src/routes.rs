@@ -13,8 +13,8 @@ use axum::{
 };
 use gamelog_shared::{
     AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame,
-    ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, FinishedEntry, FinishedInput, Game,
-    GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
+    ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, FinishedEntry, FinishedInput, FriendOwner,
+    Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
     MatchReport, Platform, PlatformGame, Provider, Recommendation, SearchResult, Showcase,
     SimilarGame, StorePrice, SyncReport,
 };
@@ -61,6 +61,7 @@ pub fn router(state: AppState) -> Router {
         .route("/prices/steam", post(steam_prices))
         .route("/accounts/profiles", get(account_profiles))
         .route("/accounts/friends", get(account_friends))
+        .route("/steam/apps/{app_id}/friends", get(friends_owning))
         .route("/platform-games/sync/{platform}", post(sync_platform))
         .route("/platform-games/add", post(add_platform_game))
         .route("/platform-games/link", put(link_platform_game))
@@ -310,6 +311,14 @@ async fn account_profiles(State(state): State<AppState>) -> Json<Vec<AccountProf
 
 async fn account_friends(State(state): State<AppState>) -> Json<Vec<AccountFriends>> {
     Json(state.integrations.friends().await)
+}
+
+/// The Steam friends who own an app. Nothing about them is kept but in memory.
+async fn friends_owning(
+    State(state): State<AppState>,
+    Path(app_id): Path<i64>,
+) -> Result<Json<Vec<FriendOwner>>> {
+    Ok(Json(state.integrations.friends_owning(app_id).await?))
 }
 
 async fn steam_prices(

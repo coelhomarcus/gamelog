@@ -579,6 +579,17 @@ pub struct AccountFriends {
     pub problem: Option<FriendsProblem>,
 }
 
+/// A Steam friend who owns a game, and how long they have played it. Only friends whose game
+/// details are public can be told apart; the others are left out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FriendOwner {
+    /// The id at Steam.
+    pub id: String,
+    pub name: String,
+    pub avatar_url: Option<String>,
+    pub playtime_minutes: i64,
+}
+
 /// What a game costs on Steam now, in cents of `currency`. Free games have none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorePrice {

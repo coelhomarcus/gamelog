@@ -16,6 +16,7 @@ use crate::{
     state::{AppState, Presentation, change, set_hidden},
     theme::{self, color},
     views::{
+        friends,
         gallery::{DIALOG_FRAME, Gallery},
         link::LinkDialog,
         wishlist::account_price,
@@ -31,9 +32,16 @@ const SUMMARY_LINES: usize = 9;
 
 pub fn open(game: PlatformGame, window: &mut Window, cx: &mut App) {
     let subject = Subject::Account(game.platform, game.external_id.clone());
-    AppState::global(cx).update(cx, |state, cx| state.load_presentation(subject.clone(), cx));
+    let steam_app = steam_app_of(&game, AppState::get(cx));
+    AppState::global(cx).update(cx, |state, cx| {
+        state.load_presentation(subject.clone(), cx);
+        if let Some(app_id) = steam_app {
+            state.load_owners(app_id, cx);
+        }
+    });
     let title = game.name.clone();
     let view = cx.new(|cx| WishDialog {
+        steam_app,
         gallery: cx.new(|cx| Gallery::new(subject.clone(), 0, false, cx)),
         _state_changed: cx.observe(&AppState::global(cx), |_, _, cx| cx.notify()),
         subject,
@@ -53,6 +61,14 @@ pub fn open(game: PlatformGame, window: &mut Window, cx: &mut App) {
     window.defer(cx, move |window, cx| window.focus(&focus, cx));
 }
 
+/// The Steam app of an account game: its own on Steam, or that of the catalogue game it is linked to.
+fn steam_app_of(game: &PlatformGame, state: &AppState) -> Option<i64> {
+    match game.platform {
+        Platform::Steam => game.external_id.parse().ok(),
+        Platform::Playstation | Platform::Vndb => state.steam_app_of(game.game_id?),
+    }
+}
+
 fn content_width(window: &Window) -> Pixels {
     (window.viewport_size().width - px(80.))
         .min(MAX_WIDTH)
@@ -63,6 +79,8 @@ fn content_width(window: &Window) -> Pixels {
 struct WishDialog {
     subject: Subject,
     game: PlatformGame,
+    /// The Steam app it is, to tell which friends own it.
+    steam_app: Option<i64>,
     gallery: Entity<Gallery>,
     _state_changed: Subscription,
 }
@@ -147,6 +165,7 @@ impl WishDialog {
                 ))
             })
             .child(v_flex().gap_1p5().children(facts))
+            .children(friends::owners(self.steam_app, cx))
             .when(!showcase.tags.is_empty(), |this| {
                 this.child(
                     h_flex()

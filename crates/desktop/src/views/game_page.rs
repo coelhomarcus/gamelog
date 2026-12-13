@@ -25,6 +25,7 @@ use crate::{
     views::{
         artwork_picker::ArtworkPicker,
         finished_form::FinishedForm,
+        friends,
         gallery::{self, open_viewer},
         game_form::GameForm,
         game_form::text_input,
@@ -69,6 +70,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
     let price_pending = price.is_none() && state.prices_pending && game.data.steam_app_id.is_some();
     let achievements = state.achievements.get(&id).cloned();
     let presentation = state.presentations.get(&Subject::Game(id)).cloned();
+    let steam_app = state.steam_app_of(id);
     let similar: Vec<(Game, Kinship)> = match state.similar.get(&id) {
         Some(Loaded::Ready(found)) => found
             .iter()
@@ -116,7 +118,8 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         .children(price.map(steam_price))
         .when(price_pending, |this| this.child(price_placeholder()))
         .children(reviews.map(steam_reviews))
-        .child(time_to_beat(&game, lookup));
+        .child(time_to_beat(&game, lookup))
+        .children(friends::owners(steam_app, cx));
 
     v_flex()
         .size_full()

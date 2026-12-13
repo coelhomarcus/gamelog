@@ -4,9 +4,10 @@ use std::{
 };
 
 use chrono::{DateTime, NaiveDate};
+use futures_util::future::join_all;
 use gamelog_shared::{
-    AccountList, Achievement, Friend, FriendGame, Platform, PlatformGame, Presence, Provider,
-    Reviews, Screenshot, SearchResult, Showcase, StorePrice,
+    AccountList, Achievement, Friend, FriendGame, FriendOwner, Platform, PlatformGame, Presence,
+    Provider, Reviews, Screenshot, SearchResult, Showcase, StorePrice,
 };
 use reqwest::{Client, StatusCode};
 use serde::Deserialize;
@@ -51,7 +52,18 @@ pub struct Steam {
     friends: Mutex<Option<(Instant, Vec<String>)>>,
     /// Names of the tags players give to games. Empty until the first one is needed.
     tags: Mutex<HashMap<i64, String>>,
+    /// The games of each friend, by Steam id: minutes played by app, or `None` when the profile
+    /// hides them. Only ever in memory: nothing about friends is stored.
+    libraries: Mutex<HashMap<String, (Instant, Option<Library>)>>,
 }
+
+/// Minutes played by Steam app.
+type Library = HashMap<i64, i64>;
+
+/// Libraries grow slowly, and reading every friend's costs a request each.
+const LIBRARY_LIFETIME: Duration = Duration::from_secs(6 * 60 * 60);
+/// Requests for the libraries of friends at once. Steam limits a key to some per second.
+const LIBRARY_REQUESTS: usize = 6;
 
 #[derive(Deserialize)]
 struct StoreSearch {
@@ -222,6 +234,8 @@ struct OwnedGames {
 #[derive(Deserialize)]
 struct OwnedGame {
     appid: i64,
+    /// Only with `include_appinfo`.
+    #[serde(default)]
     name: String,
     #[serde(default)]
     playtime_forever: i64,
@@ -260,6 +274,7 @@ impl Steam {
             prices: Mutex::new(HashMap::new()),
             tags: Mutex::new(HashMap::new()),
             friends: Mutex::new(None),
+            libraries: Mutex::new(HashMap::new()),
         }
     }
 
@@ -1035,5 +1050,109 @@ impl Steam {
         let ids: Vec<String> = friends.map(|friend| friend.steamid).collect();
         *cached = Some((Instant::now(), ids.clone()));
         Ok(Some(ids))
+    }
+}
+
+impl Steam {
+    /// The friends who own `app_id`, the ones who played it most first. `None` when the friend list
+    /// is private. Friends whose game details are private, or whose library could not be read, are
+    /// left out without a word: Steam does not let anyone see those.
+    pub async fn friends_owning(&self, app_id: i64) -> Result<Option<Vec<FriendOwner>>> {
+        let credentials = self
+            .credentials
+            .as_ref()
+            .ok_or(Error::NotConfigured(NAME))?;
+        let Some(ids) = self.friend_ids(credentials).await? else {
+            return Ok(None);
+        };
+        let libraries = self.libraries_of(credentials, &ids).await;
+        // In the order of the friend list, so that the same friends make the same request.
+        let owners: Vec<(String, i64)> = ids
+            .into_iter()
+            .filter_map(|id| {
+                let minutes = *libraries.get(&id)?.as_ref()?.get(&app_id)?;
+                Some((id, minutes))
+            })
+            .collect();
+        let mut found = Vec::with_capacity(owners.len());
+        let minutes: HashMap<&str, i64> = owners.iter().map(|(id, m)| (id.as_str(), *m)).collect();
+        let ids: Vec<&str> = owners.iter().map(|(id, _)| id.as_str()).collect();
+        for chunk in ids.chunks(PLAYERS_CHUNK) {
+            for player in self.players(credentials, &chunk.join(",")).await? {
+                let playtime_minutes = minutes.get(player.steamid.as_str()).copied().unwrap_or(0);
+                found.push(FriendOwner {
+                    id: player.steamid,
+                    name: player.personaname,
+                    avatar_url: player.avatarfull,
+                    playtime_minutes,
+                });
+            }
+        }
+        found.sort_by(|a, b| {
+            b.playtime_minutes
+                .cmp(&a.playtime_minutes)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+        Ok(Some(found))
+    }
+
+    /// The library of each of `ids`, from memory when it was read lately. A library that could not
+    /// be read is not remembered, so that it is asked again next time.
+    async fn libraries_of(
+        &self,
+        credentials: &SteamCredentials,
+        ids: &[String],
+    ) -> HashMap<String, Option<Library>> {
+        // Held throughout, so that two pages opened together do not both read every library.
+        let mut cached = self.libraries.lock().await;
+        let missing: Vec<&String> = ids
+            .iter()
+            .filter(|id| {
+                cached
+                    .get(*id)
+                    .is_none_or(|(since, _)| since.elapsed() >= LIBRARY_LIFETIME)
+            })
+            .collect();
+        let mut read = Vec::with_capacity(missing.len());
+        for chunk in missing.chunks(LIBRARY_REQUESTS) {
+            let lookups = chunk.iter().map(|id| self.library_of(credentials, id));
+            read.extend(chunk.iter().copied().cloned().zip(join_all(lookups).await));
+        }
+        for (id, library) in read {
+            match library {
+                Ok(library) => {
+                    cached.insert(id, (Instant::now(), library));
+                }
+                Err(error) => tracing::debug!(%error, "could not read the library of a friend"),
+            }
+        }
+        ids.iter()
+            .filter_map(|id| Some((id.clone(), cached.get(id)?.1.clone())))
+            .collect()
+    }
+
+    /// Minutes played by app, or `None` when the profile hides its games.
+    async fn library_of(
+        &self,
+        credentials: &SteamCredentials,
+        steam_id: &str,
+    ) -> Result<Option<Library>> {
+        let reply: Envelope<OwnedGames> = fetch_json(
+            NAME,
+            self.http
+                .get(format!("{}/IPlayerService/GetOwnedGames/v1/", self.api))
+                .query(&[
+                    ("key", credentials.api_key.as_str()),
+                    ("steamid", steam_id),
+                    ("include_played_free_games", "1"),
+                ]),
+        )
+        .await?;
+        Ok(reply.response.games.map(|games| {
+            games
+                .into_iter()
+                .map(|game| (game.appid, game.playtime_forever))
+                .collect()
+        }))
     }
 }

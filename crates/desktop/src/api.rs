@@ -12,10 +12,10 @@ use std::{
 
 use gamelog_shared::{
     AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame,
-    ArtworkKind, ArtworkSource, ErrorBody, FinishedEntry, FinishedInput, Game, GameInput,
-    HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport, Platform,
-    PlatformGame, Provider, Recommendation, SearchResult, Showcase, SimilarGame, StorePrice,
-    SyncReport,
+    ArtworkKind, ArtworkSource, ErrorBody, FinishedEntry, FinishedInput, FriendOwner, Game,
+    GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport,
+    Platform, PlatformGame, Provider, Recommendation, SearchResult, Showcase, SimilarGame,
+    StorePrice, SyncReport,
 };
 use reqwest::{Client, Method, RequestBuilder, StatusCode, Url};
 use serde::{Serialize, de::DeserializeOwned};
@@ -244,6 +244,11 @@ impl Api {
     /// Games to play next, from what IGDB says of the best rated ones.
     pub async fn recommendations(self) -> ApiResult<Vec<Recommendation>> {
         self.get("recommendations").await
+    }
+
+    /// The Steam friends who own an app, and how long each played it.
+    pub async fn friends_owning(self, app_id: i64) -> ApiResult<Vec<FriendOwner>> {
+        self.get(&format!("steam/apps/{app_id}/friends")).await
     }
 
     /// Name and avatar of the connected accounts that have them.

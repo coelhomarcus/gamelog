@@ -16,7 +16,7 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     api::ApiError,
     format,
-    state::{AppState, Friends, Phase, Route, notify_error},
+    state::{AppState, Friends, Loaded, Phase, Route, notify_error},
     theme::{self, color},
     widgets::{ICON_BUTTON, avatar, icon_only, placeholder, platform_icon},
 };
@@ -504,6 +504,81 @@ fn row(platform: Platform, friend: Friend, cx: &mut App) -> impl IntoElement + u
         )
 }
 
+/// Friends listed before the rest are only counted.
+const SHOWN_OWNERS: usize = 6;
+const OWNER_AVATAR: Pixels = px(24.);
+
+/// The Steam friends who own `app_id`, the ones who played it most first. Nothing while they are
+/// read, when none has it, or when Steam cannot say: friends with private profiles are not there.
+pub fn owners(app_id: Option<i64>, cx: &mut App) -> Option<Div> {
+    let state = AppState::get(cx);
+    let Some(Loaded::Ready(owners)) = state.owners.get(&app_id?) else {
+        return None;
+    };
+    if owners.is_empty() {
+        return None;
+    }
+    let owners = owners.clone();
+    let rest = owners.len().saturating_sub(SHOWN_OWNERS);
+    let rows: Vec<_> = owners
+        .iter()
+        .take(SHOWN_OWNERS)
+        .map(|owner| {
+            h_flex()
+                .gap_2()
+                .text_sm()
+                .child(div().flex_none().size(OWNER_AVATAR).child(avatar(
+                    owner.avatar_url.as_deref(),
+                    &owner.name,
+                    cx,
+                )))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(color(theme::STRONG))
+                        .child(owner.name.clone()),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(color(theme::MUTED))
+                        .child(format::playtime(owner.playtime_minutes)),
+                )
+        })
+        .collect();
+    Some(
+        v_flex()
+            .gap_2()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(platform_icon(Platform::Steam).size_4())
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color(theme::STRONG))
+                            .child(format::count(
+                                owners.len(),
+                                "amigo tem este jogo",
+                                "amigos têm este jogo",
+                            )),
+                    ),
+            )
+            .children(rows)
+            .when(rest > 0, |this| {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(color(theme::MUTED))
+                        .child(format!("e mais {rest}")),
+                )
+            }),
+    )
+}
 #[cfg(test)]
 mod tests {
     use gamelog_shared::{Friend, FriendGame, Platform, Presence};
