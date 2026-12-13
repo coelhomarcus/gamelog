@@ -18,15 +18,13 @@ use crate::{
     widgets::{chip, cover, field},
 };
 
-const MAX_SYSTEM_SHORTCUTS: usize = 8;
-const COMMON_SYSTEMS: [&str; 4] = ["PC", "PS5", "PS4", "NS2"];
-
 pub struct GameForm {
     id: Option<i64>,
     /// Fields without a control keep their value from here.
     game: GameInput,
     title: Entity<InputState>,
-    system: Entity<InputState>,
+    /// Short code of the system, as `format::SYSTEMS` has it.
+    system: Option<SharedString>,
     started_on: Entity<InputState>,
     cover_url: Entity<InputState>,
     notes: Entity<TextareaState>,
@@ -68,32 +66,22 @@ impl GameForm {
 
     fn new(id: Option<i64>, game: GameInput, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let title = text_input(&game.title, "Título", window, cx);
-        let system = text_input(
-            game.platform.as_deref().unwrap_or_default(),
-            "PC, PS5, NS2...",
-            window,
-            cx,
-        );
+        let system = game.platform.clone().map(SharedString::from);
         let cover_url = text_input(
             game.cover_url.as_deref().unwrap_or_default(),
             "https://...",
             window,
             cx,
         );
-        let mut subscriptions: Vec<Subscription> =
-            vec![cx.subscribe(&system, |_, _, event, cx| {
-                if matches!(event, InputEvent::Change) {
+        let subscriptions: Vec<Subscription> =
+            vec![cx.subscribe(&cover_url, |this, input, event, cx| {
+                // Wait until the address is complete before loading the preview.
+                if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                    let url = input.read(cx).value().trim().to_owned();
+                    this.set_cover(url);
                     cx.notify();
                 }
             })];
-        subscriptions.push(cx.subscribe(&cover_url, |this, input, event, cx| {
-            // Wait until the address is complete before loading the preview.
-            if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
-                let url = input.read(cx).value().trim().to_owned();
-                this.set_cover(url);
-                cx.notify();
-            }
-        }));
         Self {
             id,
             title,
@@ -140,10 +128,9 @@ impl GameForm {
             );
         }
         self.set_cover(cover_url);
-        let system = self.system.read(cx).value().trim().to_owned();
         let input = GameInput {
             title,
-            platform: (!system.is_empty()).then_some(system),
+            platform: self.system.as_ref().map(|system| system.to_string()),
             started_on,
             notes: self.notes.read(cx).value().trim().to_owned(),
             ..self.game.clone()
@@ -222,7 +209,16 @@ impl Render for GameForm {
                             )),
                     ),
             )
-            .child(system_picker(&self.system, cx))
+            .child(system_picker(self.system.as_deref(), cx, {
+                let form = cx.entity().downgrade();
+                move |system, cx| {
+                    form.update(cx, |form, cx| {
+                        form.system = system;
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }))
             .child(
                 h_flex()
                     .gap_4()
@@ -283,38 +279,37 @@ pub fn date_input(
     })
 }
 
-/// Free text with shortcuts for the systems already in use.
-pub fn system_picker(input: &Entity<InputState>, cx: &App) -> Div {
-    let current = input.read(cx).value();
-    let mut systems = AppState::get(cx).known_systems();
-    for common in COMMON_SYSTEMS {
-        if !systems.iter().any(|system| system.as_ref() == common) {
-            systems.push(common.into());
+/// One button per system, with its full name. The one picked is stored by its short code, which
+/// badges show. A system typed in older versions and not on the list keeps a button of its own.
+pub fn system_picker(
+    current: Option<&str>,
+    cx: &App,
+    on_pick: impl Fn(Option<SharedString>, &mut App) + Clone + 'static,
+) -> Div {
+    let mut systems: Vec<(SharedString, SharedString)> = format::SYSTEMS
+        .iter()
+        .map(|(code, name)| (SharedString::from(*code), SharedString::from(*name)))
+        .collect();
+    for known in AppState::get(cx).known_systems() {
+        if format::system_code(&known).is_none() {
+            systems.push((known.clone(), known));
         }
     }
-    systems.truncate(MAX_SYSTEM_SHORTCUTS);
+    let picked = |code: &str| current.is_some_and(|current| current.eq_ignore_ascii_case(code));
     field(
         "Plataforma",
         h_flex()
-            .gap_2()
-            .child(div().flex_none().w(px(150.)).child(Input::new(input)))
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap_1()
-                    .children(systems.into_iter().map(|system| {
-                        let input = input.clone();
-                        chip(
-                            SharedString::from(format!("pick-{system}")),
-                            system.clone(),
-                            current == system,
-                        )
-                        .on_click(move |_, window, cx| {
-                            input.update(cx, |input, cx| {
-                                input.set_value(system.clone(), window, cx);
-                            });
-                        })
-                    })),
-            ),
+            .flex_wrap()
+            .gap_1p5()
+            .children(systems.into_iter().map(|(code, name)| {
+                let selected = picked(&code);
+                let on_pick = on_pick.clone();
+                chip(SharedString::from(format!("pick-{code}")), name, selected).on_click(
+                    move |_, _, cx| {
+                        // A second click on the one picked leaves the game without a system.
+                        on_pick((!selected).then(|| code.clone()), cx);
+                    },
+                )
+            })),
     )
 }

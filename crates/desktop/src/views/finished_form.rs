@@ -45,7 +45,8 @@ pub struct FinishedForm {
     title: Entity<InputState>,
     started_on: Entity<InputState>,
     finished_on: Entity<InputState>,
-    system: Entity<InputState>,
+    /// Short code of the system, as `format::SYSTEMS` has it.
+    system: Option<SharedString>,
     notes: Entity<TextareaState>,
     rating: Option<u8>,
     /// The rating under the pointer, shown before it is chosen.
@@ -137,22 +138,12 @@ impl FinishedForm {
         cx: &mut Context<Self>,
     ) -> Self {
         let title = text_input("", "Comece a digitar o título", window, cx);
-        let system = text_input(
-            input.platform.as_deref().unwrap_or_default(),
-            "PC, PS5, NS2...",
-            window,
-            cx,
-        );
-        let subscriptions = [&title, &system]
-            .into_iter()
-            .map(|input| {
-                cx.subscribe(input, |_, _, event, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        cx.notify();
-                    }
-                })
-            })
-            .collect();
+        let system = input.platform.clone().map(SharedString::from);
+        let subscriptions = vec![cx.subscribe(&title, |_, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })];
         Self {
             game,
             entry_id,
@@ -194,12 +185,11 @@ impl FinishedForm {
         {
             return notify_error("O término está antes do início.", window, cx);
         }
-        let system = self.system.read(cx).value().trim().to_owned();
         let mut input = FinishedInput {
             game_id: 0,
             started_on,
             finished_on,
-            platform: (!system.is_empty()).then_some(system),
+            platform: self.system.as_ref().map(|system| system.to_string()),
             notes: self.notes.read(cx).value().trim().to_owned(),
             rating: self.rating,
         };
@@ -485,7 +475,16 @@ impl Render for FinishedForm {
             .children(self.game_search(cx))
             .child(self.rating_picker(cx))
             .child(self.dates())
-            .child(system_picker(&self.system, cx))
+            .child(system_picker(self.system.as_deref(), cx, {
+                let form = cx.entity().downgrade();
+                move |system, cx| {
+                    form.update(cx, |form, cx| {
+                        form.system = system;
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }))
             .child(field("Avaliação", Textarea::new(&self.notes)));
         v_flex()
             .pt_2()

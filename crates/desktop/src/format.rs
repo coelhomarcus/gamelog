@@ -45,6 +45,40 @@ pub fn platform(platform: Platform) -> &'static str {
     }
 }
 
+/// Systems offered when registering a game. The code is what is stored and what badges show;
+/// the name is what the picker shows. The codes match the ones the account syncs write.
+pub const SYSTEMS: [(&str, &str); 21] = [
+    ("PC", "PC"),
+    ("PS5", "PlayStation 5"),
+    ("PS4", "PlayStation 4"),
+    ("PS3", "PlayStation 3"),
+    ("PS2", "PlayStation 2"),
+    ("PS1", "PlayStation"),
+    ("PSVITA", "PlayStation Vita"),
+    ("PSP", "PlayStation Portable"),
+    ("NS2", "Nintendo Switch 2"),
+    ("NS", "Nintendo Switch"),
+    ("WIIU", "Wii U"),
+    ("WII", "Wii"),
+    ("3DS", "Nintendo 3DS"),
+    ("DS", "Nintendo DS"),
+    ("GC", "GameCube"),
+    ("N64", "Nintendo 64"),
+    ("GBA", "Game Boy Advance"),
+    ("XSX", "Xbox Series X|S"),
+    ("XONE", "Xbox One"),
+    ("X360", "Xbox 360"),
+    ("MOBILE", "Celular"),
+];
+
+/// The code of `SYSTEMS` a stored system stands for, ignoring case.
+pub fn system_code(system: &str) -> Option<&'static str> {
+    SYSTEMS
+        .iter()
+        .find(|(code, _)| code.eq_ignore_ascii_case(system.trim()))
+        .map(|(code, _)| *code)
+}
+
 /// Label for a list of an account. "Zerado" is kept for the list the user curates here.
 pub fn account_list(platform: Platform, list: AccountList) -> &'static str {
     match list {
