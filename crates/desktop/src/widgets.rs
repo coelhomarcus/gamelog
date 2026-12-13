@@ -86,6 +86,19 @@ pub fn open_dialog(
     })
 }
 
+/// Height for a dialog body that scrolls on its own, like a list of results: `preferred`, or less
+/// in a short window. Taller than what the dialog has room for, the dialog would scroll too, and
+/// the user would get one scroll bar inside another.
+pub fn dialog_body_height(preferred: Pixels, has_footer: bool, window: &Window) -> Pixels {
+    let footer = if has_footer {
+        theme::DIALOG_FOOTER
+    } else {
+        px(0.)
+    };
+    let room = window.viewport_size().height - theme::DIALOG_CHROME - footer;
+    preferred.min(room).max(px(200.))
+}
+
 /// Opens a dialog holding a form. A click outside does nothing, and closing it any other way (Esc,
 /// the ×, "Cancelar") first asks whether to throw away what `is_dirty` says was changed.
 pub fn open_form_dialog(

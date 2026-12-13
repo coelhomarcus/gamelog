@@ -24,8 +24,8 @@ use crate::{
         game_form::text_input, search_panel::SearchPanel, tiles::PAGE_PADDING, wish_dialog,
     },
     widgets::{
-        Backdrop, aspect_ratio, backdrop, confirm_removal, cover, discount_badge, empty_state,
-        no_art, panel, placeholder, stars, system_tag, tag,
+        Backdrop, aspect_ratio, backdrop, confirm_removal, cover, dialog_body_height,
+        discount_badge, empty_state, no_art, panel, placeholder, stars, system_tag, tag,
     },
 };
 
@@ -583,13 +583,14 @@ fn open_metadata_search(game: Game, window: &mut Window, cx: &mut App) {
         )
         .with_input()
     });
-    crate::widgets::open_dialog(window, cx, move |dialog, _, _| {
+    crate::widgets::open_dialog(window, cx, move |dialog, window, _| {
+        let height = dialog_body_height(px(540.), false, window);
         dialog
             .title("Buscar informações")
             .w(theme::DIALOG_LG)
             .centered()
             // Enter searches, so it must not close the dialog as it does by default.
             .on_ok(|_, _, _| false)
-            .child(div().h(px(540.)).child(panel.clone()))
+            .child(div().h(height).child(panel.clone()))
     });
 }

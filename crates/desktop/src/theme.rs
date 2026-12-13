@@ -58,6 +58,10 @@ pub const DIALOG_MD: Pixels = px(760.);
 pub const DIALOG_LG: Pixels = px(860.);
 /// What a dialog takes around its content: padding and border.
 pub const DIALOG_FRAME: Pixels = px(34.);
+/// What a dialog with a title takes from the height of the window: its margins, padding and title.
+pub const DIALOG_CHROME: Pixels = px(100.);
+/// What a row of buttons at its foot adds to that.
+pub const DIALOG_FOOTER: Pixels = px(48.);
 
 /// A step of the type scale. The small steps are GPUI's own (`text_xs` to `text_lg`); these are
 /// the ones above and below them.

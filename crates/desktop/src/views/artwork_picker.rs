@@ -21,7 +21,7 @@ use crate::{
     images::{self, ImageSize},
     state::{AppState, change, flatten},
     theme::{self, color},
-    widgets::{choice, choices, empty_state},
+    widgets::{choice, choices, dialog_body_height, empty_state},
 };
 
 type GameSelect = SelectState<SearchableVec<GameOption>>;
@@ -381,9 +381,9 @@ impl ArtworkPicker {
 }
 
 impl Render for ArtworkPicker {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
-            .h(px(580.))
+            .h(dialog_body_height(px(580.), false, window))
             .pt_2()
             .gap_4()
             .child(self.options(cx))

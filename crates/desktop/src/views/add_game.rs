@@ -14,7 +14,7 @@ use crate::{
         game_form::{GameForm, text_input},
         search_panel::SearchPanel,
     },
-    widgets::open_form_dialog,
+    widgets::{dialog_body_height, open_form_dialog},
 };
 
 pub struct AddGame {
@@ -150,12 +150,12 @@ pub fn typed_game(title: &str, status: GameStatus) -> GameInput {
 }
 
 impl Render for AddGame {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         if let Some(form) = &self.form {
             return form.clone().into_any_element();
         }
         v_flex()
-            .h(px(540.))
+            .h(dialog_body_height(px(540.), true, window))
             .child(div().flex_1().min_h_0().child(self.search.clone()))
             .into_any_element()
     }
