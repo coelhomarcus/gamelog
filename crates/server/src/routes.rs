@@ -11,7 +11,7 @@ use axum::{
 use gamelog_shared::{
     AddPlatformGame, Artwork, ArtworkKind, FinishedEntry, FinishedInput, Game, GameInput,
     GameStatus, HidePlatformGame, ImportReport, IntegrationStatus, Library, LinkPlatformGame,
-    MatchReport, Platform, PlatformGame, Provider, SearchResult, SyncReport,
+    MatchReport, Platform, PlatformGame, Provider, SearchResult, StorePrice, SyncReport,
 };
 use serde::Deserialize;
 use subtle::ConstantTimeEq;
@@ -48,6 +48,7 @@ pub fn router(state: AppState) -> Router {
         .route("/integrations", get(integrations))
         .route("/search", get(search))
         .route("/artwork", get(artwork))
+        .route("/prices/steam", post(steam_prices))
         .route("/platform-games/sync/{platform}", post(sync_platform))
         .route("/platform-games/add", post(add_platform_game))
         .route("/platform-games/link", put(link_platform_game))
@@ -195,6 +196,21 @@ async fn artwork(
         .artwork(params.kind, &params.title, params.steam_app_id)
         .await?;
     Ok(Json(images))
+}
+
+/// More than any catalogue holds, and still a few requests to the store.
+const MAX_PRICED_APPS: usize = 2000;
+
+async fn steam_prices(
+    State(state): State<AppState>,
+    Json(app_ids): Json<Vec<i64>>,
+) -> Result<Json<Vec<StorePrice>>> {
+    if app_ids.len() > MAX_PRICED_APPS {
+        return Err(Error::Invalid(format!(
+            "at most {MAX_PRICED_APPS} apps per request"
+        )));
+    }
+    Ok(Json(state.integrations.steam_prices(&app_ids).await?))
 }
 
 async fn sync_platform(

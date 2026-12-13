@@ -19,7 +19,7 @@ use gamelog_server::{
 };
 use gamelog_shared::{
     AccountList, Artwork, FinishedEntry, Game, GameStatus, ImportReport, Library, MatchReport,
-    PlatformGame, SearchResult, SyncReport, TimeSource,
+    PlatformGame, SearchResult, StorePrice, SyncReport, TimeSource,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -59,6 +59,7 @@ impl TestApp {
                 locale: "pt-BR".into(),
             }),
             steamgriddb_key: Some("sgdb-key".into()),
+            steam_country: None,
         })
         .await
     }
@@ -939,4 +940,34 @@ async fn hidden_account_games_stay_hidden_across_syncs() {
         )
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn steam_prices_come_in_reais_and_are_kept_for_a_while() {
+    let app = TestApp::new().await;
+    Mock::given(method("GET"))
+        .and(path("/steam_store/appdetails"))
+        .and(query_param("cc", "br"))
+        .and(query_param("filters", "price_overview"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "10": { "success": true, "data": { "price_overview": {
+                "currency": "BRL", "initial": 19990, "final": 9995, "discount_percent": 50,
+                "initial_formatted": "R$ 199,90", "final_formatted": "R$ 99,95" } } },
+            "20": { "success": true, "data": [] },
+            "30": { "success": false }
+        })))
+        // A second request would mean the cache did not work.
+        .expect(1)
+        .mount(&app.providers)
+        .await;
+
+    for _ in 0..2 {
+        let prices: Vec<StorePrice> = app
+            .ok(Method::POST, "/api/prices/steam", json!([10, 20, 30]))
+            .await;
+        assert_eq!(prices.len(), 1);
+        assert_eq!(prices[0].steam_app_id, 10);
+        assert_eq!(prices[0].current_formatted, "R$ 99,95");
+        assert_eq!(prices[0].discount_percent, 50);
+    }
 }

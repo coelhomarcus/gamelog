@@ -1,10 +1,14 @@
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    time::{Duration, Instant},
+};
 
 use chrono::DateTime;
-use gamelog_shared::{AccountList, Platform, PlatformGame, Provider, SearchResult};
+use gamelog_shared::{AccountList, Platform, PlatformGame, Provider, SearchResult, StorePrice};
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::json;
+use tokio::sync::Mutex;
 
 use super::fetch_json;
 use crate::{
@@ -16,6 +20,10 @@ const NAME: &str = "Steam";
 const ASSET_BASE: &str = "https://shared.akamai.steamstatic.com/store_item_assets";
 /// Ids per store request. They travel in the URL, which must stay short.
 const DETAILS_CHUNK: usize = 50;
+/// Ids per price request. The store answers for this many at once.
+const PRICE_CHUNK: usize = 100;
+/// Prices change with sales, which start and end on the hour at the earliest.
+const PRICE_LIFETIME: Duration = Duration::from_secs(60 * 60);
 
 /// Store search and app details are public; only the account needs credentials.
 pub struct Steam {
@@ -23,6 +31,10 @@ pub struct Steam {
     store: String,
     api: String,
     credentials: Option<SteamCredentials>,
+    /// Two letters, such as `br`. Prices come in the currency of that store.
+    country: String,
+    /// When each app was asked, and its price then.
+    prices: Mutex<HashMap<i64, (Instant, Option<StorePrice>)>>,
 }
 
 #[derive(Deserialize)]
@@ -85,6 +97,48 @@ struct Release {
 }
 
 #[derive(Deserialize)]
+struct AppDetails {
+    #[serde(default)]
+    success: bool,
+    /// An object, or an empty array when the filtered fields are all missing.
+    #[serde(default)]
+    data: serde_json::Value,
+}
+
+#[derive(Deserialize)]
+struct PriceOverview {
+    currency: String,
+    initial: i64,
+    #[serde(rename = "final")]
+    current: i64,
+    #[serde(default)]
+    discount_percent: u8,
+    /// Empty when there is no discount.
+    #[serde(default)]
+    initial_formatted: String,
+    final_formatted: String,
+}
+
+impl PriceOverview {
+    fn into_price(self, steam_app_id: i64) -> StorePrice {
+        let initial_formatted = if self.initial_formatted.is_empty() {
+            self.final_formatted.clone()
+        } else {
+            self.initial_formatted
+        };
+        StorePrice {
+            steam_app_id,
+            currency: self.currency,
+            initial: self.initial,
+            current: self.current,
+            discount_percent: self.discount_percent,
+            initial_formatted,
+            current_formatted: self.final_formatted,
+        }
+    }
+}
+
+#[derive(Deserialize)]
 struct OwnedGames {
     /// Absent when the profile hides its game details.
     games: Option<Vec<OwnedGame>>,
@@ -120,12 +174,15 @@ impl Steam {
         store: String,
         api: String,
         credentials: Option<SteamCredentials>,
+        country: String,
     ) -> Self {
         Self {
             http,
             store,
             api,
             credentials,
+            country,
+            prices: Mutex::new(HashMap::new()),
         }
     }
 
@@ -176,6 +233,47 @@ impl Steam {
         )
         .await?;
         Ok(reply.response.store_items)
+    }
+
+    /// Current prices in the store of `STEAM_COUNTRY`. Free games, and games the store does not
+    /// sell, are left out. Answers are kept for a while, since the store limits how often it
+    /// may be asked.
+    pub async fn prices(&self, app_ids: &[i64]) -> Result<Vec<StorePrice>> {
+        let mut cached = self.prices.lock().await;
+        cached.retain(|_, (fetched, _)| fetched.elapsed() < PRICE_LIFETIME);
+        let missing: Vec<i64> = app_ids
+            .iter()
+            .copied()
+            .filter(|id| !cached.contains_key(id))
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        for chunk in missing.chunks(PRICE_CHUNK) {
+            let ids: Vec<String> = chunk.iter().map(i64::to_string).collect();
+            let reply: HashMap<String, AppDetails> = fetch_json(
+                NAME,
+                self.http.get(format!("{}/appdetails", self.store)).query(&[
+                    ("appids", ids.join(",").as_str()),
+                    ("cc", self.country.as_str()),
+                    ("filters", "price_overview"),
+                ]),
+            )
+            .await?;
+            let now = Instant::now();
+            for id in chunk {
+                let price = reply
+                    .get(&id.to_string())
+                    .filter(|details| details.success)
+                    .and_then(|details| details.data.get("price_overview"))
+                    .and_then(|overview| serde_json::from_value(overview.clone()).ok())
+                    .map(|overview: PriceOverview| overview.into_price(*id));
+                cached.insert(*id, (now, price));
+            }
+        }
+        Ok(app_ids
+            .iter()
+            .filter_map(|id| cached.get(id).and_then(|(_, price)| price.clone()))
+            .collect())
     }
 
     /// Owned games, then the wishlist.

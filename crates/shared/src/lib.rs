@@ -373,6 +373,20 @@ pub struct Artwork {
     pub explicit: bool,
 }
 
+/// What a game costs on Steam now, in cents of `currency`. Free games have none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorePrice {
+    pub steam_app_id: i64,
+    pub currency: String,
+    /// Before the discount.
+    pub initial: i64,
+    pub current: i64,
+    pub discount_percent: u8,
+    /// As the store writes them, such as "R$ 199,90".
+    pub initial_formatted: String,
+    pub current_formatted: String,
+}
+
 /// Which integrations have credentials on the server.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IntegrationStatus {

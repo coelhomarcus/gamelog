@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use gamelog_shared::{
     Artwork, ArtworkKind, IntegrationStatus, Platform, PlatformGame, Provider, SearchResult,
-    TimeToBeat,
+    StorePrice, TimeToBeat,
 };
 use reqwest::{Client, RequestBuilder, redirect};
 use serde::de::DeserializeOwned;
@@ -131,6 +131,7 @@ impl Integrations {
                 endpoints.steam_store,
                 endpoints.steam_api,
                 credentials.steam,
+                credentials.steam_country.unwrap_or_else(|| "br".into()),
             ),
             playstation: playstation::PlayStation::new(
                 no_redirect,
@@ -197,6 +198,11 @@ impl Integrations {
     /// Games of HowLongToBeat that may be the one searched for, with their times.
     pub async fn search_hltb(&self, query: &str) -> Result<Vec<HltbGame>> {
         self.hltb.search(query).await
+    }
+
+    /// What Steam charges now for each app it sells.
+    pub async fn steam_prices(&self, app_ids: &[i64]) -> Result<Vec<StorePrice>> {
+        self.steam.prices(app_ids).await
     }
 
     /// Metadata for a known visual novel.
