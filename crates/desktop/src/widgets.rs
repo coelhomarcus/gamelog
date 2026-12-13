@@ -95,7 +95,8 @@ pub fn cover_image(
 }
 
 /// An image in a frame of the given shape. Pulses while it loads, and falls back to the title when
-/// there is no image or it is explicit and the user keeps those hidden.
+/// there is no image. One that is explicit while the user keeps those hidden shows only blurred,
+/// under the title.
 pub fn artwork(
     title: &str,
     url: Option<&str>,
@@ -105,6 +106,9 @@ pub fn artwork(
     cx: &mut App,
 ) -> Div {
     let hidden = explicit && !AppState::get(cx).config.show_explicit_covers;
+    let veiled = url
+        .filter(|_| hidden)
+        .map(|url| images::picture(url, ImageSize::Blur, cx));
     let url = url.filter(|_| !hidden);
     let height = shape.height(width);
     let is_small = width <= px(60.) || height <= px(60.);
@@ -123,9 +127,13 @@ pub fn artwork(
         .rounded(radius)
         .overflow_hidden()
         .bg(color(theme::RAISED));
-    if matches!(picture, Some(Picture::Loading)) {
+    if matches!(picture, Some(Picture::Loading)) || matches!(veiled, Some(Picture::Loading)) {
         return frame.child(placeholder().absolute().inset_0().size_full());
     }
+    let veil = match veiled {
+        Some(Picture::Ready(image)) => Some(veil(image, radius)),
+        _ => None,
+    };
     if let Some(Picture::Ready(image)) = picture {
         let fits = is_small || fits(&image, width / height);
         // Cropping art of another shape would cut its title off, so show it whole over a
@@ -161,7 +169,12 @@ pub fn artwork(
             .flex()
             .items_center()
             .justify_center()
-            .text_color(color(theme::MUTED))
+            .text_color(color(if veil.is_some() {
+                theme::TEXT
+            } else {
+                theme::MUTED
+            }))
+            .children(veil)
             .child(Icon::new(if hidden {
                 IconName::EyeOff
             } else {
@@ -176,11 +189,13 @@ pub fn artwork(
         .gap_2()
         .bg(no_art())
         .when(hidden, |this| {
-            this.child(
-                Icon::new(IconName::EyeOff)
-                    .size_4()
-                    .text_color(color(theme::MUTED)),
-            )
+            let tint = if veil.is_some() {
+                theme::TEXT
+            } else {
+                theme::MUTED
+            };
+            this.children(veil)
+                .child(Icon::new(IconName::EyeOff).size_4().text_color(color(tint)))
         })
         .child(
             div()
@@ -188,6 +203,29 @@ pub fn artwork(
                 .font_weight(FontWeight::SEMIBOLD)
                 .line_clamp(4)
                 .child(title.to_owned()),
+        )
+}
+
+/// Covers a frame with an explicit image the user keeps hidden: blurred too much to make out, and
+/// darkened so the title drawn over it stays readable.
+fn veil(image: Arc<RenderImage>, radius: Pixels) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .child(
+            img(image)
+                .absolute()
+                .inset_0()
+                .size_full()
+                .rounded(radius)
+                .object_fit(ObjectFit::Cover),
+        )
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(radius)
+                .bg(color(theme::BACKGROUND).opacity(0.45)),
         )
 }
 
@@ -228,8 +266,8 @@ pub fn backdrop(game: &GameInput, cx: &mut App) -> Option<Backdrop> {
             Picture::Missing => {}
         }
     }
-    let hidden = game.cover_explicit && !AppState::get(cx).config.show_explicit_covers;
-    let url = game.cover_url.as_deref().filter(|_| !hidden)?;
+    // Blurred, even an explicit cover the user keeps hidden is only colour.
+    let url = game.cover_url.as_deref()?;
     match images::picture(url, ImageSize::Blur, cx) {
         Picture::Ready(image) => Some(Backdrop::Blur(image)),
         Picture::Loading => Some(Backdrop::Loading),

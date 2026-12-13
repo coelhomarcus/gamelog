@@ -315,7 +315,7 @@ impl SettingsView {
         };
         section("Capas").child(covers).child(setting_row(
             "Mostrar capas explícitas",
-            "Capas marcadas como sexuais ou violentas pela fonte aparecem só com o título quando desligado. Vale também para as screenshots.",
+            "Quando desligado, capas marcadas como sexuais ou violentas pela fonte aparecem borradas, e as screenshots assim ficam de fora.",
             Switch::new("explicit")
                 .checked(state.config.show_explicit_covers)
                 .on_click(|checked, window, cx| {
