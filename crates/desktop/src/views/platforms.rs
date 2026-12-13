@@ -24,6 +24,7 @@ use crate::{
         finished_form::FinishedForm,
         link::LinkDialog,
         tiles::{GRID_GAP, PAGE_PADDING, columns},
+        wish_dialog,
     },
     widgets::{
         ICON_BUTTON, Shape, artwork, choice, choices, empty_state, icon_only, layout_toggle,
@@ -420,6 +421,8 @@ fn render_card(
         .border_color(color(theme::BORDER))
         .bg(color(theme::SURFACE))
         .hover(|this| this.border_color(color(theme::PRIMARY)))
+        .cursor_pointer()
+        .on_click(opens(game))
         // The border takes one pixel on each side.
         .child(image(game, shape, width - PADDING * 2. - px(2.), cx))
         .child(
@@ -466,6 +469,8 @@ fn render_row(index: usize, row: &Row, cx: &mut App) -> AnyElement {
                 .border_b_1()
                 .border_color(color(theme::BORDER))
                 .hover(|this| this.bg(color(theme::SURFACE)))
+                .cursor_pointer()
+                .on_click(opens(game))
                 .child(image(game, shape, shape.row_width(), cx))
                 .child(
                     v_flex()
@@ -499,6 +504,16 @@ fn render_row(index: usize, row: &Row, cx: &mut App) -> AnyElement {
                 .children(row_actions(index, row, false)),
         )
         .into_any_element()
+}
+
+/// A click on a game of the account: the page of the catalogue game it is linked to, or, for one
+/// only in the account, what the store says about it. The buttons on it keep their clicks.
+fn opens(game: &PlatformGame) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let game = game.clone();
+    move |_, window, cx| match game.game_id {
+        Some(id) => AppState::navigate(Route::Game(id), cx),
+        None => wish_dialog::open(game.clone(), window, cx),
+    }
 }
 
 /// What the account knows about a game, in words.

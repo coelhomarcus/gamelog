@@ -1,9 +1,10 @@
-//! A game not in the catalogue, so it has no page: wished on an account, or a Steam game the friends
-//! are playing. Laid out like the page of a store: the screenshots, what the game is, and what to do
+//! A game not in the catalogue, so it has no page: one of an account, wished or played there, or a
+//! Steam game the friends are playing. Laid out like the page of a store: the screenshots, what the game is, and what to do
 //! about it.
 
 use gamelog_shared::{
-    AddPlatformGame, GameInput, GameStatus, Platform, PlatformGame, Provider, Reviews, StorePrice,
+    AccountList, AddPlatformGame, GameInput, GameStatus, Platform, PlatformGame, Provider, Reviews,
+    StorePrice,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -20,10 +21,12 @@ use crate::{
     theme::{self, TypeScale as _, color},
     views::{
         add_game::{found_game, typed_game},
+        finished_form::FinishedForm,
         friends,
         gallery::Gallery,
         game_form::GameForm,
         link::LinkDialog,
+        platforms::account_details,
         translation,
         wishlist::account_price,
     },
@@ -152,7 +155,7 @@ impl WishDialog {
                 Shape::of(game.platform),
                 game.image_url.as_deref(),
                 game.image_explicit,
-                game.added_at,
+                game.added_at.filter(|_| game.list == AccountList::Wishlist),
             ),
             // The friends' list gives the wide art of the store page.
             Shown::Store(game) => (Shape::Wide, game.image_url.as_deref(), false, None),
@@ -249,19 +252,24 @@ impl WishDialog {
             .find(|known| format::fold(&known.data.title) == title)
             .map(|known| known.id);
         let (price, actions, unpriced) = match &self.shown {
-            Shown::Account(game) => (
-                account_price(game, state).cloned(),
-                account_actions(game, same_title.is_some()),
-                match game.platform {
-                    Platform::Steam => "Sem preço na Steam agora",
-                    Platform::Playstation => "Na sua wishlist da PlayStation",
-                    Platform::Vndb => "Na sua wishlist do VNDB",
-                },
-            ),
+            Shown::Account(game) => {
+                // What a game the user has already costs does not matter; what they did with it does.
+                let wished = game.list == AccountList::Wishlist;
+                (
+                    account_price(game, state).filter(|_| wished).cloned(),
+                    account_actions(game, same_title.is_some()),
+                    match game.platform {
+                        _ if !wished => account_details(game).join(" · "),
+                        Platform::Steam => "Sem preço na Steam agora".to_owned(),
+                        Platform::Playstation => "Na sua wishlist da PlayStation".to_owned(),
+                        Platform::Vndb => "Na sua wishlist do VNDB".to_owned(),
+                    },
+                )
+            }
             Shown::Store(game) => (
                 state.prices.get(&game.app_id).cloned(),
                 store_actions(game, same_title),
-                "Sem preço na Steam agora",
+                "Sem preço na Steam agora".to_owned(),
             ),
         };
         h_flex()
@@ -340,17 +348,49 @@ fn account_actions(game: &PlatformGame, same_title: bool) -> Vec<Button> {
     };
     if same_title {
         // Adding it would make a second copy of that game.
-        vec![link.primary().label("Vincular ao catálogo")]
-    } else {
-        vec![
-            link.ghost().label("Já está no catálogo"),
-            add("keep", game, GameStatus::Wishlist).label("Guardar no catálogo"),
-            add("backlog", game, GameStatus::Backlog)
-                .primary()
-                .icon(IconName::Layers)
-                .label("Pôr no backlog"),
-        ]
+        return vec![link.primary().label("Vincular ao catálogo")];
     }
+    let backlog = || {
+        add("backlog", game, Some(GameStatus::Backlog))
+            .primary()
+            .icon(IconName::Layers)
+            .label("Pôr no backlog")
+    };
+    // As on the page of the account: what the account says the user did with it comes first.
+    let (keep, main) = match game.list {
+        AccountList::Wishlist => (
+            add("keep", game, Some(GameStatus::Wishlist)).label("Guardar no catálogo"),
+            backlog(),
+        ),
+        list => {
+            let main = match list {
+                AccountList::Finished => finished(game),
+                AccountList::Playing => with_status(game, GameStatus::Playing, "Pôr em jogando"),
+                AccountList::Paused => with_status(game, GameStatus::Paused, "Pôr em pausados"),
+                AccountList::Dropped => with_status(game, GameStatus::Dropped, "Pôr em largados"),
+                AccountList::Library | AccountList::Wishlist => backlog(),
+            };
+            (add("keep", game, None).label("Só catalogar"), main)
+        }
+    };
+    vec![link.ghost().label("Já está no catálogo"), keep, main]
+}
+
+fn with_status(game: &PlatformGame, status: GameStatus, label: &'static str) -> Button {
+    add("main", game, Some(status)).primary().label(label)
+}
+
+/// Opens the form for the user to confirm the playthrough.
+fn finished(game: &PlatformGame) -> Button {
+    let source = game.clone();
+    Button::new("finish")
+        .primary()
+        .icon(IconName::Trophy)
+        .label("Zerei")
+        .on_click(move |_, window, cx| {
+            window.close_dialog(cx);
+            FinishedForm::open_from_account(&source, window, cx);
+        })
 }
 
 /// A game in no account has nothing to link: it joins the catalogue through the form.
@@ -425,12 +465,12 @@ impl Render for WishDialog {
     }
 }
 
-fn add(id: &'static str, game: &PlatformGame, status: GameStatus) -> Button {
+fn add(id: &'static str, game: &PlatformGame, status: Option<GameStatus>) -> Button {
     let request = AddPlatformGame {
         platform: game.platform,
         external_id: game.external_id.clone(),
         game_id: None,
-        status: Some(status),
+        status,
     };
     Button::new(id).on_click(move |_, window, cx| {
         window.close_dialog(cx);
