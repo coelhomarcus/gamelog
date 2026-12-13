@@ -436,7 +436,7 @@ fn integrations(cx: &App) -> impl IntoElement {
         },
         Integration {
             name: "Steam",
-            purpose: "Seus jogos, horas e wishlist. A busca na loja e os preços em reais funcionam sem chave",
+            purpose: "Seus jogos, os da Família Steam, horas, conquistas e wishlist. A busca na loja e os preços em reais funcionam sem chave",
             setup: "Defina STEAM_API_KEY e STEAM_ID, e deixe os detalhes de jogos públicos no perfil. A wishlist também precisa estar pública.",
             link: Some(("Chave da Steam", "https://steamcommunity.com/dev/apikey")),
             active: status.steam,

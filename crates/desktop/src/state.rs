@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use gamelog_shared::{
-    FinishedEntry, Game, GameStatus, HidePlatformGame, IntegrationStatus, Library, Platform,
-    PlatformGame, StorePrice,
+    AchievementReport, FinishedEntry, Game, GameStatus, HidePlatformGame, IntegrationStatus,
+    Library, Platform, PlatformGame, StorePrice,
 };
 use gpui_kit::component::{WindowExt as _, notification::Notification};
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Window};
@@ -43,6 +43,18 @@ pub struct MatchProgress {
     pub matched: usize,
 }
 
+/// The achievements of a game, as far as they have been read.
+#[derive(Debug, Clone)]
+pub enum Achievements {
+    Pending,
+    Ready {
+        report: AchievementReport,
+        /// Show every achievement instead of the first few.
+        expanded: bool,
+    },
+    Failed(SharedString),
+}
+
 /// Where a request for the time to beat of a game stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Lookup {
@@ -64,6 +76,8 @@ pub struct AppState {
     pub time_lookups: HashMap<i64, Lookup>,
     /// Steam prices of the catalogue, by app id. Empty until they arrive.
     pub prices: HashMap<i64, StorePrice>,
+    /// Achievements of the games opened since the app started.
+    pub achievements: HashMap<i64, Achievements>,
     api: Option<Api>,
 }
 
@@ -95,6 +109,7 @@ impl AppState {
             matching: None,
             time_lookups: HashMap::new(),
             prices: HashMap::new(),
+            achievements: HashMap::new(),
             api,
         });
         state.update(cx, |state, cx| state.reload(cx));
@@ -118,8 +133,52 @@ impl AppState {
             }
             if let Route::Game(id) = route {
                 state.look_up_time_to_beat(id, false, cx);
+                state.load_achievements(id, false, cx);
             }
         });
+    }
+
+    /// Reads the achievements of a game from its linked accounts. Once per run unless `again`,
+    /// and only for a game linked to an account that has them.
+    pub fn load_achievements(&mut self, id: i64, again: bool, cx: &mut Context<Self>) {
+        let has_source = self.platform_games_of(id).any(|game| {
+            game.platform == Platform::Steam
+                || (game.platform == Platform::Playstation && game.trophy_id.is_some())
+        });
+        let known = self.achievements.get(&id);
+        if !has_source
+            || matches!(known, Some(Achievements::Pending))
+            || (!again && known.is_some())
+        {
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        self.achievements.insert(id, Achievements::Pending);
+        cx.notify();
+        let request = api.spawn(move |api| async move { api.achievements(id).await });
+        cx.spawn(async move |this, cx| {
+            let result = flatten(request.await);
+            this.update(cx, |this, cx| {
+                let entry = match result {
+                    Ok(report) => Achievements::Ready {
+                        report,
+                        expanded: false,
+                    },
+                    Err(error) => Achievements::Failed(error.to_string().into()),
+                };
+                this.achievements.insert(id, entry);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn expand_achievements(&mut self, id: i64, cx: &mut Context<Self>) {
+        if let Some(Achievements::Ready { expanded, .. }) = self.achievements.get_mut(&id) {
+            *expanded = true;
+            cx.notify();
+        }
     }
 
     /// Asks the server for the time to beat of a game. Unless `again`, only once per run and

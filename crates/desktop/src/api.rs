@@ -11,9 +11,10 @@ use std::{
 };
 
 use gamelog_shared::{
-    AddPlatformGame, Artwork, ArtworkKind, ErrorBody, FinishedEntry, FinishedInput, Game,
-    GameInput, HidePlatformGame, ImportReport, IntegrationStatus, Library, LinkPlatformGame,
-    MatchReport, Platform, PlatformGame, Provider, SearchResult, StorePrice, SyncReport,
+    AchievementReport, AddPlatformGame, Artwork, ArtworkKind, ErrorBody, FinishedEntry,
+    FinishedInput, Game, GameInput, HidePlatformGame, ImportReport, IntegrationStatus, Library,
+    LinkPlatformGame, MatchReport, Platform, PlatformGame, Provider, SearchResult, StorePrice,
+    SyncReport,
 };
 use reqwest::{Client, Method, RequestBuilder, StatusCode, Url};
 use serde::{Serialize, de::DeserializeOwned};
@@ -177,6 +178,10 @@ impl Api {
     pub async fn link_platform_game(&self, link: LinkPlatformGame) -> ApiResult<PlatformGame> {
         self.with_body(Method::PUT, "platform-games/link", &link)
             .await
+    }
+
+    pub async fn achievements(&self, game_id: i64) -> ApiResult<AchievementReport> {
+        self.get(&format!("games/{game_id}/achievements")).await
     }
 
     /// Prices of the apps Steam sells. Free ones are left out.

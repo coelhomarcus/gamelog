@@ -27,6 +27,11 @@ pub const NO_ART: u32 = 0x3a1f3d;
 pub const EMPTY_STAR: u32 = 0x3a2c3c;
 pub const DANGER: u32 = 0xe0695c;
 pub const SUCCESS: u32 = 0x63cf95;
+// PlayStation trophy grades, in the metals players know them by.
+pub const BRONZE: u32 = 0xc4834f;
+pub const SILVER: u32 = 0xb9c0c9;
+pub const GOLD: u32 = 0xe2b33c;
+pub const PLATINUM: u32 = 0x9fc3e6;
 
 const FONT: &str = "Figtree";
 const FONT_FILES: [&[u8]; 4] = [

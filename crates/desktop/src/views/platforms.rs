@@ -113,6 +113,11 @@ impl PlatformView {
                         let message = format!("A wishlist não foi atualizada. {error}");
                         window.push_notification(Notification::warning(message), cx);
                     }
+                    if let Some(error) = report.family_error {
+                        let message =
+                            format!("Os jogos da Família Steam não foram atualizados. {error}");
+                        window.push_notification(Notification::warning(message), cx);
+                    }
                     AppState::global(cx).update(cx, |state, cx| state.reload(cx));
                 }
             },
@@ -454,6 +459,8 @@ pub fn account_details(game: &PlatformGame) -> Vec<String> {
                 None => "Na wishlist".to_owned(),
             },
         });
+    } else if game.shared {
+        details.push("Da Família Steam".to_owned());
     } else {
         details.push(format::playtime(game.playtime_minutes));
     }
