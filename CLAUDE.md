@@ -77,11 +77,12 @@ provider; it only talks to our backend. Provider credentials live only on the se
 
 | Provider     | Used for                       | Credentials (server env)                     |
 | ------------ | ------------------------------ | -------------------------------------------- |
-| IGDB         | Metadata, covers               | `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET`       |
+| IGDB         | Metadata, covers, time to beat | `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET`       |
 | VNDB         | Metadata, covers, user's list  | `VNDB_USER`, `VNDB_TOKEN` (list only)        |
 | Steam        | Store search, games, wishlist  | `STEAM_API_KEY`, `STEAM_ID` (sync only)      |
 | PlayStation  | Games, trophies, wishlist      | `PSN_NPSSO` (unofficial API, expires ~60 d)  |
 | SteamGridDB  | Alternative covers and heroes  | `STEAMGRIDDB_API_KEY`                        |
+| HowLongToBeat | Time to beat when IGDB has none | None (private site API, renamed at times)   |
 
 A missing credential disables that provider with a clear error; it never stops the server.
 

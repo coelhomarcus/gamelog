@@ -8,7 +8,7 @@ run on a private server. One user, no accounts.
 - **Jogos Zerados**: every finished game, with dates, platform, rating and notes. Only
   edited by hand; no sync ever writes to it.
 - **Biblioteca**: what is being played, waiting, wished for, paused or dropped.
-- **Integrations**: IGDB, VNDB, Steam, PlayStation and SteamGridDB.
+- **Integrations**: IGDB, VNDB, Steam, PlayStation, SteamGridDB and HowLongToBeat.
 
 Architecture and conventions are in [CLAUDE.md](CLAUDE.md).
 
