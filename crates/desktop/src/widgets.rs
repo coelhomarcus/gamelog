@@ -280,6 +280,9 @@ fn bare_chip(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
                 this.bg(color(theme::PRIMARY).opacity(0.24))
                     .border_color(color(theme::PRIMARY))
                     .text_color(color(theme::STRONG))
+                    // GPUI only follows the pointer on elements with a hover style. Without one it
+                    // would miss the pointer leaving, and keep the text bright once unselected.
+                    .hover(|this| this)
             } else {
                 this.border_color(color(theme::BORDER))
                     .text_color(color(theme::MUTED))

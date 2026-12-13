@@ -490,11 +490,13 @@ fn nav_item(
         .font_weight(FontWeight::MEDIUM)
         .text_color(color(if active { theme::STRONG } else { theme::MUTED }))
         .when(active, |this| this.bg(color(theme::PRIMARY).opacity(0.22)))
-        .when(!active, |this| {
-            this.hover(|this| {
-                this.bg(color(theme::SURFACE))
-                    .text_color(color(theme::STRONG))
-            })
+        // Set even when it changes nothing, or GPUI misses the pointer leaving the active item.
+        .hover(|this| {
+            if active {
+                return this;
+            }
+            this.bg(color(theme::SURFACE))
+                .text_color(color(theme::STRONG))
         })
         .on_click(move |_, _, cx| AppState::navigate(target, cx))
         .child(
