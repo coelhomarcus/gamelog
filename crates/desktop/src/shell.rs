@@ -21,7 +21,7 @@ use crate::{
     toast,
     views::{
         backlog::BacklogView,
-        friends::{self, FriendsBar},
+        friends::{self, FriendsBar, Mode},
         game_form::text_input,
         game_page,
         home::HomeView,
@@ -180,13 +180,26 @@ impl Shell {
                 ),
             )
             .child(
-                h_flex().flex_1().justify_end().pr_2().child(
-                    div().occlude().child(
-                        refresh_button(Button::new("reload").small(), self.reloading, ICON_BUTTON)
+                h_flex()
+                    .flex_1()
+                    .justify_end()
+                    .pr_2()
+                    .gap_2()
+                    .children(
+                        friends::open_button(window, cx)
+                            .map(|button| div().occlude().child(button)),
+                    )
+                    .child(
+                        div().occlude().child(
+                            refresh_button(
+                                Button::new("reload").small(),
+                                self.reloading,
+                                ICON_BUTTON,
+                            )
                             .tooltip("Recarregar o catálogo do servidor")
                             .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx))),
+                        ),
                     ),
-                ),
             )
     }
 
@@ -414,7 +427,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let has_friends = friends::width(window, cx) > px(0.);
+        let friends = friends::mode(window, cx);
         // GPUI moves the focus only to an element that tracks it, so without this a click on
         // empty space leaves the search bar focused.
         v_flex()
@@ -425,6 +438,7 @@ impl Render for Shell {
             .child(self.title_bar(window, cx))
             .child(
                 h_flex()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .items_start()
@@ -436,7 +450,21 @@ impl Render for Shell {
                             .h_full()
                             .child(self.content(window, cx)),
                     )
-                    .when(has_friends, |this| this.child(self.friends.clone())),
+                    .when(friends == Mode::Beside, |this| {
+                        this.child(self.friends.clone())
+                    })
+                    .when(friends == Mode::Over, |this| {
+                        this.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .right_0()
+                                .h_full()
+                                .occlude()
+                                .shadow_lg()
+                                .child(self.friends.clone()),
+                        )
+                    }),
             )
     }
 }
@@ -485,7 +513,7 @@ fn game_shortcut(
 
 fn nav_item(
     target: Route,
-    icon: IconName,
+    icon: impl Into<Icon>,
     label: &'static str,
     count: Option<usize>,
     current: Route,
@@ -512,7 +540,7 @@ fn nav_item(
         })
         .on_click(move |_, _, cx| AppState::navigate(target, cx))
         .child(
-            Icon::new(icon)
+            icon.into()
                 .size_4()
                 .when(active, |this| this.text_color(color(theme::ACCENT))),
         )

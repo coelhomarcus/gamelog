@@ -1,11 +1,11 @@
-//! The bar at the right with what the friends are doing on the connected accounts. It collapses
-//! into a rail with the avatars of who is online.
+//! The bar at the right with what the friends are doing on the connected accounts. Closed, it
+//! takes no room: a button in the title bar opens it.
 
 use chrono::Utc;
 use gamelog_shared::{Friend, FriendsProblem, Platform, Presence};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon,
+    Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     tooltip::Tooltip,
@@ -22,19 +22,24 @@ use crate::{
 };
 
 const OPEN_WIDTH: Pixels = px(248.);
-const RAIL_WIDTH: Pixels = px(56.);
-/// A narrower window has no room for a screen between two open bars, so it gets the rail.
+/// A narrower window has no room for a screen between two bars, so this one covers part of it.
 const ROOMY_WINDOW: Pixels = px(1180.);
 const AVATAR_SIZE: Pixels = px(32.);
+/// Drawn on a grid of 15 pixels, the size it is shown at.
+const ICON: &[u8] = include_bytes!("../../assets/friends.svg");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Mode {
-    Hidden,
-    Rail,
-    Open,
+pub enum Mode {
+    /// There are no friends to show, or this is no place for them.
+    Absent,
+    Closed,
+    /// Beside the screen.
+    Beside,
+    /// Over the right side of the screen.
+    Over,
 }
 
-fn mode(window: &Window, cx: &App) -> Mode {
+pub fn mode(window: &Window, cx: &App) -> Mode {
     let state = AppState::get(cx);
     // No account with friends is connected to the server.
     let nobody = matches!(&state.friends, Friends::Ready(accounts) if accounts.is_empty());
@@ -42,11 +47,17 @@ fn mode(window: &Window, cx: &App) -> Mode {
         || !matches!(state.phase, Phase::Loading | Phase::Ready)
         || nobody
     {
-        Mode::Hidden
-    } else if state.config.friends_collapsed || !is_roomy(window) {
-        Mode::Rail
+        Mode::Absent
+    } else if is_roomy(window) {
+        if state.config.friends_collapsed {
+            Mode::Closed
+        } else {
+            Mode::Beside
+        }
+    } else if state.friends_over {
+        Mode::Over
     } else {
-        Mode::Open
+        Mode::Closed
     }
 }
 
@@ -54,13 +65,60 @@ fn is_roomy(window: &Window) -> bool {
     window.viewport_size().width >= ROOMY_WINDOW
 }
 
-/// What the bar takes from the screens. Zero when it is not there.
+/// What the bar takes from the screens.
 pub fn width(window: &Window, cx: &App) -> Pixels {
-    match mode(window, cx) {
-        Mode::Hidden => px(0.),
-        Mode::Rail => RAIL_WIDTH,
-        Mode::Open => OPEN_WIDTH,
+    if mode(window, cx) == Mode::Beside {
+        OPEN_WIDTH
+    } else {
+        px(0.)
     }
+}
+
+/// Opens or closes the bar. Beside the screen, that is remembered. Over it, it would be in the way
+/// the next time the app starts.
+fn set_open(open: bool, window: &mut Window, cx: &mut App) {
+    let is_roomy = is_roomy(window);
+    let saved = AppState::global(cx).update(cx, |state, cx| {
+        cx.notify();
+        if !is_roomy {
+            state.friends_over = open;
+            return Ok(());
+        }
+        state.config.friends_collapsed = !open;
+        state.config.save()
+    });
+    if let Err(error) = saved {
+        notify_error(format!("Não foi possível salvar: {error}"), window, cx);
+    }
+}
+
+/// For the title bar, while the bar is closed.
+pub fn open_button(window: &Window, cx: &App) -> Option<Button> {
+    if mode(window, cx) != Mode::Closed {
+        return None;
+    }
+    let online = match &AppState::get(cx).friends {
+        Friends::Ready(accounts) => accounts
+            .iter()
+            .flat_map(|account| &account.friends)
+            .filter(|friend| friend.presence != Presence::Offline)
+            .count(),
+        Friends::Pending | Friends::Failed(_) => 0,
+    };
+    let tooltip = match online {
+        0 => "Abrir amigos".to_owned(),
+        _ => format!("Abrir amigos, {online} online"),
+    };
+    Some(
+        Button::new("open-friends")
+            .small()
+            .ghost()
+            .size(px(ICON_BUTTON))
+            .p_0()
+            .child(Icon::empty().data(ICON).size(px(15.)))
+            .tooltip(tooltip)
+            .on_click(|_, window, cx| set_open(true, window, cx)),
+    )
 }
 
 /// How a friend is listed. In the order of the bar.
@@ -104,7 +162,7 @@ pub struct FriendsBar {
 }
 
 impl Render for FriendsBar {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let friends = AppState::get(cx).friends.clone();
         let everybody: Vec<(Platform, Friend)> = match &friends {
             Friends::Ready(accounts) => accounts
@@ -116,73 +174,52 @@ impl Render for FriendsBar {
                 .collect(),
             Friends::Pending | Friends::Failed(_) => vec![],
         };
-        let is_open = mode(window, cx) == Mode::Open;
-        let bar = v_flex()
+        v_flex()
             .flex_none()
             .h_full()
             .border_l_1()
-            .border_color(color(theme::BORDER));
-        if is_open {
-            bar.w(OPEN_WIDTH)
-                .child(
-                    h_flex()
-                        .flex_none()
-                        .h(px(48.))
-                        .pl_4()
-                        .pr_3()
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(color(theme::STRONG))
-                                .child("Amigos"),
+            .border_color(color(theme::BORDER))
+            .bg(color(theme::BACKGROUND))
+            .w(OPEN_WIDTH)
+            .child(
+                h_flex()
+                    .flex_none()
+                    .h(px(48.))
+                    .pl_4()
+                    .pr_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color(theme::STRONG))
+                            .child("Amigos"),
+                    )
+                    .child(
+                        icon_only(
+                            Button::new("close-friends").ghost(),
+                            IconName::PanelRightClose,
+                            ICON_BUTTON,
                         )
-                        .child(toggle(true, is_roomy(window))),
-                )
-                .child(
-                    v_flex()
-                        .id("friends")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .px_2()
-                        .pb_3()
-                        .gap_0p5()
-                        .children(notes(&friends))
-                        .when(friends == Friends::Pending, |this| {
-                            this.children((0..6).map(|_| waiting_row()))
-                        })
-                        .children(self.groups(&friends, &everybody, cx)),
-                )
-        } else {
-            let present: Vec<_> = [Group::Playing, Group::Online]
-                .into_iter()
-                .flat_map(|group| members(group, &everybody))
-                .map(|(platform, friend)| rail_item(platform, friend, cx))
-                .collect();
-            bar.w(RAIL_WIDTH)
-                .items_center()
-                .child(
-                    h_flex()
-                        .flex_none()
-                        .h(px(48.))
-                        .child(toggle(false, is_roomy(window))),
-                )
-                .child(
-                    v_flex()
-                        .id("friends-rail")
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .items_center()
-                        .overflow_y_scroll()
-                        .pt_1()
-                        .pb_3()
-                        .gap_3()
-                        .children(present),
-                )
-        }
+                        .tooltip("Fechar amigos")
+                        .on_click(|_, window, cx| set_open(false, window, cx)),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .id("friends")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px_2()
+                    .pb_3()
+                    .gap_0p5()
+                    .children(notes(&friends))
+                    .when(friends == Friends::Pending, |this| {
+                        this.children((0..6).map(|_| waiting_row()))
+                    })
+                    .children(self.groups(&friends, &everybody, cx)),
+            )
     }
 }
 
@@ -253,30 +290,6 @@ impl FriendsBar {
         }
         items
     }
-}
-
-/// The button that opens and collapses the bar.
-fn toggle(is_open: bool, is_roomy: bool) -> Button {
-    let (icon, tooltip) = match (is_open, is_roomy) {
-        (true, _) => (IconName::PanelRightClose, "Recolher amigos"),
-        (false, true) => (IconName::PanelRightOpen, "Abrir amigos"),
-        (false, false) => (IconName::Users, "Aumente a janela para abrir os amigos"),
-    };
-    let button = icon_only(Button::new("toggle-friends").ghost(), icon, ICON_BUTTON);
-    let button = button.tooltip(tooltip);
-    if !is_open && !is_roomy {
-        return button;
-    }
-    button.on_click(move |_, window, cx| {
-        let saved = AppState::global(cx).update(cx, |state, cx| {
-            state.config.friends_collapsed = is_open;
-            cx.notify();
-            state.config.save()
-        });
-        if let Err(error) = saved {
-            notify_error(format!("Não foi possível salvar: {error}"), window, cx);
-        }
-    })
 }
 
 /// Why friends are missing.
@@ -413,16 +426,6 @@ fn activity(friend: &Friend) -> String {
     }
 }
 
-/// "Ana: Stray. PlayStation (PS5)": the names may not fit in the bar.
-fn description(platform: Platform, friend: &Friend) -> SharedString {
-    let name = format::platform(platform);
-    let place = match &friend.system {
-        Some(system) => format!("{name} ({system})"),
-        None => name.to_owned(),
-    };
-    format!("{}: {}. {place}", friend.name, activity(friend)).into()
-}
-
 /// The game of the catalogue a friend is playing.
 fn game_of(friend: &Friend, state: &AppState) -> Option<i64> {
     if friend.presence == Presence::Offline {
@@ -442,26 +445,18 @@ fn game_of(friend: &Friend, state: &AppState) -> Option<i64> {
         .map(|game| game.id)
 }
 
-/// A friend with an avatar, a tooltip and, when what they play is in the catalogue, a click that
-/// opens it.
+/// A friend. When what they play is in the catalogue, a click opens it.
 fn item(base: Div, platform: Platform, friend: &Friend, cx: &App) -> Stateful<Div> {
-    let text = description(platform, friend);
     let game = game_of(friend, AppState::get(cx));
     base.id(SharedString::from(format!(
         "friend-{platform:?}-{}",
         friend.id
     )))
     .flex_none()
-    .tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
     .when_some(game, |this, id| {
         this.cursor_pointer()
             .on_click(move |_, _, cx| AppState::navigate(Route::Game(id), cx))
     })
-}
-
-fn rail_item(platform: Platform, friend: Friend, cx: &mut App) -> impl IntoElement + use<> {
-    let face = face(&friend, cx);
-    item(div(), platform, &friend, cx).child(face)
 }
 
 fn row(platform: Platform, friend: Friend, cx: &mut App) -> impl IntoElement + use<> {

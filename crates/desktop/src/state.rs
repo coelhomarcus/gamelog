@@ -116,6 +116,8 @@ pub struct AppState {
     /// The connected accounts as the sidebar shows them.
     pub profiles: Vec<AccountProfile>,
     pub friends: Friends,
+    /// The bar of friends is open over the screen, in a window too narrow for both.
+    pub friends_over: bool,
     /// Achievements of the games opened since the app started.
     pub achievements: HashMap<i64, Achievements>,
     /// Presentations of the games opened since the app started.
@@ -155,6 +157,7 @@ impl AppState {
             prices_pending: false,
             profiles: Vec::new(),
             friends: Friends::Pending,
+            friends_over: false,
             achievements: HashMap::new(),
             presentations: HashMap::new(),
             api,
