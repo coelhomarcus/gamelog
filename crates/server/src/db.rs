@@ -260,6 +260,29 @@ impl Db {
             .collect())
     }
 
+    /// The Portuguese of a text translated before.
+    pub async fn translation(&self, source: &str) -> Result<Option<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT translated FROM translations WHERE source_md5 = md5($1) AND source = $1",
+        )
+        .bind(source)
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
+    pub async fn save_translation(&self, source: &str, translated: &str) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO translations (source_md5, source, translated) VALUES (md5($1), $1, $2)
+             ON CONFLICT (source_md5) DO UPDATE
+             SET source = EXCLUDED.source, translated = EXCLUDED.translated, created_at = now()",
+        )
+        .bind(source)
+        .bind(translated)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     pub async fn game(&self, id: i64) -> Result<Game> {
         let mut connection = self.pool.acquire().await?;
         fetch_game(&mut connection, id).await

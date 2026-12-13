@@ -16,7 +16,7 @@ use gamelog_shared::{
     ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, FinishedEntry, FinishedInput, FriendOwner,
     Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
     MatchReport, Platform, PlatformGame, Provider, Recommendation, SearchResult, Showcase,
-    SimilarGame, StorePrice, SyncReport, TrendingGame,
+    SimilarGame, StorePrice, SyncReport, Translation, TranslationRequest, TrendingGame,
 };
 use serde::Deserialize;
 use subtle::ConstantTimeEq;
@@ -59,6 +59,7 @@ pub fn router(state: AppState) -> Router {
         .route("/artwork", get(artwork))
         .route("/artwork/games", get(artwork_games))
         .route("/prices/steam", post(steam_prices))
+        .route("/translations", post(translate))
         .route("/accounts/profiles", get(account_profiles))
         .route("/accounts/friends", get(account_friends))
         .route("/steam/apps/{app_id}/friends", get(friends_owning))
@@ -341,6 +342,35 @@ async fn steam_app_showcase(
 /// What the Steam friends played most in the last two weeks. Kept only in memory.
 async fn friends_trending(State(state): State<AppState>) -> Result<Json<Vec<TrendingGame>>> {
     Ok(Json(state.integrations.friends_trending().await?))
+}
+
+/// Longer than any description, and well under what the translator takes at once.
+const MAX_TRANSLATED: usize = 20_000;
+
+/// Each text goes to the translator once. Asking again, or for a cached translation only, costs
+/// nothing of its quota.
+async fn translate(
+    State(state): State<AppState>,
+    Json(request): Json<TranslationRequest>,
+) -> Result<Json<Option<Translation>>> {
+    let text = request.text.trim();
+    if text.is_empty() {
+        return Err(Error::Invalid("there is no text to translate".into()));
+    }
+    if text.chars().count() > MAX_TRANSLATED {
+        return Err(Error::Invalid(format!(
+            "the text is longer than {MAX_TRANSLATED} characters"
+        )));
+    }
+    if let Some(found) = state.db.translation(text).await? {
+        return Ok(Json(Some(Translation { text: found })));
+    }
+    if request.cached_only {
+        return Ok(Json(None));
+    }
+    let translated = state.integrations.translate(text).await?;
+    state.db.save_translation(text, &translated).await?;
+    Ok(Json(Some(Translation { text: translated })))
 }
 
 async fn steam_prices(

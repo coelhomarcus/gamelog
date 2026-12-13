@@ -231,9 +231,45 @@ pub fn fold(text: &str) -> String {
         .collect()
 }
 
+/// Small words that are common in English and never Portuguese, and the other way round.
+const ENGLISH_WORDS: [&str; 20] = [
+    "the", "and", "of", "to", "is", "you", "your", "in", "with", "for", "that", "this", "it",
+    "are", "on", "an", "from", "be", "by", "their",
+];
+const PORTUGUESE_WORDS: [&str; 20] = [
+    "de", "que", "não", "uma", "um", "com", "para", "é", "os", "do", "da", "dos", "das", "em",
+    "na", "seu", "sua", "por", "mais", "você",
+];
+
+/// Whether a text reads as English rather than Portuguese, by the small words each uses most. It
+/// only decides whether translating the text is offered.
+pub fn looks_english(text: &str) -> bool {
+    let (mut english, mut portuguese) = (0, 0);
+    for word in text.split(|c: char| !c.is_alphanumeric()) {
+        let word = word.to_lowercase();
+        english += usize::from(ENGLISH_WORDS.contains(&word.as_str()));
+        portuguese += usize::from(PORTUGUESE_WORDS.contains(&word.as_str()));
+    }
+    english > portuguese
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tells_english_from_portuguese() {
+        assert!(looks_english(
+            "Explore a vast ruined kingdom of insects and heroes. Descend into the world of Hallownest."
+        ));
+        assert!(!looks_english(
+            "Explore um vasto reino em ruínas de insetos e heróis. Desça ao mundo de Hallownest."
+        ));
+        assert!(
+            !looks_english("Hollow Knight"),
+            "a name alone is no reason to translate"
+        );
+    }
 
     #[test]
     fn separates_thousands() {

@@ -8,7 +8,7 @@ use std::{
 use gamelog_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, FinishedEntry, FriendOwner,
     Game, GameStatus, HidePlatformGame, IntegrationStatus, Library, Platform, PlatformGame,
-    Recommendation, Showcase, SimilarGame, StorePrice, TrendingGame,
+    Recommendation, Showcase, SimilarGame, StorePrice, TranslationRequest, TrendingGame,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task, Window};
 
@@ -81,6 +81,18 @@ pub enum Achievements {
     Failed(SharedString),
 }
 
+/// The Portuguese of a description, as far as it is known.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Translated {
+    /// Looking for a translation made before.
+    Checking,
+    /// Never translated: it waits for the user to ask.
+    Untranslated,
+    Pending,
+    Ready(String),
+    Failed(SharedString),
+}
+
 /// The presentation of a game, as far as it has been read.
 #[derive(Debug, Clone)]
 pub enum Presentation {
@@ -138,6 +150,8 @@ pub struct AppState {
     pub achievements: HashMap<i64, Achievements>,
     /// Presentations of the games opened since the app started.
     pub presentations: HashMap<Subject, Presentation>,
+    /// Descriptions put into Portuguese, by their original text.
+    pub translations: HashMap<String, Translated>,
     /// Games of the catalogue like each game opened since the app started.
     pub similar: HashMap<i64, Loaded<Vec<SimilarGame>>>,
     /// Games to play next. Read once per run: they change only with new ratings.
@@ -184,6 +198,7 @@ impl AppState {
             friends_over: false,
             achievements: HashMap::new(),
             presentations: HashMap::new(),
+            translations: HashMap::new(),
             similar: HashMap::new(),
             recommendations: None,
             owners: HashMap::new(),
@@ -217,6 +232,7 @@ impl AppState {
             friends_over: false,
             achievements: HashMap::new(),
             presentations: HashMap::new(),
+            translations: HashMap::new(),
             similar: HashMap::new(),
             recommendations: None,
             owners: HashMap::new(),
@@ -245,6 +261,7 @@ impl AppState {
                 state.load_achievements(id, false, cx);
                 state.load_presentation(Subject::Game(id), cx);
                 state.load_similar(id, cx);
+                state.check_translation(id, cx);
                 if let Some(app_id) = state.steam_app_of(id) {
                     state.load_owners(app_id, cx);
                 }
@@ -455,7 +472,72 @@ impl AppState {
         });
         if let Route::Game(id) = self.route {
             self.load_presentation(Subject::Game(id), cx);
+            // The summary may have changed with the rest.
+            self.check_translation(id, cx);
         }
+    }
+
+    /// Looks for a translation of the summary made before, which costs nothing. Only a text that
+    /// reads as English has one to look for.
+    fn check_translation(&mut self, id: i64, cx: &mut Context<Self>) {
+        if !self.integrations.deepl {
+            return;
+        }
+        let Some(text) = self
+            .game(id)
+            .and_then(|game| game.data.summary.as_deref())
+            .map(str::trim)
+            .filter(|text| format::looks_english(text))
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        if !self.translations.contains_key(&text) {
+            self.request_translation(text, true, cx);
+        }
+    }
+
+    /// Puts a text into Portuguese, through the translator only if it never was.
+    pub fn translate(&mut self, text: &str, cx: &mut Context<Self>) {
+        let text = text.trim().to_owned();
+        if !matches!(
+            self.translations.get(&text),
+            Some(Translated::Ready(_) | Translated::Pending)
+        ) {
+            self.request_translation(text, false, cx);
+        }
+    }
+
+    fn request_translation(&mut self, text: String, cached_only: bool, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else { return };
+        let entry = if cached_only {
+            Translated::Checking
+        } else {
+            Translated::Pending
+        };
+        self.translations.insert(text.clone(), entry);
+        cx.notify();
+        let request = TranslationRequest {
+            text: text.clone(),
+            cached_only,
+        };
+        let request = api.spawn(move |api| api.translate(request));
+        cx.spawn(async move |this, cx| {
+            let result = flatten(request.await);
+            this.update(cx, |this, cx| {
+                let entry = match result {
+                    Ok(Some(found)) => Translated::Ready(found.text),
+                    Ok(None) => Translated::Untranslated,
+                    // Only a look in the cache failed: the user can still ask.
+                    Err(_) if cached_only => Translated::Untranslated,
+                    Err(error) => Translated::Failed(error.to_string().into()),
+                };
+                this.translations.insert(text, entry);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub fn toggle_achievements(&mut self, id: i64, cx: &mut Context<Self>) {

@@ -15,7 +15,7 @@ use gamelog_shared::{
     ArtworkKind, ArtworkSource, ErrorBody, FinishedEntry, FinishedInput, FriendOwner, Game,
     GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport,
     Platform, PlatformGame, Provider, Recommendation, SearchResult, Showcase, SimilarGame,
-    StorePrice, SyncReport, TrendingGame,
+    StorePrice, SyncReport, Translation, TranslationRequest, TrendingGame,
 };
 use reqwest::{Client, Method, RequestBuilder, StatusCode, Url};
 use serde::{Serialize, de::DeserializeOwned};
@@ -272,6 +272,11 @@ impl Api {
     /// What the friends on the connected accounts are doing.
     pub async fn friends(self) -> ApiResult<Vec<AccountFriends>> {
         self.get("accounts/friends").await
+    }
+
+    /// The Portuguese of a text, or with `cached_only` only one made before, which is free.
+    pub async fn translate(self, request: TranslationRequest) -> ApiResult<Option<Translation>> {
+        self.with_body(Method::POST, "translations", &request).await
     }
 
     /// Prices of the apps Steam sells. Free ones are left out.

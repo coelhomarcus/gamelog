@@ -653,6 +653,20 @@ pub struct Showcase {
     pub screenshots: Vec<Screenshot>,
 }
 
+/// A text to put into Brazilian Portuguese.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TranslationRequest {
+    pub text: String,
+    /// Only a translation made before, which spends nothing of the translator's monthly quota.
+    #[serde(default)]
+    pub cached_only: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Translation {
+    pub text: String,
+}
+
 /// Which integrations have credentials on the server.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IntegrationStatus {
@@ -667,6 +681,9 @@ pub struct IntegrationStatus {
     pub steamgriddb: bool,
     #[serde(default)]
     pub iidb: bool,
+    /// Translates descriptions into Portuguese when asked.
+    #[serde(default)]
+    pub deepl: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

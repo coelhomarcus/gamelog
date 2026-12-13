@@ -22,8 +22,8 @@ use gamelog_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, Artwork, ArtworkGame, Backup,
     DatePrecision, FinishedEntry, FriendOwner, FriendsProblem, Game, GameStatus, IntegrationStatus,
     Kinship, Library, MatchReport, Platform, PlatformGame, Presence, Recommendation, SearchResult,
-    Showcase, SimilarGame, StorePrice, SyncReport, TimeSource, TimeToBeat, TrendingGame,
-    TrophyGrade,
+    Showcase, SimilarGame, StorePrice, SyncReport, TimeSource, TimeToBeat, Translation,
+    TrendingGame, TrophyGrade,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -64,6 +64,7 @@ impl TestApp {
             }),
             steamgriddb_key: Some("sgdb-key".into()),
             iidb_key: Some("iidb-key".into()),
+            deepl_key: Some("deepl-key:fx".into()),
             steam_country: None,
         })
         .await
@@ -2427,4 +2428,65 @@ async fn says_why_the_friends_of_an_account_are_missing() {
             Some(FriendsProblem::Expired)
         ]
     );
+}
+
+const KNIGHT: &str = "A knight explores a ruined kingdom.";
+const CAVALEIRO: &str = "Um cavaleiro explora um reino em ruínas.";
+
+#[tokio::test]
+async fn translates_a_text_once_and_only_when_asked() {
+    let app = TestApp::new().await;
+    Mock::given(method("POST"))
+        .and(path("/deepl/v2/translate"))
+        .and(has_header("Authorization", "DeepL-Auth-Key deepl-key:fx"))
+        .and(body_partial_json(
+            json!({ "text": [KNIGHT], "target_lang": "PT-BR" }),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "translations": [{ "detected_source_language": "EN", "text": CAVALEIRO }]
+        })))
+        .expect(1)
+        .mount(&app.providers)
+        .await;
+    let uri = "/api/translations";
+    let cached_only = json!({ "text": KNIGHT, "cached_only": true });
+
+    let before: Option<Translation> = app.ok(Method::POST, uri, cached_only.clone()).await;
+    assert_eq!(before, None, "nothing goes to DeepL until the user asks");
+
+    let asked = json!({ "text": format!("  {KNIGHT}\n") });
+    for body in [asked.clone(), asked, cached_only] {
+        let translated: Option<Translation> = app.ok(Method::POST, uri, body).await;
+        assert_eq!(
+            translated.map(|found| found.text).as_deref(),
+            Some(CAVALEIRO)
+        );
+    }
+}
+
+#[tokio::test]
+async fn keeps_nothing_when_the_translation_fails() {
+    let app = TestApp::new().await;
+    Mock::given(method("POST"))
+        .and(path("/deepl/v2/translate"))
+        .respond_with(ResponseTemplate::new(456))
+        .mount(&app.providers)
+        .await;
+    let uri = "/api/translations";
+    let body = json!({ "text": KNIGHT }).to_string();
+    let (status, reply) = app.send(Method::POST, uri, body.into()).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    let reply = String::from_utf8_lossy(&reply);
+    assert!(reply.contains("quota"), "{reply}");
+    assert!(!reply.contains("deepl-key"), "{reply}");
+
+    let cached_only = json!({ "text": KNIGHT, "cached_only": true });
+    let kept: Option<Translation> = app.ok(Method::POST, uri, cached_only).await;
+    assert_eq!(kept, None);
+
+    let app = TestApp::with_credentials(Credentials::default()).await;
+    let body = json!({ "text": KNIGHT }).to_string();
+    let (status, reply) = app.send(Method::POST, uri, body.into()).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(String::from_utf8_lossy(&reply).contains("DeepL is not configured"));
 }

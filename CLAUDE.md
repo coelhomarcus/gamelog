@@ -94,6 +94,7 @@ provider; it only talks to our backend. Provider credentials live only on the se
 | SteamGridDB  | Alternative covers and heroes  | `STEAMGRIDDB_API_KEY`                        |
 | iiDB         | Alternative covers and heroes  | `IIDB_API_KEY`                               |
 | HowLongToBeat | Time to beat when IGDB has none | None (private site API, renamed at times)   |
+| DeepL        | Descriptions in Portuguese, only on request | `DEEPL_API_KEY`                       |
 
 A missing credential disables that provider with a clear error; it never stops the server.
 

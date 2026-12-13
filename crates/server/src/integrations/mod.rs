@@ -1,5 +1,6 @@
 //! Clients for third-party game services.
 
+mod deepl;
 mod hltb;
 mod igdb;
 mod iidb;
@@ -68,6 +69,8 @@ pub struct Endpoints {
     pub steamgriddb: String,
     pub iidb: String,
     pub hltb: String,
+    /// `None` lets the DeepL key pick between the free and the paid API.
+    pub deepl: Option<String>,
 }
 
 impl Default for Endpoints {
@@ -85,6 +88,7 @@ impl Default for Endpoints {
             steamgriddb: "https://www.steamgriddb.com/api/v2".into(),
             iidb: "https://iidb-api.iisu.network/api/v1".into(),
             hltb: "https://howlongtobeat.com".into(),
+            deepl: None,
         }
     }
 }
@@ -105,6 +109,7 @@ impl Endpoints {
             steamgriddb: format!("{base}/steamgriddb"),
             iidb: format!("{base}/iidb"),
             hltb: format!("{base}/hltb"),
+            deepl: Some(format!("{base}/deepl")),
         }
     }
 }
@@ -148,6 +153,7 @@ pub struct Integrations {
     steamgriddb: steamgriddb::SteamGridDb,
     iidb: iidb::Iidb,
     hltb: hltb::Hltb,
+    deepl: deepl::DeepL,
     /// Profiles change rarely, and the PlayStation one costs a sign-in.
     profiles: Mutex<Option<(Instant, Vec<AccountProfile>)>>,
     friends: Mutex<HashMap<Platform, (Instant, AccountFriends)>>,
@@ -195,7 +201,8 @@ impl Integrations {
                 credentials.steamgriddb_key,
             ),
             iidb: iidb::Iidb::new(http.clone(), endpoints.iidb, credentials.iidb_key),
-            hltb: hltb::Hltb::new(http, endpoints.hltb),
+            hltb: hltb::Hltb::new(http.clone(), endpoints.hltb),
+            deepl: deepl::DeepL::new(http, endpoints.deepl, credentials.deepl_key),
             profiles: Mutex::new(None),
             friends: Mutex::default(),
         })
@@ -210,7 +217,13 @@ impl Integrations {
             playstation_expired: self.playstation.is_refused(),
             steamgriddb: self.steamgriddb.is_configured(),
             iidb: self.iidb.is_configured(),
+            deepl: self.deepl.is_configured(),
         }
+    }
+
+    /// Into Brazilian Portuguese.
+    pub async fn translate(&self, text: &str) -> Result<String> {
+        self.deepl.translate(text).await
     }
 
     pub async fn search(&self, provider: Provider, query: &str) -> Result<Vec<SearchResult>> {
@@ -497,6 +510,8 @@ async fn fetch_known<T: DeserializeOwned>(
         let hint = match status.as_u16() {
             401 | 403 => " (check the credentials on the server)",
             429 => " (rate limited, try again in a minute)",
+            // DeepL's own code for a monthly quota that is used up.
+            456 => " (the quota for the month is used up)",
             _ => "",
         };
         return Err(Error::upstream(provider, format!("HTTP {status}{hint}")));
