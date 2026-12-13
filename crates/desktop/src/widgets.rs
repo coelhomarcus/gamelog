@@ -641,10 +641,16 @@ pub fn section_title(title: impl Into<SharedString>) -> Div {
         .child(title.into())
 }
 
-/// The name of a group of games, how many they are, and a line to the end of the page.
-pub fn group_heading(title: impl Into<SharedString>, count: usize) -> Div {
+/// The name of a group of games, how many they are, and a line to the end of the page. `icon` says
+/// where the group comes from, such as an account.
+pub fn group_heading(icon: Option<Icon>, title: impl Into<SharedString>, count: usize) -> Div {
     h_flex()
         .gap_3()
+        .children(icon.map(|icon| {
+            icon.size(px(22.))
+                .flex_none()
+                .text_color(color(theme::STRONG))
+        }))
         .child(
             div()
                 .text_size(px(22.))

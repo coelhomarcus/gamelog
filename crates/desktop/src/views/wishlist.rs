@@ -7,7 +7,7 @@ use chrono::NaiveDate;
 use gamelog_shared::{AccountList, Game, GameStatus, Library, Platform, PlatformGame, StorePrice};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Sizable as _,
+    Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
@@ -22,7 +22,7 @@ use crate::{
     },
     widgets::{
         Shape, choice, choices, empty_state, group_heading, layout_toggle, page_header,
-        scroll_area, sort_menu, toggle, toolbar,
+        platform_icon, scroll_area, sort_menu, toggle, toolbar,
     },
 };
 
@@ -67,6 +67,14 @@ impl Source {
         match self {
             Self::Account(platform) => format::platform(platform),
             Self::Catalogue => "Outros",
+        }
+    }
+
+    /// The logo of the account. The catalogue has none.
+    fn icon(self) -> Option<Icon> {
+        match self {
+            Self::Account(platform) => Some(platform_icon(platform)),
+            Self::Catalogue => None,
         }
     }
 
@@ -286,8 +294,9 @@ impl WishlistView {
                 v_flex()
                     .flex_none()
                     .gap_4()
-                    .child(
-                        group_heading(source.title(), total).when(total > shown, |this| {
+                    .child(group_heading(source.icon(), source.title(), total).when(
+                        total > shown,
+                        |this| {
                             this.child(
                                 Button::new(source.title())
                                     .ghost()
@@ -297,8 +306,8 @@ impl WishlistView {
                                         this.choose(Some(source), cx);
                                     })),
                             )
-                        }),
-                    )
+                        },
+                    ))
                     .child(tiles::render(tiles, window, cx))
             })
             .collect();

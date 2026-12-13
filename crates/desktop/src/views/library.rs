@@ -294,7 +294,7 @@ impl Render for LibraryView {
                         v_flex()
                             .flex_none()
                             .gap_4()
-                            .child(group_heading(group.title(), tiles.len()))
+                            .child(group_heading(None, group.title(), tiles.len()))
                             .child(tiles::render(tiles, window, cx))
                     })
                     .collect()
