@@ -3,10 +3,10 @@
 use std::{
     collections::HashMap,
     fs,
-    io::Cursor,
-    path::PathBuf,
+    io::{Cursor, ErrorKind},
+    path::{Path, PathBuf},
     sync::{Arc, OnceLock},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use anyhow::{Result, ensure};
@@ -19,6 +19,9 @@ use crate::{api::runtime, config};
 const MAX_DOWNLOAD_BYTES: usize = 25 * 1024 * 1024;
 const MAX_PARALLEL_DOWNLOADS: usize = 8;
 const MAX_IN_MEMORY: usize = 600;
+/// A few thousand covers and banners. Trimmed when the app starts.
+const MAX_ON_DISK: u64 = 512 * 1024 * 1024;
+const MARK_USED_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 const BLUR_SIGMA: f32 = 5.;
 
 /// Largest width an image is displayed at, in physical pixels.
@@ -60,6 +63,72 @@ impl Global for ImageStore {}
 
 pub fn init(cx: &mut App) {
     cx.set_global(ImageStore::default());
+    if let Some(dir) = config::image_cache_dir() {
+        runtime().spawn_blocking(move || {
+            if let Err(error) = trim_disk_cache(&dir, MAX_ON_DISK) {
+                eprintln!("cannot trim the image cache: {error:#}");
+            }
+        });
+    }
+}
+
+/// Removes the images used least lately until the cache is well under `limit`, so that it is not
+/// trimmed again on every start. Leftovers of an interrupted write go first.
+fn trim_disk_cache(dir: &Path, limit: u64) -> Result<()> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        // Nothing was cached yet.
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    let mut files = Vec::new();
+    let mut total = 0;
+    for entry in entries {
+        let entry = entry?;
+        let metadata = entry.metadata()?;
+        if !metadata.is_file() {
+            continue;
+        }
+        let path = entry.path();
+        if path.extension().is_some_and(|extension| extension == "tmp") {
+            // An image being written right now is only missed until the next start.
+            let _ = fs::remove_file(path);
+            continue;
+        }
+        total += metadata.len();
+        files.push((metadata.modified()?, metadata.len(), path));
+    }
+    if total <= limit {
+        return Ok(());
+    }
+    files.sort_by_key(|(used, _, _)| *used);
+    let target = limit / 10 * 8;
+    for (_, size, path) in files {
+        if total <= target {
+            break;
+        }
+        // One being read right now stays, and the next one goes in its place.
+        if fs::remove_file(path).is_ok() {
+            total -= size;
+        }
+    }
+    Ok(())
+}
+
+/// Dates a cached image as just used, so that trimming the cache keeps it. Once a day is enough
+/// to tell the images in use from the forgotten ones, and spares a write on every read.
+fn mark_used(path: &Path) {
+    let Ok(modified) = fs::metadata(path).and_then(|metadata| metadata.modified()) else {
+        return;
+    };
+    let now = SystemTime::now();
+    if now
+        .duration_since(modified)
+        .is_ok_and(|age| age > MARK_USED_EVERY)
+        && let Ok(file) = fs::File::options().write(true).open(path)
+    {
+        let _ = file.set_modified(now);
+    }
 }
 
 /// Marks the start of a frame. The root view calls it before anything else, so that an eviction
@@ -183,7 +252,12 @@ async fn fetch(url: String, size: ImageSize) -> Result<DynamicImage> {
 
     let cached = cache_path(&url, size);
     if let Some(path) = cached.clone() {
-        let hit = tokio::task::spawn_blocking(move || decode(&fs::read(path)?)).await?;
+        let hit = tokio::task::spawn_blocking(move || {
+            let image = decode(&fs::read(&path)?)?;
+            mark_used(&path);
+            Ok(image)
+        })
+        .await?;
         if hit.is_ok() {
             return hit;
         }
@@ -320,5 +394,40 @@ mod tests {
     fn evicts_nothing_under_the_limit() {
         let store = store(MAX_IN_MEMORY, MAX_IN_MEMORY);
         assert!(evictable(&store).is_empty());
+    }
+
+    #[test]
+    fn trims_the_disk_cache_from_the_least_used() {
+        let dir = std::env::temp_dir().join(format!("gamelog-trim-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let now = SystemTime::now();
+        for (index, days) in [3, 1, 2, 0].into_iter().enumerate() {
+            let path = dir.join(format!("image-{index}"));
+            fs::write(&path, [0; 100]).unwrap();
+            let used = now - Duration::from_secs(days * 24 * 60 * 60);
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(used)
+                .unwrap();
+        }
+        fs::write(dir.join("half.tmp"), [0; 10]).unwrap();
+
+        trim_disk_cache(&dir, 300).unwrap();
+        let mut left: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        fs::remove_dir_all(&dir).unwrap();
+        // 400 bytes over a limit of 300: down to 240, so the two oldest go.
+        assert_eq!(left, ["image-1", "image-3"]);
+    }
+
+    #[test]
+    fn a_missing_disk_cache_is_not_an_error() {
+        let dir = std::env::temp_dir().join("gamelog-no-such-cache");
+        assert!(trim_disk_cache(&dir, 1).is_ok());
     }
 }
