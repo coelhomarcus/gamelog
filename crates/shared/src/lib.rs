@@ -454,6 +454,8 @@ fn replace_if_some<T: Clone>(target: &mut Option<T>, source: &Option<T>) {
 pub enum ArtworkKind {
     Cover,
     Hero,
+    /// Square, for a shortcut on the desktop.
+    Icon,
 }
 
 /// Where images to choose from come from.

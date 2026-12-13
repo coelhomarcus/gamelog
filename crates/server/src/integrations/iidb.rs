@@ -78,6 +78,8 @@ impl Iidb {
                 images.extend(banners);
                 Ok(images)
             }
+            // iiDB keeps no icons.
+            ArtworkKind::Icon => Ok(vec![]),
         }
     }
 

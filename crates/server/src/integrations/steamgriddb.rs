@@ -74,15 +74,17 @@ impl SteamGridDb {
 
     /// `None` when SteamGridDB does not know the game.
     async fn images(&self, kind: ArtworkKind, target: &str) -> Result<Option<Vec<Artwork>>> {
-        let (collection, dimensions) = match kind {
-            ArtworkKind::Cover => ("grids", "600x900,342x482,660x930"),
-            ArtworkKind::Hero => ("heroes", "1920x620,3840x1240,1600x650"),
+        let (collection, filter) = match kind {
+            ArtworkKind::Cover => ("grids", ("dimensions", "600x900,342x482,660x930")),
+            ArtworkKind::Hero => ("heroes", ("dimensions", "1920x620,3840x1240,1600x650")),
+            // Icons come in every size; what counts is a format Windows reads.
+            ArtworkKind::Icon => ("icons", ("mimes", "image/png,image/vnd.microsoft.icon")),
         };
         let images: Option<Vec<Image>> = self
             .get(
                 self.http
                     .get(format!("{}/{collection}/{target}", self.api))
-                    .query(&[("dimensions", dimensions), ("types", "static")]),
+                    .query(&[filter, ("types", "static")]),
             )
             .await?;
         Ok(images.map(|images| {

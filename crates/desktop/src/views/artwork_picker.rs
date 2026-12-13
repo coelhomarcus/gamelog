@@ -228,6 +228,8 @@ impl ArtworkPicker {
                 game.cover_explicit = artwork.explicit;
             }
             ArtworkKind::Hero => game.hero_url = Some(artwork.url.clone()),
+            // Never offered here: an icon is for a shortcut, not kept with the game.
+            ArtworkKind::Icon => return,
         }
         let id = self.game_id;
         window.close_dialog(cx);
@@ -345,6 +347,7 @@ impl ArtworkPicker {
         let (width, height) = match self.kind {
             ArtworkKind::Cover => (px(136.), px(204.)),
             ArtworkKind::Hero => (px(370.), px(120.)),
+            ArtworkKind::Icon => (px(96.), px(96.)),
         };
         let tiles: Vec<_> = images
             .into_iter()

@@ -196,6 +196,7 @@ impl Api {
         let kind = match kind {
             ArtworkKind::Cover => "cover",
             ArtworkKind::Hero => "hero",
+            ArtworkKind::Icon => "icon",
         };
         let mut request = self.request(Method::GET, "artwork")?.query(&[
             ("source", artwork_source(source)),

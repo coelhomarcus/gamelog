@@ -891,6 +891,31 @@ async fn finds_artwork_by_title() {
 }
 
 #[tokio::test]
+async fn finds_icons_for_a_steam_game() {
+    let app = TestApp::new().await;
+    Mock::given(method("GET"))
+        .and(path("/steamgriddb/icons/steam/12210"))
+        .and(query_param("mimes", "image/png,image/vnd.microsoft.icon"))
+        .and(has_header("authorization", "Bearer sgdb-key"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": [
+                { "url": "https://cdn.example/gta.ico", "thumb": "https://cdn.example/gta.png" }
+            ]})),
+        )
+        .mount(&app.providers)
+        .await;
+    let icons: Vec<Artwork> = app
+        .ok(
+            Method::GET,
+            "/api/artwork?kind=icon&title=GTA%20IV&steam_app_id=12210",
+            Value::Null,
+        )
+        .await;
+    assert_eq!(icons.len(), 1);
+    assert_eq!(icons[0].url, "https://cdn.example/gta.ico");
+}
+
+#[tokio::test]
 async fn offers_the_games_of_steamgriddb_to_choose_from() {
     let app = TestApp::new().await;
     app.mock(
