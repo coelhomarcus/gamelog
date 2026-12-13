@@ -42,6 +42,8 @@ static LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
 });
 
 pub struct Shell {
+    /// Takes the focus on a click outside any field, so the search bar lets go of it.
+    focus_handle: FocusHandle,
     search_input: Entity<InputState>,
     finished: Entity<FinishedView>,
     library: Entity<LibraryView>,
@@ -67,6 +69,7 @@ impl Shell {
             }
         });
         Self {
+            focus_handle: cx.focus_handle(),
             finished: cx.new(|_| FinishedView::default()),
             library: cx.new(|_| LibraryView::new()),
             search: cx.new(|cx| SearchView::new(search_input.clone(), cx)),
@@ -305,7 +308,10 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // GPUI moves the focus only to an element that tracks it, so without this a click on
+        // empty space leaves the search bar focused.
         v_flex()
+            .track_focus(&self.focus_handle)
             .size_full()
             .bg(color(theme::BACKGROUND))
             .text_color(color(theme::TEXT))
