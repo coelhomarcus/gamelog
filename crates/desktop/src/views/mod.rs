@@ -17,6 +17,7 @@ pub mod search_panel;
 pub mod settings;
 pub mod stats;
 pub mod system_select;
+pub mod tile_menu;
 pub mod tiles;
 pub mod upcoming;
 pub mod wish_dialog;

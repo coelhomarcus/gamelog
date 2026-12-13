@@ -5,7 +5,9 @@ use std::rc::Rc;
 use chrono::NaiveDate;
 use gamelog_shared::{FinishedEntry, Game, GameStatus, PlatformGame, Release};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, scroll::ScrollableElement as _, v_flex};
+use gpui_kit::component::{
+    Icon, h_flex, menu::ContextMenuExt as _, scroll::ScrollableElement as _, v_flex,
+};
 use gpui_kit::{prelude::*, *};
 
 use crate::{
@@ -14,7 +16,7 @@ use crate::{
     shell::page_width,
     state::{AppState, Route},
     theme::{self, color},
-    views::{wish_dialog, wishlist::Wish},
+    views::{tile_menu::TileMenu, wish_dialog, wishlist::Wish},
     widgets::{
         Shape, artwork, discount_badge, placeholder, rating_badge, stars, status_badge, system_tag,
         tag,
@@ -61,6 +63,8 @@ pub struct Tile {
     /// Percent off on Steam right now.
     discount: Option<u8>,
     details: Details,
+    /// What a right click offers.
+    menu: TileMenu,
 }
 
 #[derive(Clone)]
@@ -110,6 +114,7 @@ impl Tile {
             system,
             discount: None,
             details,
+            menu: TileMenu::game(game.id),
         }
     }
 
@@ -120,12 +125,15 @@ impl Tile {
             rating: entry.data.rating,
             time,
         };
-        Self::new(
-            ("playthrough", entry.id as u64).into(),
-            game,
-            entry.data.platform.clone(),
-            details,
-        )
+        Self {
+            menu: TileMenu::playthrough(game.id, entry.id),
+            ..Self::new(
+                ("playthrough", entry.id as u64).into(),
+                game,
+                entry.data.platform.clone(),
+                details,
+            )
+        }
     }
 
     pub fn catalogued(game: &Game, state: &AppState) -> Self {
@@ -170,6 +178,7 @@ impl Tile {
                 system: None,
                 discount: None,
                 details,
+                menu: TileMenu::account(game.platform, game.external_id.clone(), game.game_id),
             },
         };
         Self {
@@ -343,6 +352,7 @@ pub fn line(tiles: Vec<Tile>, window: &Window, cx: &mut App) -> Div {
 }
 
 fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
+    let menu = tile.menu.clone();
     let image = artwork(
         &tile.title,
         tile.cover_url.as_deref(),
@@ -428,6 +438,7 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
                 )
                 .child(details),
         )
+        .context_menu(move |popup, window, cx| menu.build(popup, window, cx))
 }
 
 fn replay(time: usize) -> Option<Div> {
@@ -478,6 +489,7 @@ fn list_heading(details: &Details) -> impl IntoElement + use<> {
 }
 
 fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
+    let menu = tile.menu.clone();
     let cell = || {
         h_flex()
             .flex_none()
@@ -557,6 +569,7 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
                 .child(cell().text_color(color(theme::TEXT)).child(release))
                 .child(cell().children(price)),
         })
+        .context_menu(move |popup, window, cx| menu.build(popup, window, cx))
 }
 
 /// The shape of a screen of covers while the catalogue loads, so it does not pop in.
