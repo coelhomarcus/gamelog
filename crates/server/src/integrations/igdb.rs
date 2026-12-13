@@ -1,0 +1,187 @@
+use std::time::{Duration, Instant};
+
+use chrono::DateTime;
+use gamelog_shared::{Provider, SearchResult};
+use reqwest::Client;
+use serde::Deserialize;
+use tokio::sync::Mutex;
+
+use super::fetch_json;
+use crate::{
+    config::IgdbCredentials,
+    error::{Error, Result},
+};
+
+const NAME: &str = "IGDB";
+const IMAGE_BASE: &str = "https://images.igdb.com/igdb/image/upload";
+
+pub struct Igdb {
+    http: Client,
+    api: String,
+    auth: String,
+    credentials: Option<IgdbCredentials>,
+    token: Mutex<Option<CachedToken>>,
+}
+
+struct CachedToken {
+    value: String,
+    expires_at: Instant,
+}
+
+#[derive(Deserialize)]
+struct TokenResponse {
+    access_token: String,
+    expires_in: u64,
+}
+
+#[derive(Deserialize)]
+struct IgdbGame {
+    id: i64,
+    name: String,
+    summary: Option<String>,
+    first_release_date: Option<i64>,
+    cover: Option<Image>,
+    #[serde(default)]
+    artworks: Vec<Image>,
+    #[serde(default)]
+    screenshots: Vec<Image>,
+    #[serde(default)]
+    involved_companies: Vec<InvolvedCompany>,
+    #[serde(default)]
+    genres: Vec<Named>,
+    #[serde(default)]
+    platforms: Vec<IgdbPlatform>,
+    #[serde(default)]
+    alternative_names: Vec<Named>,
+}
+
+#[derive(Deserialize)]
+struct Image {
+    image_id: String,
+}
+
+#[derive(Deserialize)]
+struct Named {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct InvolvedCompany {
+    company: Option<Named>,
+    #[serde(default)]
+    developer: bool,
+}
+
+#[derive(Deserialize)]
+struct IgdbPlatform {
+    name: String,
+    abbreviation: Option<String>,
+}
+
+impl Igdb {
+    pub fn new(
+        http: Client,
+        api: String,
+        auth: String,
+        credentials: Option<IgdbCredentials>,
+    ) -> Self {
+        Self {
+            http,
+            api,
+            auth,
+            credentials,
+            token: Mutex::new(None),
+        }
+    }
+
+    pub fn is_configured(&self) -> bool {
+        self.credentials.is_some()
+    }
+
+    pub async fn search(&self, query: &str) -> Result<Vec<SearchResult>> {
+        let credentials = self
+            .credentials
+            .as_ref()
+            .ok_or(Error::NotConfigured(NAME))?;
+        let token = self.token(credentials).await?;
+        // Quotes and backslashes would end the string literal of the query language.
+        let query = query.replace(['"', '\\'], " ");
+        let body = format!(
+            "search \"{query}\"; \
+             fields name, summary, first_release_date, cover.image_id, artworks.image_id, \
+             screenshots.image_id, involved_companies.company.name, involved_companies.developer, \
+             genres.name, platforms.name, platforms.abbreviation, alternative_names.name; \
+             limit 25;"
+        );
+        let games: Vec<IgdbGame> = fetch_json(
+            NAME,
+            self.http
+                .post(format!("{}/games", self.api))
+                .header("Client-ID", &credentials.client_id)
+                .bearer_auth(token)
+                .body(body),
+        )
+        .await?;
+        Ok(games.into_iter().map(SearchResult::from).collect())
+    }
+
+    async fn token(&self, credentials: &IgdbCredentials) -> Result<String> {
+        let mut cached = self.token.lock().await;
+        if let Some(token) = cached.as_ref().filter(|t| t.expires_at > Instant::now()) {
+            return Ok(token.value.clone());
+        }
+        let response: TokenResponse = fetch_json(
+            NAME,
+            self.http.post(format!("{}/token", self.auth)).form(&[
+                ("client_id", credentials.client_id.as_str()),
+                ("client_secret", credentials.client_secret.as_str()),
+                ("grant_type", "client_credentials"),
+            ]),
+        )
+        .await?;
+        // Renew a minute early so a token never expires in flight.
+        let lifetime = Duration::from_secs(response.expires_in.saturating_sub(60));
+        *cached = Some(CachedToken {
+            value: response.access_token.clone(),
+            expires_at: Instant::now() + lifetime,
+        });
+        Ok(response.access_token)
+    }
+}
+
+impl From<IgdbGame> for SearchResult {
+    fn from(game: IgdbGame) -> Self {
+        let image =
+            |image: &Image, size: &str| format!("{IMAGE_BASE}/{size}/{}.jpg", image.image_id);
+        Self {
+            provider: Provider::Igdb,
+            external_id: game.id.to_string(),
+            title: game.name,
+            alternative_titles: game.alternative_names.into_iter().map(|n| n.name).collect(),
+            cover_url: game.cover.as_ref().map(|c| image(c, "t_cover_big_2x")),
+            cover_explicit: false,
+            hero_url: game
+                .artworks
+                .first()
+                .or(game.screenshots.first())
+                .map(|a| image(a, "t_1080p")),
+            summary: game.summary,
+            release_date: game
+                .first_release_date
+                .and_then(|seconds| DateTime::from_timestamp(seconds, 0))
+                .map(|date| date.date_naive()),
+            developer: game
+                .involved_companies
+                .into_iter()
+                .find(|c| c.developer)
+                .and_then(|c| c.company)
+                .map(|c| c.name),
+            genres: game.genres.into_iter().map(|g| g.name).collect(),
+            platforms: game
+                .platforms
+                .into_iter()
+                .map(|p| p.abbreviation.unwrap_or(p.name))
+                .collect(),
+        }
+    }
+}

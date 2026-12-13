@@ -1,0 +1,455 @@
+//! End-to-end tests of the HTTP API against mocked providers and a real PostgreSQL, whose
+//! address comes from `TEST_DATABASE_URL` (environment or `.env`).
+
+use std::sync::Arc;
+
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{Method, Request, StatusCode, header},
+};
+use gamelog_server::{
+    config::{Credentials, IgdbCredentials, SteamCredentials, database_options},
+    db::Db,
+    integrations::{Endpoints, Integrations},
+    routes::{AppState, router},
+};
+use gamelog_shared::{
+    Artwork, FinishedEntry, Game, GameStatus, ImportReport, Library, MatchReport, SearchResult,
+};
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+use wiremock::{
+    Mock, MockServer, ResponseTemplate,
+    matchers::{body_string_contains, header as has_header, method, path, query_param},
+};
+
+const TOKEN: &str = "a-test-token-of-enough-length";
+const CATALOGUE: &str = include_str!("fixtures/catalogue.csv");
+
+struct TestApp {
+    router: Router,
+    providers: MockServer,
+}
+
+impl TestApp {
+    async fn new() -> Self {
+        Self::with_credentials(Credentials {
+            igdb: Some(IgdbCredentials {
+                client_id: "id".into(),
+                client_secret: "secret".into(),
+            }),
+            steam: Some(SteamCredentials {
+                api_key: "steam-key".into(),
+                steam_id: "1".into(),
+            }),
+            psn_npsso: Some("npsso-value".into()),
+            steamgriddb_key: Some("sgdb-key".into()),
+        })
+        .await
+    }
+
+    async fn with_credentials(credentials: Credentials) -> Self {
+        let providers = MockServer::start().await;
+        let integrations =
+            Integrations::new(credentials, Endpoints::all_at(&providers.uri())).unwrap();
+        dotenvy::dotenv().ok();
+        let database = database_options("TEST_DATABASE_URL").unwrap();
+        let router = router(AppState {
+            db: Db::temporary(database).await.unwrap(),
+            integrations: Arc::new(integrations),
+            api_token: TOKEN.into(),
+        });
+        Self { router, providers }
+    }
+
+    async fn send(&self, method: Method, uri: &str, body: Body) -> (StatusCode, Vec<u8>) {
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(body)
+            .unwrap();
+        let response = self.router.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, bytes.to_vec())
+    }
+
+    async fn ok<T: DeserializeOwned>(&self, method: Method, uri: &str, body: Value) -> T {
+        let (status, bytes) = self.send(method, uri, Body::from(body.to_string())).await;
+        assert!(
+            status.is_success(),
+            "{uri}: {status} {}",
+            String::from_utf8_lossy(&bytes)
+        );
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    async fn library(&self) -> Library {
+        self.ok(Method::GET, "/api/library", Value::Null).await
+    }
+
+    async fn import(&self) -> ImportReport {
+        let (status, bytes) = self
+            .send(Method::POST, "/api/import/csv", CATALOGUE.into())
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    async fn mock(&self, verb: &str, at: &str, reply: Value) {
+        Mock::given(method(verb))
+            .and(path(at))
+            .respond_with(ResponseTemplate::new(200).set_body_json(reply))
+            .mount(&self.providers)
+            .await;
+    }
+
+    async fn mock_psn(&self) {
+        Mock::given(method("GET"))
+            .and(path("/psn_auth/authorize"))
+            .and(has_header("cookie", "npsso=npsso-value"))
+            .respond_with(ResponseTemplate::new(302).insert_header(
+                "location",
+                "com.scee.psxandroid.scecompcall://redirect/?code=v3.code&cid=x",
+            ))
+            .mount(&self.providers)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/psn_auth/token"))
+            .and(body_string_contains("code=v3.code"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({ "access_token": "jwt" })),
+            )
+            .mount(&self.providers)
+            .await;
+        self.mock(
+            "GET",
+            "/psn_api/gamelist/v2/users/me/titles",
+            json!({ "titles": [{
+                "titleId": "PPSA1", "name": "ASTRO BOT", "localizedName": "ASTRO BOT",
+                "imageUrl": "https://image.example/astro.png", "category": "ps5_native_game",
+                "playDuration": "PT20H30M1S", "lastPlayedDateTime": "2026-06-20T10:00:00Z"
+            }]}),
+        )
+        .await;
+        self.mock(
+            "GET",
+            "/psn_api/trophy/v1/users/me/trophyTitles",
+            json!({ "trophyTitles": [
+                { "npCommunicationId": "N1", "trophyTitleName": "Astro Bot",
+                  "trophyTitlePlatform": "PS5", "progress": 100 },
+                { "npCommunicationId": "N2", "trophyTitleName": "Old Game",
+                  "trophyTitlePlatform": "PS3", "progress": 12 }
+            ]}),
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn requires_the_token_except_for_health() {
+    let app = TestApp::new().await;
+    let call = |uri: &'static str, token: Option<&'static str>| {
+        let mut request = Request::builder().uri(uri);
+        if let Some(token) = token {
+            request = request.header(header::AUTHORIZATION, token);
+        }
+        app.router
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+    };
+    assert_eq!(call("/health", None).await.unwrap().status(), 200);
+    assert_eq!(call("/api/library", None).await.unwrap().status(), 401);
+    let wrong = call("/api/library", Some("Bearer nope")).await.unwrap();
+    assert_eq!(wrong.status(), 401);
+}
+
+#[tokio::test]
+async fn imports_the_catalogue_once() {
+    let app = TestApp::new().await;
+    let report = app.import().await;
+    // 6 rows: 5 finished, 1 in progress. "Echoes of Dust" was finished twice.
+    assert_eq!(report.finished_created, 5);
+    assert_eq!(report.games_created, 5);
+    assert_eq!(report.rows_skipped, 0);
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+
+    let library = app.library().await;
+    let playing: Vec<_> = library
+        .games
+        .iter()
+        .filter(|game| game.data.status == Some(GameStatus::Playing))
+        .map(|game| game.data.title.as_str())
+        .collect();
+    assert_eq!(playing, ["Space Courier"]);
+
+    let again = app.import().await;
+    assert_eq!((again.games_created, again.finished_created), (0, 0));
+    assert_eq!(app.library().await, library);
+}
+
+#[tokio::test]
+async fn finishing_is_explicit_and_editable() {
+    let app = TestApp::new().await;
+    let game: Game = app
+        .ok(
+            Method::POST,
+            "/api/games",
+            json!({ "title": " Stray ", "status": "playing", "started_on": "2026-01-01" }),
+        )
+        .await;
+    assert_eq!(game.data.title, "Stray");
+    assert!(app.library().await.finished.is_empty());
+
+    let entry: FinishedEntry = app
+        .ok(
+            Method::POST,
+            "/api/finished",
+            json!({ "game_id": game.id, "finished_on": "2026-01-05", "rating": 9 }),
+        )
+        .await;
+    let library = app.library().await;
+    assert_eq!(library.finished, std::slice::from_ref(&entry));
+    assert_eq!(library.games[0].data.status, None);
+
+    let uri = format!("/api/finished/{}", entry.id);
+    let edited: FinishedEntry = app
+        .ok(
+            Method::PUT,
+            &uri,
+            json!({ "game_id": game.id, "finished_on": "2026-01-06" }),
+        )
+        .await;
+    assert_eq!(edited.data.rating, None);
+
+    let (status, _) = app.send(Method::DELETE, &uri, Body::empty()).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let library = app.library().await;
+    assert!(library.finished.is_empty());
+    assert_eq!(library.games.len(), 1);
+}
+
+#[tokio::test]
+async fn rejects_invalid_input() {
+    let app = TestApp::new().await;
+    let game: Game = app
+        .ok(Method::POST, "/api/games", json!({ "title": "Game" }))
+        .await;
+    let cases = [
+        ("/api/games", json!({ "title": "  " })),
+        (
+            "/api/games",
+            json!({ "title": "x", "cover_url": "file:///c:/x" }),
+        ),
+        (
+            "/api/finished",
+            json!({ "game_id": game.id, "started_on": "2026-02-01", "finished_on": "2026-01-01" }),
+        ),
+        ("/api/finished", json!({ "game_id": game.id, "rating": 11 })),
+    ];
+    for (uri, body) in cases {
+        let (status, _) = app
+            .send(Method::POST, uri, Body::from(body.to_string()))
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+    let (status, _) = app
+        .send(
+            Method::POST,
+            "/api/finished",
+            Body::from(json!({ "game_id": 999 }).to_string()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// Domain rule 1: nothing automatic may touch the finished list.
+#[tokio::test]
+async fn syncs_and_matching_never_touch_finished_games() {
+    let app = TestApp::new().await;
+    app.import().await;
+    let before = app.library().await;
+
+    app.mock(
+        "GET",
+        "/steam_api/IPlayerService/GetOwnedGames/v1/",
+        json!({ "response": { "game_count": 1, "games": [
+            { "appid": 1332010, "name": "Echoes of Dust", "playtime_forever": 420, "rtime_last_played": 1658361600 }
+        ]}}),
+    )
+    .await;
+    app.mock_psn().await;
+    app.mock(
+        "POST",
+        "/twitch/token",
+        json!({ "access_token": "t", "expires_in": 3600 }),
+    )
+    .await;
+    app.mock(
+        "POST",
+        "/igdb/games",
+        json!([{ "id": 7, "name": "Echoes of Dust", "cover": { "image_id": "co1" } }]),
+    )
+    .await;
+
+    for platform in ["steam", "playstation"] {
+        let uri = format!("/api/platform-games/sync/{platform}");
+        let _: Value = app.ok(Method::POST, &uri, Value::Null).await;
+    }
+    let echoes = before
+        .games
+        .iter()
+        .find(|game| game.data.title == "Echoes of Dust")
+        .unwrap();
+    let uri = format!("/api/games/{}/match", echoes.id);
+    let matched: MatchReport = app.ok(Method::POST, &uri, Value::Null).await;
+    assert_eq!(matched.game.unwrap().data.igdb_id, Some(7));
+
+    let after = app.library().await;
+    assert_eq!(after.finished, before.finished);
+    assert_eq!(after.games.len(), before.games.len());
+    assert_eq!(after.platform_games.len(), 3);
+}
+
+#[tokio::test]
+async fn playstation_merges_play_time_and_trophies() {
+    let app = TestApp::new().await;
+    app.mock_psn().await;
+    let _: Value = app
+        .ok(
+            Method::POST,
+            "/api/platform-games/sync/playstation",
+            Value::Null,
+        )
+        .await;
+    let games = app.library().await.platform_games;
+    let astro = games.iter().find(|g| g.name == "ASTRO BOT").unwrap();
+    assert_eq!(astro.playtime_minutes, 20 * 60 + 30);
+    assert_eq!(astro.trophy_progress, Some(100));
+    assert_eq!(astro.system.as_deref(), Some("PS5"));
+    let old = games.iter().find(|g| g.name == "Old Game").unwrap();
+    assert_eq!(old.system.as_deref(), Some("PS3"));
+}
+
+#[tokio::test]
+async fn adding_a_platform_game_links_it_and_survives_a_sync() {
+    let app = TestApp::new().await;
+    app.mock(
+        "GET",
+        "/steam_api/IPlayerService/GetOwnedGames/v1/",
+        json!({ "response": { "games": [{ "appid": 10, "name": "Control" }] } }),
+    )
+    .await;
+    app.mock(
+        "GET",
+        "/steam_api/IStoreBrowseService/GetItems/v1",
+        json!({ "response": { "store_items": [{
+            "appid": 10, "name": "Control",
+            "assets": { "asset_url_format": "steam/apps/10/${FILENAME}?t=1",
+                        "library_capsule": "library_600x900.jpg" },
+            "release": { "steam_release_date": 1598486400, "original_release_date": 1566864000 }
+        }]}}),
+    )
+    .await;
+    let sync = "/api/platform-games/sync/steam";
+    let _: Value = app.ok(Method::POST, sync, Value::Null).await;
+    assert!(app.library().await.games.is_empty());
+
+    let game: Game = app
+        .ok(
+            Method::POST,
+            "/api/platform-games/add",
+            json!({ "platform": "steam", "external_id": "10", "status": "backlog" }),
+        )
+        .await;
+    assert_eq!(game.data.steam_app_id, Some(10));
+    assert_eq!(game.data.status, Some(GameStatus::Backlog));
+    assert!(
+        game.data
+            .cover_url
+            .unwrap()
+            .ends_with("/steam/apps/10/library_600x900.jpg?t=1")
+    );
+    assert_eq!(game.data.release_date.unwrap().to_string(), "2019-08-27");
+
+    let _: Value = app.ok(Method::POST, sync, Value::Null).await;
+    assert_eq!(app.library().await.platform_games[0].game_id, Some(game.id));
+}
+
+#[tokio::test]
+async fn searches_vndb_and_flags_explicit_covers() {
+    let app = TestApp::new().await;
+    app.mock(
+        "POST",
+        "/vndb/vn",
+        json!({ "results": [{
+            "id": "v97", "title": "Saya no Uta", "alttitle": "沙耶の唄", "released": "2003-12-26",
+            "image": { "url": "https://t.vndb.org/cv/1.jpg", "sexual": 0.1, "violence": 1.9 },
+            "description": "[b]Text[/b]", "developers": [{ "name": "Nitroplus" }]
+        }]}),
+    )
+    .await;
+    let results: Vec<SearchResult> = app
+        .ok(Method::GET, "/api/search?provider=vndb&q=saya", Value::Null)
+        .await;
+    assert_eq!(results[0].external_id, "v97");
+    assert_eq!(results[0].summary.as_deref(), Some("Text"));
+    assert!(results[0].cover_explicit);
+}
+
+#[tokio::test]
+async fn finds_artwork_by_title() {
+    let app = TestApp::new().await;
+    app.mock(
+        "GET",
+        "/steamgriddb/search/autocomplete/What%3F%20A%2FB",
+        json!({ "success": true, "data": [{ "id": 5, "name": "x" }] }),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/steamgriddb/grids/game/5"))
+        .and(query_param("types", "static"))
+        .and(has_header("authorization", "Bearer sgdb-key"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": [
+            { "url": "https://cdn.example/a.png", "thumb": "https://cdn.example/a.jpg", "nsfw": false }
+        ]})))
+        .mount(&app.providers)
+        .await;
+    let images: Vec<Artwork> = app
+        .ok(
+            Method::GET,
+            "/api/artwork?kind=cover&title=What%3F%20A%2FB",
+            Value::Null,
+        )
+        .await;
+    assert_eq!(images.len(), 1);
+}
+
+#[tokio::test]
+async fn provider_problems_are_reported_without_leaking_credentials() {
+    let app = TestApp::with_credentials(Credentials::default()).await;
+    let (status, body) = app
+        .send(Method::GET, "/api/search?provider=igdb&q=x", Body::empty())
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(String::from_utf8_lossy(&body).contains("IGDB is not configured"));
+
+    let app = TestApp::new().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("not json"))
+        .mount(&app.providers)
+        .await;
+    let (status, body) = app
+        .send(
+            Method::POST,
+            "/api/platform-games/sync/steam",
+            Body::empty(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert!(!String::from_utf8_lossy(&body).contains("steam-key"));
+}

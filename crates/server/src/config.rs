@@ -1,0 +1,89 @@
+use std::{env, net::SocketAddr};
+
+use anyhow::{Context, Result, ensure};
+use sqlx::postgres::PgConnectOptions;
+
+const MIN_TOKEN_LENGTH: usize = 16;
+
+#[derive(Clone)]
+pub struct Config {
+    pub bind_addr: SocketAddr,
+    pub database: PgConnectOptions,
+    pub api_token: String,
+    pub credentials: Credentials,
+}
+
+#[derive(Clone, Default)]
+pub struct Credentials {
+    pub igdb: Option<IgdbCredentials>,
+    pub steam: Option<SteamCredentials>,
+    pub psn_npsso: Option<String>,
+    pub steamgriddb_key: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct IgdbCredentials {
+    pub client_id: String,
+    pub client_secret: String,
+}
+
+#[derive(Clone)]
+pub struct SteamCredentials {
+    pub api_key: String,
+    pub steam_id: String,
+}
+
+impl Config {
+    pub fn from_env() -> Result<Self> {
+        let api_token = var("API_TOKEN").context("API_TOKEN must be set")?;
+        ensure!(
+            api_token.len() >= MIN_TOKEN_LENGTH,
+            "API_TOKEN must have at least {MIN_TOKEN_LENGTH} characters"
+        );
+        Ok(Self {
+            bind_addr: bind_addr()?,
+            database: database_options("DATABASE_URL")?,
+            api_token,
+            credentials: Credentials {
+                igdb: var("IGDB_CLIENT_ID").zip(var("IGDB_CLIENT_SECRET")).map(
+                    |(client_id, client_secret)| IgdbCredentials {
+                        client_id,
+                        client_secret,
+                    },
+                ),
+                steam: var("STEAM_API_KEY")
+                    .zip(var("STEAM_ID"))
+                    .map(|(api_key, steam_id)| SteamCredentials { api_key, steam_id }),
+                psn_npsso: var("PSN_NPSSO"),
+                steamgriddb_key: var("STEAMGRIDDB_API_KEY"),
+            },
+        })
+    }
+}
+
+/// Reads a PostgreSQL address from the variable `name`. The error never shows the value,
+/// because it holds a password.
+pub fn database_options(name: &str) -> Result<PgConnectOptions> {
+    var(name)
+        .with_context(|| format!("{name} must be set"))?
+        .parse()
+        .ok()
+        .with_context(|| {
+            format!("{name} must look like postgres://user:password@host:5432/database")
+        })
+}
+
+pub fn bind_addr() -> Result<SocketAddr> {
+    var("BIND_ADDR")
+        .unwrap_or_else(|| "127.0.0.1:8080".into())
+        .parse()
+        .context("BIND_ADDR must look like 0.0.0.0:8080")
+}
+
+/// An empty variable counts as unset, so `.env.example` can be copied as is.
+fn var(name: &str) -> Option<String> {
+    env::var(name)
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}

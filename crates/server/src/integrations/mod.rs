@@ -1,0 +1,171 @@
+//! Clients for third-party game services.
+
+mod igdb;
+mod playstation;
+mod steam;
+mod steamgriddb;
+mod vndb;
+
+use std::time::Duration;
+
+use gamelog_shared::{
+    Artwork, ArtworkKind, IntegrationStatus, Platform, PlatformGame, Provider, SearchResult,
+};
+use reqwest::{Client, RequestBuilder, redirect};
+use serde::de::DeserializeOwned;
+
+use crate::{
+    config::Credentials,
+    error::{Error, Result},
+};
+
+/// Base URLs, replaced by a mock server in tests.
+#[derive(Clone)]
+pub struct Endpoints {
+    pub igdb: String,
+    pub twitch: String,
+    pub vndb: String,
+    pub steam_store: String,
+    pub steam_api: String,
+    pub psn_auth: String,
+    pub psn_api: String,
+    pub steamgriddb: String,
+}
+
+impl Default for Endpoints {
+    fn default() -> Self {
+        Self {
+            igdb: "https://api.igdb.com/v4".into(),
+            twitch: "https://id.twitch.tv/oauth2".into(),
+            vndb: "https://api.vndb.org/kana".into(),
+            steam_store: "https://store.steampowered.com/api".into(),
+            steam_api: "https://api.steampowered.com".into(),
+            psn_auth: "https://ca.account.sony.com/api/authz/v3/oauth".into(),
+            psn_api: "https://m.np.playstation.com/api".into(),
+            steamgriddb: "https://www.steamgriddb.com/api/v2".into(),
+        }
+    }
+}
+
+impl Endpoints {
+    /// Points every provider at one server, under a path per provider.
+    pub fn all_at(base: &str) -> Self {
+        Self {
+            igdb: format!("{base}/igdb"),
+            twitch: format!("{base}/twitch"),
+            vndb: format!("{base}/vndb"),
+            steam_store: format!("{base}/steam_store"),
+            steam_api: format!("{base}/steam_api"),
+            psn_auth: format!("{base}/psn_auth"),
+            psn_api: format!("{base}/psn_api"),
+            steamgriddb: format!("{base}/steamgriddb"),
+        }
+    }
+}
+
+pub struct Integrations {
+    igdb: igdb::Igdb,
+    vndb: vndb::Vndb,
+    steam: steam::Steam,
+    playstation: playstation::PlayStation,
+    steamgriddb: steamgriddb::SteamGridDb,
+}
+
+impl Integrations {
+    pub fn new(credentials: Credentials, endpoints: Endpoints) -> Result<Self> {
+        let builder = || {
+            Client::builder()
+                .timeout(Duration::from_secs(20))
+                .user_agent(concat!("gamelog-server/", env!("CARGO_PKG_VERSION")))
+        };
+        let http = builder().build().map_err(|e| Error::http("HTTP", e))?;
+        // The PSN sign-in answers with a redirect to an app URL that must be read, not followed.
+        let no_redirect = builder()
+            .redirect(redirect::Policy::none())
+            .build()
+            .map_err(|e| Error::http("HTTP", e))?;
+        Ok(Self {
+            igdb: igdb::Igdb::new(
+                http.clone(),
+                endpoints.igdb,
+                endpoints.twitch,
+                credentials.igdb,
+            ),
+            vndb: vndb::Vndb::new(http.clone(), endpoints.vndb),
+            steam: steam::Steam::new(
+                http.clone(),
+                endpoints.steam_store,
+                endpoints.steam_api,
+                credentials.steam,
+            ),
+            playstation: playstation::PlayStation::new(
+                no_redirect,
+                endpoints.psn_auth,
+                endpoints.psn_api,
+                credentials.psn_npsso,
+            ),
+            steamgriddb: steamgriddb::SteamGridDb::new(
+                http,
+                endpoints.steamgriddb,
+                credentials.steamgriddb_key,
+            ),
+        })
+    }
+
+    pub fn status(&self) -> IntegrationStatus {
+        IntegrationStatus {
+            igdb: self.igdb.is_configured(),
+            vndb: true,
+            steam: self.steam.is_configured(),
+            playstation: self.playstation.is_configured(),
+            steamgriddb: self.steamgriddb.is_configured(),
+        }
+    }
+
+    pub async fn search(&self, provider: Provider, query: &str) -> Result<Vec<SearchResult>> {
+        match provider {
+            Provider::Igdb => self.igdb.search(query).await,
+            Provider::Vndb => self.vndb.search(query).await,
+            Provider::Steam => self.steam.search(query).await,
+        }
+    }
+
+    pub async fn owned_games(&self, platform: Platform) -> Result<Vec<PlatformGame>> {
+        match platform {
+            Platform::Steam => self.steam.owned_games().await,
+            Platform::Playstation => self.playstation.played_games().await,
+        }
+    }
+
+    pub async fn artwork(
+        &self,
+        kind: ArtworkKind,
+        title: &str,
+        steam_app_id: Option<i64>,
+    ) -> Result<Vec<Artwork>> {
+        self.steamgriddb.artwork(kind, title, steam_app_id).await
+    }
+
+    /// Metadata for a known Steam app.
+    pub async fn steam_app(&self, app_id: i64) -> Result<Option<SearchResult>> {
+        Ok(self.steam.details(&[app_id]).await?.into_iter().next())
+    }
+}
+
+/// Sends a request and decodes a successful JSON reply.
+async fn fetch_json<T: DeserializeOwned>(
+    provider: &'static str,
+    request: RequestBuilder,
+) -> Result<T> {
+    let response = request.send().await.map_err(|e| Error::http(provider, e))?;
+    let status = response.status();
+    if !status.is_success() {
+        let hint = match status.as_u16() {
+            401 | 403 => " (check the credentials on the server)",
+            429 => " (rate limited, try again in a minute)",
+            _ => "",
+        };
+        return Err(Error::upstream(provider, format!("HTTP {status}{hint}")));
+    }
+    response.json().await.map_err(|e| Error::http(provider, e))
+}
