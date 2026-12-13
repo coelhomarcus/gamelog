@@ -6,7 +6,7 @@ use gamelog_shared::{
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon, Sizable as _, WindowExt as _,
+    Icon, Sizable as _, Theme, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     scroll::ScrollableElement as _,
@@ -946,7 +946,7 @@ fn text_section(
     cx: &mut App,
 ) -> Option<impl IntoElement + use<>> {
     let text = text.filter(|text| !text.trim().is_empty())?.clone();
-    let long = estimated_lines(&text, column_width.min(TEXT_MAX_WIDTH)) > TEXT_LINES;
+    let long = line_count(&text, column_width.min(TEXT_MAX_WIDTH), window, cx) > TEXT_LINES;
     // Lives while the page is shown, so a text opens collapsed each time the game is opened.
     let open = window.use_keyed_state(
         SharedString::from(format!("text-{id}-{title}")),
@@ -984,13 +984,33 @@ fn text_section(
     )
 }
 
-/// Roughly how many lines a text takes at a width. The text is laid out only when painted, so
-/// this counts characters: Figtree at the body size averages about 7 px each.
-fn estimated_lines(text: &str, width: Pixels) -> usize {
-    let per_line = (f32::from(width) / 7.).max(1.);
-    text.lines()
-        .map(|line| ((line.chars().count() as f32 / per_line).ceil() as usize).max(1))
-        .sum()
+/// How many lines a text takes at a width, wrapped as it will be painted in the body font. A
+/// guess from the number of characters offered "Ler mais" on texts that were already whole.
+fn line_count(text: &str, width: Pixels, window: &Window, cx: &App) -> usize {
+    let theme = Theme::global(cx);
+    let run = TextRun {
+        len: text.len(),
+        font: font(theme.font_family.clone()),
+        color: Hsla::default(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let shaped = window.text_system().shape_text(
+        SharedString::from(text.to_owned()),
+        theme.font_size,
+        &[run],
+        Some(width),
+        None,
+    );
+    match shaped {
+        Ok(lines) => lines
+            .iter()
+            .map(|line| line.wrap_boundaries().len() + 1)
+            .sum(),
+        // Without a layout, offering to open the text costs less than hiding part of it.
+        Err(_) => usize::MAX,
+    }
 }
 
 /// Space between achievements in the grid.
@@ -1437,18 +1457,4 @@ fn similar_section(games: Vec<(Game, Kinship)>, cx: &mut App) -> Option<impl Int
             .child(section_title("Parecidos que você já tem"))
             .child(h_flex().flex_wrap().items_start().gap_4().children(cards)),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    // Not a glob: GPUI exports its own `test` attribute.
-    use super::{estimated_lines, px};
-
-    #[test]
-    fn counts_wrapped_lines_and_paragraphs() {
-        // 70 px is ten characters a line.
-        assert_eq!(estimated_lines("short", px(70.)), 1);
-        assert_eq!(estimated_lines(&"a".repeat(25), px(70.)), 3);
-        assert_eq!(estimated_lines("one\n\ntwo", px(70.)), 3);
-    }
 }
