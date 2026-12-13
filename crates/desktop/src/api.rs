@@ -145,6 +145,10 @@ impl Api {
         self.with_body(Method::POST, "sessions", &input).await
     }
 
+    pub async fn delete_session(&self, id: i64) -> ApiResult<()> {
+        self.delete(&format!("sessions/{id}")).await
+    }
+
     /// The backup as the server wrote it, so that fields this build does not know survive.
     pub async fn backup(self) -> ApiResult<String> {
         send(self.request(Method::GET, "backup")?)

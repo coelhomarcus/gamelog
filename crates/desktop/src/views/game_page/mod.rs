@@ -36,6 +36,7 @@ use crate::{
 mod about;
 mod achievements;
 mod playthroughs;
+mod sessions;
 mod similar;
 mod time_to_beat;
 
@@ -43,6 +44,7 @@ use self::{
     about::{Around, about_section, screenshots, text_column_width, text_section},
     achievements::{achievement_columns, achievements_section},
     playthroughs::{activity, playthroughs},
+    sessions::sessions,
     similar::similar_section,
     time_to_beat::time_to_beat,
 };
@@ -105,6 +107,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         ))
         .children(presentation.and_then(|entry| screenshots(id, entry, text_width, cx)))
         .child(playthroughs(&game, finished.clone(), &accounts))
+        .children(sessions(id, cx))
         .children(
             achievements.map(|entry| achievements_section(id, entry, achievement_columns, cx)),
         )

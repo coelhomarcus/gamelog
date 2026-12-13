@@ -776,9 +776,8 @@ impl AppState {
         if self.journal == before {
             return;
         }
-        if self.journal.running.keys().ne(before.running.keys()) {
-            cx.notify();
-        }
+        // The sidebar counts the time of what runs.
+        cx.notify();
         let journal = self.journal.clone();
         runtime().spawn_blocking(move || {
             if let Err(error) = journal.save() {

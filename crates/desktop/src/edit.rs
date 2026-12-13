@@ -21,6 +21,7 @@ pub enum Edit {
     Account(PlatformGame),
     /// A play session the server recorded, or recorded again with a later end.
     Session(PlaySession),
+    SessionRemoved(i64),
     /// An account game that now stands for a game of the catalogue, as adding it does.
     Linked {
         platform: Platform,
@@ -137,6 +138,7 @@ pub fn apply(library: &mut Library, edit: Edit) {
                 .unwrap_or(library.sessions.len());
             library.sessions.insert(at, session);
         }
+        Edit::SessionRemoved(id) => library.sessions.retain(|session| session.id != id),
         Edit::Linked {
             platform,
             external_id,

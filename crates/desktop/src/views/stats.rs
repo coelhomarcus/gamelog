@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use chrono::Datelike;
+use chrono::{Datelike, Local};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, scroll::ScrollableElement as _, tooltip::Tooltip, v_flex};
 use gpui_kit::{prelude::*, *};
@@ -18,6 +18,8 @@ use crate::{
 const CHART_HEIGHT: f32 = 150.;
 /// The genres listed, the most played first.
 const MAX_GENRES: usize = 8;
+/// The months and the games listed in the time played.
+const MAX_PLAYED: usize = 8;
 
 #[derive(Default)]
 pub struct StatsView {
@@ -39,6 +41,10 @@ struct Stats {
     longest: Vec<(String, i64)>,
     /// Playthroughs with each rating, from 1 to 10.
     ratings: [usize; 10],
+    /// Minutes played in each month with any, the latest first.
+    played_months: Vec<((i32, u32), i64)>,
+    /// Minutes played of each game, the most first.
+    most_played: Vec<(String, i64)>,
 }
 
 impl Stats {
@@ -99,6 +105,19 @@ impl Stats {
         };
         let distinct: std::collections::HashSet<i64> =
             finished.iter().map(|entry| entry.data.game_id).collect();
+        let mut played_months: BTreeMap<(i32, u32), i64> = BTreeMap::new();
+        let mut played: HashMap<i64, i64> = HashMap::new();
+        for session in state.library.sessions.iter().map(|session| &session.data) {
+            let day = session.started_at.with_timezone(&Local).date_naive();
+            *played_months.entry((day.year(), day.month0())).or_default() += session.minutes();
+            *played.entry(session.game_id).or_default() += session.minutes();
+        }
+        let mut most_played: Vec<(String, i64)> = (played.into_iter())
+            .filter_map(|(id, minutes)| Some((games.get(&id)?.data.title.clone(), minutes)))
+            .collect();
+        most_played.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        most_played.truncate(MAX_PLAYED);
+
         Self {
             total: finished.len(),
             distinct_games: distinct.len(),
@@ -111,6 +130,8 @@ impl Stats {
             genres,
             longest: durations.into_iter().take(8).collect(),
             ratings: by_rating,
+            played_months: (played_months.into_iter().rev()).take(MAX_PLAYED).collect(),
+            most_played,
         }
     }
 }
@@ -243,9 +264,42 @@ impl Render for StatsView {
                             (!genres.is_empty()).then(|| bar_list("Por gênero", genres).flex_1()),
                         )
                         .child(bar_list("Os que levaram mais dias", longest).flex_1()),
-                ),
+                )
+                .children(played(&stats)),
         )
     }
+}
+
+/// What the sessions measured on this computer. Nothing before the first one.
+fn played(stats: &Stats) -> Option<impl IntoElement + use<>> {
+    if stats.most_played.is_empty() {
+        return None;
+    }
+    let label = |minutes: i64| (minutes, format::minutes(minutes));
+    let months = (stats.played_months.iter())
+        .map(|&((year, month), minutes)| {
+            let (value, text) = label(minutes);
+            (
+                format!("{} {year}", format::MONTHS[month as usize]),
+                value,
+                text,
+            )
+        })
+        .collect();
+    let games = (stats.most_played.iter())
+        .map(|(title, minutes)| {
+            let (value, text) = label(*minutes);
+            (title.clone(), value, text)
+        })
+        .collect();
+    Some(
+        h_flex()
+            .flex_none()
+            .items_start()
+            .gap_4()
+            .child(bar_list("Tempo jogado por mês", months).flex_1())
+            .child(bar_list("Mais jogados neste computador", games).flex_1()),
+    )
 }
 
 fn tile(value: String, label: impl Into<SharedString>) -> impl IntoElement {

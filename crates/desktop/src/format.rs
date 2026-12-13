@@ -154,6 +154,16 @@ pub fn playtime(minutes: i64) -> String {
     }
 }
 
+/// How long a session lasted: "45 min", "2 h", "2 h 5 min".
+pub fn minutes(minutes: i64) -> String {
+    let minutes = minutes.max(0);
+    match (minutes / 60, minutes % 60) {
+        (0, minutes) => format!("{minutes} min"),
+        (hours, 0) => format!("{hours} h"),
+        (hours, minutes) => format!("{hours} h {minutes} min"),
+    }
+}
+
 /// A time to beat, to the nearest half hour, as players read it: "12,5 h".
 pub fn hours(seconds: u32) -> String {
     let halves = (seconds + 900) / 1800;
@@ -273,6 +283,13 @@ pub fn looks_english(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shows_how_long_a_session_lasted() {
+        assert_eq!(minutes(45), "45 min");
+        assert_eq!(minutes(120), "2 h");
+        assert_eq!(minutes(125), "2 h 5 min");
+    }
 
     #[test]
     fn shows_sizes_on_disk() {

@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, LazyLock};
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use gamelog_shared::{GameInput, GameStatus, Platform};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -379,9 +379,21 @@ impl Shell {
                 route,
             ),
         ];
-        let shortcuts: Vec<_> = current
+        // What runs now comes first, whatever its status.
+        let running: Vec<(i64, GameInput, Option<DateTime<Utc>>)> = (state.journal.running.iter())
+            .filter_map(|(id, running)| {
+                let game = state.game(*id)?;
+                Some((*id, game.data.clone(), Some(running.started_at)))
+            })
+            .collect();
+        let current = current
             .into_iter()
-            .map(|(id, game)| game_shortcut(id, game, route, cx))
+            .filter(|(id, _)| !state.journal.running.contains_key(id))
+            .map(|(id, game)| (id, game, None));
+        let listed: Vec<_> = running.into_iter().chain(current).collect();
+        let shortcuts: Vec<_> = listed
+            .into_iter()
+            .map(|(id, game, since)| game_shortcut(id, game, since, route, cx))
             .collect();
         let has_shortcuts = !shortcuts.is_empty();
 
@@ -548,9 +560,11 @@ fn nav_heading(label: &'static str) -> Div {
 }
 
 /// A game being played, one click away from any screen.
+/// `since` is when it started running, for a game open right now.
 fn game_shortcut(
     id: i64,
     game: GameInput,
+    since: Option<DateTime<Utc>>,
     current: Route,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
@@ -575,6 +589,16 @@ fn game_shortcut(
         .on_click(move |_, _, cx| AppState::navigate(Route::Game(id), cx))
         .child(cover(&game, px(24.), cx))
         .child(div().flex_1().min_w_0().truncate().child(game.title))
+        .children(since.map(|since| {
+            let minutes = (Utc::now() - since).num_minutes();
+            h_flex()
+                .flex_none()
+                .gap_1p5()
+                .text_xs()
+                .text_color(color(theme::SUCCESS))
+                .child(div().size_1p5().rounded_full().bg(color(theme::SUCCESS)))
+                .child(format::minutes(minutes))
+        }))
 }
 
 fn nav_item(
