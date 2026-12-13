@@ -1,0 +1,81 @@
+use std::{collections::HashMap, time::Instant};
+
+use gamelog_shared::StorePrice;
+use reqwest::Client;
+use serde::Deserialize;
+use tokio::sync::Mutex;
+
+use crate::config::SteamCredentials;
+
+mod account;
+mod social;
+mod store;
+
+use self::social::RecentGame;
+
+const NAME: &str = "Steam";
+const ASSET_BASE: &str = "https://shared.akamai.steamstatic.com/store_item_assets";
+/// Ids per store request. They travel in the URL, which must stay short.
+const DETAILS_CHUNK: usize = 50;
+
+/// Store search and app details are public; only the account needs credentials.
+pub struct Steam {
+    http: Client,
+    store: String,
+    api: String,
+    credentials: Option<SteamCredentials>,
+    /// Two letters, such as `br`. Prices come in the currency of that store.
+    country: String,
+    /// When each app was asked, and its price then.
+    prices: Mutex<HashMap<i64, (Instant, Option<StorePrice>)>>,
+    /// When the friend list was read, and the ids on it.
+    friends: Mutex<Option<(Instant, Vec<String>)>>,
+    /// Names of the tags players give to games. Empty until the first one is needed.
+    tags: Mutex<HashMap<i64, String>>,
+    /// The games of each friend, by Steam id: minutes played by app, or `None` when the profile
+    /// hides them. Only ever in memory: nothing about friends is stored.
+    libraries: Mutex<HashMap<String, (Instant, Option<Library>)>>,
+    /// What each friend played in the last two weeks, by Steam id, or `None` when the profile hides
+    /// it. Only in memory, like the libraries.
+    recent: Mutex<HashMap<String, (Instant, Option<Recent>)>>,
+}
+
+/// Minutes played by Steam app.
+type Library = HashMap<i64, i64>;
+
+/// The games a friend played in the last two weeks.
+type Recent = Vec<RecentGame>;
+/// The name of a game, and the friends who played it with their minutes.
+type Played = (String, Vec<(String, i64)>);
+
+impl Steam {
+    pub fn new(
+        http: Client,
+        store: String,
+        api: String,
+        credentials: Option<SteamCredentials>,
+        country: String,
+    ) -> Self {
+        Self {
+            http,
+            store,
+            api,
+            credentials,
+            country,
+            prices: Mutex::new(HashMap::new()),
+            tags: Mutex::new(HashMap::new()),
+            friends: Mutex::new(None),
+            libraries: Mutex::new(HashMap::new()),
+            recent: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn is_configured(&self) -> bool {
+        self.credentials.is_some()
+    }
+}
+
+#[derive(Deserialize)]
+struct Envelope<T> {
+    response: T,
+}
