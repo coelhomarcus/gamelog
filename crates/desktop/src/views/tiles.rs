@@ -9,12 +9,7 @@ use gamelog_shared::{
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex,
-    menu::ContextMenuExt as _,
-    scroll::ScrollableElement as _,
-    v_flex,
+    Icon, h_flex, menu::ContextMenuExt as _, scroll::ScrollableElement as _, v_flex,
 };
 use gpui_kit::{prelude::*, *};
 
@@ -29,8 +24,8 @@ use crate::{
         add_game::found_game, game_form::GameForm, tile_menu::TileMenu, wish_dialog, wishlist::Wish,
     },
     widgets::{
-        Shape, artwork, discount_badge, installed_badge, placeholder, rating_badge, stars,
-        status_badge, system_tag, tag,
+        Shape, artwork, discount_badge, installed_badge, placeholder, play_button, rating_badge,
+        stars, status_badge, system_tag, tag,
     },
 };
 
@@ -602,7 +597,7 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
                         .absolute()
                         .bottom_2()
                         .right_2()
-                        .child(play_button(play))
+                        .child(start_button(play))
                 }))
                 // Drawn over the image, so it does not change size when the outline shows up.
                 .child(
@@ -632,13 +627,11 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
         .map(|tile| with_menu(tile, menu))
 }
 
-fn play_button(play: Play) -> Button {
-    Button::new("play")
-        .primary()
-        .small()
-        .icon(IconName::Play)
-        .label("Jogar")
-        .on_click(move |_, window, cx| play.start(window, cx))
+fn start_button(play: Play) -> Stateful<Div> {
+    play_button("play", move |window, cx| play.start(window, cx))
+        .h(theme::CONTROL_HEIGHT_SM)
+        .px_2p5()
+        .text_sm()
 }
 
 fn local_day(moment: DateTime<Utc>) -> NaiveDate {
@@ -797,7 +790,7 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
             Details::Installed { size, last_played } => this
                 .child(cell().children(size.map(format::bytes)))
                 .child(cell().children(last_played.map(|date| format::date(local_day(date)))))
-                .child(cell().children(play.map(play_button))),
+                .child(cell().children(play.map(start_button))),
             Details::Recommended { because } => this.child(
                 cell().children(because.map(|because| div().min_w_0().truncate().child(because))),
             ),

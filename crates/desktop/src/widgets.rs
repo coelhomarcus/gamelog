@@ -945,3 +945,37 @@ pub fn refresh_button(button: Button, pending: bool, side: f32) -> Button {
 fn sized_icon_button(button: Button, side: f32) -> Button {
     button.size(px(side)).p_0()
 }
+
+/// "Jogar": the one green button, so that starting a game stands apart from everything else. The
+/// click stops here, for a button that sits on a card that opens something else.
+pub fn play_button(
+    id: impl Into<ElementId>,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let gradient = |start, end| {
+        linear_gradient(
+            90.,
+            linear_color_stop(color(start), 0.),
+            linear_color_stop(color(end), 1.),
+        )
+    };
+    h_flex()
+        .id(id)
+        .flex_none()
+        .h(theme::CONTROL_HEIGHT)
+        .px_4()
+        .gap_2()
+        .justify_center()
+        .rounded(theme::RADIUS)
+        .bg(gradient(theme::PLAY_START, theme::PLAY_END))
+        .hover(|this| this.bg(gradient(theme::PLAY_START_HOVER, theme::PLAY_END_HOVER)))
+        .text_color(white())
+        .font_weight(FontWeight::SEMIBOLD)
+        .cursor_pointer()
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            on_click(window, cx);
+        })
+        .child(Icon::new(IconName::Play).size_4())
+        .child("Jogar")
+}

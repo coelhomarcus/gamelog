@@ -19,8 +19,8 @@ use crate::{
     theme::{self, TypeScale as _, color},
     views::tiles,
     widgets::{
-        Backdrop, ICON_BUTTON, aspect_ratio, backdrop, icon_only, no_art, placeholder, stars,
-        system_tag,
+        Backdrop, ICON_BUTTON, aspect_ratio, backdrop, icon_only, no_art, placeholder, play_button,
+        stars, system_tag,
     },
 };
 
@@ -442,7 +442,7 @@ fn layer(slide: &Slide, width: Pixels, height: Pixels, cx: &mut App) -> Div {
                 .child(game.title.clone()),
         )
         .child(details)
-        .children(play_button(slide));
+        .children(resume_button(slide));
 
     div()
         .absolute()
@@ -456,7 +456,7 @@ fn layer(slide: &Slide, width: Pixels, height: Pixels, cx: &mut App) -> Div {
 }
 
 /// "Jogar", on the game last played, when it is not running already.
-fn play_button(slide: &Slide) -> Option<impl IntoElement + use<>> {
+fn resume_button(slide: &Slide) -> Option<impl IntoElement + use<>> {
     let SlideKind::Resume { running: None, .. } = slide.kind else {
         return None;
     };
@@ -466,13 +466,9 @@ fn play_button(slide: &Slide) -> Option<impl IntoElement + use<>> {
             .pt_2()
             // A click here must not open the game behind.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                Button::new("resume")
-                    .primary()
-                    .icon(IconName::Play)
-                    .label("Jogar")
-                    .on_click(move |_, window, cx| play(id, window, cx)),
-            ),
+            .child(play_button("resume", move |window, cx| {
+                play(id, window, cx)
+            })),
     )
 }
 

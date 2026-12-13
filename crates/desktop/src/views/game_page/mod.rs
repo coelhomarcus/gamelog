@@ -29,7 +29,8 @@ use crate::{
     },
     widgets::{
         Backdrop, aspect_ratio, backdrop, confirm_removal, cover, dialog_body_height,
-        discount_badge, empty_state, no_art, panel, placeholder, stars, system_tag, tag,
+        discount_badge, empty_state, no_art, panel, placeholder, play_button, stars, system_tag,
+        tag,
     },
 };
 
@@ -325,29 +326,22 @@ fn launch(game: &Game, cx: &App) -> Option<AnyElement> {
                 }
                 details
             }
-            Start::Program(path) => vec![format!("Abre {}", file_name(&path))],
-            Start::Emulated { emulator, file } => vec![format!(
-                "{} no {}",
-                file_name(&file),
-                program_name(&emulator.program)
-            )],
+            // What opens it is set in "Como abrir", and needs no reminder here.
+            Start::Program(_) | Start::Emulated { .. } => vec![],
         };
-        let play = Button::new("play")
-            .primary()
-            .w_full()
-            .icon(IconName::Play)
-            .label("Jogar")
-            .on_click(move |_, window, cx| play(id, window, cx));
-        let details = div()
-            .text_xs()
-            .text_center()
-            .text_color(color(theme::MUTED))
-            .child(details.join(" · "));
+        let play = play_button("play", move |window, cx| play(id, window, cx)).w_full();
+        let details = (!details.is_empty()).then(|| {
+            div()
+                .text_xs()
+                .text_center()
+                .text_color(color(theme::MUTED))
+                .child(details.join(" · "))
+        });
         return Some(
             v_flex()
                 .gap_1p5()
                 .child(play)
-                .child(details)
+                .children(details)
                 .into_any_element(),
         );
     }

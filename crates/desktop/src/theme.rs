@@ -27,6 +27,11 @@ pub const NO_ART: u32 = 0x3a1f3d;
 pub const EMPTY_STAR: u32 = 0x3a2c3c;
 pub const DANGER: u32 = 0xe0695c;
 pub const SUCCESS: u32 = 0x63cf95;
+/// The ends of the gradient of "Jogar", the green players know from the stores, and of its hover.
+pub const PLAY_START: u32 = 0x4cc730;
+pub const PLAY_END: u32 = 0x1fa85b;
+pub const PLAY_START_HOVER: u32 = 0x5cd63f;
+pub const PLAY_END_HOVER: u32 = 0x28b968;
 // PlayStation trophy grades, in the metals players know them by.
 pub const BRONZE: u32 = 0xc4834f;
 pub const SILVER: u32 = 0xb9c0c9;
