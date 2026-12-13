@@ -845,7 +845,9 @@ fn text_section(title: &'static str, text: Option<&String>) -> Option<impl IntoE
 }
 
 /// Achievements shown before the user asks for all of them.
-const FIRST_ACHIEVEMENTS: usize = 8;
+const FIRST_ACHIEVEMENTS: usize = 36;
+/// Side of one achievement in the grid.
+const ACHIEVEMENT_SIZE: Pixels = px(56.);
 
 /// Steam achievements and PlayStation trophies of the accounts linked to the game.
 fn achievements_section(id: i64, entry: Achievements, cx: &mut App) -> impl IntoElement + use<> {
@@ -934,10 +936,11 @@ fn achievement_set(
     } else {
         total.saturating_sub(FIRST_ACHIEVEMENTS)
     };
-    let rows: Vec<_> = achievements
+    let tiles: Vec<_> = achievements
         .into_iter()
         .take(if expanded { total } else { FIRST_ACHIEVEMENTS })
-        .map(|achievement| achievement_row(achievement, cx))
+        .enumerate()
+        .map(|(n, achievement)| achievement_tile(index, n, achievement, cx))
         .collect();
     let what = if set.platform == Platform::Playstation {
         "troféus"
@@ -992,7 +995,7 @@ fn achievement_set(
                         .bg(color(theme::ACCENT)),
                 ),
         )
-        .children(rows)
+        .child(h_flex().flex_wrap().gap_2().children(tiles))
         .when(hidden > 0, |this| {
             this.child(
                 Button::new(("achievements-all", index))
@@ -1006,90 +1009,97 @@ fn achievement_set(
         })
 }
 
-fn achievement_row(achievement: Achievement, cx: &mut App) -> impl IntoElement + use<> {
+/// An achievement as its icon alone. The name, description and date show on hover.
+fn achievement_tile(
+    set: usize,
+    n: usize,
+    achievement: Achievement,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
     // A locked secret keeps its secret, as on the console and in the Steam client.
     let secret = achievement.hidden && !achievement.unlocked;
-    let name = if secret {
-        "Conquista secreta".to_owned()
-    } else {
-        achievement.name.clone()
-    };
-    let description = if secret {
-        None
-    } else {
-        achievement.description.clone()
-    };
+    // Without an icon the frame shows the title, so a secret gets none.
     let icon = artwork(
-        &achievement.name,
-        achievement.icon_url.as_deref(),
+        if secret { "?" } else { &achievement.name },
+        achievement.icon_url.as_deref().filter(|_| !secret),
         false,
         Shape::Square,
-        px(44.),
+        ACHIEVEMENT_SIZE,
         cx,
     );
-    let grade = achievement.grade.map(|grade| {
-        let tint = match grade {
-            TrophyGrade::Bronze => theme::BRONZE,
-            TrophyGrade::Silver => theme::SILVER,
-            TrophyGrade::Gold => theme::GOLD,
-            TrophyGrade::Platinum => theme::PLATINUM,
-        };
-        div()
-            .flex_none()
-            .size(px(8.))
-            .rounded_full()
-            .bg(color(tint))
+    let grade = achievement.grade.map(|grade| match grade {
+        TrophyGrade::Bronze => theme::BRONZE,
+        TrophyGrade::Silver => theme::SILVER,
+        TrophyGrade::Gold => theme::GOLD,
+        TrophyGrade::Platinum => theme::PLATINUM,
     });
-    let detail = match (achievement.unlocked, achievement.unlocked_at) {
-        (true, Some(at)) => format::date(at.date_naive()),
+    let name: SharedString = if secret {
+        "Conquista secreta".into()
+    } else {
+        achievement.name.clone().into()
+    };
+    let description: Option<SharedString> = achievement
+        .description
+        .clone()
+        .filter(|_| !secret)
+        .map(Into::into);
+    let detail: SharedString = match (achievement.unlocked, achievement.unlocked_at) {
+        (true, Some(at)) => format!("Desbloqueada em {}", format::date(at.date_naive())),
         (true, None) => "Desbloqueada".to_owned(),
         (false, _) => match achievement.rarity {
-            Some(rarity) => format!("{:.1}% dos jogadores", rarity).replace('.', ","),
+            Some(rarity) => format!("Bloqueada · {rarity:.1}% dos jogadores têm").replace('.', ","),
             None => "Bloqueada".to_owned(),
         },
-    };
-    h_flex()
-        .gap_3()
-        .child(
+    }
+    .into();
+    let unlocked = achievement.unlocked;
+    div()
+        .id(SharedString::from(format!("achievement-{set}-{n}")))
+        .relative()
+        .flex_none()
+        .size(ACHIEVEMENT_SIZE)
+        .rounded_md()
+        .overflow_hidden()
+        .when(!unlocked, |this| this.opacity(0.3))
+        .child(icon)
+        // The trophy grade as a strip along the bottom, the way PSN tints its trophies.
+        .children(grade.map(|tint| {
             div()
-                .flex_none()
-                .when(!achievement.unlocked, |this| this.opacity(0.45))
-                .child(icon),
-        )
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    h_flex().gap_1p5().children(grade).child(
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .w_full()
+                .h(px(3.))
+                .bg(color(tint))
+        }))
+        .tooltip(move |window, cx| {
+            let (name, description, detail) = (name.clone(), description.clone(), detail.clone());
+            Tooltip::element(move |_, _| {
+                v_flex()
+                    .max_w(px(280.))
+                    .gap_1()
+                    .child(
                         div()
-                            .truncate()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(color(if achievement.unlocked {
-                                theme::STRONG
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color(theme::STRONG))
+                            .child(name.clone()),
+                    )
+                    .children(
+                        description.clone().map(|text| {
+                            div().text_sm().text_color(color(theme::MUTED)).child(text)
+                        }),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(color(if unlocked {
+                                theme::ACCENT
                             } else {
                                 theme::MUTED
                             }))
-                            .child(name),
-                    ),
-                )
-                .children(description.map(|text| {
-                    div()
-                        .text_sm()
-                        .text_color(color(theme::MUTED))
-                        .line_clamp(2)
-                        .child(text)
-                })),
-        )
-        .child(
-            div()
-                .flex_none()
-                .text_xs()
-                .text_color(color(if achievement.unlocked {
-                    theme::ACCENT
-                } else {
-                    theme::MUTED
-                }))
-                .child(detail),
-        )
+                            .child(detail.clone()),
+                    )
+            })
+            .build(window, cx)
+        })
 }
