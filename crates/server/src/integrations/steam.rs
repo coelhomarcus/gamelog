@@ -184,6 +184,14 @@ impl Steam {
             .credentials
             .as_ref()
             .ok_or(Error::NotConfigured(NAME))?;
+        // Steam only answers "Bad Request" to a profile name or address.
+        let is_id = |c: char| c.is_ascii_digit();
+        if credentials.steam_id.len() != 17 || !credentials.steam_id.chars().all(is_id) {
+            return Err(Error::upstream(
+                NAME,
+                "STEAM_ID must be the 17-digit SteamID64",
+            ));
+        }
         let mut games = self.owned_games(credentials).await?;
         let wishlist = self.wishlist(credentials).await?;
         let owned: HashSet<String> = games.iter().map(|game| game.external_id.clone()).collect();

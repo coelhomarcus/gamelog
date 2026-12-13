@@ -1,10 +1,12 @@
 //! All SQL lives here.
 
+use std::collections::HashMap;
+
 use anyhow::Context as _;
 use chrono::{DateTime, NaiveDate, Utc};
 use gamelog_shared::{
-    AccountList, FinishedEntry, FinishedInput, Game, GameInput, GameStatus, Library, Platform,
-    PlatformGame,
+    AccountList, FinishedEntry, FinishedInput, Game, GameInput, GameStatus, Library,
+    LinkPlatformGame, Platform, PlatformGame,
 };
 use sqlx::{
     FromRow, PgConnection, PgPool, QueryBuilder,
@@ -114,7 +116,10 @@ struct PlatformGameRow {
     started_on: Option<NaiveDate>,
     finished_on: Option<NaiveDate>,
     rating: Option<i16>,
+    alternative_titles: Json<Vec<String>>,
     game_id: Option<i64>,
+    finished_id: Option<i64>,
+    unlinked: bool,
 }
 
 impl PlatformGameRow {
@@ -134,7 +139,10 @@ impl PlatformGameRow {
             started_on: self.started_on,
             finished_on: self.finished_on,
             rating: self.rating.and_then(|rating| rating.try_into().ok()),
+            alternative_titles: self.alternative_titles.0,
             game_id: self.game_id,
+            finished_id: self.finished_id,
+            unlinked: self.unlinked,
         })
     }
 }
@@ -349,7 +357,6 @@ impl Db {
     }
 
     /// Replaces what `platform` reported before, keeping the links the user made.
-    /// Games already in the catalogue are linked by their Steam or VNDB id.
     /// `keep_wishlist` is for a sync that could not read it.
     pub async fn replace_platform_games(
         &self,
@@ -358,14 +365,19 @@ impl Db {
         keep_wishlist: bool,
     ) -> Result<()> {
         let mut transaction = self.pool.begin().await?;
-        let links: Vec<(String, i64)> = sqlx::query_as(
-            "SELECT external_id, game_id FROM platform_games
-             WHERE platform = $1 AND game_id IS NOT NULL",
+        let links: Vec<(String, Option<i64>, Option<i64>, bool)> = sqlx::query_as(
+            "SELECT external_id, game_id, finished_id, unlinked FROM platform_games
+             WHERE platform = $1 AND (game_id IS NOT NULL OR unlinked)",
         )
         .bind(platform.as_str())
         .fetch_all(&mut *transaction)
         .await?;
-        let links: std::collections::HashMap<String, i64> = links.into_iter().collect();
+        let links: HashMap<String, _> = links
+            .into_iter()
+            .map(|(external_id, game_id, finished_id, unlinked)| {
+                (external_id, (game_id, finished_id, unlinked))
+            })
+            .collect();
 
         sqlx::query(
             "DELETE FROM platform_games
@@ -380,9 +392,12 @@ impl Db {
             let mut insert = QueryBuilder::new(
                 "INSERT INTO platform_games (platform, external_id, name, list, image_url,
                      image_explicit, playtime_minutes, last_played_at, trophy_progress, system,
-                     added_at, started_on, finished_on, rating, game_id) ",
+                     added_at, started_on, finished_on, rating, alternative_titles, game_id,
+                     finished_id, unlinked) ",
             );
             insert.push_values(chunk, |mut row, game| {
+                let (game_id, finished_id, unlinked) =
+                    links.get(&game.external_id).copied().unwrap_or_default();
                 row.push_bind(platform.as_str())
                     .push_bind(&game.external_id)
                     .push_bind(&game.name)
@@ -397,31 +412,16 @@ impl Db {
                     .push_bind(game.started_on)
                     .push_bind(game.finished_on)
                     .push_bind(game.rating.map(i16::from))
-                    .push_bind(links.get(&game.external_id));
+                    .push_bind(Json(&game.alternative_titles))
+                    .push_bind(game_id)
+                    .push_bind(finished_id)
+                    .push_bind(unlinked);
             });
             insert
                 .push(" ON CONFLICT DO NOTHING")
                 .build()
                 .execute(&mut *transaction)
                 .await?;
-        }
-        let link_known = match platform {
-            Platform::Steam => Some(
-                "UPDATE platform_games
-                 SET game_id = (SELECT id FROM games WHERE steam_app_id::TEXT = external_id
-                                ORDER BY id LIMIT 1)
-                 WHERE platform = 'steam' AND game_id IS NULL",
-            ),
-            Platform::Vndb => Some(
-                "UPDATE platform_games
-                 SET game_id = (SELECT id FROM games WHERE vndb_id = external_id
-                                ORDER BY id LIMIT 1)
-                 WHERE platform = 'vndb' AND game_id IS NULL",
-            ),
-            Platform::Playstation => None,
-        };
-        if let Some(link_known) = link_known {
-            sqlx::query(link_known).execute(&mut *transaction).await?;
         }
         transaction.commit().await?;
         Ok(())
@@ -442,24 +442,67 @@ impl Db {
             .ok_or(Error::NotFound("platform game"))
     }
 
-    pub async fn link_platform_game(
-        &self,
-        platform: Platform,
-        external_id: &str,
-        game_id: i64,
-    ) -> Result<()> {
+    /// Says which game, and which of its playthroughs, an account game is.
+    pub async fn link_platform_game(&self, link: &LinkPlatformGame) -> Result<PlatformGame> {
+        if let Some(id) = link.game_id {
+            self.game(id).await?;
+        }
+        if let Some(id) = link.finished_id {
+            let game_id: Option<i64> =
+                sqlx::query_scalar("SELECT game_id FROM finished_entries WHERE id = $1")
+                    .bind(id)
+                    .fetch_optional(&self.pool)
+                    .await?;
+            let game_id = game_id.ok_or(Error::NotFound("finished entry"))?;
+            if link.game_id != Some(game_id) {
+                return Err(Error::Invalid(
+                    "the finished entry is from another game".into(),
+                ));
+            }
+        }
         let result = sqlx::query(
-            "UPDATE platform_games SET game_id = $1 WHERE platform = $2 AND external_id = $3",
+            "UPDATE platform_games SET game_id = $1, finished_id = $2, unlinked = $1 IS NULL
+             WHERE platform = $3 AND external_id = $4",
         )
-        .bind(game_id)
-        .bind(platform.as_str())
-        .bind(external_id)
+        .bind(link.game_id)
+        .bind(link.finished_id)
+        .bind(link.platform.as_str())
+        .bind(&link.external_id)
         .execute(&self.pool)
         .await?;
-        found(result.rows_affected(), "platform game")
+        found(result.rows_affected(), "platform game")?;
+        self.platform_game(link.platform, &link.external_id).await
+    }
+
+    /// Links account games recognised by a sync. One the user has linked meanwhile is kept.
+    pub async fn link_recognized(&self, links: &[LinkPlatformGame]) -> Result<()> {
+        sqlx::query(
+            "UPDATE platform_games SET game_id = link.game_id, finished_id = link.finished_id
+             FROM UNNEST($1::TEXT[], $2::TEXT[], $3::BIGINT[], $4::BIGINT[])
+                 AS link (platform, external_id, game_id, finished_id)
+             WHERE platform_games.platform = link.platform
+               AND platform_games.external_id = link.external_id
+               AND platform_games.game_id IS NULL AND NOT unlinked",
+        )
+        .bind(
+            links
+                .iter()
+                .map(|l| l.platform.as_str())
+                .collect::<Vec<_>>(),
+        )
+        .bind(
+            links
+                .iter()
+                .map(|l| l.external_id.as_str())
+                .collect::<Vec<_>>(),
+        )
+        .bind(links.iter().map(|l| l.game_id).collect::<Vec<_>>())
+        .bind(links.iter().map(|l| l.finished_id).collect::<Vec<_>>())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 }
-
 fn found(rows: u64, what: &'static str) -> Result<()> {
     if rows == 0 {
         Err(Error::NotFound(what))

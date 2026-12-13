@@ -1,7 +1,12 @@
 //! Title comparison and conservative automatic matching.
 
+use std::collections::{HashMap, HashSet};
+
 use chrono::Datelike;
-use gamelog_shared::{GameInput, Provider, SearchResult};
+use gamelog_shared::{
+    AccountList, Game, GameInput, Library, LinkPlatformGame, Platform, PlatformGame, Provider,
+    SearchResult,
+};
 
 use crate::{error::Result, integrations::Integrations};
 
@@ -77,6 +82,115 @@ fn pick(title: &str, system: &str, results: Vec<SearchResult>) -> Option<SearchR
         }
     }
     (candidates.len() == 1).then(|| candidates.remove(0))
+}
+
+/// Finds the games of the catalogue that an account reports: by id, or else by a title that
+/// leaves no doubt. What the user has already linked or unlinked is left alone.
+pub fn recognize(platform: Platform, library: &Library) -> Vec<LinkPlatformGame> {
+    let mut by_title: HashMap<String, HashSet<i64>> = HashMap::new();
+    for game in &library.games {
+        // Titles may carry the original one too: "心霊物件 | Haunted Property".
+        for title in game.data.title.split(" | ") {
+            let title = normalize(split_year(title).0);
+            by_title.entry(title).or_default().insert(game.id);
+        }
+    }
+    let games: HashMap<i64, &Game> = library.games.iter().map(|game| (game.id, game)).collect();
+    let account = || {
+        library
+            .platform_games
+            .iter()
+            .filter(|item| item.platform == platform)
+    };
+    let pending = || account().filter(|item| item.game_id.is_none() && !item.unlinked);
+
+    let by_id = |item: &PlatformGame| {
+        library
+            .games
+            .iter()
+            .find(|game| known_id(platform, &game.data).as_ref() == Some(&item.external_id))
+    };
+    let mut links: Vec<(&PlatformGame, i64)> = pending()
+        .filter_map(|item| Some((item, by_id(item)?.id)))
+        .collect();
+
+    let taken: HashSet<i64> = account()
+        .filter_map(|item| item.game_id)
+        .chain(links.iter().map(|(_, id)| *id))
+        .collect();
+    let mut claims: HashMap<i64, Vec<&PlatformGame>> = HashMap::new();
+    for item in pending().filter(|item| by_id(item).is_none()) {
+        let candidates: HashSet<i64> = std::iter::once(&item.name)
+            .chain(&item.alternative_titles)
+            .map(|title| normalize(title))
+            .filter(|title| !title.is_empty())
+            .filter_map(|title| by_title.get(&title))
+            .flatten()
+            .copied()
+            .filter(|id| games.get(id).is_some_and(|game| may_be(item, &game.data)))
+            .collect();
+        if let [id] = candidates.into_iter().collect::<Vec<_>>()[..] {
+            claims.entry(id).or_default().push(item);
+        }
+    }
+    for (id, items) in claims {
+        // PlayStation lists the PS4 and the PS5 version of a game apart. Elsewhere, two games
+        // with one title are two different games.
+        if platform == Platform::Playstation || (items.len() == 1 && !taken.contains(&id)) {
+            links.extend(items.into_iter().map(|item| (item, id)));
+        }
+    }
+
+    links
+        .into_iter()
+        .map(|(item, game_id)| LinkPlatformGame {
+            platform,
+            external_id: item.external_id.clone(),
+            game_id: Some(game_id),
+            finished_id: only_playthrough(item, game_id, library),
+        })
+        .collect()
+}
+
+/// The playthrough an account means when it says a game is finished. With more than one, the
+/// user has to say which.
+fn only_playthrough(item: &PlatformGame, game_id: i64, library: &Library) -> Option<i64> {
+    if item.list != AccountList::Finished {
+        return None;
+    }
+    let mut entries = library
+        .finished
+        .iter()
+        .filter(|entry| entry.data.game_id == game_id);
+    entries
+        .next()
+        .filter(|_| entries.next().is_none())
+        .map(|entry| entry.id)
+}
+
+/// The id of the game on the platform, when the catalogue knows it.
+fn known_id(platform: Platform, game: &GameInput) -> Option<String> {
+    match platform {
+        Platform::Steam => game.steam_app_id.map(|id| id.to_string()),
+        Platform::Vndb => game.vndb_id.clone(),
+        Platform::Playstation => None,
+    }
+}
+
+/// Whether a game with the same title can be the one of the account.
+fn may_be(item: &PlatformGame, game: &GameInput) -> bool {
+    // It has another id there, so it is another game.
+    if known_id(item.platform, game).is_some() {
+        return false;
+    }
+    // "God of War" on the PS2 is not the one Steam sells.
+    item.platform == Platform::Vndb
+        || game.platform.is_none()
+        || game.platform == item.system
+        || game
+            .platform
+            .as_deref()
+            .is_some_and(|system| STEAM_ERA_SYSTEMS.contains(&system))
 }
 
 /// Splits a trailing year: `"Resident Evil 2 (2019)"` becomes `("Resident Evil 2", 2019)`.
@@ -166,5 +280,46 @@ mod tests {
     fn similar_titles_do_not_match() {
         let results = vec![result("Control Ultimate Edition", 2020, &["PC"])];
         assert!(pick("Control", "PC", results).is_none());
+    }
+
+    #[test]
+    fn recognizes_only_games_without_doubt() {
+        let game = |id, title: &str, system: &str| Game {
+            id,
+            data: GameInput {
+                title: title.into(),
+                platform: Some(system.into()),
+                ..Default::default()
+            },
+            created_at: Default::default(),
+            updated_at: Default::default(),
+        };
+        let item = |id: &str, name: &str| PlatformGame {
+            system: Some("PC".into()),
+            ..PlatformGame::new(Platform::Steam, id.into(), name.into())
+        };
+        let library = Library {
+            games: vec![
+                game(1, "Hades", "PC"),
+                game(2, "God of War", "PS2"),
+                game(3, "Resident Evil 4 (2005)", "PC"),
+                game(4, "Resident Evil 4 (2023)", "PC"),
+                game(5, "Prey", "PC"),
+            ],
+            finished: vec![],
+            platform_games: vec![
+                item("10", "HADES™"),
+                item("20", "God of War"),
+                item("30", "Resident Evil 4"),
+                item("50", "Prey"),
+                item("51", "PREY"),
+            ],
+        };
+        let links = recognize(Platform::Steam, &library);
+        let links: Vec<_> = links
+            .iter()
+            .map(|link| (link.external_id.as_str(), link.game_id))
+            .collect();
+        assert_eq!(links, [("10", Some(1))]);
     }
 }

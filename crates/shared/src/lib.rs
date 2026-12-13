@@ -182,7 +182,16 @@ pub struct PlatformGame {
     pub finished_on: Option<NaiveDate>,
     /// 1 to 10.
     pub rating: Option<u8>,
+    /// Other names of the game, to recognise it in the catalogue.
+    #[serde(default)]
+    pub alternative_titles: Vec<String>,
     pub game_id: Option<i64>,
+    /// The playthrough in "Jogos Zerados" this stands for, as told by the user.
+    #[serde(default)]
+    pub finished_id: Option<i64>,
+    /// The user undid the link, so syncs leave it alone.
+    #[serde(default)]
+    pub unlinked: bool,
 }
 
 impl PlatformGame {
@@ -202,7 +211,10 @@ impl PlatformGame {
             started_on: None,
             finished_on: None,
             rating: None,
+            alternative_titles: vec![],
             game_id: None,
+            finished_id: None,
+            unlinked: false,
         }
     }
 }
@@ -215,6 +227,16 @@ pub struct AddPlatformGame {
     /// Link to this game instead of creating one.
     pub game_id: Option<i64>,
     pub status: Option<GameStatus>,
+}
+
+/// Says which game of the catalogue, and which playthrough, an account game is.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LinkPlatformGame {
+    pub platform: Platform,
+    pub external_id: String,
+    /// `None` undoes the link.
+    pub game_id: Option<i64>,
+    pub finished_id: Option<i64>,
 }
 
 /// Everything the desktop app needs, fetched in one request.

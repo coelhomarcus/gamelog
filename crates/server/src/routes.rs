@@ -10,8 +10,8 @@ use axum::{
 };
 use gamelog_shared::{
     AddPlatformGame, Artwork, ArtworkKind, FinishedEntry, FinishedInput, Game, GameInput,
-    GameStatus, ImportReport, IntegrationStatus, Library, MatchReport, Platform, Provider,
-    SearchResult, SyncReport,
+    GameStatus, ImportReport, IntegrationStatus, Library, LinkPlatformGame, MatchReport, Platform,
+    PlatformGame, Provider, SearchResult, SyncReport,
 };
 use serde::Deserialize;
 use subtle::ConstantTimeEq;
@@ -49,6 +49,7 @@ pub fn router(state: AppState) -> Router {
         .route("/artwork", get(artwork))
         .route("/platform-games/sync/{platform}", post(sync_platform))
         .route("/platform-games/add", post(add_platform_game))
+        .route("/platform-games/link", put(link_platform_game))
         .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
     Router::new()
         .route("/health", get(|| async { "ok" }))
@@ -194,6 +195,8 @@ async fn sync_platform(
         .db
         .replace_platform_games(platform, &games, wishlist_error.is_some())
         .await?;
+    let links = matching::recognize(platform, &state.db.library().await?);
+    state.db.link_recognized(&links).await?;
     Ok(Json(SyncReport {
         total: games.len(),
         wishlist_error,
@@ -248,9 +251,21 @@ async fn add_platform_game(
     };
     state
         .db
-        .link_platform_game(request.platform, &request.external_id, game.id)
+        .link_platform_game(&LinkPlatformGame {
+            platform: request.platform,
+            external_id: request.external_id,
+            game_id: Some(game.id),
+            finished_id: None,
+        })
         .await?;
     Ok(Json(game))
+}
+
+async fn link_platform_game(
+    State(state): State<AppState>,
+    Json(link): Json<LinkPlatformGame>,
+) -> Result<Json<PlatformGame>> {
+    Ok(Json(state.db.link_platform_game(&link).await?))
 }
 
 fn clean_game(mut input: GameInput) -> Result<GameInput> {

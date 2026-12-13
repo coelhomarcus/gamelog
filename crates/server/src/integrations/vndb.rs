@@ -55,9 +55,32 @@ struct Label {
     id: i64,
 }
 
+/// Every other name of a novel.
+#[derive(Deserialize)]
+struct Names {
+    alttitle: Option<String>,
+    #[serde(default)]
+    titles: Vec<Title>,
+    #[serde(default)]
+    aliases: Vec<String>,
+}
+
+impl Names {
+    fn into_list(self) -> Vec<String> {
+        let titles = self.titles.into_iter();
+        self.alttitle
+            .into_iter()
+            .chain(titles.flat_map(|t| [Some(t.title), t.latin]).flatten())
+            .chain(self.aliases)
+            .collect()
+    }
+}
+
 #[derive(Deserialize)]
 struct ListedNovel {
     title: String,
+    #[serde(flatten)]
+    names: Names,
     image: Option<Image>,
 }
 
@@ -65,11 +88,8 @@ struct ListedNovel {
 struct VisualNovel {
     id: String,
     title: String,
-    alttitle: Option<String>,
-    #[serde(default)]
-    titles: Vec<Title>,
-    #[serde(default)]
-    aliases: Vec<String>,
+    #[serde(flatten)]
+    names: Names,
     released: Option<String>,
     image: Option<Image>,
     description: Option<String>,
@@ -150,6 +170,7 @@ impl Vndb {
             let body = json!({
                 "user": user,
                 "fields": "vote, added, started, finished, labels.id, vn.title, \
+                           vn.alttitle, vn.titles.title, vn.titles.latin, vn.aliases, \
                            vn.image.url, vn.image.sexual, vn.image.violence",
                 "sort": "added",
                 "reverse": true,
@@ -215,6 +236,7 @@ impl ListEntry {
             started_on: self.started.as_deref().and_then(|date| date.parse().ok()),
             finished_on: self.finished.as_deref().and_then(|date| date.parse().ok()),
             rating: self.vote.map(|vote| ((vote + 5) / 10).clamp(1, 10)),
+            alternative_titles: self.vn.names.into_list(),
             ..PlatformGame::new(Platform::Vndb, self.id, self.vn.title)
         })
     }
@@ -240,22 +262,11 @@ fn account_list(labels: &[Label]) -> Option<AccountList> {
 }
 impl From<VisualNovel> for SearchResult {
     fn from(vn: VisualNovel) -> Self {
-        let alternative_titles = vn
-            .alttitle
-            .into_iter()
-            .chain(
-                vn.titles
-                    .into_iter()
-                    .flat_map(|t| [Some(t.title), t.latin])
-                    .flatten(),
-            )
-            .chain(vn.aliases)
-            .collect();
         Self {
             provider: Provider::Vndb,
             external_id: vn.id,
             title: vn.title,
-            alternative_titles,
+            alternative_titles: vn.names.into_list(),
             cover_explicit: vn.image.as_ref().is_some_and(Image::is_explicit),
             cover_url: vn.image.map(|image| image.url),
             hero_url: None,

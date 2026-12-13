@@ -52,7 +52,7 @@ impl TestApp {
             }),
             steam: Some(SteamCredentials {
                 api_key: "steam-key".into(),
-                steam_id: "1".into(),
+                steam_id: "76561190000000001".into(),
             }),
             playstation: Some(PlayStationCredentials {
                 npsso: "npsso-value".into(),
@@ -437,6 +437,89 @@ async fn adding_a_platform_game_links_it_and_survives_a_sync() {
 
     let _: Value = app.ok(Method::POST, sync, Value::Null).await;
     assert_eq!(app.library().await.platform_games[0].game_id, Some(game.id));
+}
+
+#[tokio::test]
+async fn account_games_link_to_playthroughs_and_links_survive_syncs() {
+    let app = TestApp::new().await;
+    app.import().await;
+    let before = app.library().await;
+    let game = |title: &str| {
+        let found = before.games.iter().find(|game| game.data.title == title);
+        found.unwrap().id
+    };
+    let (ghosts, echoes) = (game("幽霊の家"), game("Echoes of Dust"));
+    let entries = |id| before.finished.iter().filter(move |e| e.data.game_id == id);
+
+    app.mock(
+        "GET",
+        "/vndb/user",
+        json!({ "Reader": { "id": "u2", "username": "Reader" } }),
+    )
+    .await;
+    let finished = |id: &str, title: &str, original: &str| {
+        json!({ "id": id, "vote": null, "added": 1700000000, "started": null, "finished": null,
+                "labels": [{ "id": 2 }],
+                "vn": { "title": title, "titles": [{ "title": original, "latin": null }],
+                        "image": null } })
+    };
+    app.mock(
+        "POST",
+        "/vndb/ulist",
+        json!({ "more": false, "results": [
+            finished("v10", "Yuurei no Ie", "幽霊の家"),
+            finished("v11", "Echoes of Dust", "Echoes of Dust"),
+            finished("v12", "Never Played", "Never Played"),
+        ]}),
+    )
+    .await;
+    let sync = async || {
+        let uri = "/api/platform-games/sync/vndb";
+        let _: Value = app.ok(Method::POST, uri, Value::Null).await;
+        let found = app.library().await.platform_games;
+        ["v10", "v11", "v12"].map(|id| {
+            let item = found.iter().find(|item| item.external_id == id).unwrap();
+            (item.game_id, item.finished_id)
+        })
+    };
+    let only = entries(ghosts).next().unwrap().id;
+    assert_eq!(
+        sync().await,
+        [
+            (Some(ghosts), Some(only)),
+            // Finished twice, so the user has to say which time this was.
+            (Some(echoes), None),
+            (None, None),
+        ]
+    );
+
+    let link = "/api/platform-games/link";
+    let body = |id: &str, game: Option<i64>, finished: Option<i64>| json!({ "platform": "vndb", "external_id": id, "game_id": game, "finished_id": finished });
+    let wrong = body("v11", Some(echoes), Some(only)).to_string();
+    let (status, _) = app.send(Method::PUT, link, wrong.into()).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let first_time = entries(echoes).last().unwrap().id;
+    let _: Value = app
+        .ok(
+            Method::PUT,
+            link,
+            body("v11", Some(echoes), Some(first_time)),
+        )
+        .await;
+    let _: Value = app.ok(Method::PUT, link, body("v10", None, None)).await;
+    assert_eq!(
+        sync().await,
+        [(None, None), (Some(echoes), Some(first_time)), (None, None)]
+    );
+
+    let uri = format!("/api/finished/{first_time}");
+    app.send(Method::DELETE, &uri, Body::empty()).await;
+    assert_eq!(sync().await[1], (Some(echoes), None));
+    assert_eq!(
+        app.library().await.finished.len(),
+        before.finished.len() - 1
+    );
 }
 
 #[tokio::test]
