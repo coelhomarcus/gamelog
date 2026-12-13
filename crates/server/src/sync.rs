@@ -1,13 +1,32 @@
 //! Reads the accounts into `platform_games`, when the user asks and on a schedule.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use gamelog_shared::{AccountList, Platform, SyncReport};
-use tokio::time::{MissedTickBehavior, interval};
+use tokio::{
+    sync::Mutex,
+    time::{MissedTickBehavior, interval},
+};
 
 use crate::{error::Result, integrations::AccountGames, matching, routes::AppState};
 
 const SYNC_EVERY: Duration = Duration::from_secs(2 * 60 * 60);
+
+/// One sync per account at a time. The scheduled sync and the buttons of the app can start one
+/// together, which would ask the provider twice for the same thing.
+#[derive(Clone, Default)]
+pub struct Running(Arc<[Mutex<()>; Platform::ALL.len()]>);
+
+impl Running {
+    fn of(&self, platform: Platform) -> &Mutex<()> {
+        let slot = match platform {
+            Platform::Steam => 0,
+            Platform::Playstation => 1,
+            Platform::Vndb => 2,
+        };
+        &self.0[slot]
+    }
+}
 
 /// Syncs every configured account now and then every [`SYNC_EVERY`], forever.
 pub async fn run(state: AppState) {
@@ -43,6 +62,7 @@ pub async fn all(state: &AppState) {
 /// An empty account is far more likely a hiccup of the provider than the truth, and storing it
 /// would drop the links the user made. Only a sync the user asked for may do that.
 async fn scheduled(state: &AppState, platform: Platform) -> Result<Option<SyncReport>> {
+    let _running = state.syncs.of(platform).lock().await;
     let found = state.integrations.account_games(platform).await?;
     if found.games.is_empty() {
         return Ok(None);
@@ -57,6 +77,7 @@ async fn scheduled(state: &AppState, platform: Platform) -> Result<Option<SyncRe
 
 /// Syncs one account because the user asked.
 pub async fn account(state: &AppState, platform: Platform) -> Result<SyncReport> {
+    let _running = state.syncs.of(platform).lock().await;
     let found = state.integrations.account_games(platform).await?;
     store(state, platform, found, false).await
 }

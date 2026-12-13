@@ -419,6 +419,7 @@ impl Db {
         keep_shared: bool,
     ) -> Result<Vec<i64>> {
         let mut transaction = self.pool.begin().await?;
+        lock_account(&mut transaction, platform).await?;
         let before: Vec<LinkRow> = sqlx::query_as(
             "SELECT external_id, list, game_id, finished_id, unlinked FROM platform_games
              WHERE platform = $1 AND (game_id IS NOT NULL OR unlinked)",
@@ -564,6 +565,9 @@ impl Db {
                 ));
             }
         }
+        let mut transaction = self.pool.begin().await?;
+        // A sync that read the links before this one would write them back without it.
+        lock_account(&mut transaction, link.platform).await?;
         let result = sqlx::query(
             "UPDATE platform_games SET game_id = $1, finished_id = $2, unlinked = $1 IS NULL
              WHERE platform = $3 AND external_id = $4",
@@ -572,9 +576,10 @@ impl Db {
         .bind(link.finished_id)
         .bind(link.platform.as_str())
         .bind(&link.external_id)
-        .execute(&self.pool)
+        .execute(&mut *transaction)
         .await?;
         found(result.rows_affected(), "platform game")?;
+        transaction.commit().await?;
         self.platform_game(link.platform, &link.external_id).await
     }
 
@@ -697,6 +702,9 @@ impl Db {
     /// the catalogue as it was. The caller checks that the links of the backup hold.
     pub async fn restore(&self, backup: &Backup) -> Result<()> {
         let mut transaction = self.pool.begin().await?;
+        for platform in Platform::ALL {
+            lock_account(&mut transaction, platform).await?;
+        }
         for delete in [
             "DELETE FROM hidden_platform_games",
             "DELETE FROM platform_games",
@@ -816,6 +824,26 @@ impl Db {
         Ok(())
     }
 }
+/// First half of the advisory lock keys of this server, so that they cannot meet those of
+/// another program on the same database.
+const ACCOUNT_LOCKS: i32 = 0x474c_0001;
+
+/// Holds the account until the transaction ends. A sync reads the links of an account, deletes
+/// its rows and writes them back with those links: a link made in between would be lost.
+async fn lock_account(connection: &mut PgConnection, platform: Platform) -> Result<()> {
+    let key = match platform {
+        Platform::Steam => 1,
+        Platform::Playstation => 2,
+        Platform::Vndb => 3,
+    };
+    sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
+        .bind(ACCOUNT_LOCKS)
+        .bind(key)
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+
 fn found(rows: u64, what: &'static str) -> Result<()> {
     if rows == 0 {
         Err(Error::NotFound(what))

@@ -34,6 +34,7 @@ async fn main() -> Result<()> {
         db,
         integrations: Arc::new(integrations),
         api_token: config.api_token.into(),
+        syncs: sync::Running::default(),
     };
     let app = routes::router(state.clone());
     let listener = TcpListener::bind(config.bind_addr).await?;

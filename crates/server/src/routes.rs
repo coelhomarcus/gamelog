@@ -38,6 +38,7 @@ pub struct AppState {
     pub db: Db,
     pub integrations: Arc<Integrations>,
     pub api_token: Arc<str>,
+    pub syncs: sync::Running,
 }
 
 pub fn router(state: AppState) -> Router {

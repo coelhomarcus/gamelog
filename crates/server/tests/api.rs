@@ -80,6 +80,7 @@ impl TestApp {
             db: Db::temporary(database).await.unwrap(),
             integrations: Arc::new(integrations),
             api_token: TOKEN.into(),
+            syncs: sync::Running::default(),
         };
         Self {
             router: router(state.clone()),
