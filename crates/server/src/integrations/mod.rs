@@ -231,7 +231,7 @@ impl Integrations {
         {
             return profiles.clone();
         }
-        let (steam, playstation) = futures_util::join!(
+        let (steam, playstation) = tokio::join!(
             async {
                 match self.steam.is_configured() {
                     true => Some(self.steam.profile().await),
