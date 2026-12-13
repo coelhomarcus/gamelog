@@ -75,7 +75,7 @@ provider; it only talks to our backend. Provider credentials live only on the se
 | IGDB         | Metadata, covers               | `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET`       |
 | VNDB         | Metadata, covers, user's list  | `VNDB_USER`, `VNDB_TOKEN` (list only)        |
 | Steam        | Store search, games, wishlist  | `STEAM_API_KEY`, `STEAM_ID` (sync only)      |
-| PlayStation  | Played games, trophies         | `PSN_NPSSO` (unofficial API, expires ~60 d)  |
+| PlayStation  | Games, trophies, wishlist      | `PSN_NPSSO` (unofficial API, expires ~60 d)  |
 | SteamGridDB  | Alternative covers and heroes  | `STEAMGRIDDB_API_KEY`                        |
 
 A missing credential disables that provider with a clear error; it never stops the server.

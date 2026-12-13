@@ -18,7 +18,7 @@ pub struct Credentials {
     pub igdb: Option<IgdbCredentials>,
     pub vndb: Option<VndbAccount>,
     pub steam: Option<SteamCredentials>,
-    pub psn_npsso: Option<String>,
+    pub playstation: Option<PlayStationCredentials>,
     pub steamgriddb_key: Option<String>,
 }
 
@@ -34,6 +34,13 @@ pub struct VndbAccount {
     pub user: String,
     /// Only needed to read private entries.
     pub token: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct PlayStationCredentials {
+    pub npsso: String,
+    /// Store of the account, such as `pt-BR`. Each region has its own product ids.
+    pub locale: String,
 }
 
 #[derive(Clone)]
@@ -67,7 +74,10 @@ impl Config {
                 steam: var("STEAM_API_KEY")
                     .zip(var("STEAM_ID"))
                     .map(|(api_key, steam_id)| SteamCredentials { api_key, steam_id }),
-                psn_npsso: var("PSN_NPSSO"),
+                playstation: var("PSN_NPSSO").map(|npsso| PlayStationCredentials {
+                    npsso,
+                    locale: var("PSN_LOCALE").unwrap_or_else(|| "pt-BR".into()),
+                }),
                 steamgriddb_key: var("STEAMGRIDDB_API_KEY"),
             },
         })

@@ -29,6 +29,7 @@ pub struct Endpoints {
     pub steam_api: String,
     pub psn_auth: String,
     pub psn_api: String,
+    pub psn_store: String,
     pub steamgriddb: String,
 }
 
@@ -42,6 +43,7 @@ impl Default for Endpoints {
             steam_api: "https://api.steampowered.com".into(),
             psn_auth: "https://ca.account.sony.com/api/authz/v3/oauth".into(),
             psn_api: "https://m.np.playstation.com/api".into(),
+            psn_store: "https://web.np.playstation.com/api/graphql/v1".into(),
             steamgriddb: "https://www.steamgriddb.com/api/v2".into(),
         }
     }
@@ -58,7 +60,24 @@ impl Endpoints {
             steam_api: format!("{base}/steam_api"),
             psn_auth: format!("{base}/psn_auth"),
             psn_api: format!("{base}/psn_api"),
+            psn_store: format!("{base}/psn_store"),
             steamgriddb: format!("{base}/steamgriddb"),
+        }
+    }
+}
+
+/// What a sync found.
+pub struct AccountGames {
+    pub games: Vec<PlatformGame>,
+    /// Set when only the wishlist failed, which is no reason to lose the rest.
+    pub wishlist_error: Option<String>,
+}
+
+impl From<Vec<PlatformGame>> for AccountGames {
+    fn from(games: Vec<PlatformGame>) -> Self {
+        Self {
+            games,
+            wishlist_error: None,
         }
     }
 }
@@ -102,7 +121,8 @@ impl Integrations {
                 no_redirect,
                 endpoints.psn_auth,
                 endpoints.psn_api,
-                credentials.psn_npsso,
+                endpoints.psn_store,
+                credentials.playstation,
             ),
             steamgriddb: steamgriddb::SteamGridDb::new(
                 http,
@@ -131,11 +151,11 @@ impl Integrations {
     }
 
     /// Everything the account reports, wishlist included.
-    pub async fn account_games(&self, platform: Platform) -> Result<Vec<PlatformGame>> {
+    pub async fn account_games(&self, platform: Platform) -> Result<AccountGames> {
         match platform {
-            Platform::Steam => self.steam.account_games().await,
-            Platform::Playstation => self.playstation.played_games().await,
-            Platform::Vndb => self.vndb.account_games().await,
+            Platform::Steam => self.steam.account_games().await.map(AccountGames::from),
+            Platform::Playstation => self.playstation.account_games().await,
+            Platform::Vndb => self.vndb.account_games().await.map(AccountGames::from),
         }
     }
 

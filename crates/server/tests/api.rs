@@ -9,14 +9,17 @@ use axum::{
     http::{Method, Request, StatusCode, header},
 };
 use gamelog_server::{
-    config::{Credentials, IgdbCredentials, SteamCredentials, VndbAccount, database_options},
+    config::{
+        Credentials, IgdbCredentials, PlayStationCredentials, SteamCredentials, VndbAccount,
+        database_options,
+    },
     db::Db,
     integrations::{Endpoints, Integrations},
     routes::{AppState, router},
 };
 use gamelog_shared::{
     AccountList, Artwork, FinishedEntry, Game, GameStatus, ImportReport, Library, MatchReport,
-    SearchResult,
+    SearchResult, SyncReport,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -51,7 +54,10 @@ impl TestApp {
                 api_key: "steam-key".into(),
                 steam_id: "1".into(),
             }),
-            psn_npsso: Some("npsso-value".into()),
+            playstation: Some(PlayStationCredentials {
+                npsso: "npsso-value".into(),
+                locale: "pt-BR".into(),
+            }),
             steamgriddb_key: Some("sgdb-key".into()),
         })
         .await
@@ -504,6 +510,81 @@ async fn reads_the_steam_wishlist_without_owned_games() {
     assert!(wanted.added_at.is_some());
     let owned = games.iter().find(|g| g.external_id == "10").unwrap();
     assert_eq!(owned.list, AccountList::Library);
+}
+
+#[tokio::test]
+async fn reads_the_playstation_wishlist_and_keeps_it_when_the_store_fails() {
+    let app = TestApp::new().await;
+    app.mock_psn().await;
+    let sync = "/api/platform-games/sync/playstation";
+    // Nothing answers for the store yet.
+    let report: SyncReport = app.ok(Method::POST, sync, Value::Null).await;
+    assert!(report.wishlist_error.is_some());
+    let played = report.total;
+    assert!(played > 0, "played games survive a wishlist failure");
+
+    let store = |operation: &str, times: u64, body: Value| {
+        Mock::given(method("GET"))
+            .and(path("/psn_store/op"))
+            .and(query_param("operationName", operation))
+            .and(has_header("authorization", "Bearer jwt"))
+            .and(has_header("x-psn-store-locale-override", "pt-BR"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .up_to_n_times(times)
+            .mount(&app.providers)
+    };
+    store(
+        "wcaRetrieveWishlist",
+        1,
+        json!({ "data": { "storeWishlist": [
+            { "id": "UP1-PPSA2_00-WANTED" }, { "id": "10001" }
+        ]}}),
+    )
+    .await;
+    store(
+        "productRetrieveForMedia",
+        1,
+        json!({ "data": { "productRetrieve": { "name": "Wanted", "media": [
+            { "type": "VIDEO", "role": "PREVIEW", "url": "https://image.example/v.mp4" },
+            { "type": "IMAGE", "role": "BACKGROUND", "url": "https://image.example/b.png" },
+            { "type": "IMAGE", "role": "MASTER", "url": "https://image.example/m.png" }
+        ]}}}),
+    )
+    .await;
+    store(
+        "conceptRetrieveForMedia",
+        1,
+        json!({ "data": { "conceptRetrieve": { "name": "Announced", "media": null } } }),
+    )
+    .await;
+    let report: SyncReport = app.ok(Method::POST, sync, Value::Null).await;
+    assert_eq!(report.wishlist_error, None);
+    assert_eq!(report.total, played + 2);
+    let games = app.library().await.platform_games;
+    let wanted = games.iter().find(|g| g.name == "Wanted").unwrap();
+    assert_eq!(wanted.list, AccountList::Wishlist);
+    assert_eq!(
+        wanted.image_url.as_deref(),
+        Some("https://image.example/m.png")
+    );
+    assert!(games.iter().any(|g| g.name == "Announced"));
+
+    store(
+        "wcaRetrieveWishlist",
+        1,
+        json!({ "data": { "storeWishlist": null },
+                "errors": [{ "message": "Insufficient scope" }] }),
+    )
+    .await;
+    let report: SyncReport = app.ok(Method::POST, sync, Value::Null).await;
+    assert!(
+        report
+            .wishlist_error
+            .unwrap()
+            .contains("Insufficient scope")
+    );
+    let games = app.library().await.platform_games;
+    assert!(games.iter().any(|g| g.name == "Wanted"), "kept");
 }
 
 #[tokio::test]

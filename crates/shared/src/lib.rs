@@ -329,6 +329,9 @@ pub struct ImportReport {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncReport {
     pub total: usize,
+    /// Why the wishlist could not be read. The rest was synced and the previous wishlist kept.
+    #[serde(default)]
+    pub wishlist_error: Option<String>,
 }
 
 /// Outcome of automatic metadata matching. `game` is `None` when nothing matched safely.

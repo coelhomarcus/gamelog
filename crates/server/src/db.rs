@@ -350,10 +350,12 @@ impl Db {
 
     /// Replaces what `platform` reported before, keeping the links the user made.
     /// Games already in the catalogue are linked by their Steam or VNDB id.
+    /// `keep_wishlist` is for a sync that could not read it.
     pub async fn replace_platform_games(
         &self,
         platform: Platform,
         games: &[PlatformGame],
+        keep_wishlist: bool,
     ) -> Result<()> {
         let mut transaction = self.pool.begin().await?;
         let links: Vec<(String, i64)> = sqlx::query_as(
@@ -365,10 +367,14 @@ impl Db {
         .await?;
         let links: std::collections::HashMap<String, i64> = links.into_iter().collect();
 
-        sqlx::query("DELETE FROM platform_games WHERE platform = $1")
-            .bind(platform.as_str())
-            .execute(&mut *transaction)
-            .await?;
+        sqlx::query(
+            "DELETE FROM platform_games
+             WHERE platform = $1 AND NOT ($2 AND list = 'wishlist')",
+        )
+        .bind(platform.as_str())
+        .bind(keep_wishlist)
+        .execute(&mut *transaction)
+        .await?;
         // One statement for many rows: the database may be a network away.
         for chunk in games.chunks(INSERT_CHUNK) {
             let mut insert = QueryBuilder::new(

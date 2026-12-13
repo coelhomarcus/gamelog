@@ -326,8 +326,8 @@ fn integrations(cx: &App) -> impl IntoElement {
         },
         Integration {
             name: "PlayStation",
-            purpose: "Jogos, horas e troféus",
-            setup: "Entre em playstation.com, abra o link, copie o valor npsso e defina PSN_NPSSO. Ele expira depois de uns dois meses e vale como uma senha.",
+            purpose: "Seus jogos, horas, troféus e wishlist",
+            setup: "Entre em playstation.com, abra o link, copie o valor npsso e defina PSN_NPSSO. Ele expira depois de uns dois meses e vale como uma senha. Se a sua loja não for a do Brasil, defina também PSN_LOCALE, como en-US.",
             link: Some((
                 "Página do npsso",
                 "https://ca.account.sony.com/api/v1/ssocookie",

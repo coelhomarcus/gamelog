@@ -21,7 +21,7 @@ use crate::{
     db::Db,
     error::{Error, Result},
     importer,
-    integrations::Integrations,
+    integrations::{AccountGames, Integrations},
     matching,
 };
 
@@ -186,9 +186,18 @@ async fn sync_platform(
     State(state): State<AppState>,
     Path(platform): Path<Platform>,
 ) -> Result<Json<SyncReport>> {
-    let games = state.integrations.account_games(platform).await?;
-    state.db.replace_platform_games(platform, &games).await?;
-    Ok(Json(SyncReport { total: games.len() }))
+    let AccountGames {
+        games,
+        wishlist_error,
+    } = state.integrations.account_games(platform).await?;
+    state
+        .db
+        .replace_platform_games(platform, &games, wishlist_error.is_some())
+        .await?;
+    Ok(Json(SyncReport {
+        total: games.len(),
+        wishlist_error,
+    }))
 }
 
 async fn add_platform_game(

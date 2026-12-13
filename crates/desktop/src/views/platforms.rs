@@ -86,6 +86,10 @@ impl PlatformView {
                         format::count(report.total, "jogo encontrado", "jogos encontrados")
                     );
                     window.push_notification(Notification::success(message), cx);
+                    if let Some(error) = report.wishlist_error {
+                        let message = format!("A wishlist não foi atualizada. {error}");
+                        window.push_notification(Notification::warning(message), cx);
+                    }
                     AppState::global(cx).update(cx, |state, cx| state.reload(cx));
                 }
             },
