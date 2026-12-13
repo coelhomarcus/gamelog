@@ -21,8 +21,8 @@ use gamelog_server::{
 use gamelog_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, Artwork, ArtworkGame, Backup,
     DatePrecision, FinishedEntry, FriendsProblem, Game, GameStatus, IntegrationStatus, Kinship,
-    Library, MatchReport, Platform, PlatformGame, Presence, SearchResult, Showcase, SimilarGame,
-    StorePrice, SyncReport, TimeSource, TimeToBeat, TrophyGrade,
+    Library, MatchReport, Platform, PlatformGame, Presence, Recommendation, SearchResult, Showcase,
+    SimilarGame, StorePrice, SyncReport, TimeSource, TimeToBeat, TrophyGrade,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -1134,6 +1134,86 @@ async fn similar_games_come_from_the_catalogue_through_igdb() {
     let uri = format!("/api/games/{}/similar", ids["Unknown to IGDB"]);
     let none: Vec<SimilarGame> = app.ok(Method::GET, &uri, Value::Null).await;
     assert!(none.is_empty());
+}
+
+#[tokio::test]
+async fn recommendations_follow_the_best_rated_games_and_skip_the_catalogue() {
+    let app = TestApp::new().await;
+    let mut ids = HashMap::new();
+    for (title, igdb, rating) in [
+        ("Loved", Some(200), Some(10)),
+        ("Liked", Some(201), Some(8)),
+        ("Meh", Some(202), Some(5)),
+        ("Owned Too", Some(300), None),
+        ("Spare Copy", None, None),
+    ] {
+        let game = app
+            .create_game(json!({ "title": title, "igdb_id": igdb }))
+            .await;
+        ids.insert(title, game.id);
+        if let Some(rating) = rating {
+            let _: FinishedEntry = app
+                .ok(
+                    Method::POST,
+                    "/api/finished",
+                    json!({ "game_id": game.id, "rating": rating }),
+                )
+                .await;
+        }
+    }
+    app.mock(
+        "POST",
+        "/twitch/token",
+        json!({ "access_token": "t", "expires_in": 3600 }),
+    )
+    .await;
+    Mock::given(method("POST"))
+        .and(path("/igdb/games"))
+        .and(body_string_contains("similar_games"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            { "id": 200, "similar_games": [300, 301, 302] },
+            { "id": 201, "similar_games": [302, 303] },
+            { "id": 202, "similar_games": [304] }
+        ])))
+        .mount(&app.providers)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/igdb/games"))
+        .and(body_string_contains("cover.image_id"))
+        .and(body_string_contains("where id = (302,301,303)"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            { "id": 301, "name": "New One", "cover": { "image_id": "c301" } },
+            { "id": 302, "name": "Both Point Here", "genres": [{ "name": "RPG" }] },
+            { "id": 303, "name": "Another", "alternative_names": [{ "name": "Spare Copy" }] }
+        ])))
+        .mount(&app.providers)
+        .await;
+
+    let found: Vec<Recommendation> = app
+        .ok(Method::GET, "/api/recommendations", Value::Null)
+        .await;
+    let found: Vec<(&str, Vec<i64>)> = found
+        .iter()
+        .map(|r| (r.game.title.as_str(), r.because.clone()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("Both Point Here", vec![ids["Loved"], ids["Liked"]]),
+            ("New One", vec![ids["Loved"]]),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn nothing_is_recommended_without_good_ratings() {
+    let app = TestApp::new().await;
+    app.create_game(json!({ "title": "Unrated", "igdb_id": 1 }))
+        .await;
+    let found: Vec<Recommendation> = app
+        .ok(Method::GET, "/api/recommendations", Value::Null)
+        .await;
+    assert!(found.is_empty());
 }
 
 fn hltb_game(id: i64, name: &str, year: i64) -> Value {

@@ -1,6 +1,6 @@
 //! The first screen: what is being played and what could come next.
 
-use std::cmp::Reverse;
+use std::{cmp::Reverse, collections::HashSet};
 
 use gamelog_shared::{Game, GameStatus};
 use gpui_kit::assets::IconName;
@@ -12,7 +12,7 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::*, *};
 
 use crate::{
-    state::{AppState, Route},
+    state::{AppState, Loaded, Route},
     theme::{self, color},
     views::{
         backlog::shortest_first,
@@ -64,6 +64,23 @@ impl Render for HomeView {
             .map(|wish| Tile::wished(wish, state).shaped(Shape::Wide))
             .collect();
 
+        // One added to the catalogue since they were read is no longer a suggestion.
+        let catalogued: HashSet<String> = state
+            .library
+            .games
+            .iter()
+            .filter_map(|game| Some(game.data.igdb_id?.to_string()))
+            .collect();
+        let recommended: Vec<Tile> = match &state.recommendations {
+            Some(Loaded::Ready(found)) => found
+                .iter()
+                .filter(|found| !catalogued.contains(&found.game.external_id))
+                .take(count)
+                .map(|found| Tile::recommended(found, state))
+                .collect(),
+            _ => vec![],
+        };
+
         let finished: Vec<Tile> = library::latest(state)
             .take(count)
             .map(|(.., tile)| tile)
@@ -74,24 +91,28 @@ impl Render for HomeView {
                 id: "home-backlog",
                 title: "Próximos do backlog",
                 subtitle: Some("Os mais curtos primeiro"),
-                link: "Ver backlog",
-                target: Route::Backlog,
+                link: Some(("Ver backlog", Route::Backlog)),
                 tiles: backlog,
             },
             Section {
                 id: "home-on-sale",
                 title: "Desejados em promoção",
                 subtitle: None,
-                link: "Ver desejados",
-                target: Route::Wishlist,
+                link: Some(("Ver desejados", Route::Wishlist)),
                 tiles: on_sale,
+            },
+            Section {
+                id: "home-recommended",
+                title: "Recomendados para você",
+                subtitle: Some("Parecidos com os que você deu nota alta"),
+                link: None,
+                tiles: recommended,
             },
             Section {
                 id: "home-finished",
                 title: "Zerados recentemente",
                 subtitle: None,
-                link: "Ver biblioteca",
-                target: Route::Library,
+                link: Some(("Ver biblioteca", Route::Library)),
                 tiles: finished,
             },
         ];
@@ -127,14 +148,13 @@ struct Section {
     id: &'static str,
     title: &'static str,
     subtitle: Option<&'static str>,
-    link: &'static str,
-    target: Route,
+    /// The button to the page with all of them, and that page.
+    link: Option<(&'static str, Route)>,
     tiles: Vec<Tile>,
 }
 
 impl Section {
     fn render(self, window: &Window, cx: &mut App) -> impl IntoElement + use<> {
-        let target = self.target;
         v_flex()
             // A game can be in two sections, and its tiles need different ids.
             .id(self.id)
@@ -156,13 +176,13 @@ impl Section {
                                     .child(subtitle)
                             })),
                     )
-                    .child(
+                    .children(self.link.map(|(label, target)| {
                         Button::new("see-all")
                             .ghost()
                             .small()
-                            .label(self.link)
-                            .on_click(move |_, _, cx| AppState::navigate(target, cx)),
-                    ),
+                            .label(label)
+                            .on_click(move |_, _, cx| AppState::navigate(target, cx))
+                    })),
             )
             .child(tiles::line(self.tiles, window, cx))
     }

@@ -670,6 +670,14 @@ pub struct SimilarGame {
     pub kinship: Kinship,
 }
 
+/// A game not in the catalogue that the user may like, from IGDB.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Recommendation {
+    pub game: SearchResult,
+    /// Catalogue games the user rated well that IGDB says are similar, the best rated first.
+    pub because: Vec<i64>,
+}
+
 /// Outcome of automatic metadata matching. `game` is `None` when nothing matched safely.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MatchReport {

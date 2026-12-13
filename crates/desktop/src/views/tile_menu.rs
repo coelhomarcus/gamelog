@@ -45,6 +45,10 @@ impl TileMenu {
         }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.game.is_none() && self.account.is_none()
+    }
+
     pub fn build(
         &self,
         menu: PopupMenu,

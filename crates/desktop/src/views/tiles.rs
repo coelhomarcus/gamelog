@@ -3,7 +3,9 @@
 use std::rc::Rc;
 
 use chrono::NaiveDate;
-use gamelog_shared::{FinishedEntry, Game, GameStatus, PlatformGame, Release};
+use gamelog_shared::{
+    FinishedEntry, Game, GameStatus, PlatformGame, Recommendation, Release, SearchResult,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, h_flex, menu::ContextMenuExt as _, scroll::ScrollableElement as _, v_flex,
@@ -16,7 +18,9 @@ use crate::{
     shell::page_width,
     state::{AppState, Route},
     theme::{self, color},
-    views::{tile_menu::TileMenu, wish_dialog, wishlist::Wish},
+    views::{
+        add_game::found_game, game_form::GameForm, tile_menu::TileMenu, wish_dialog, wishlist::Wish,
+    },
     widgets::{
         Shape, artwork, discount_badge, placeholder, rating_badge, stars, status_badge, system_tag,
         tag,
@@ -37,6 +41,8 @@ pub enum Opens {
     Game(i64),
     /// A wished game of an account that is not in the catalogue, so it has no page.
     Wish(Box<PlatformGame>),
+    /// A game of IGDB not in the catalogue: the form to add it, filled in.
+    Found(Box<SearchResult>),
 }
 
 impl Opens {
@@ -44,6 +50,9 @@ impl Opens {
         match self {
             Self::Game(id) => AppState::navigate(Route::Game(*id), cx),
             Self::Wish(game) => wish_dialog::open((**game).clone(), window, cx),
+            Self::Found(result) => {
+                GameForm::open_new(found_game(result, GameStatus::Wishlist), window, cx);
+            }
         }
     }
 }
@@ -85,6 +94,8 @@ enum Details {
         /// When it entered the list, where that is known.
         since: Option<NaiveDate>,
     },
+    /// A game the user may like, and why.
+    Recommended { because: Option<String> },
     /// A wished game not out yet.
     Upcoming {
         /// As precise as the store says.
@@ -198,6 +209,29 @@ impl Tile {
         Self {
             details,
             ..Self::wished(wish, state)
+        }
+    }
+
+    /// A game of IGDB recommended from the games the user rated well.
+    pub fn recommended(recommendation: &Recommendation, state: &AppState) -> Self {
+        let found = &recommendation.game;
+        let because = recommendation
+            .because
+            .first()
+            .and_then(|id| state.game(*id))
+            .map(|game| format!("Como {}", game.data.title));
+        Self {
+            key: SharedString::from(format!("found-{}", found.external_id)).into(),
+            opens: Opens::Found(Box::new(found.clone())),
+            shape: Shape::Portrait,
+            title: found.title.clone(),
+            developer: found.developer.clone(),
+            cover_url: found.cover_url.clone(),
+            cover_explicit: found.cover_explicit,
+            system: None,
+            discount: None,
+            details: Details::Recommended { because },
+            menu: TileMenu::default(),
         }
     }
 
@@ -364,9 +398,10 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
     // On the cover: the line below has no room left for it on the narrowest cards.
     let badge = match tile.details {
         Details::Finished { time, .. } => replay(time),
-        Details::Catalogued { .. } | Details::Wished { .. } | Details::Upcoming { .. } => {
-            tile.discount.map(discount_badge)
-        }
+        Details::Catalogued { .. }
+        | Details::Wished { .. }
+        | Details::Upcoming { .. }
+        | Details::Recommended { .. } => tile.discount.map(discount_badge),
     };
     let details = h_flex()
         .h(px(20.))
@@ -400,6 +435,9 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
             )
             .child(div().flex_1())
             .children(price),
+        Details::Recommended { because } => {
+            details.children(because.map(|because| div().truncate().child(because)))
+        }
     };
     v_flex()
         .id(tile.key)
@@ -438,7 +476,7 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
                 )
                 .child(details),
         )
-        .context_menu(move |popup, window, cx| menu.build(popup, window, cx))
+        .map(|tile| with_menu(tile, menu))
 }
 
 fn replay(time: usize) -> Option<Div> {
@@ -470,6 +508,7 @@ fn list_heading(details: &Details) -> impl IntoElement + use<> {
         }
         Details::Wished { .. } => ["Plataforma", "Preço", "Desejado desde", ""],
         Details::Upcoming { .. } => ["Plataforma", "Lançamento", "Preço", ""],
+        Details::Recommended { .. } => ["Plataforma", "Por quê", "", ""],
     };
     h_flex()
         .px_3()
@@ -549,7 +588,8 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
                     Details::Finished { time, .. } => replay(time),
                     Details::Catalogued { .. }
                     | Details::Wished { .. }
-                    | Details::Upcoming { .. } => None,
+                    | Details::Upcoming { .. }
+                    | Details::Recommended { .. } => None,
                 }),
         )
         .map(|this| match tile.details {
@@ -568,8 +608,20 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
             Details::Upcoming { release, price } => this
                 .child(cell().text_color(color(theme::TEXT)).child(release))
                 .child(cell().children(price)),
+            Details::Recommended { because } => this.child(
+                cell().children(because.map(|because| div().min_w_0().truncate().child(because))),
+            ),
         })
-        .context_menu(move |popup, window, cx| menu.build(popup, window, cx))
+        .map(|tile| with_menu(tile, menu))
+}
+
+/// Adds the right-click menu, when the tile has anything to offer.
+fn with_menu(tile: Stateful<Div>, menu: TileMenu) -> AnyElement {
+    if menu.is_empty() {
+        return tile.into_any_element();
+    }
+    tile.context_menu(move |popup, window, cx| menu.build(popup, window, cx))
+        .into_any_element()
 }
 
 /// The shape of a screen of covers while the catalogue loads, so it does not pop in.

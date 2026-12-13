@@ -286,7 +286,7 @@ fn split_year(title: &str) -> (&str, Option<i32>) {
 }
 
 /// Case, punctuation and trademark signs do not matter; words, numbers and scripts do.
-fn normalize(title: &str) -> String {
+pub(crate) fn normalize(title: &str) -> String {
     let words: Vec<String> = title
         .to_lowercase()
         .replace(['\'', '’', '.', '™', '®'], "")

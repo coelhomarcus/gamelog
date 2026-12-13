@@ -15,8 +15,8 @@ use gamelog_shared::{
     AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame,
     ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, FinishedEntry, FinishedInput, Game,
     GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
-    MatchReport, Platform, PlatformGame, Provider, SearchResult, Showcase, SimilarGame, StorePrice,
-    SyncReport,
+    MatchReport, Platform, PlatformGame, Provider, Recommendation, SearchResult, Showcase,
+    SimilarGame, StorePrice, SyncReport,
 };
 use serde::Deserialize;
 use subtle::ConstantTimeEq;
@@ -50,6 +50,7 @@ pub fn router(state: AppState) -> Router {
         .route("/games/{id}/achievements", get(achievements))
         .route("/games/{id}/showcase", get(game_showcase))
         .route("/games/{id}/similar", get(similar_games))
+        .route("/recommendations", get(recommendations))
         .route("/finished", post(create_finished))
         .route("/finished/{id}", put(update_finished))
         .route("/finished/{id}", delete(delete_finished))
@@ -166,6 +167,14 @@ async fn similar_games(
     Ok(Json(
         kinship::similar(&state.integrations, &games, id).await?,
     ))
+}
+
+/// Games to play next, from what IGDB says of the games the user rated best.
+async fn recommendations(State(state): State<AppState>) -> Result<Json<Vec<Recommendation>>> {
+    let games = state.db.games().await?;
+    let ratings = state.db.best_ratings().await?;
+    let found = kinship::recommendations(&state.integrations, &games, &ratings).await?;
+    Ok(Json(found))
 }
 
 #[derive(Deserialize)]

@@ -4,8 +4,8 @@ use std::{collections::HashMap, time::Duration};
 
 use gamelog_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, FinishedEntry, Game,
-    GameStatus, HidePlatformGame, IntegrationStatus, Library, Platform, PlatformGame, Showcase,
-    SimilarGame, StorePrice,
+    GameStatus, HidePlatformGame, IntegrationStatus, Library, Platform, PlatformGame,
+    Recommendation, Showcase, SimilarGame, StorePrice,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task, Window};
 
@@ -134,6 +134,8 @@ pub struct AppState {
     pub presentations: HashMap<Subject, Presentation>,
     /// Games of the catalogue like each game opened since the app started.
     pub similar: HashMap<i64, Loaded<Vec<SimilarGame>>>,
+    /// Games to play next. Read once per run: they change only with new ratings.
+    pub recommendations: Option<Loaded<Vec<Recommendation>>>,
     api: Option<Api>,
 }
 
@@ -173,6 +175,7 @@ impl AppState {
             achievements: HashMap::new(),
             presentations: HashMap::new(),
             similar: HashMap::new(),
+            recommendations: None,
             api,
         });
         state.update(cx, |state, cx| {
@@ -203,6 +206,7 @@ impl AppState {
             achievements: HashMap::new(),
             presentations: HashMap::new(),
             similar: HashMap::new(),
+            recommendations: None,
             api: None,
         }
     }
@@ -229,6 +233,28 @@ impl AppState {
                 state.load_similar(id, cx);
             }
         });
+    }
+
+    /// Reads the games to play next, once per run unless it failed.
+    fn load_recommendations(&mut self, cx: &mut Context<Self>) {
+        if let Some(Loaded::Pending | Loaded::Ready(_)) = self.recommendations {
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        self.recommendations = Some(Loaded::Pending);
+        let request = api.spawn(Api::recommendations);
+        cx.spawn(async move |this, cx| {
+            let result = flatten(request.await);
+            this.update(cx, |this, cx| {
+                this.recommendations = Some(match result {
+                    Ok(found) => Loaded::Ready(found),
+                    Err(error) => Loaded::Failed(error.to_string().into()),
+                });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Reads the games of the catalogue like this one. Once per run, unless it failed.
@@ -438,6 +464,7 @@ impl AppState {
                         this.load_prices(cx);
                         this.load_profiles(cx);
                         this.load_friends(cx).detach();
+                        this.load_recommendations(cx);
                     }
                     Err(error) => this.phase = Phase::Failed(error.to_string().into()),
                 }

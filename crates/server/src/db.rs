@@ -246,6 +246,20 @@ impl Db {
         Ok(games.into_iter().map(Game::from).collect())
     }
 
+    /// The best rating the user gave each game, over all of its playthroughs.
+    pub async fn best_ratings(&self) -> Result<Vec<(i64, u8)>> {
+        let rows: Vec<(i64, i16)> = sqlx::query_as(
+            "SELECT game_id, MAX(rating) FROM finished_entries
+             WHERE rating IS NOT NULL GROUP BY game_id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(game, rating)| Some((game, rating.try_into().ok()?)))
+            .collect())
+    }
+
     pub async fn game(&self, id: i64) -> Result<Game> {
         let mut connection = self.pool.acquire().await?;
         fetch_game(&mut connection, id).await
