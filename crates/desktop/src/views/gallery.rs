@@ -150,6 +150,8 @@ impl Gallery {
                     .text_color(color(theme::STRONG))
                     .hover(|this| this.bg(color(theme::PRIMARY)))
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        // The picture under the arrow opens the viewer when clicked.
+                        cx.stop_propagation();
                         this.advance(forward, cx);
                     }))
                     .child(Icon::new(icon).size_5()),
