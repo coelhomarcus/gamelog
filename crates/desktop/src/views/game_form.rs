@@ -24,13 +24,22 @@ use crate::{
         playthrough_fields::{RatingPicker, playthrough_dates},
         system_select::{SystemSelect, chosen_system, system_field, system_select},
     },
-    widgets::{choice, choices, cover, field, form_footer},
+    widgets::{choice, choices, cover, field, form_footer, open_form_dialog},
 };
 
 /// Width of the dialogs that show this form.
 pub const FORM_WIDTH: Pixels = px(760.);
 
 type OnBack = Rc<dyn Fn(&mut App)>;
+
+/// Everything the user can change in the form.
+type Fields = (
+    [SharedString; 5],
+    Option<String>,
+    Option<u8>,
+    Option<GameStatus>,
+    bool,
+);
 
 pub struct GameForm {
     /// `None` until the game is on the server.
@@ -51,6 +60,8 @@ pub struct GameForm {
     /// Offered beside the other buttons when there is somewhere to go back to.
     on_back: Option<OnBack>,
     saving: bool,
+    /// The fields as the form opened, to tell whether anything was changed.
+    opened: Option<Fields>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -71,13 +82,14 @@ impl GameForm {
         cx: &mut App,
     ) {
         let form = cx.new(|cx| Self::new(id, game, None, window, cx));
-        crate::widgets::open_dialog(window, cx, move |dialog, _, cx| {
+        let edited = form.clone();
+        let is_dirty = move |cx: &App| edited.read(cx).is_dirty(cx);
+        open_form_dialog(window, cx, is_dirty, move |dialog, _, cx| {
             let on_enter = form.clone();
             dialog
                 .title(heading)
                 .w(FORM_WIDTH)
                 .centered()
-                .overlay_closable(false)
                 .footer(Self::footer(&form, cx))
                 .on_ok(move |_, window, cx| {
                     on_enter.update(cx, |form, cx| form.save(window, cx));
@@ -119,7 +131,7 @@ impl GameForm {
         ];
         let was_found =
             game.igdb_id.is_some() || game.vndb_id.is_some() || game.steam_app_id.is_some();
-        Self {
+        let mut form = Self {
             id,
             is_typed: id.is_some() || !was_found,
             is_finished: false,
@@ -137,8 +149,40 @@ impl GameForm {
             game,
             on_back,
             saving: false,
+            opened: None,
             _subscriptions: subscriptions,
-        }
+        };
+        form.opened = Some(form.fields(cx));
+        form
+    }
+
+    fn fields(&self, cx: &App) -> Fields {
+        let texts = [
+            &self.title,
+            &self.started_on,
+            &self.finished_on,
+            &self.cover_url,
+        ]
+        .map(|input| input.read(cx).value());
+        let [title, started_on, finished_on, cover_url] = texts;
+        (
+            [
+                title,
+                started_on,
+                finished_on,
+                cover_url,
+                self.notes.read(cx).value(),
+            ],
+            chosen_system(&self.system, cx),
+            self.rating.read(cx).rating,
+            self.game.status,
+            self.is_finished,
+        )
+    }
+
+    /// Something was changed since the form opened.
+    pub fn is_dirty(&self, cx: &App) -> bool {
+        self.opened.as_ref() != Some(&self.fields(cx))
     }
 
     fn set_cover(&mut self, url: String) {

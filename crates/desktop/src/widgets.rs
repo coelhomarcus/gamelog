@@ -1,13 +1,13 @@
 //! Small pieces shared by several screens.
 
-use std::{sync::Arc, time::Duration};
+use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
 
 use gamelog_shared::{GameInput, GameStatus, Platform};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, Icon, WindowExt as _,
     button::{Button, ButtonVariant, ButtonVariants as _},
-    dialog::{Dialog, DialogButtonProps, DialogClose, DialogEntrance},
+    dialog::{Dialog, DialogButtonProps, DialogClose, DialogEntrance, DialogId},
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
@@ -80,9 +80,56 @@ pub fn open_dialog(
     window: &mut Window,
     cx: &mut App,
     build: impl Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static,
-) {
+) -> DialogId {
     window.open_dialog(cx, move |dialog, window, cx| {
         build(dialog.entrance(DialogEntrance::Fade), window, cx)
+    })
+}
+
+/// Opens a dialog holding a form. A click outside does nothing, and closing it any other way (Esc,
+/// the ×, "Cancelar") first asks whether to throw away what `is_dirty` says was changed.
+pub fn open_form_dialog(
+    window: &mut Window,
+    cx: &mut App,
+    is_dirty: impl Fn(&App) -> bool + 'static,
+    build: impl Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static,
+) {
+    // The id only exists once the dialog is open, and the alert needs it to close the form beneath.
+    let opened: Rc<Cell<Option<DialogId>>> = Rc::default();
+    let is_dirty = Rc::new(is_dirty);
+    let id = opened.clone();
+    let form = open_dialog(window, cx, move |dialog, window, cx| {
+        let (id, is_dirty) = (id.clone(), is_dirty.clone());
+        build(dialog, window, cx)
+            .overlay_closable(false)
+            .on_cancel(move |_, window, cx| {
+                let Some(form) = id.get().filter(|_| is_dirty(cx)) else {
+                    return true;
+                };
+                confirm_discard(form, window, cx);
+                false
+            })
+    });
+    opened.set(Some(form));
+}
+
+fn confirm_discard(form: DialogId, window: &mut Window, cx: &mut App) {
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        alert
+            .centered()
+            .title("Descartar alterações?")
+            .description("O que você mudou neste formulário será perdido.")
+            .button_props(
+                DialogButtonProps::default()
+                    .ok_text("Descartar")
+                    .ok_variant(ButtonVariant::Danger)
+                    .cancel_text("Continuar editando")
+                    .show_cancel(true),
+            )
+            .on_ok(move |_, window, cx| {
+                window.close_dialog_by_id(form, cx);
+                true
+            })
     });
 }
 
@@ -496,7 +543,7 @@ pub fn sort_menu<S: Copy + PartialEq + 'static>(
         .iter()
         .find(|(option, _)| *option == current)
         .map_or("", |(_, label)| label);
-    let on_pick = std::rc::Rc::new(on_pick);
+    let on_pick = Rc::new(on_pick);
     Button::new("sort")
         .icon(IconName::ArrowUpDown)
         .label(label)
@@ -785,7 +832,7 @@ pub fn confirm_removal(
     on_confirm: impl Fn(&mut Window, &mut App) + 'static,
 ) {
     let (title, description) = (title.into(), description.into());
-    let on_confirm = std::rc::Rc::new(on_confirm);
+    let on_confirm = Rc::new(on_confirm);
     window.open_alert_dialog(cx, move |alert, _, _| {
         let on_confirm = on_confirm.clone();
         alert

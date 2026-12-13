@@ -14,6 +14,7 @@ use crate::{
         game_form::{FORM_WIDTH, GameForm, text_input},
         search_panel::SearchPanel,
     },
+    widgets::open_form_dialog,
 };
 
 pub struct AddGame {
@@ -52,13 +53,17 @@ impl AddGame {
                 form: None,
             }
         });
-        crate::widgets::open_dialog(window, cx, move |dialog, _, cx| {
+        let edited = view.clone();
+        // What is typed in the search is not worth a question.
+        let is_dirty = move |cx: &App| {
+            (edited.read(cx).form.as_ref()).is_some_and(|form| form.read(cx).is_dirty(cx))
+        };
+        open_form_dialog(window, cx, is_dirty, move |dialog, _, cx| {
             let on_enter = view.clone();
             dialog
                 .title("Adicionar jogo")
                 .w(FORM_WIDTH)
                 .centered()
-                .overlay_closable(false)
                 .footer(Self::footer(&view, cx))
                 .on_ok(move |_, window, cx| {
                     // During the search, the field itself answers to Enter.

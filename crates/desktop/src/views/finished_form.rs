@@ -22,7 +22,7 @@ use crate::{
         playthrough_fields::{RatingPicker, playthrough_dates},
         system_select::{SystemSelect, chosen_system, system_field, system_select},
     },
-    widgets::{cover, cover_image, field, form_footer, tag},
+    widgets::{cover, cover_image, field, form_footer, open_form_dialog, tag},
 };
 
 const COVER_WIDTH: Pixels = px(184.);
@@ -33,6 +33,9 @@ enum Subject {
     /// A game of an account that is not in the catalogue yet.
     Account(Box<PlatformGame>),
 }
+
+/// Everything the user can change in the form.
+type Fields = ([SharedString; 3], Option<String>, Option<u8>);
 
 pub struct FinishedForm {
     game: Subject,
@@ -45,6 +48,8 @@ pub struct FinishedForm {
     notes: Entity<TextareaState>,
     rating: Entity<RatingPicker>,
     saving: bool,
+    /// The fields as the form opened, to tell whether anything was changed.
+    opened: Option<Fields>,
 }
 
 impl FinishedForm {
@@ -106,13 +111,14 @@ impl FinishedForm {
     ) -> Entity<Self> {
         let form = cx.new(|cx| Self::new(game, entry_id, input, window, cx));
         let shown = form.clone();
-        crate::widgets::open_dialog(window, cx, move |dialog, _, cx| {
+        let edited = form.clone();
+        let is_dirty = move |cx: &App| edited.read(cx).is_dirty(cx);
+        open_form_dialog(window, cx, is_dirty, move |dialog, _, cx| {
             let on_enter = shown.clone();
             dialog
                 .title(heading)
                 .w(px(760.))
                 .centered()
-                .overlay_closable(false)
                 .footer(Self::footer(&shown, cx))
                 .on_ok(move |_, window, cx| {
                     on_enter.update(cx, |form, cx| form.save(window, cx));
@@ -130,7 +136,7 @@ impl FinishedForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self {
+        let mut form = Self {
             game,
             entry_id,
             source: None,
@@ -145,7 +151,27 @@ impl FinishedForm {
             }),
             rating: cx.new(|_| RatingPicker::new(input.rating)),
             saving: false,
-        }
+            opened: None,
+        };
+        form.opened = Some(form.fields(cx));
+        form
+    }
+
+    fn fields(&self, cx: &App) -> Fields {
+        (
+            [
+                self.started_on.read(cx).value(),
+                self.finished_on.read(cx).value(),
+                self.notes.read(cx).value(),
+            ],
+            chosen_system(&self.system, cx),
+            self.rating.read(cx).rating,
+        )
+    }
+
+    /// Something was changed since the form opened.
+    fn is_dirty(&self, cx: &App) -> bool {
+        self.opened.as_ref() != Some(&self.fields(cx))
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
