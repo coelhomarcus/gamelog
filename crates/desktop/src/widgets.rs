@@ -21,6 +21,7 @@ use crate::{
     format,
     images::{self, ImageSize, Picture},
     state::{AppState, notify_error},
+    systems,
     theme::{self, color},
 };
 
@@ -247,6 +248,23 @@ pub fn chip(
     label: impl Into<SharedString>,
     selected: bool,
 ) -> Stateful<Div> {
+    bare_chip(id, selected).child(label.into())
+}
+
+/// A `chip` for a system, with its icon when there is one.
+pub fn system_chip(
+    id: impl Into<ElementId>,
+    system: &str,
+    label: impl Into<SharedString>,
+    selected: bool,
+) -> Stateful<Div> {
+    bare_chip(id, selected)
+        .gap_1p5()
+        .children(system_icon(system))
+        .child(label.into())
+}
+
+fn bare_chip(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
     h_flex()
         .id(id)
         .flex_none()
@@ -271,7 +289,6 @@ pub fn chip(
                     })
             }
         })
-        .child(label.into())
 }
 
 /// Switches every screen between grid and list, and remembers the choice.
@@ -407,6 +424,10 @@ pub fn stars(rating: u8, size: Pixels) -> Div {
 }
 /// A small read-only label.
 pub fn tag(label: impl Into<SharedString>) -> Div {
+    bare_tag().child(label.into())
+}
+
+fn bare_tag() -> Div {
     div()
         .flex_none()
         .px_1p5()
@@ -415,7 +436,21 @@ pub fn tag(label: impl Into<SharedString>) -> Div {
         .bg(color(theme::RAISED))
         .text_xs()
         .text_color(color(theme::MUTED))
-        .child(label.into())
+}
+
+/// A `tag` for the system a game is played on, with its icon. One typed in older versions and not
+/// on the list is only text.
+pub fn system_tag(system: impl Into<SharedString>) -> Div {
+    let system = system.into();
+    match system_icon(&system) {
+        Some(icon) => bare_tag().child(h_flex().gap_1().child(icon).child(system)),
+        None => tag(system),
+    }
+}
+
+/// Drawn on a grid of 16 pixels, so this is the size it is sharp at.
+fn system_icon(system: &str) -> Option<Icon> {
+    Some(systems::find(system)?.icon().size(px(16.)))
 }
 
 pub fn status_badge(status: GameStatus) -> Div {

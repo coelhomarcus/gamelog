@@ -12,7 +12,8 @@ use crate::{
     state::{AppState, Route},
     theme::{self, color},
     widgets::{
-        Shape, cover_image, discount_badge, placeholder, rating_badge, stars, status_badge, tag,
+        Shape, cover_image, discount_badge, placeholder, rating_badge, stars, status_badge,
+        system_tag, tag,
     },
 };
 
@@ -136,23 +137,25 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
         width,
         cx,
     );
+    // On the cover: the line below has no room left for it on the narrowest cards.
+    let badge = match tile.details {
+        Details::Finished { time, .. } => replay(time),
+        Details::Catalogued { .. } => tile.discount.map(discount_badge),
+    };
     let details = h_flex()
         .h(px(20.))
         .gap_2()
         .text_xs()
         .text_color(color(theme::MUTED));
     let details = match tile.details {
-        Details::Finished {
-            on, rating, time, ..
-        } => details
+        Details::Finished { on, rating, .. } => details
             .children(on.map(format::short_date))
-            .children(tile.system.map(tag))
-            .children(replay(time))
+            .children(tile.system.map(system_tag))
             .child(div().flex_1())
             .children(rating.map(rating_badge)),
         Details::Catalogued { status, .. } => details
             .children(status.map(status_badge))
-            .children(tile.system.map(tag)),
+            .children(tile.system.map(system_tag)),
     };
     v_flex()
         .id(("tile", tile.key))
@@ -165,10 +168,7 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
             div()
                 .relative()
                 .child(image)
-                .children(
-                    tile.discount
-                        .map(|percent| discount_badge(percent).absolute().top_2().left_2()),
-                )
+                .children(badge.map(|badge| badge.absolute().top_2().left_2()))
                 // Drawn over the image, so it does not change size when the outline shows up.
                 .child(
                     div()
@@ -272,7 +272,7 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
         .child(
             cell()
                 .gap_2()
-                .children(tile.system.map(tag))
+                .children(tile.system.map(system_tag))
                 .children(tile.discount.map(discount_badge))
                 .children(match tile.details {
                     Details::Finished { time, .. } => replay(time),

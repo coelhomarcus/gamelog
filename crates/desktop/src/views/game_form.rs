@@ -14,8 +14,9 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     format,
     state::{AppState, notify_error, submit},
+    systems::{self, SYSTEMS},
     toast,
-    widgets::{chip, cover, field},
+    widgets::{chip, cover, field, system_chip},
 };
 
 pub struct GameForm {
@@ -23,7 +24,7 @@ pub struct GameForm {
     /// Fields without a control keep their value from here.
     game: GameInput,
     title: Entity<InputState>,
-    /// Short code of the system, as `format::SYSTEMS` has it.
+    /// Short code of the system, as `systems::SYSTEMS` has it.
     system: Option<SharedString>,
     started_on: Entity<InputState>,
     cover_url: Entity<InputState>,
@@ -286,13 +287,13 @@ pub fn system_picker(
     cx: &App,
     on_pick: impl Fn(Option<SharedString>, &mut App) + Clone + 'static,
 ) -> Div {
-    let mut systems: Vec<(SharedString, SharedString)> = format::SYSTEMS
+    let mut offered: Vec<(SharedString, SharedString)> = SYSTEMS
         .iter()
-        .map(|(code, name)| (SharedString::from(*code), SharedString::from(*name)))
+        .map(|system| (system.code.into(), system.name.into()))
         .collect();
     for known in AppState::get(cx).known_systems() {
-        if format::system_code(&known).is_none() {
-            systems.push((known.clone(), known));
+        if systems::find(&known).is_none() {
+            offered.push((known.clone(), known));
         }
     }
     let picked = |code: &str| current.is_some_and(|current| current.eq_ignore_ascii_case(code));
@@ -301,15 +302,19 @@ pub fn system_picker(
         h_flex()
             .flex_wrap()
             .gap_1p5()
-            .children(systems.into_iter().map(|(code, name)| {
+            .children(offered.into_iter().map(|(code, name)| {
                 let selected = picked(&code);
                 let on_pick = on_pick.clone();
-                chip(SharedString::from(format!("pick-{code}")), name, selected).on_click(
-                    move |_, _, cx| {
-                        // A second click on the one picked leaves the game without a system.
-                        on_pick((!selected).then(|| code.clone()), cx);
-                    },
+                system_chip(
+                    SharedString::from(format!("pick-{code}")),
+                    &code,
+                    name,
+                    selected,
                 )
+                .on_click(move |_, _, cx| {
+                    // A second click on the one picked leaves the game without a system.
+                    on_pick((!selected).then(|| code.clone()), cx);
+                })
             })),
     )
 }

@@ -45,7 +45,7 @@ pub struct FinishedForm {
     title: Entity<InputState>,
     started_on: Entity<InputState>,
     finished_on: Entity<InputState>,
-    /// Short code of the system, as `format::SYSTEMS` has it.
+    /// Short code of the system, as `systems::SYSTEMS` has it.
     system: Option<SharedString>,
     notes: Entity<TextareaState>,
     rating: Option<u8>,

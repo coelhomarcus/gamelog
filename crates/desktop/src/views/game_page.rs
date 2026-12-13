@@ -34,7 +34,7 @@ use crate::{
     widgets::{
         Backdrop, ICON_BUTTON, ICON_BUTTON_XS, Shape, artwork, aspect_ratio, backdrop,
         confirm_removal, cover, discount_badge, empty_state, icon_only, no_art, panel, placeholder,
-        refresh_button, section_title, stars, tag,
+        refresh_button, section_title, stars, system_tag, tag,
     },
 };
 
@@ -415,14 +415,14 @@ fn facts(game: &Game) -> Div {
     let heading =
         |label: &'static str| div().text_sm().text_color(color(theme::MUTED)).child(label);
     let tags =
-        |label: &'static str, values: Vec<String>| {
+        |label: &'static str, values: Vec<Div>| {
             (!values.is_empty()).then(|| {
                 v_flex().gap_2().child(heading(label)).child(
                     h_flex()
                         .flex_wrap()
                         .gap_1p5()
                         .children(values.into_iter().map(|value| {
-                            tag(value)
+                            value
                                 .px_2()
                                 .py_1()
                                 .border_1()
@@ -444,13 +444,20 @@ fn facts(game: &Game) -> Div {
         .gap_5()
         .children(tags(
             "Plataforma",
-            data.platform.clone().into_iter().collect(),
+            data.platform.clone().map(system_tag).into_iter().collect(),
         ))
         .children(tags(
             "Começou em",
-            data.started_on.map(format::date).into_iter().collect(),
+            data.started_on
+                .map(format::date)
+                .map(tag)
+                .into_iter()
+                .collect(),
         ))
-        .children(tags("Gêneros", data.genres.clone()))
+        .children(tags(
+            "Gêneros",
+            data.genres.iter().cloned().map(tag).collect(),
+        ))
         .children((!pages.is_empty()).then(|| {
             v_flex()
                 .items_start()
@@ -749,7 +756,7 @@ fn playthrough(
                         .child("Zerado"),
                 ),
         )
-        .children(data.platform.map(tag))
+        .children(data.platform.map(system_tag))
         .children(sources);
     let link = Button::new(("link-entry", id as u64))
         .ghost()

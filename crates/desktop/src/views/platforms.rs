@@ -29,7 +29,7 @@ use crate::{
     },
     widgets::{
         ICON_BUTTON, Shape, artwork, chip, empty_state, icon_only, layout_toggle, page_header,
-        panel, tag, toolbar,
+        panel, system_tag, toolbar,
     },
 };
 
@@ -496,7 +496,7 @@ fn render_row(index: usize, row: &Row, cx: &mut App) -> AnyElement {
                                     game.system
                                         .clone()
                                         .filter(|_| game.platform == Platform::Playstation)
-                                        .map(tag),
+                                        .map(system_tag),
                                 ),
                         )
                         .child(

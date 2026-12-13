@@ -8,6 +8,7 @@ mod format;
 mod images;
 mod shell;
 mod state;
+mod systems;
 mod theme;
 mod toast;
 mod views;

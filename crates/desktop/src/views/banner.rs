@@ -18,7 +18,8 @@ use crate::{
     theme::{self, color},
     views::tiles,
     widgets::{
-        Backdrop, ICON_BUTTON, aspect_ratio, backdrop, icon_only, no_art, placeholder, stars, tag,
+        Backdrop, ICON_BUTTON, aspect_ratio, backdrop, icon_only, no_art, placeholder, stars,
+        system_tag,
     },
 };
 
@@ -331,7 +332,7 @@ fn layer(slide: &Slide, width: Pixels, height: Pixels, cx: &mut App) -> Div {
             details
                 .children(entry.data.finished_on.map(format::date))
                 .children(format::duration(&entry.data).map(format::days))
-                .children(entry.data.platform.clone().map(tag))
+                .children(entry.data.platform.clone().map(system_tag))
                 .children(entry.data.rating.map(|rating| stars(rating, px(15.)))),
         ),
         SlideKind::Playing { minutes } => (
@@ -343,7 +344,7 @@ fn layer(slide: &Slide, width: Pixels, height: Pixels, cx: &mut App) -> Div {
                         .map(|date| format!("Desde {}", format::date(date))),
                 )
                 .children((*minutes > 0).then(|| format!("{} de jogo", format::playtime(*minutes))))
-                .children(game.platform.clone().map(tag)),
+                .children(game.platform.clone().map(system_tag)),
         ),
     };
     let heading = v_flex()

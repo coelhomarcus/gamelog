@@ -20,7 +20,8 @@ use crate::{
         tiles::{self, PAGE_PADDING, Tile},
     },
     widgets::{
-        chip, empty_state, layout_toggle, page_header, scroll_area, sort_menu, tag, toolbar,
+        chip, empty_state, layout_toggle, page_header, scroll_area, sort_menu, system_chip, tag,
+        toolbar,
     },
 };
 
@@ -113,8 +114,9 @@ impl FinishedView {
             )
             .children(systems.into_iter().map(|system| {
                 let selected = self.system.as_ref() == Some(&system);
-                chip(
+                system_chip(
                     SharedString::from(format!("system-{system}")),
+                    &system,
                     system.clone(),
                     selected,
                 )

@@ -22,7 +22,7 @@ use crate::{
     state::{AppState, change},
     theme::{self, color},
     views::{finished_form::FinishedForm, game_form::text_input, platforms::account_details},
-    widgets::{Shape, artwork, cover, section_title, stars, tag},
+    widgets::{Shape, artwork, cover, section_title, stars, system_tag, tag},
 };
 
 const MAX_RESULTS: usize = 30;
@@ -288,7 +288,7 @@ impl LinkDialog {
                             .text_color(color(theme::STRONG))
                             .child(on),
                     )
-                    .children(entry.data.platform.map(tag))
+                    .children(entry.data.platform.map(system_tag))
                     .child(div().flex_1())
                     .children(entry.data.rating.map(|rating| stars(rating, px(14.))));
                 option(("entry", entry.id as u64).into(), Some(entry.id), content)
