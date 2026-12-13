@@ -54,9 +54,26 @@ pub fn init(cx: &mut App) {
     cx.set_global(ImageStore::default());
 }
 
-/// Returns the image if it is in memory. Otherwise starts loading it, and the windows are
-/// redrawn when it arrives.
+/// Where an image stands.
+pub enum Picture {
+    Ready(Arc<RenderImage>),
+    /// On its way. Screens show a placeholder of the same size, so nothing jumps.
+    Loading,
+    /// It could not be downloaded or read.
+    Missing,
+}
+
+/// Returns the image if it is in memory.
 pub fn load(url: &str, size: ImageSize, cx: &mut App) -> Option<Arc<RenderImage>> {
+    match picture(url, size, cx) {
+        Picture::Ready(image) => Some(image),
+        Picture::Loading | Picture::Missing => None,
+    }
+}
+
+/// The image if it is in memory. Otherwise starts loading it, and the windows are redrawn when
+/// it arrives.
+pub fn picture(url: &str, size: ImageSize, cx: &mut App) -> Picture {
     let store = cx.global_mut::<ImageStore>();
     store.clock += 1;
     let clock = store.clock;
@@ -64,8 +81,9 @@ pub fn load(url: &str, size: ImageSize, cx: &mut App) -> Option<Arc<RenderImage>
     if let Some(entry) = store.entries.get_mut(&key) {
         entry.last_used = clock;
         return match &entry.image {
-            Loadable::Ready(image) => Some(image.clone()),
-            Loadable::Loading | Loadable::Failed => None,
+            Loadable::Ready(image) => Picture::Ready(image.clone()),
+            Loadable::Loading => Picture::Loading,
+            Loadable::Failed => Picture::Missing,
         };
     }
     store.entries.insert(
@@ -91,7 +109,7 @@ pub fn load(url: &str, size: ImageSize, cx: &mut App) -> Option<Arc<RenderImage>
         });
     })
     .detach();
-    None
+    Picture::Loading
 }
 
 /// Lets failed images be tried again.

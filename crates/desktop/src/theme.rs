@@ -87,6 +87,7 @@ pub fn init(cx: &mut App) {
         colors.accent_foreground = color(STRONG);
         colors.overlay = rgba(0x030103d9).into();
         colors.progress_bar = color(PRIMARY);
+        colors.skeleton = color(RAISED);
 
         colors.primary = color(PRIMARY);
         colors.primary_hover = color(PRIMARY_HOVER);

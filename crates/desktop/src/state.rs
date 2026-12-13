@@ -76,6 +76,8 @@ pub struct AppState {
     pub time_lookups: HashMap<i64, Lookup>,
     /// Steam prices of the catalogue, by app id. Empty until they arrive.
     pub prices: HashMap<i64, StorePrice>,
+    /// The prices were asked for and have not arrived.
+    pub prices_pending: bool,
     /// Achievements of the games opened since the app started.
     pub achievements: HashMap<i64, Achievements>,
     api: Option<Api>,
@@ -109,6 +111,7 @@ impl AppState {
             matching: None,
             time_lookups: HashMap::new(),
             prices: HashMap::new(),
+            prices_pending: false,
             achievements: HashMap::new(),
             api,
         });
@@ -273,16 +276,18 @@ impl AppState {
         if app_ids.is_empty() {
             return;
         }
+        self.prices_pending = true;
         let request = api.spawn(move |api| api.steam_prices(app_ids));
         cx.spawn(async move |this, cx| {
-            let Ok(prices) = flatten(request.await) else {
-                return;
-            };
+            let result = flatten(request.await);
             this.update(cx, |this, cx| {
-                this.prices = prices
-                    .into_iter()
-                    .map(|price| (price.steam_app_id, price))
-                    .collect();
+                this.prices_pending = false;
+                if let Ok(prices) = result {
+                    this.prices = prices
+                        .into_iter()
+                        .map(|price| (price.steam_app_id, price))
+                        .collect();
+                }
                 cx.notify();
             })
             .ok();

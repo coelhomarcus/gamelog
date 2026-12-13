@@ -9,7 +9,6 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputState},
-    spinner::Spinner,
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
@@ -27,6 +26,7 @@ use crate::{
         search::SearchView,
         settings::SettingsView,
         stats::StatsView,
+        tiles,
     },
     widgets::{cover, empty_state},
 };
@@ -273,12 +273,7 @@ impl Shell {
                     .on_click(|_, _, cx| AppState::navigate(Route::Settings, cx)),
             )
             .into_any_element(),
-            Phase::Loading => v_flex()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .child(Spinner::new())
-                .into_any_element(),
+            Phase::Loading => tiles::skeleton(window).into_any_element(),
             Phase::Failed(message) => {
                 empty_state(IconName::ServerOff, "Catálogo indisponível", message)
                     .child(

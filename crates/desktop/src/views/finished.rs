@@ -21,7 +21,7 @@ use crate::{
     },
     widgets::{
         Backdrop, aspect_ratio, backdrop, chip, empty_state, layout_toggle, no_art, page_header,
-        scroll_area, sort_menu, stars, tag, toolbar,
+        placeholder, scroll_area, sort_menu, stars, tag, toolbar,
     },
 };
 
@@ -287,6 +287,15 @@ fn banner(width: Pixels, cx: &mut App) -> Option<impl IntoElement + use<>> {
                         ));
                 (BANNER_MIN_HEIGHT, Some(art))
             }
+            Some(Backdrop::Loading) => (
+                BANNER_MIN_HEIGHT,
+                Some(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .child(placeholder().size_full().rounded(BANNER_RADIUS)),
+                ),
+            ),
             None => (BANNER_MIN_HEIGHT, None),
         };
 

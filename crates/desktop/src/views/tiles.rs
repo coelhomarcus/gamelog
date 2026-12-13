@@ -11,7 +11,9 @@ use crate::{
     shell::SIDEBAR_WIDTH,
     state::{AppState, Route},
     theme::{self, color},
-    widgets::{Shape, cover_image, discount_badge, rating_badge, stars, status_badge, tag},
+    widgets::{
+        Shape, cover_image, discount_badge, placeholder, rating_badge, stars, status_badge, tag,
+    },
 };
 
 /// Space on each side of a screen.
@@ -288,4 +290,37 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
                 .child(cell().children(status.map(status_badge)))
                 .child(cell().children(released.map(format::date))),
         })
+}
+
+/// The shape of a screen of covers while the catalogue loads, so it does not pop in.
+pub fn skeleton(window: &Window) -> Div {
+    let (count, width) = columns(Shape::Portrait, window);
+    let height = Shape::Portrait.height(width);
+    let card = move |_| {
+        v_flex()
+            .w(width)
+            .gap_2()
+            .child(placeholder().w_full().h(height).rounded(px(8.)))
+            .child(placeholder().w(width * 0.75))
+            .child(placeholder().w(width * 0.45).h_3())
+    };
+    v_flex()
+        .size_full()
+        .overflow_hidden()
+        .px(PAGE_PADDING)
+        .pt_6()
+        .gap_5()
+        .child(
+            v_flex()
+                .gap_2()
+                .child(placeholder().w(px(200.)).h(px(30.)))
+                .child(placeholder().w(px(340.))),
+        )
+        .child(
+            h_flex()
+                .flex_wrap()
+                .gap_x(GRID_GAP)
+                .gap_y(px(22.))
+                .children((0..count * 3).map(card)),
+        )
 }

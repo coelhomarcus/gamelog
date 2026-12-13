@@ -11,6 +11,7 @@ use gpui_kit::component::{
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
+    skeleton::Skeleton,
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
@@ -18,7 +19,7 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     config::Layout,
     format,
-    images::{self, ImageSize},
+    images::{self, ImageSize, Picture},
     state::{AppState, notify_error},
     theme::{self, color},
 };
@@ -92,8 +93,8 @@ pub fn cover_image(
     artwork(title, url, explicit, Shape::Portrait, width, cx)
 }
 
-/// An image in a frame of the given shape. Falls back to the title when there is no image, it is
-/// still loading, or it is explicit and the user keeps those hidden.
+/// An image in a frame of the given shape. Pulses while it loads, and falls back to the title when
+/// there is no image or it is explicit and the user keeps those hidden.
 pub fn artwork(
     title: &str,
     url: Option<&str>,
@@ -112,7 +113,7 @@ pub fn artwork(
         ImageSize::Cover
     };
     let radius = if is_small { px(5.) } else { px(8.) };
-    let image = url.and_then(|url| images::load(url, size, cx));
+    let picture = url.map(|url| images::picture(url, size, cx));
     let frame = div()
         .relative()
         .flex_none()
@@ -121,7 +122,10 @@ pub fn artwork(
         .rounded(radius)
         .overflow_hidden()
         .bg(color(theme::RAISED));
-    if let Some(image) = image {
+    if matches!(picture, Some(Picture::Loading)) {
+        return frame.child(placeholder().absolute().inset_0().size_full());
+    }
+    if let Some(Picture::Ready(image)) = picture {
         let fits = is_small || fits(&image, width / height);
         // Cropping art of another shape would cut its title off, so show it whole over a
         // blurred copy of itself.
@@ -207,6 +211,8 @@ pub fn aspect_ratio(image: &RenderImage) -> f32 {
 
 /// Art to put behind a title.
 pub enum Backdrop {
+    /// The art is still downloading.
+    Loading,
     /// A banner, meant to be seen whole.
     Banner(Arc<RenderImage>),
     /// The cover blurred, which can fill any space.
@@ -214,14 +220,25 @@ pub enum Backdrop {
 }
 
 pub fn backdrop(game: &GameInput, cx: &mut App) -> Option<Backdrop> {
-    if let Some(url) = &game.hero_url
-        && let Some(image) = images::load(url, ImageSize::Hero, cx)
-    {
-        return Some(Backdrop::Banner(image));
+    if let Some(url) = &game.hero_url {
+        match images::picture(url, ImageSize::Hero, cx) {
+            Picture::Ready(image) => return Some(Backdrop::Banner(image)),
+            Picture::Loading => return Some(Backdrop::Loading),
+            Picture::Missing => {}
+        }
     }
     let hidden = game.cover_explicit && !AppState::get(cx).config.show_explicit_covers;
     let url = game.cover_url.as_deref().filter(|_| !hidden)?;
-    images::load(url, ImageSize::Blur, cx).map(Backdrop::Blur)
+    match images::picture(url, ImageSize::Blur, cx) {
+        Picture::Ready(image) => Some(Backdrop::Blur(image)),
+        Picture::Loading => Some(Backdrop::Loading),
+        Picture::Missing => None,
+    }
+}
+
+/// A pulsing block that holds the place of something still loading, so it does not pop in.
+pub fn placeholder() -> Skeleton {
+    Skeleton::new().rounded(px(6.))
 }
 
 /// A selectable button, used for filters and for choosing one of a few options.

@@ -17,6 +17,7 @@ use gpui_kit::{prelude::*, *};
 
 use crate::{
     format,
+    images::{self, ImageSize, Picture},
     shell::SIDEBAR_WIDTH,
     state::{Achievements, AppState, Lookup, change},
     theme::{self, color},
@@ -32,7 +33,7 @@ use crate::{
     },
     widgets::{
         Backdrop, Shape, artwork, aspect_ratio, backdrop, confirm_removal, cover, discount_badge,
-        empty_state, no_art, panel, section_title, stars, tag,
+        empty_state, no_art, panel, placeholder, section_title, stars, tag,
     },
 };
 
@@ -60,9 +61,11 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
     let accounts: Vec<PlatformGame> = state.platform_games_of(id).cloned().collect();
     let lookup = state.time_lookups.get(&id).cloned();
     let price = state.price_of(&game).cloned();
+    // A game Steam sells gets a placeholder until the prices arrive.
+    let price_pending = price.is_none() && state.prices_pending && game.data.steam_app_id.is_some();
     let achievements = state.achievements.get(&id).cloned();
     let is_wide = window.viewport_size().width >= WIDE_WINDOW;
-    let first_achievements = achievements_per_row(window.viewport_size().width, is_wide) * 2;
+    let achievement_columns = achievement_columns(window.viewport_size().width, is_wide);
 
     let text = v_flex()
         .flex_1()
@@ -70,11 +73,14 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         .gap_8()
         .children(text_section("Sobre", game.data.summary.as_ref()))
         .child(playthroughs(&game, finished.clone(), &accounts))
-        .children(achievements.map(|entry| achievements_section(id, entry, first_achievements, cx)))
+        .children(
+            achievements.map(|entry| achievements_section(id, entry, achievement_columns, cx)),
+        )
         .children(text_section("Anotações", Some(&game.data.notes)))
         .child(activity(id, accounts, cx));
     let facts = facts(&game)
         .children(price.map(steam_price))
+        .when(price_pending, |this| this.child(price_placeholder()))
         .child(time_to_beat(&game, lookup));
 
     v_flex()
@@ -125,7 +131,9 @@ fn hero(game: &Game, window: &Window, cx: &mut App) -> impl IntoElement + use<> 
     // Only the window decides the height. Taken from the image, the page would jump down as
     // soon as it loaded.
     let height = (window.viewport_size().height * HERO_SHARE).max(HERO_MIN_HEIGHT);
-    let art = match backdrop(&game.data, cx) {
+    let backdrop_state = backdrop(&game.data, cx);
+    let loading = matches!(backdrop_state, Some(Backdrop::Loading));
+    let art = match backdrop_state {
         // The art takes the whole width and starts at its top, where the faces are. Whatever
         // does not fit is at the bottom, already faded into the page.
         Some(Backdrop::Banner(image)) => {
@@ -133,7 +141,7 @@ fn hero(game: &Game, window: &Window, cx: &mut App) -> impl IntoElement + use<> 
             Some((image, whole.max(height)))
         }
         Some(Backdrop::Blur(image)) => Some((image, height)),
-        None => None,
+        Some(Backdrop::Loading) | None => None,
     };
     div()
         .relative()
@@ -142,6 +150,15 @@ fn hero(game: &Game, window: &Window, cx: &mut App) -> impl IntoElement + use<> 
         .h(height)
         .overflow_hidden()
         .bg(no_art())
+        .when(loading, |this| {
+            this.child(
+                placeholder()
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .rounded_none(),
+            )
+        })
         .children(art.map(|(image, height)| {
             img(image)
                 .absolute()
@@ -438,6 +455,18 @@ fn facts(game: &Game) -> Div {
 }
 
 /// What Steam charges now, with the usual price when it is on sale.
+fn price_placeholder() -> impl IntoElement {
+    v_flex()
+        .gap_1()
+        .child(
+            div()
+                .text_sm()
+                .text_color(color(theme::MUTED))
+                .child("Preço na Steam"),
+        )
+        .child(placeholder().w(px(110.)).h(px(24.)))
+}
+
 fn steam_price(price: StorePrice) -> impl IntoElement {
     let on_sale = price.discount_percent > 0;
     v_flex()
@@ -526,7 +555,17 @@ fn time_to_beat(game: &Game, lookup: Option<Lookup>) -> impl IntoElement + use<>
                 )
                 .into_any_element()
         }
-        (None, Some(Lookup::Pending)) => note("Buscando...".into()).into_any_element(),
+        (None, Some(Lookup::Pending)) => v_flex()
+            .gap_1p5()
+            .children([("História", 52.), ("Com extras", 44.), ("100%", 60.)].map(
+                |(label, width)| {
+                    h_flex()
+                        .justify_between()
+                        .child(div().text_color(color(theme::MUTED)).child(label))
+                        .child(placeholder().w(px(width)))
+                },
+            ))
+            .into_any_element(),
         (None, Some(Lookup::Failed(error))) => v_flex()
             .id("time-error")
             .child(note("Não foi possível buscar agora.".into()))
@@ -847,39 +886,59 @@ fn text_section(title: &'static str, text: Option<&String>) -> Option<impl IntoE
 
 /// Space between achievements in the grid.
 const ACHIEVEMENT_GAP: Pixels = px(8.);
-/// Side of one achievement in the grid.
-const ACHIEVEMENT_SIZE: Pixels = px(56.);
+/// The largest an achievement gets. Below it they grow to fill the row.
+const ACHIEVEMENT_MAX: Pixels = px(72.);
+/// Rows of achievements shown before the user asks for more.
+const ACHIEVEMENT_ROWS: usize = 2;
 
-/// How many achievements fit in one row of the grid. The page lays its columns out from the
-/// window width, so the grid width follows from it. It errs on the small side: a row one short
-/// looks fine, a third row peeking out does not.
-fn achievements_per_row(window_width: Pixels, is_wide: bool) -> usize {
+/// Columns of the achievement grid and the side of each achievement: as few columns as keep each achievement at most `ACHIEVEMENT_MAX`,
+/// so they fill the row without growing without end. The page lays its columns out from the
+/// window width, so the width of the grid follows from it.
+fn achievement_columns(window_width: Pixels, is_wide: bool) -> (usize, Pixels) {
     let facts = if is_wide { px(210. + 40.) } else { px(0.) };
-    // Page padding, cover column and its gap, panel padding and border, and a margin for the
-    // scrollbar.
-    let grid = window_width
-        - SIDEBAR_WIDTH
-        - PAGE_PADDING * 2.
-        - SIDE_WIDTH
-        - px(32.)
-        - facts
-        - px(42.)
-        - px(16.);
-    let per_row = (grid + ACHIEVEMENT_GAP) / (ACHIEVEMENT_SIZE + ACHIEVEMENT_GAP);
-    (per_row.floor() as usize).max(1)
+    // Page padding, cover column and its gap, the facts column, and panel padding and border.
+    let grid =
+        window_width - SIDEBAR_WIDTH - PAGE_PADDING * 2. - SIDE_WIDTH - px(32.) - facts - px(42.);
+    let columns = ((grid + ACHIEVEMENT_GAP) / (ACHIEVEMENT_MAX + ACHIEVEMENT_GAP))
+        .ceil()
+        .max(1.);
+    let size = ((grid + ACHIEVEMENT_GAP) / columns - ACHIEVEMENT_GAP).floor();
+    (columns as usize, size)
+}
+
+/// Columns of equal width that take the whole row.
+fn achievement_grid(columns: usize) -> Div {
+    div().grid().grid_cols(columns as u16).gap(ACHIEVEMENT_GAP)
 }
 
 /// Steam achievements and PlayStation trophies of the accounts linked to the game.
 fn achievements_section(
     id: i64,
     entry: Achievements,
-    first: usize,
+    (columns, size): (usize, Pixels),
     cx: &mut App,
 ) -> impl IntoElement + use<> {
     let pending = matches!(entry, Achievements::Pending);
     let note = |text: &'static str| div().text_color(color(theme::MUTED)).child(text);
     let body = match entry {
-        Achievements::Pending => note("Lendo as conquistas das suas contas...").into_any_element(),
+        // The shape of what is coming, so the page does not jump when it arrives.
+        Achievements::Pending => {
+            panel()
+                .gap_3()
+                .child(
+                    h_flex()
+                        .gap_3()
+                        .child(placeholder().w(px(70.)).h(px(22.)))
+                        .child(placeholder().w(px(180.)))
+                        .child(div().flex_1())
+                        .child(placeholder().w(px(120.))),
+                )
+                .child(placeholder().h(px(6.)).rounded_full())
+                .child(achievement_grid(columns).children(
+                    (0..columns * ACHIEVEMENT_ROWS).map(|_| placeholder().w_full().h(size)),
+                ))
+                .into_any_element()
+        }
         Achievements::Failed(error) => div()
             .id("achievements-error")
             .child(note("Não foi possível ler as conquistas."))
@@ -891,7 +950,7 @@ fn achievements_section(
                 .sets
                 .into_iter()
                 .enumerate()
-                .map(|(index, set)| achievement_set(id, index, set, expanded, first, cx))
+                .map(|(index, set)| achievement_set(id, index, set, expanded, (columns, size), cx))
                 .collect();
             v_flex()
                 .gap_4()
@@ -936,10 +995,11 @@ fn achievement_set(
     index: usize,
     set: AchievementSet,
     expanded: bool,
-    first: usize,
+    (columns, size): (usize, Pixels),
     cx: &mut App,
 ) -> impl IntoElement + use<> {
     let total = set.achievements.len();
+    let first = columns * ACHIEVEMENT_ROWS;
     let unlocked = set.achievements.iter().filter(|a| a.unlocked).count();
     let share = unlocked as f32 / total.max(1) as f32;
     let platinum = set
@@ -962,7 +1022,7 @@ fn achievement_set(
         .into_iter()
         .take(if expanded { total } else { first })
         .enumerate()
-        .map(|(n, achievement)| achievement_tile(index, n, achievement, cx))
+        .map(|(n, achievement)| achievement_tile(index, n, achievement, size, cx))
         .collect();
     let what = if set.platform == Platform::Playstation {
         "troféus"
@@ -1017,7 +1077,7 @@ fn achievement_set(
                         .bg(color(theme::ACCENT)),
                 ),
         )
-        .child(h_flex().flex_wrap().gap(ACHIEVEMENT_GAP).children(tiles))
+        .child(achievement_grid(columns).children(tiles))
         .when(overflow > 0, |this| {
             this.child(
                 Button::new(("achievements-more", index))
@@ -1040,19 +1100,36 @@ fn achievement_tile(
     set: usize,
     n: usize,
     achievement: Achievement,
+    size: Pixels,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
     // A locked secret keeps its secret, as on the console and in the Steam client.
     let secret = achievement.hidden && !achievement.unlocked;
-    // Without an icon the frame shows the title, so a secret gets none.
-    let icon = artwork(
-        if secret { "?" } else { &achievement.name },
-        achievement.icon_url.as_deref().filter(|_| !secret),
-        false,
-        Shape::Square,
-        ACHIEVEMENT_SIZE,
-        cx,
-    );
+    // The icon fills its cell, whatever size the grid gives it.
+    let picture = achievement
+        .icon_url
+        .as_deref()
+        .filter(|_| !secret)
+        .map(|url| images::picture(url, ImageSize::Thumb, cx));
+    let icon = match picture {
+        Some(Picture::Ready(image)) => img(image)
+            .size_full()
+            .object_fit(ObjectFit::Cover)
+            .into_any_element(),
+        Some(Picture::Loading) => placeholder().size_full().rounded_none().into_any_element(),
+        Some(Picture::Missing) | None => div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(color(theme::MUTED))
+            .child(Icon::new(if secret {
+                IconName::Lock
+            } else {
+                IconName::Trophy
+            }))
+            .into_any_element(),
+    };
     let grade = achievement.grade.map(|grade| match grade {
         TrophyGrade::Bronze => theme::BRONZE,
         TrophyGrade::Silver => theme::SILVER,
@@ -1082,9 +1159,11 @@ fn achievement_tile(
     div()
         .id(SharedString::from(format!("achievement-{set}-{n}")))
         .relative()
-        .flex_none()
-        .size(ACHIEVEMENT_SIZE)
+        .w_full()
+        // The grid sets the width; the height follows the same sum, so the cell stays square.
+        .h(size)
         .rounded_md()
+        .bg(color(theme::RAISED))
         .overflow_hidden()
         .when(!unlocked, |this| this.opacity(0.3))
         .child(icon)
