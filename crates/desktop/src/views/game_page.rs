@@ -14,6 +14,7 @@ use gpui_kit::{prelude::*, *};
 
 use crate::{
     format,
+    shell::SIDEBAR_WIDTH,
     state::{AppState, change},
     theme::{self, color},
     views::{
@@ -27,12 +28,14 @@ use crate::{
         tiles::PAGE_PADDING,
     },
     widgets::{
-        Shape, artwork, backdrop, confirm_removal, cover, empty_state, no_art, panel,
-        section_title, stars, tag,
+        Backdrop, Shape, artwork, aspect_ratio, backdrop, confirm_removal, cover, empty_state,
+        no_art, panel, section_title, stars, tag,
     },
 };
 
-const HERO_HEIGHT: Pixels = px(340.);
+const HERO_MIN_HEIGHT: Pixels = px(340.);
+/// Most of the window height the banner may take.
+const HERO_MAX_SHARE: f32 = 0.55;
 /// How far the content climbs over the banner.
 const OVERLAP: Pixels = px(170.);
 const SIDE_WIDTH: Pixels = px(248.);
@@ -69,7 +72,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         .overflow_y_scrollbar()
         // Keeps the scroll position of one game from leaking into the next.
         .id(("game-page", id as u64))
-        .child(hero(&game, cx))
+        .child(hero(&game, window, cx))
         .child(
             h_flex()
                 .flex_none()
@@ -106,31 +109,46 @@ fn back_button() -> Button {
         .on_click(|_, _, cx| AppState::back(cx))
 }
 
-fn hero(game: &Game, cx: &mut App) -> impl IntoElement + use<> {
+fn hero(game: &Game, window: &Window, cx: &mut App) -> impl IntoElement + use<> {
     let black = color(theme::BACKGROUND);
+    let width = window.viewport_size().width - SIDEBAR_WIDTH;
+    let (height, art) = match backdrop(&game.data, cx) {
+        // The art takes the whole width and starts at its top, where the faces are. Whatever
+        // does not fit is at the bottom, already faded into the page.
+        Some(Backdrop::Banner(image)) => {
+            let whole = width / aspect_ratio(&image);
+            let limit = (window.viewport_size().height * HERO_MAX_SHARE).max(HERO_MIN_HEIGHT);
+            let height = whole.clamp(HERO_MIN_HEIGHT, limit);
+            (height, Some((image, whole.max(height))))
+        }
+        Some(Backdrop::Blur(image)) => (HERO_MIN_HEIGHT, Some((image, HERO_MIN_HEIGHT))),
+        None => (HERO_MIN_HEIGHT, None),
+    };
     div()
         .relative()
         .flex_none()
         .w_full()
-        .h(HERO_HEIGHT)
+        .h(height)
         .overflow_hidden()
         .bg(no_art())
-        .children(backdrop(&game.data, cx).map(|image| {
+        .children(art.map(|(image, height)| {
             img(image)
                 .absolute()
-                .inset_0()
-                .size_full()
+                .top_0()
+                .left_0()
+                .w_full()
+                .h(height)
                 .object_fit(ObjectFit::Cover)
         }))
         // The title sits on the lower part of the banner and must stay readable.
         .child(div().absolute().inset_0().bg(linear_gradient(
             90.,
-            linear_color_stop(black.opacity(0.65), 0.),
-            linear_color_stop(black.opacity(0.1), 0.8),
+            linear_color_stop(black.opacity(0.45), 0.),
+            linear_color_stop(black.opacity(0.), 0.7),
         )))
         .child(div().absolute().inset_0().bg(linear_gradient(
             180.,
-            linear_color_stop(black.opacity(0.1), 0.15),
+            linear_color_stop(black.opacity(0.), 0.3),
             linear_color_stop(black, 1.),
         )))
         .child(

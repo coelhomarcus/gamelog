@@ -21,7 +21,7 @@ use crate::{
     state::{AppState, notify_error, submit},
     theme::{self, color},
     views::game_form::{date_input, system_picker, text_input},
-    widgets::{cover, cover_image, field, star, tag},
+    widgets::{Shape, cover, cover_image, field, star, tag},
 };
 
 const MAX_SUGGESTIONS: usize = 5;
@@ -300,7 +300,7 @@ impl FinishedForm {
             Subject::Typed => column.child(
                 h_flex()
                     .w(COVER_WIDTH)
-                    .h(COVER_WIDTH * 1.5)
+                    .h(Shape::Portrait.height(COVER_WIDTH))
                     .justify_center()
                     .rounded(px(8.))
                     .border_1()

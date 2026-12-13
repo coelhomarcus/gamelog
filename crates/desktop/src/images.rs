@@ -28,7 +28,7 @@ pub enum ImageSize {
     Blur = 64,
     Thumb = 120,
     Cover = 420,
-    Hero = 1600,
+    Hero = 1920,
 }
 
 #[derive(Default)]

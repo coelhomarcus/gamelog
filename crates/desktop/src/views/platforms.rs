@@ -567,6 +567,7 @@ fn row_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
 fn add_finished(index: usize, game: &PlatformGame) -> Button {
     let source = game.clone();
     Button::new(("finish", index))
-        .label("Pôr nos zerados")
+        .label("Zerei")
+        .tooltip("Registrar em Jogos Zerados")
         .on_click(move |_, window, cx| FinishedForm::open_from_account(&source, window, cx))
 }

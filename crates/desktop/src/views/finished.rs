@@ -22,12 +22,14 @@ use crate::{
         tiles::{self, PAGE_PADDING, Tile},
     },
     widgets::{
-        backdrop, chip, empty_state, layout_toggle, no_art, page_header, sort_menu, stars, tag,
-        toolbar,
+        Backdrop, aspect_ratio, backdrop, chip, empty_state, layout_toggle, no_art, page_header,
+        sort_menu, stars, tag, toolbar,
     },
 };
 
-const BANNER_HEIGHT: Pixels = px(232.);
+const BANNER_MIN_HEIGHT: Pixels = px(260.);
+const BANNER_MAX_HEIGHT: Pixels = px(340.);
+const BANNER_RADIUS: Pixels = px(14.);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum Sort {
@@ -141,7 +143,7 @@ impl Render for FinishedView {
             empty_state(IconName::Trophy, title, text).into_any_element()
         } else {
             let banner = (self.system.is_none() && self.sort == Sort::Date)
-                .then(|| banner(cx))
+                .then(|| banner(tiles::content_width(window), cx))
                 .flatten();
             let groups: Vec<Div> = if self.sort == Sort::Date {
                 group_by_year(found)
@@ -209,8 +211,8 @@ impl Render for FinishedView {
     }
 }
 
-/// The last finished game over its own art, next to the totals.
-fn banner(cx: &mut App) -> Option<impl IntoElement + use<>> {
+/// The last finished game next to its own art, with the totals.
+fn banner(width: Pixels, cx: &mut App) -> Option<impl IntoElement + use<>> {
     let state = AppState::get(cx);
     let entry: FinishedEntry = state.library.finished.first()?.clone();
     let game: Game = state.game(entry.data.game_id)?.clone();
@@ -233,9 +235,105 @@ fn banner(cx: &mut App) -> Option<impl IntoElement + use<>> {
         (playing, "jogando agora".to_owned()),
     ];
 
-    let art = backdrop(&game.data, cx);
-    let has_art = art.is_some();
-    let black = color(theme::BACKGROUND);
+    let dark = color(theme::SURFACE);
+    let (height, art) =
+        match backdrop(&game.data, cx) {
+            // Banners come in many proportions. The height follows the art and, when that is not
+            // enough, the art takes only part of the width: it is never cropped to fill a strip.
+            Some(Backdrop::Banner(image)) => {
+                let ratio = aspect_ratio(&image);
+                let height = (width / ratio).clamp(BANNER_MIN_HEIGHT, BANNER_MAX_HEIGHT);
+                let art_width = (height * ratio).min(width);
+                let art = div()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .w(art_width)
+                    .h_full()
+                    .child(
+                        img(image)
+                            .size_full()
+                            .when(art_width < width, |this| this.rounded_r(BANNER_RADIUS))
+                            .when(art_width >= width, |this| this.rounded(BANNER_RADIUS))
+                            .object_fit(ObjectFit::Cover),
+                    )
+                    // Melts the edge of the art into the side that has the text.
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .when(art_width >= width, |this| this.rounded_l(BANNER_RADIUS))
+                            .bg(linear_gradient(
+                                90.,
+                                linear_color_stop(dark, 0.),
+                                linear_color_stop(dark.opacity(0.), 0.6),
+                            )),
+                    );
+                (height, Some(art))
+            }
+            Some(Backdrop::Blur(image)) => {
+                let art =
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .child(
+                            img(image)
+                                .size_full()
+                                .rounded(BANNER_RADIUS)
+                                .object_fit(ObjectFit::Cover),
+                        )
+                        .child(div().absolute().inset_0().rounded(BANNER_RADIUS).bg(
+                            linear_gradient(
+                                90.,
+                                linear_color_stop(dark.opacity(0.9), 0.),
+                                linear_color_stop(dark.opacity(0.3), 1.),
+                            ),
+                        ));
+                (BANNER_MIN_HEIGHT, Some(art))
+            }
+            None => (BANNER_MIN_HEIGHT, None),
+        };
+
+    let heading = v_flex()
+        .gap_2()
+        .child(
+            div()
+                .text_sm()
+                .text_color(color(theme::ACCENT))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("Último zerado"),
+        )
+        .child(
+            div()
+                .text_size(px(34.))
+                .line_height(px(40.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(color(theme::STRONG))
+                .line_clamp(2)
+                .child(game.data.title.clone()),
+        )
+        .child(
+            h_flex()
+                .flex_wrap()
+                .gap_3()
+                .children(entry.data.finished_on.map(format::date))
+                .children(format::duration(&entry.data).map(format::days))
+                .children(entry.data.platform.clone().map(tag))
+                .children(entry.data.rating.map(|rating| stars(rating, px(15.)))),
+        );
+    let totals = h_flex().gap_8().children(numbers.map(|(number, label)| {
+        v_flex()
+            .child(
+                div()
+                    .text_size(px(34.))
+                    .line_height(px(40.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(color(theme::STRONG))
+                    .child(number.to_string()),
+            )
+            .child(div().text_sm().child(label))
+    }));
+
     let game_id = game.id;
     Some(
         div()
@@ -244,103 +342,32 @@ fn banner(cx: &mut App) -> Option<impl IntoElement + use<>> {
             .relative()
             .flex_none()
             .w_full()
-            .h(BANNER_HEIGHT)
-            .rounded(px(14.))
+            .h(height)
+            .rounded(BANNER_RADIUS)
             .overflow_hidden()
-            .bg(no_art())
+            .map(|this| match art {
+                Some(art) => this.bg(dark).child(art),
+                None => this.bg(no_art()),
+            })
             .cursor_pointer()
             .on_click(move |_, _, cx| AppState::navigate(Route::Game(game_id), cx))
-            .children(art.map(|image| {
-                img(image)
+            .child(
+                v_flex()
                     .absolute()
                     .inset_0()
-                    .size_full()
-                    .rounded(px(14.))
-                    .object_fit(ObjectFit::Cover)
-            }))
-            // Keeps the text readable over any art.
-            .when(has_art, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(px(14.))
-                        .bg(linear_gradient(
-                            90.,
-                            linear_color_stop(black.opacity(0.8), 0.),
-                            linear_color_stop(black.opacity(0.1), 1.),
-                        )),
-                )
-            })
+                    .p_6()
+                    .justify_between()
+                    .child(heading.max_w(width * 0.5))
+                    .child(totals),
+            )
             .child(
                 div()
                     .absolute()
                     .inset_0()
-                    .rounded(px(14.))
+                    .rounded(BANNER_RADIUS)
                     .border_1()
                     .border_color(color(theme::BORDER))
-                    .group_hover("banner", |this| this.border_color(color(theme::PRIMARY)))
-                    .bg(linear_gradient(
-                        180.,
-                        linear_color_stop(black.opacity(0.), 0.3),
-                        linear_color_stop(black.opacity(0.8), 1.),
-                    )),
-            )
-            .child(
-                h_flex()
-                    .absolute()
-                    .inset_0()
-                    .p_6()
-                    .gap_8()
-                    .items_end()
-                    .justify_between()
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(color(theme::ACCENT))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child("Último zerado"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(32.))
-                                    .line_height(px(38.))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(color(theme::STRONG))
-                                    .line_clamp(2)
-                                    .child(game.data.title.clone()),
-                            )
-                            .child(
-                                h_flex()
-                                    .gap_3()
-                                    .children(entry.data.finished_on.map(format::date))
-                                    .children(format::duration(&entry.data).map(format::days))
-                                    .children(entry.data.platform.clone().map(tag))
-                                    .children(
-                                        entry.data.rating.map(|rating| stars(rating, px(15.))),
-                                    ),
-                            ),
-                    )
-                    .child(h_flex().flex_none().gap_8().children(numbers.map(
-                        |(number, label)| {
-                            v_flex()
-                                .items_end()
-                                .child(
-                                    div()
-                                        .text_size(px(38.))
-                                        .line_height(px(42.))
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(color(theme::STRONG))
-                                        .child(number.to_string()),
-                                )
-                                .child(div().text_sm().child(label))
-                        },
-                    ))),
+                    .group_hover("banner", |this| this.border_color(color(theme::PRIMARY))),
             ),
     )
 }

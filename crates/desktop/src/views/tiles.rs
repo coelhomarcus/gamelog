@@ -80,9 +80,14 @@ impl Tile {
     }
 }
 
+/// Width of a screen without its padding.
+pub fn content_width(window: &Window) -> Pixels {
+    window.viewport_size().width - SIDEBAR_WIDTH - PAGE_PADDING * 2.
+}
+
 /// How many cards fit side by side, and how wide they get to fill the line.
 pub fn columns(shape: Shape, window: &Window) -> (usize, Pixels) {
-    let available = window.viewport_size().width - SIDEBAR_WIDTH - PAGE_PADDING * 2.;
+    let available = content_width(window);
     let count = ((available + GRID_GAP) / (shape.min_card_width() + GRID_GAP))
         .floor()
         .max(1.);

@@ -26,7 +26,7 @@ use crate::{
 /// shape of what it shows instead of cropping everything into one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shape {
-    /// Box art, used by the catalogue and by VNDB.
+    /// Box art, used by the catalogue and by VNDB. 3:4, like the covers of IGDB.
     Portrait,
     /// PlayStation.
     Square,
@@ -45,7 +45,7 @@ impl Shape {
 
     pub fn height(self, width: Pixels) -> Pixels {
         match self {
-            Self::Portrait => width * 1.5,
+            Self::Portrait => width * (4. / 3.),
             Self::Square => width,
             Self::Wide => width * (215. / 460.),
         }
@@ -196,21 +196,31 @@ pub fn no_art() -> Background {
 
 /// Whether cropping the image to the proportions of the frame only trims its edges.
 fn fits(image: &RenderImage, frame: f32) -> bool {
-    let size = image.size(0);
-    let ratio = size.width.0 as f32 / size.height.0.max(1) as f32;
-    (0.78..=1.28).contains(&(ratio / frame))
+    (0.78..=1.28).contains(&(aspect_ratio(image) / frame))
 }
 
-/// Art to put behind a title: the banner of the game, or its cover blurred.
-pub fn backdrop(game: &GameInput, cx: &mut App) -> Option<Arc<RenderImage>> {
+pub fn aspect_ratio(image: &RenderImage) -> f32 {
+    let size = image.size(0);
+    size.width.0.max(1) as f32 / size.height.0.max(1) as f32
+}
+
+/// Art to put behind a title.
+pub enum Backdrop {
+    /// A banner, meant to be seen whole.
+    Banner(Arc<RenderImage>),
+    /// The cover blurred, which can fill any space.
+    Blur(Arc<RenderImage>),
+}
+
+pub fn backdrop(game: &GameInput, cx: &mut App) -> Option<Backdrop> {
     if let Some(url) = &game.hero_url
         && let Some(image) = images::load(url, ImageSize::Hero, cx)
     {
-        return Some(image);
+        return Some(Backdrop::Banner(image));
     }
     let hidden = game.cover_explicit && !AppState::get(cx).config.show_explicit_covers;
     let url = game.cover_url.as_deref().filter(|_| !hidden)?;
-    images::load(url, ImageSize::Blur, cx)
+    images::load(url, ImageSize::Blur, cx).map(Backdrop::Blur)
 }
 
 /// A selectable button, used for filters and for choosing one of a few options.
