@@ -1,7 +1,7 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::DateTime;
-use gamelog_shared::{Platform, PlatformGame, Provider, SearchResult};
+use gamelog_shared::{AccountList, Platform, PlatformGame, Provider, SearchResult};
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::json;
@@ -14,8 +14,10 @@ use crate::{
 
 const NAME: &str = "Steam";
 const ASSET_BASE: &str = "https://shared.akamai.steamstatic.com/store_item_assets";
+/// Ids per store request. They travel in the URL, which must stay short.
+const DETAILS_CHUNK: usize = 50;
 
-/// Store search and app details are public; only the owned games need credentials.
+/// Store search and app details are public; only the account needs credentials.
 pub struct Steam {
     http: Client,
     store: String,
@@ -69,6 +71,7 @@ struct Company {
 #[derive(Deserialize)]
 struct Assets {
     asset_url_format: Option<String>,
+    header: Option<String>,
     library_capsule: Option<String>,
     library_capsule_2x: Option<String>,
     library_hero: Option<String>,
@@ -95,6 +98,20 @@ struct OwnedGame {
     playtime_forever: i64,
     #[serde(default)]
     rtime_last_played: i64,
+}
+
+#[derive(Deserialize)]
+struct Wishlist {
+    /// Absent when the wishlist is empty or private; Steam does not say which.
+    #[serde(default)]
+    items: Vec<WishlistItem>,
+}
+
+#[derive(Deserialize)]
+struct WishlistItem {
+    appid: i64,
+    #[serde(default)]
+    date_added: i64,
 }
 
 impl Steam {
@@ -130,6 +147,15 @@ impl Steam {
 
     /// Details in the order of `app_ids`. Apps the store no longer lists are left out.
     pub async fn details(&self, app_ids: &[i64]) -> Result<Vec<SearchResult>> {
+        let items = self.store_items(app_ids).await?;
+        let mut by_id: HashMap<i64, SearchResult> = items
+            .into_iter()
+            .filter_map(|item| Some((item.appid?, item.into_result()?)))
+            .collect();
+        Ok(app_ids.iter().filter_map(|id| by_id.remove(id)).collect())
+    }
+
+    async fn store_items(&self, app_ids: &[i64]) -> Result<Vec<StoreItem>> {
         if app_ids.is_empty() {
             return Ok(vec![]);
         }
@@ -149,20 +175,67 @@ impl Steam {
                 .query(&[("input_json", input.to_string())]),
         )
         .await?;
-        let mut by_id: HashMap<i64, SearchResult> = reply
-            .response
-            .store_items
-            .into_iter()
-            .filter_map(|item| Some((item.appid?, item.into_result()?)))
-            .collect();
-        Ok(app_ids.iter().filter_map(|id| by_id.remove(id)).collect())
+        Ok(reply.response.store_items)
     }
 
-    pub async fn owned_games(&self) -> Result<Vec<PlatformGame>> {
+    /// Owned games, then the wishlist.
+    pub async fn account_games(&self) -> Result<Vec<PlatformGame>> {
         let credentials = self
             .credentials
             .as_ref()
             .ok_or(Error::NotConfigured(NAME))?;
+        let mut games = self.owned_games(credentials).await?;
+        let wishlist = self.wishlist(credentials).await?;
+        let owned: HashSet<String> = games.iter().map(|game| game.external_id.clone()).collect();
+        games.extend(
+            wishlist
+                .into_iter()
+                .filter(|game| !owned.contains(&game.external_id)),
+        );
+        Ok(games)
+    }
+
+    async fn wishlist(&self, credentials: &SteamCredentials) -> Result<Vec<PlatformGame>> {
+        let reply: Envelope<Wishlist> = fetch_json(
+            NAME,
+            self.http
+                .get(format!("{}/IWishlistService/GetWishlist/v1/", self.api))
+                .query(&[("steamid", credentials.steam_id.as_str())]),
+        )
+        .await?;
+        let added: HashMap<i64, i64> = reply
+            .response
+            .items
+            .iter()
+            .map(|item| (item.appid, item.date_added))
+            .collect();
+        let ids: Vec<i64> = added.keys().copied().collect();
+        // The wishlist has only ids. Names and images come from the store, which leaves out
+        // games it no longer lists.
+        let mut items = Vec::new();
+        for chunk in ids.chunks(DETAILS_CHUNK) {
+            items.extend(self.store_items(chunk).await?);
+        }
+        Ok(items
+            .into_iter()
+            .filter_map(|item| {
+                let id = item.appid?;
+                let header = item.assets.as_ref().and_then(|a| a.header.as_ref());
+                Some(PlatformGame {
+                    list: AccountList::Wishlist,
+                    image_url: item.asset(header),
+                    added_at: added
+                        .get(&id)
+                        .filter(|seconds| **seconds > 0)
+                        .and_then(|seconds| DateTime::from_timestamp(*seconds, 0)),
+                    system: Some("PC".into()),
+                    ..PlatformGame::new(Platform::Steam, id.to_string(), item.name.clone()?)
+                })
+            })
+            .collect())
+    }
+
+    async fn owned_games(&self, credentials: &SteamCredentials) -> Result<Vec<PlatformGame>> {
         let reply: Envelope<OwnedGames> = fetch_json(
             NAME,
             self.http
@@ -184,31 +257,28 @@ impl Steam {
         Ok(games
             .into_iter()
             .map(|game| PlatformGame {
-                platform: Platform::Steam,
-                external_id: game.appid.to_string(),
                 image_url: Some(format!("{ASSET_BASE}/steam/apps/{}/header.jpg", game.appid)),
-                name: game.name,
                 playtime_minutes: game.playtime_forever,
                 last_played_at: (game.rtime_last_played > 0)
                     .then(|| DateTime::from_timestamp(game.rtime_last_played, 0))
                     .flatten(),
-                trophy_progress: None,
                 system: Some("PC".into()),
-                game_id: None,
+                ..PlatformGame::new(Platform::Steam, game.appid.to_string(), game.name)
             })
             .collect())
     }
 }
 
 impl StoreItem {
+    fn asset(&self, file: Option<&String>) -> Option<String> {
+        let format = self.assets.as_ref()?.asset_url_format.as_ref()?;
+        Some(format!(
+            "{ASSET_BASE}/{}",
+            format.replace("${FILENAME}", file?)
+        ))
+    }
+
     fn into_result(self) -> Option<SearchResult> {
-        let asset = |file: Option<&String>| {
-            let format = self.assets.as_ref()?.asset_url_format.as_ref()?;
-            Some(format!(
-                "{ASSET_BASE}/{}",
-                format.replace("${FILENAME}", file?)
-            ))
-        };
         let cover = self
             .assets
             .as_ref()
@@ -224,9 +294,9 @@ impl StoreItem {
             provider: Provider::Steam,
             external_id: self.appid?.to_string(),
             alternative_titles: vec![],
-            cover_url: asset(cover),
+            cover_url: self.asset(cover),
             cover_explicit: false,
-            hero_url: asset(hero),
+            hero_url: self.asset(hero),
             release_date: release_date
                 .and_then(|seconds| DateTime::from_timestamp(seconds, 0))
                 .map(|date| date.date_naive()),

@@ -16,6 +16,7 @@ pub struct Config {
 #[derive(Clone, Default)]
 pub struct Credentials {
     pub igdb: Option<IgdbCredentials>,
+    pub vndb: Option<VndbAccount>,
     pub steam: Option<SteamCredentials>,
     pub psn_npsso: Option<String>,
     pub steamgriddb_key: Option<String>,
@@ -25,6 +26,14 @@ pub struct Credentials {
 pub struct IgdbCredentials {
     pub client_id: String,
     pub client_secret: String,
+}
+
+#[derive(Clone)]
+pub struct VndbAccount {
+    /// User name or id, such as `u2`.
+    pub user: String,
+    /// Only needed to read private entries.
+    pub token: Option<String>,
 }
 
 #[derive(Clone)]
@@ -51,6 +60,10 @@ impl Config {
                         client_secret,
                     },
                 ),
+                vndb: var("VNDB_USER").map(|user| VndbAccount {
+                    user,
+                    token: var("VNDB_TOKEN"),
+                }),
                 steam: var("STEAM_API_KEY")
                     .zip(var("STEAM_ID"))
                     .map(|(api_key, steam_id)| SteamCredentials { api_key, steam_id }),

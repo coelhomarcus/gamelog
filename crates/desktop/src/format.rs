@@ -1,7 +1,7 @@
 //! Text shown to the user, in Brazilian Portuguese.
 
 use chrono::{Datelike, NaiveDate};
-use gamelog_shared::{GameStatus, Platform, Provider};
+use gamelog_shared::{AccountList, GameStatus, Platform, Provider};
 
 pub const MONTHS: [&str; 12] = [
     "jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez",
@@ -41,6 +41,20 @@ pub fn platform(platform: Platform) -> &'static str {
     match platform {
         Platform::Steam => "Steam",
         Platform::Playstation => "PlayStation",
+        Platform::Vndb => "VNDB",
+    }
+}
+
+/// Label for a list of an account. "Zerado" is kept for the list the user curates here.
+pub fn account_list(platform: Platform, list: AccountList) -> &'static str {
+    match list {
+        AccountList::Library if platform == Platform::Vndb => "Sem situação",
+        AccountList::Library => "Na conta",
+        AccountList::Playing => "Lendo",
+        AccountList::Finished => "Terminados",
+        AccountList::Paused => "Pausados",
+        AccountList::Dropped => "Largados",
+        AccountList::Wishlist => "Wishlist",
     }
 }
 

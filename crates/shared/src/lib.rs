@@ -97,38 +97,114 @@ pub struct FinishedEntry {
 pub enum Platform {
     Steam,
     Playstation,
+    Vndb,
 }
 
 impl Platform {
+    pub const ALL: [Self; 3] = [Self::Steam, Self::Playstation, Self::Vndb];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Steam => "steam",
             Self::Playstation => "playstation",
+            Self::Vndb => "vndb",
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        [Self::Steam, Self::Playstation]
-            .into_iter()
-            .find(|p| p.as_str() == value)
+        Self::ALL.into_iter().find(|p| p.as_str() == value)
     }
 }
 
-/// A game reported by a platform account. It is not part of the catalogue until the user
+/// The list of the account a game is in.
+///
+/// `Finished` is what VNDB says. It only helps the user fill in a [`FinishedEntry`]; nothing
+/// turns one into the other without them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountList {
+    /// Owned or played, with nothing more specific known.
+    #[default]
+    Library,
+    Playing,
+    Finished,
+    Paused,
+    Dropped,
+    Wishlist,
+}
+
+impl AccountList {
+    pub const ALL: [Self; 6] = [
+        Self::Library,
+        Self::Playing,
+        Self::Finished,
+        Self::Paused,
+        Self::Dropped,
+        Self::Wishlist,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Library => "library",
+            Self::Playing => "playing",
+            Self::Finished => "finished",
+            Self::Paused => "paused",
+            Self::Dropped => "dropped",
+            Self::Wishlist => "wishlist",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|list| list.as_str() == value)
+    }
+}
+
+/// A game reported by an account: Steam, PlayStation or VNDB. It is not part of the catalogue until the user
 /// adds it, at which point `game_id` points to the catalogue entry.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlatformGame {
     pub platform: Platform,
     pub external_id: String,
     pub name: String,
+    pub list: AccountList,
     pub image_url: Option<String>,
+    /// The image was flagged as sexual or violent by its source.
+    pub image_explicit: bool,
     pub playtime_minutes: i64,
     pub last_played_at: Option<DateTime<Utc>>,
     /// Trophy completion percentage.
     pub trophy_progress: Option<u8>,
     /// Console generation, such as "PS5".
     pub system: Option<String>,
+    /// When it entered the list.
+    pub added_at: Option<DateTime<Utc>>,
+    pub started_on: Option<NaiveDate>,
+    pub finished_on: Option<NaiveDate>,
+    /// 1 to 10.
+    pub rating: Option<u8>,
     pub game_id: Option<i64>,
+}
+
+impl PlatformGame {
+    pub fn new(platform: Platform, external_id: String, name: String) -> Self {
+        Self {
+            platform,
+            external_id,
+            name,
+            list: AccountList::default(),
+            image_url: None,
+            image_explicit: false,
+            playtime_minutes: 0,
+            last_played_at: None,
+            trophy_progress: None,
+            system: None,
+            added_at: None,
+            started_on: None,
+            finished_on: None,
+            rating: None,
+            game_id: None,
+        }
+    }
 }
 
 /// Adds a platform game to the catalogue, or links it to a game that is already there.
@@ -234,6 +310,7 @@ pub struct Artwork {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IntegrationStatus {
     pub igdb: bool,
+    /// The user's list. Searching VNDB needs no configuration.
     pub vndb: bool,
     pub steam: bool,
     pub playstation: bool,

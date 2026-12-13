@@ -1,7 +1,7 @@
 //! Dialog to record or edit a finished playthrough.
 
 use chrono::Local;
-use gamelog_shared::{FinishedEntry, FinishedInput, GameInput};
+use gamelog_shared::{AddPlatformGame, FinishedEntry, FinishedInput, GameInput, PlatformGame};
 use gpui_kit::component::{
     Disableable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
@@ -22,9 +22,17 @@ use crate::{
 
 const MAX_SUGGESTIONS: usize = 5;
 
+/// The game that was finished.
+enum Subject {
+    /// The user is still typing which one it is.
+    Typed,
+    Known(i64, SharedString),
+    /// A game of an account that is not in the catalogue yet.
+    Account(AddPlatformGame, SharedString),
+}
+
 pub struct FinishedForm {
-    /// `None` while the user is still typing which game it is.
-    game: Option<(i64, SharedString)>,
+    game: Subject,
     entry_id: Option<i64>,
     title: Entity<InputState>,
     started_on: Entity<InputState>,
@@ -46,15 +54,42 @@ impl FinishedForm {
             platform: game.as_ref().and_then(|game| game.data.platform.clone()),
             ..Default::default()
         };
-        let game = game.map(|game| (game.id, game.data.title.into()));
+        let game = game.map_or(Subject::Typed, |game| {
+            Subject::Known(game.id, game.data.title.into())
+        });
         Self::open("Adicionar aos zerados", game, None, input, window, cx);
     }
 
+    /// Starts from the dates and vote of an account. The user still reviews them, and nothing is
+    /// created, not even the game, until they save.
+    pub fn open_from_account(source: &PlatformGame, window: &mut Window, cx: &mut App) {
+        let known = source.game_id.and_then(|id| AppState::get(cx).game(id));
+        let input = FinishedInput {
+            started_on: source.started_on,
+            finished_on: source.finished_on,
+            platform: known.and_then(|game| game.data.platform.clone()),
+            rating: source.rating,
+            ..Default::default()
+        };
+        let game = match known {
+            Some(game) => Subject::Known(game.id, game.data.title.clone().into()),
+            None => Subject::Account(
+                AddPlatformGame {
+                    platform: source.platform,
+                    external_id: source.external_id.clone(),
+                    game_id: None,
+                    status: None,
+                },
+                source.name.clone().into(),
+            ),
+        };
+        Self::open("Adicionar aos zerados", game, None, input, window, cx);
+    }
     pub fn open_edit(entry: FinishedEntry, window: &mut Window, cx: &mut App) {
         let Some(game) = AppState::get(cx).game(entry.data.game_id) else {
             return;
         };
-        let game = Some((game.id, game.data.title.clone().into()));
+        let game = Subject::Known(game.id, game.data.title.clone().into());
         Self::open(
             "Editar jogo zerado",
             game,
@@ -67,7 +102,7 @@ impl FinishedForm {
 
     fn open(
         heading: &'static str,
-        game: Option<(i64, SharedString)>,
+        game: Subject,
         entry_id: Option<i64>,
         input: FinishedInput,
         window: &mut Window,
@@ -89,7 +124,7 @@ impl FinishedForm {
     }
 
     fn new(
-        game: Option<(i64, SharedString)>,
+        game: Subject,
         entry_id: Option<i64>,
         input: FinishedInput,
         window: &mut Window,
@@ -136,7 +171,7 @@ impl FinishedForm {
             return;
         }
         let title = self.title.read(cx).value().trim().to_owned();
-        if self.game.is_none() && title.is_empty() {
+        if matches!(self.game, Subject::Typed) && title.is_empty() {
             return notify_error("Diga qual jogo você zerou.", window, cx);
         }
         let dates = (
@@ -162,14 +197,19 @@ impl FinishedForm {
         };
 
         // Typing the exact title of a known game means that game, not a second copy.
-        let known = self.game.as_ref().map(|(id, _)| *id).or_else(|| {
-            let wanted = format::fold(&title);
-            let games = &AppState::get(cx).library.games;
-            games
-                .iter()
-                .find(|game| format::fold(&game.data.title) == wanted)
-                .map(|game| game.id)
-        });
+        let (known, account) = match &self.game {
+            Subject::Known(id, _) => (Some(*id), None),
+            Subject::Account(request, _) => (None, Some(request.clone())),
+            Subject::Typed => {
+                let wanted = format::fold(&title);
+                let games = &AppState::get(cx).library.games;
+                let known = games
+                    .iter()
+                    .find(|game| format::fold(&game.data.title) == wanted)
+                    .map(|game| game.id);
+                (known, None)
+            }
+        };
         let entry_id = self.entry_id;
         self.saving = true;
         cx.notify();
@@ -179,9 +219,10 @@ impl FinishedForm {
             window,
             cx,
             move |api| async move {
-                input.game_id = match known {
-                    Some(id) => id,
-                    None => {
+                input.game_id = match (known, account) {
+                    (Some(id), _) => id,
+                    (None, Some(request)) => api.clone().add_platform_game(request).await?.id,
+                    (None, None) => {
                         let game = GameInput {
                             title,
                             platform: input.platform.clone(),
@@ -216,7 +257,7 @@ impl FinishedForm {
     }
 
     fn game_picker(&self, cx: &mut Context<Self>) -> Div {
-        if let Some((_, title)) = &self.game {
+        if let Subject::Known(_, title) | Subject::Account(_, title) = &self.game {
             return field(
                 "Jogo",
                 div().font_weight(FontWeight::SEMIBOLD).child(title.clone()),
@@ -246,7 +287,7 @@ impl FinishedForm {
                         .hover(|this| this.bg(color(theme::RAISED)))
                         .child(title.clone())
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.game = Some((id, title.clone()));
+                            this.game = Subject::Known(id, title.clone());
                             cx.notify();
                         }))
                 }))

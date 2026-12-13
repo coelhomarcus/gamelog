@@ -3,15 +3,19 @@
 use anyhow::Context as _;
 use chrono::{DateTime, NaiveDate, Utc};
 use gamelog_shared::{
-    FinishedEntry, FinishedInput, Game, GameInput, GameStatus, Library, Platform, PlatformGame,
+    AccountList, FinishedEntry, FinishedInput, Game, GameInput, GameStatus, Library, Platform,
+    PlatformGame,
 };
 use sqlx::{
-    FromRow, PgConnection, PgPool,
+    FromRow, PgConnection, PgPool, QueryBuilder,
     postgres::{PgConnectOptions, PgPoolOptions},
     types::Json,
 };
 
 use crate::error::{Error, Result};
+
+/// Rows per INSERT, well under the limit of 65535 parameters.
+const INSERT_CHUNK: usize = 500;
 
 #[derive(Clone)]
 pub struct Db {
@@ -99,11 +103,17 @@ struct PlatformGameRow {
     platform: String,
     external_id: String,
     name: String,
+    list: String,
     image_url: Option<String>,
+    image_explicit: bool,
     playtime_minutes: i64,
     last_played_at: Option<DateTime<Utc>>,
     trophy_progress: Option<i16>,
     system: Option<String>,
+    added_at: Option<DateTime<Utc>>,
+    started_on: Option<NaiveDate>,
+    finished_on: Option<NaiveDate>,
+    rating: Option<i16>,
     game_id: Option<i64>,
 }
 
@@ -113,11 +123,17 @@ impl PlatformGameRow {
             platform: Platform::parse(&self.platform)?,
             external_id: self.external_id,
             name: self.name,
+            list: AccountList::parse(&self.list)?,
             image_url: self.image_url,
+            image_explicit: self.image_explicit,
             playtime_minutes: self.playtime_minutes,
             last_played_at: self.last_played_at,
             trophy_progress: self.trophy_progress.and_then(|p| p.try_into().ok()),
             system: self.system,
+            added_at: self.added_at,
+            started_on: self.started_on,
+            finished_on: self.finished_on,
+            rating: self.rating.and_then(|rating| rating.try_into().ok()),
             game_id: self.game_id,
         })
     }
@@ -165,7 +181,9 @@ impl Db {
         .fetch_all(&self.pool)
         .await?;
         let platform_games: Vec<PlatformGameRow> = sqlx::query_as(
-            "SELECT * FROM platform_games ORDER BY last_played_at DESC NULLS LAST, name",
+            "SELECT * FROM platform_games
+             ORDER BY last_played_at DESC NULLS LAST, finished_on DESC NULLS LAST,
+                 added_at DESC NULLS LAST, name",
         )
         .fetch_all(&self.pool)
         .await?;
@@ -331,7 +349,7 @@ impl Db {
     }
 
     /// Replaces what `platform` reported before, keeping the links the user made.
-    /// Steam games already in the catalogue are linked by app id.
+    /// Games already in the catalogue are linked by their Steam or VNDB id.
     pub async fn replace_platform_games(
         &self,
         platform: Platform,
@@ -351,35 +369,53 @@ impl Db {
             .bind(platform.as_str())
             .execute(&mut *transaction)
             .await?;
-        for game in games {
-            sqlx::query(
-                "INSERT INTO platform_games (platform, external_id, name, image_url,
-                     playtime_minutes, last_played_at, trophy_progress, system, game_id)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-                 ON CONFLICT DO NOTHING",
-            )
-            .bind(platform.as_str())
-            .bind(&game.external_id)
-            .bind(&game.name)
-            .bind(&game.image_url)
-            .bind(game.playtime_minutes)
-            .bind(game.last_played_at)
-            .bind(game.trophy_progress.map(i16::from))
-            .bind(&game.system)
-            .bind(links.get(&game.external_id))
-            .execute(&mut *transaction)
-            .await?;
+        // One statement for many rows: the database may be a network away.
+        for chunk in games.chunks(INSERT_CHUNK) {
+            let mut insert = QueryBuilder::new(
+                "INSERT INTO platform_games (platform, external_id, name, list, image_url,
+                     image_explicit, playtime_minutes, last_played_at, trophy_progress, system,
+                     added_at, started_on, finished_on, rating, game_id) ",
+            );
+            insert.push_values(chunk, |mut row, game| {
+                row.push_bind(platform.as_str())
+                    .push_bind(&game.external_id)
+                    .push_bind(&game.name)
+                    .push_bind(game.list.as_str())
+                    .push_bind(&game.image_url)
+                    .push_bind(game.image_explicit)
+                    .push_bind(game.playtime_minutes)
+                    .push_bind(game.last_played_at)
+                    .push_bind(game.trophy_progress.map(i16::from))
+                    .push_bind(&game.system)
+                    .push_bind(game.added_at)
+                    .push_bind(game.started_on)
+                    .push_bind(game.finished_on)
+                    .push_bind(game.rating.map(i16::from))
+                    .push_bind(links.get(&game.external_id));
+            });
+            insert
+                .push(" ON CONFLICT DO NOTHING")
+                .build()
+                .execute(&mut *transaction)
+                .await?;
         }
-        if platform == Platform::Steam {
-            sqlx::query(
+        let link_known = match platform {
+            Platform::Steam => Some(
                 "UPDATE platform_games
-                 SET game_id = (SELECT id FROM games
-                                WHERE steam_app_id::TEXT = external_id
+                 SET game_id = (SELECT id FROM games WHERE steam_app_id::TEXT = external_id
                                 ORDER BY id LIMIT 1)
                  WHERE platform = 'steam' AND game_id IS NULL",
-            )
-            .execute(&mut *transaction)
-            .await?;
+            ),
+            Platform::Vndb => Some(
+                "UPDATE platform_games
+                 SET game_id = (SELECT id FROM games WHERE vndb_id = external_id
+                                ORDER BY id LIMIT 1)
+                 WHERE platform = 'vndb' AND game_id IS NULL",
+            ),
+            Platform::Playstation => None,
+        };
+        if let Some(link_known) = link_known {
+            sqlx::query(link_known).execute(&mut *transaction).await?;
         }
         transaction.commit().await?;
         Ok(())

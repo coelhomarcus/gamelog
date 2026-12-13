@@ -18,7 +18,7 @@ use crate::{
     theme::{self, color},
     views::{
         artwork_picker::ArtworkPicker, finished_form::FinishedForm, game_form::GameForm,
-        game_form::text_input, search_panel::SearchPanel,
+        game_form::text_input, platforms::account_details, search_panel::SearchPanel,
     },
     widgets::{
         confirm_removal, cover, empty_state, rating_badge, section_title, status_badge, tag,
@@ -355,17 +355,7 @@ fn activity(games: Vec<PlatformGame>) -> Option<impl IntoElement> {
                 h_flex()
                     .gap_3()
                     .child(tag(format::platform(game.platform)))
-                    .child(format::playtime(game.playtime_minutes))
-                    .children(game.trophy_progress.map(|progress| {
-                        div()
-                            .text_color(color(theme::MUTED))
-                            .child(format!("{progress}% dos troféus"))
-                    }))
-                    .children(game.last_played_at.map(|date| {
-                        div()
-                            .text_color(color(theme::MUTED))
-                            .child(format!("Última vez em {}", format::date(date.date_naive())))
-                    }))
+                    .children(account_details(&game))
             })),
     )
 }

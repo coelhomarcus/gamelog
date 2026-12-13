@@ -201,15 +201,12 @@ fn merge(titles: Vec<Title>, trophies: Vec<TrophyTitle>) -> Vec<PlatformGame> {
                 Some(list.remove(index).progress)
             });
             PlatformGame {
-                platform: Platform::Playstation,
-                external_id: title.title_id,
-                name,
                 image_url: title.image_url,
                 playtime_minutes: title.play_duration.as_deref().map_or(0, duration_minutes),
                 last_played_at: title.last_played_date_time,
                 trophy_progress,
                 system: Some(system.into()),
-                game_id: None,
+                ..PlatformGame::new(Platform::Playstation, title.title_id, name)
             }
         })
         .collect();
@@ -220,15 +217,15 @@ fn merge(titles: Vec<Title>, trophies: Vec<TrophyTitle>) -> Vec<PlatformGame> {
             .iter()
             .any(|system| trophy.trophy_title_platform.contains(system));
         (!is_listed).then_some(PlatformGame {
-            platform: Platform::Playstation,
-            external_id: trophy.np_communication_id,
-            name: trophy.trophy_title_name,
             image_url: trophy.trophy_title_icon_url,
-            playtime_minutes: 0,
             last_played_at: trophy.last_updated_date_time,
             trophy_progress: Some(trophy.progress),
             system: Some(trophy.trophy_title_platform),
-            game_id: None,
+            ..PlatformGame::new(
+                Platform::Playstation,
+                trophy.np_communication_id,
+                trophy.trophy_title_name,
+            )
         })
     }));
     games

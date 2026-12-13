@@ -9,20 +9,23 @@ use axum::{
     http::{Method, Request, StatusCode, header},
 };
 use gamelog_server::{
-    config::{Credentials, IgdbCredentials, SteamCredentials, database_options},
+    config::{Credentials, IgdbCredentials, SteamCredentials, VndbAccount, database_options},
     db::Db,
     integrations::{Endpoints, Integrations},
     routes::{AppState, router},
 };
 use gamelog_shared::{
-    Artwork, FinishedEntry, Game, GameStatus, ImportReport, Library, MatchReport, SearchResult,
+    AccountList, Artwork, FinishedEntry, Game, GameStatus, ImportReport, Library, MatchReport,
+    SearchResult,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
-    matchers::{body_string_contains, header as has_header, method, path, query_param},
+    matchers::{
+        body_partial_json, body_string_contains, header as has_header, method, path, query_param,
+    },
 };
 
 const TOKEN: &str = "a-test-token-of-enough-length";
@@ -39,6 +42,10 @@ impl TestApp {
             igdb: Some(IgdbCredentials {
                 client_id: "id".into(),
                 client_secret: "secret".into(),
+            }),
+            vndb: Some(VndbAccount {
+                user: "Reader".into(),
+                token: Some("vndb-token".into()),
             }),
             steam: Some(SteamCredentials {
                 api_key: "steam-key".into(),
@@ -106,6 +113,58 @@ impl TestApp {
             .respond_with(ResponseTemplate::new(200).set_body_json(reply))
             .mount(&self.providers)
             .await;
+    }
+
+    async fn mock_steam(&self, owned: Value, wishlist: Value) {
+        self.mock(
+            "GET",
+            "/steam_api/IPlayerService/GetOwnedGames/v1/",
+            json!({ "response": { "games": owned } }),
+        )
+        .await;
+        self.mock(
+            "GET",
+            "/steam_api/IWishlistService/GetWishlist/v1/",
+            json!({ "response": wishlist }),
+        )
+        .await;
+    }
+
+    async fn mock_vndb_list(&self) {
+        self.mock(
+            "GET",
+            "/vndb/user",
+            json!({ "Reader": { "id": "u2", "username": "Reader" } }),
+        )
+        .await;
+        let entry = |id: &str, title: &str, label: i64| {
+            json!({ "id": id, "vote": null, "added": 1700000000, "started": null,
+                    "finished": null, "labels": [{ "id": label }, { "id": 12 }],
+                    "vn": { "title": title, "image": null } })
+        };
+        let mut finished = entry("v1", "Echoes of Dust", 2);
+        finished["vote"] = json!(85);
+        finished["started"] = json!("2020-01-01");
+        finished["finished"] = json!("2020-01-09");
+        for (page, results, more) in [
+            (1, vec![finished, entry("v2", "Wanted", 5)], true),
+            (
+                2,
+                vec![entry("v3", "Hidden", 6), entry("v4", "Reading", 1)],
+                false,
+            ),
+        ] {
+            Mock::given(method("POST"))
+                .and(path("/vndb/ulist"))
+                .and(has_header("authorization", "Token vndb-token"))
+                .and(body_partial_json(json!({ "user": "u2", "page": page })))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(json!({ "results": results, "more": more })),
+                )
+                .mount(&self.providers)
+                .await;
+        }
     }
 
     async fn mock_psn(&self) {
@@ -274,15 +333,13 @@ async fn syncs_and_matching_never_touch_finished_games() {
     app.import().await;
     let before = app.library().await;
 
-    app.mock(
-        "GET",
-        "/steam_api/IPlayerService/GetOwnedGames/v1/",
-        json!({ "response": { "game_count": 1, "games": [
-            { "appid": 1332010, "name": "Echoes of Dust", "playtime_forever": 420, "rtime_last_played": 1658361600 }
-        ]}}),
+    app.mock_steam(
+        json!([{ "appid": 1332010, "name": "Echoes of Dust", "playtime_forever": 420 }]),
+        json!({}),
     )
     .await;
     app.mock_psn().await;
+    app.mock_vndb_list().await;
     app.mock(
         "POST",
         "/twitch/token",
@@ -296,7 +353,7 @@ async fn syncs_and_matching_never_touch_finished_games() {
     )
     .await;
 
-    for platform in ["steam", "playstation"] {
+    for platform in ["steam", "playstation", "vndb"] {
         let uri = format!("/api/platform-games/sync/{platform}");
         let _: Value = app.ok(Method::POST, &uri, Value::Null).await;
     }
@@ -312,7 +369,7 @@ async fn syncs_and_matching_never_touch_finished_games() {
     let after = app.library().await;
     assert_eq!(after.finished, before.finished);
     assert_eq!(after.games.len(), before.games.len());
-    assert_eq!(after.platform_games.len(), 3);
+    assert_eq!(after.platform_games.len(), 6);
 }
 
 #[tokio::test]
@@ -338,12 +395,8 @@ async fn playstation_merges_play_time_and_trophies() {
 #[tokio::test]
 async fn adding_a_platform_game_links_it_and_survives_a_sync() {
     let app = TestApp::new().await;
-    app.mock(
-        "GET",
-        "/steam_api/IPlayerService/GetOwnedGames/v1/",
-        json!({ "response": { "games": [{ "appid": 10, "name": "Control" }] } }),
-    )
-    .await;
+    app.mock_steam(json!([{ "appid": 10, "name": "Control" }]), json!({}))
+        .await;
     app.mock(
         "GET",
         "/steam_api/IStoreBrowseService/GetItems/v1",
@@ -378,6 +431,79 @@ async fn adding_a_platform_game_links_it_and_survives_a_sync() {
 
     let _: Value = app.ok(Method::POST, sync, Value::Null).await;
     assert_eq!(app.library().await.platform_games[0].game_id, Some(game.id));
+}
+
+#[tokio::test]
+async fn reads_the_vndb_list_with_progress_dates_and_votes() {
+    let app = TestApp::new().await;
+    app.mock_vndb_list().await;
+    let sync = "/api/platform-games/sync/vndb";
+    let _: Value = app.ok(Method::POST, sync, Value::Null).await;
+    let library = app.library().await;
+    let find = |id: &str| library.platform_games.iter().find(|g| g.external_id == id);
+
+    let finished = find("v1").unwrap();
+    assert_eq!(finished.list, AccountList::Finished);
+    assert_eq!(finished.rating, Some(9));
+    assert_eq!(finished.finished_on.unwrap().to_string(), "2020-01-09");
+    assert_eq!(find("v2").unwrap().list, AccountList::Wishlist);
+    assert_eq!(find("v4").unwrap().list, AccountList::Playing);
+    assert!(find("v3").is_none(), "blacklisted");
+    assert!(library.games.is_empty());
+
+    app.mock(
+        "POST",
+        "/vndb/vn",
+        json!({ "results": [{ "id": "v2", "title": "Wanted", "description": "About" }] }),
+    )
+    .await;
+    let game: Game = app
+        .ok(
+            Method::POST,
+            "/api/platform-games/add",
+            json!({ "platform": "vndb", "external_id": "v2", "status": "wishlist" }),
+        )
+        .await;
+    assert_eq!(game.data.vndb_id.as_deref(), Some("v2"));
+    assert_eq!(game.data.summary.as_deref(), Some("About"));
+    assert_eq!(game.data.status, Some(GameStatus::Wishlist));
+}
+
+#[tokio::test]
+async fn reads_the_steam_wishlist_without_owned_games() {
+    let app = TestApp::new().await;
+    app.mock_steam(
+        json!([{ "appid": 10, "name": "Owned" }]),
+        json!({ "items": [
+            { "appid": 10, "date_added": 1700000000 },
+            { "appid": 20, "date_added": 1700000000 }
+        ]}),
+    )
+    .await;
+    app.mock(
+        "GET",
+        "/steam_api/IStoreBrowseService/GetItems/v1",
+        json!({ "response": { "store_items": [
+            { "appid": 10, "name": "Owned" },
+            { "appid": 20, "name": "Wanted", "assets": {
+                "asset_url_format": "steam/apps/20/${FILENAME}", "header": "abc/header.jpg" } }
+        ]}}),
+    )
+    .await;
+    let sync = "/api/platform-games/sync/steam";
+    let _: Value = app.ok(Method::POST, sync, Value::Null).await;
+    let games = app.library().await.platform_games;
+    assert_eq!(games.len(), 2);
+    let wanted = games.iter().find(|g| g.external_id == "20").unwrap();
+    assert_eq!(
+        (wanted.name.as_str(), wanted.list),
+        ("Wanted", AccountList::Wishlist)
+    );
+    let image = wanted.image_url.as_deref().unwrap();
+    assert!(image.ends_with("/steam/apps/20/abc/header.jpg"));
+    assert!(wanted.added_at.is_some());
+    let owned = games.iter().find(|g| g.external_id == "10").unwrap();
+    assert_eq!(owned.list, AccountList::Library);
 }
 
 #[tokio::test]

@@ -1,23 +1,64 @@
-use chrono::NaiveDate;
-use gamelog_shared::{Provider, SearchResult};
-use reqwest::Client;
+use std::collections::HashMap;
+
+use chrono::{DateTime, NaiveDate};
+use gamelog_shared::{AccountList, Platform, PlatformGame, Provider, SearchResult};
+use reqwest::{Client, RequestBuilder, header};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::fetch_json;
-use crate::error::Result;
+use crate::{
+    config::VndbAccount,
+    error::{Error, Result},
+};
 
+const NAME: &str = "VNDB";
+const LIST_PAGE_SIZE: usize = 100;
 /// VNDB users vote 0 (safe) to 2 (explicit); the API returns the average.
 const EXPLICIT_THRESHOLD: f32 = 1.3;
 
+/// Searching is public; only the user's list needs an account.
 pub struct Vndb {
     http: Client,
     api: String,
+    account: Option<VndbAccount>,
 }
 
 #[derive(Deserialize)]
-struct Response {
-    results: Vec<VisualNovel>,
+struct Response<T> {
+    results: Vec<T>,
+    #[serde(default)]
+    more: bool,
+}
+
+#[derive(Deserialize)]
+struct User {
+    id: String,
+}
+
+/// Dates and votes are the user's own; `vn` is the subset of fields a row needs.
+#[derive(Deserialize)]
+struct ListEntry {
+    id: String,
+    /// 10 to 100.
+    vote: Option<u8>,
+    added: i64,
+    started: Option<String>,
+    finished: Option<String>,
+    #[serde(default)]
+    labels: Vec<Label>,
+    vn: ListedNovel,
+}
+
+#[derive(Deserialize)]
+struct Label {
+    id: i64,
+}
+
+#[derive(Deserialize)]
+struct ListedNovel {
+    title: String,
+    image: Option<Image>,
 }
 
 #[derive(Deserialize)]
@@ -51,38 +92,152 @@ struct Image {
     violence: f32,
 }
 
+impl Image {
+    fn is_explicit(&self) -> bool {
+        self.sexual >= EXPLICIT_THRESHOLD || self.violence >= EXPLICIT_THRESHOLD
+    }
+}
+
 #[derive(Deserialize)]
 struct Developer {
     name: String,
 }
 
 impl Vndb {
-    pub fn new(http: Client, api: String) -> Self {
-        Self { http, api }
+    pub fn new(http: Client, api: String, account: Option<VndbAccount>) -> Self {
+        Self { http, api, account }
+    }
+
+    pub fn has_account(&self) -> bool {
+        self.account.is_some()
     }
 
     pub async fn search(&self, query: &str) -> Result<Vec<SearchResult>> {
+        self.novels(json!(["search", "=", query]), "searchrank")
+            .await
+    }
+
+    /// `id` looks like `v97`.
+    pub async fn details(&self, id: &str) -> Result<Option<SearchResult>> {
+        let found = self.novels(json!(["id", "=", id]), "id").await?;
+        Ok(found.into_iter().next())
+    }
+
+    async fn novels(&self, filters: Value, sort: &str) -> Result<Vec<SearchResult>> {
         let body = json!({
-            "filters": ["search", "=", query],
+            "filters": filters,
             "fields": "title, alttitle, titles.title, titles.latin, aliases, released, \
                        image.url, image.sexual, image.violence, description, developers.name, \
                        platforms",
-            "sort": "searchrank",
+            "sort": sort,
             "results": 25,
         });
-        let response: Response = fetch_json(
-            "VNDB",
-            self.http.post(format!("{}/vn", self.api)).json(&body),
-        )
-        .await?;
+        let response: Response<VisualNovel> =
+            fetch_json(NAME, self.http.post(format!("{}/vn", self.api)).json(&body)).await?;
         Ok(response
             .results
             .into_iter()
             .map(SearchResult::from)
             .collect())
     }
+
+    /// The whole list of the user: wishlist, progress, dates and votes.
+    pub async fn account_games(&self) -> Result<Vec<PlatformGame>> {
+        let account = self.account.as_ref().ok_or(Error::NotConfigured(NAME))?;
+        let user = self.user_id(account).await?;
+        let mut games = Vec::new();
+        for page in 1.. {
+            let body = json!({
+                "user": user,
+                "fields": "vote, added, started, finished, labels.id, vn.title, \
+                           vn.image.url, vn.image.sexual, vn.image.violence",
+                "sort": "added",
+                "reverse": true,
+                "results": LIST_PAGE_SIZE,
+                "page": page,
+            });
+            let request = self.http.post(format!("{}/ulist", self.api)).json(&body);
+            let response: Response<ListEntry> =
+                fetch_json(NAME, authorize(request, account)).await?;
+            games.extend(
+                response
+                    .results
+                    .into_iter()
+                    .filter_map(ListEntry::into_game),
+            );
+            if !response.more {
+                break;
+            }
+        }
+        Ok(games)
+    }
+
+    async fn user_id(&self, account: &VndbAccount) -> Result<String> {
+        let name = account.user.as_str();
+        let is_id = name
+            .strip_prefix('u')
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()));
+        if is_id {
+            return Ok(name.to_owned());
+        }
+        // The reply has the query as its only key, with `null` when nobody has that name.
+        let found: HashMap<String, Option<User>> = fetch_json(
+            NAME,
+            self.http
+                .get(format!("{}/user", self.api))
+                .query(&[("q", name)]),
+        )
+        .await?;
+        found
+            .into_values()
+            .flatten()
+            .next()
+            .map(|user| user.id)
+            .ok_or_else(|| Error::upstream(NAME, "user not found; check VNDB_USER"))
+    }
 }
 
+fn authorize(request: RequestBuilder, account: &VndbAccount) -> RequestBuilder {
+    match &account.token {
+        Some(token) => request.header(header::AUTHORIZATION, format!("Token {token}")),
+        None => request,
+    }
+}
+
+impl ListEntry {
+    /// `None` for blacklisted novels: the user asked not to see them.
+    fn into_game(self) -> Option<PlatformGame> {
+        Some(PlatformGame {
+            list: account_list(&self.labels)?,
+            image_explicit: self.vn.image.as_ref().is_some_and(Image::is_explicit),
+            image_url: self.vn.image.map(|image| image.url),
+            added_at: DateTime::from_timestamp(self.added, 0),
+            started_on: self.started.as_deref().and_then(|date| date.parse().ok()),
+            finished_on: self.finished.as_deref().and_then(|date| date.parse().ok()),
+            rating: self.vote.map(|vote| ((vote + 5) / 10).clamp(1, 10)),
+            ..PlatformGame::new(Platform::Vndb, self.id, self.vn.title)
+        })
+    }
+}
+
+/// VNDB has fixed ids for its own labels. A novel can have several, so the one that says the
+/// most about now wins. Custom labels are ignored.
+fn account_list(labels: &[Label]) -> Option<AccountList> {
+    const BLACKLIST: i64 = 6;
+    let has = |id| labels.iter().any(|label| label.id == id);
+    let known = [
+        (1, AccountList::Playing),
+        (2, AccountList::Finished),
+        (3, AccountList::Paused),
+        (4, AccountList::Dropped),
+        (5, AccountList::Wishlist),
+    ];
+    match known.into_iter().find(|(id, _)| has(*id)) {
+        Some((_, list)) => Some(list),
+        None if has(BLACKLIST) => None,
+        None => Some(AccountList::Library),
+    }
+}
 impl From<VisualNovel> for SearchResult {
     fn from(vn: VisualNovel) -> Self {
         let alternative_titles = vn
@@ -101,9 +256,7 @@ impl From<VisualNovel> for SearchResult {
             external_id: vn.id,
             title: vn.title,
             alternative_titles,
-            cover_explicit: vn.image.as_ref().is_some_and(|image| {
-                image.sexual >= EXPLICIT_THRESHOLD || image.violence >= EXPLICIT_THRESHOLD
-            }),
+            cover_explicit: vn.image.as_ref().is_some_and(Image::is_explicit),
             cover_url: vn.image.map(|image| image.url),
             hero_url: None,
             summary: vn.description.as_deref().map(strip_markup),

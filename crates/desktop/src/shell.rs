@@ -40,6 +40,7 @@ pub struct Shell {
     search: Entity<SearchView>,
     steam: Entity<PlatformView>,
     playstation: Entity<PlatformView>,
+    vndb: Entity<PlatformView>,
     stats: Entity<StatsView>,
     settings: Entity<SettingsView>,
     last_route: Route,
@@ -55,6 +56,7 @@ impl Shell {
             search: cx.new(|cx| SearchView::new(search_input.clone(), cx)),
             steam: cx.new(|cx| PlatformView::new(Platform::Steam, window, cx)),
             playstation: cx.new(|cx| PlatformView::new(Platform::Playstation, window, cx)),
+            vndb: cx.new(|cx| PlatformView::new(Platform::Vndb, window, cx)),
             stats: cx.new(|_| StatsView::default()),
             settings: cx.new(|cx| SettingsView::new(window, cx)),
             _state_changed: cx.observe_in(
@@ -184,6 +186,7 @@ impl Shell {
             .child(nav_heading("Contas").mt_4())
             .child(account(Platform::Steam, IconName::Monitor))
             .child(account(Platform::Playstation, IconName::Gamepad2))
+            .child(account(Platform::Vndb, IconName::BookOpen))
             .child(div().flex_1())
             .child(nav_item(
                 Route::Settings,
@@ -233,6 +236,7 @@ impl Shell {
                 Route::Library => self.library.clone().into_any_element(),
                 Route::Search => self.search.clone().into_any_element(),
                 Route::Platform(Platform::Steam) => self.steam.clone().into_any_element(),
+                Route::Platform(Platform::Vndb) => self.vndb.clone().into_any_element(),
                 Route::Platform(Platform::Playstation) => {
                     self.playstation.clone().into_any_element()
                 }

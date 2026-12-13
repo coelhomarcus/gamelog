@@ -10,8 +10,8 @@ use axum::{
 };
 use gamelog_shared::{
     AddPlatformGame, Artwork, ArtworkKind, FinishedEntry, FinishedInput, Game, GameInput,
-    ImportReport, IntegrationStatus, Library, MatchReport, Platform, Provider, SearchResult,
-    SyncReport,
+    GameStatus, ImportReport, IntegrationStatus, Library, MatchReport, Platform, Provider,
+    SearchResult, SyncReport,
 };
 use serde::Deserialize;
 use subtle::ConstantTimeEq;
@@ -186,7 +186,7 @@ async fn sync_platform(
     State(state): State<AppState>,
     Path(platform): Path<Platform>,
 ) -> Result<Json<SyncReport>> {
-    let games = state.integrations.owned_games(platform).await?;
+    let games = state.integrations.account_games(platform).await?;
     state.db.replace_platform_games(platform, &games).await?;
     Ok(Json(SyncReport { total: games.len() }))
 }
@@ -206,6 +206,9 @@ async fn add_platform_game(
                 title: found.name,
                 status: request.status,
                 platform: found.system,
+                started_on: found
+                    .started_on
+                    .filter(|_| request.status == Some(GameStatus::Playing)),
                 ..Default::default()
             };
             match request.platform {
@@ -220,6 +223,16 @@ async fn add_platform_game(
                     }
                 }
                 Platform::Playstation => input.cover_url = found.image_url,
+                Platform::Vndb => {
+                    input.cover_url = found.image_url;
+                    input.cover_explicit = found.image_explicit;
+                    input.vndb_id = Some(request.external_id.clone());
+                    if let Ok(Some(details)) =
+                        state.integrations.visual_novel(&request.external_id).await
+                    {
+                        details.apply_to(&mut input);
+                    }
+                }
             }
             state.db.create_game(&clean_game(input)?).await?
         }

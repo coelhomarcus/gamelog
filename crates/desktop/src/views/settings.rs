@@ -312,15 +312,15 @@ fn integrations(cx: &App) -> impl IntoElement {
         },
         Integration {
             name: "VNDB",
-            purpose: "Visual novels",
-            setup: "Não precisa de chave.",
-            link: None,
+            purpose: "Sua lista, progresso e wishlist. A busca de visual novels funciona sem configurar",
+            setup: "Defina VNDB_USER com seu nome de usuário ou id. Se a lista for privada, crie um token no seu perfil, em Applications, e defina também VNDB_TOKEN.",
+            link: Some(("Abrir o VNDB", "https://vndb.org")),
             active: status.vndb,
         },
         Integration {
             name: "Steam",
-            purpose: "Seus jogos e horas. A busca na loja funciona sem chave",
-            setup: "Defina STEAM_API_KEY e STEAM_ID, e deixe os detalhes de jogos públicos no perfil.",
+            purpose: "Seus jogos, horas e wishlist. A busca na loja funciona sem chave",
+            setup: "Defina STEAM_API_KEY e STEAM_ID, e deixe os detalhes de jogos públicos no perfil. A wishlist também precisa estar pública.",
             link: Some(("Chave da Steam", "https://steamcommunity.com/dev/apikey")),
             active: status.steam,
         },
@@ -378,13 +378,13 @@ fn integrations(cx: &App) -> impl IntoElement {
                             h_flex()
                                 .gap_2()
                                 .child(div().font_weight(FontWeight::MEDIUM).child(item.name))
-                                .child(
-                                    div().text_color(color(theme::MUTED)).child(if item.active {
+                                .child(div().text_color(color(theme::MUTED)).child(
+                                    if item.active {
                                         "Ativo"
                                     } else {
-                                        "Sem chave"
-                                    }),
-                                ),
+                                        "Não configurado"
+                                    },
+                                )),
                         )
                         .child(div().text_color(color(theme::MUTED)).child(item.purpose))
                         .when(!item.active, |this| {

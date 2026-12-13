@@ -91,7 +91,7 @@ impl Integrations {
                 endpoints.twitch,
                 credentials.igdb,
             ),
-            vndb: vndb::Vndb::new(http.clone(), endpoints.vndb),
+            vndb: vndb::Vndb::new(http.clone(), endpoints.vndb, credentials.vndb),
             steam: steam::Steam::new(
                 http.clone(),
                 endpoints.steam_store,
@@ -115,7 +115,7 @@ impl Integrations {
     pub fn status(&self) -> IntegrationStatus {
         IntegrationStatus {
             igdb: self.igdb.is_configured(),
-            vndb: true,
+            vndb: self.vndb.has_account(),
             steam: self.steam.is_configured(),
             playstation: self.playstation.is_configured(),
             steamgriddb: self.steamgriddb.is_configured(),
@@ -130,10 +130,12 @@ impl Integrations {
         }
     }
 
-    pub async fn owned_games(&self, platform: Platform) -> Result<Vec<PlatformGame>> {
+    /// Everything the account reports, wishlist included.
+    pub async fn account_games(&self, platform: Platform) -> Result<Vec<PlatformGame>> {
         match platform {
-            Platform::Steam => self.steam.owned_games().await,
+            Platform::Steam => self.steam.account_games().await,
             Platform::Playstation => self.playstation.played_games().await,
+            Platform::Vndb => self.vndb.account_games().await,
         }
     }
 
@@ -149,6 +151,11 @@ impl Integrations {
     /// Metadata for a known Steam app.
     pub async fn steam_app(&self, app_id: i64) -> Result<Option<SearchResult>> {
         Ok(self.steam.details(&[app_id]).await?.into_iter().next())
+    }
+
+    /// Metadata for a known visual novel.
+    pub async fn visual_novel(&self, id: &str) -> Result<Option<SearchResult>> {
+        self.vndb.details(id).await
     }
 }
 

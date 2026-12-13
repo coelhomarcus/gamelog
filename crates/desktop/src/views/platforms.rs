@@ -1,7 +1,7 @@
 //! Games reported by one connected account. Nothing here enters the catalogue until the user
 //! adds it.
 
-use gamelog_shared::{AddPlatformGame, GameStatus, Platform, PlatformGame};
+use gamelog_shared::{AccountList, AddPlatformGame, GameStatus, Platform, PlatformGame};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, Icon, WindowExt as _,
@@ -19,6 +19,7 @@ use crate::{
     images::{self, ImageSize},
     state::{AppState, Route, change, submit},
     theme::{self, color},
+    views::finished_form::FinishedForm,
     widgets::{chip, empty_state, page_header, tag},
 };
 
@@ -27,6 +28,8 @@ const ROW_HEIGHT: Pixels = px(64.);
 pub struct PlatformView {
     platform: Platform,
     search: Entity<InputState>,
+    /// `None` shows every list.
+    list: Option<AccountList>,
     only_new: bool,
     syncing: bool,
     scroll: UniformListScrollHandle,
@@ -37,6 +40,8 @@ pub struct PlatformView {
 struct Row {
     game: PlatformGame,
     same_title: Option<i64>,
+    /// The linked game already has an entry in "Jogos Zerados".
+    finished_here: bool,
 }
 
 impl PlatformView {
@@ -50,6 +55,7 @@ impl PlatformView {
                 }
             }),
             search,
+            list: None,
             only_new: false,
             syncing: false,
             scroll: UniformListScrollHandle::new(),
@@ -100,9 +106,13 @@ impl PlatformView {
             .platform_games
             .iter()
             .filter(|game| game.platform == self.platform)
+            .filter(|game| self.list.is_none_or(|list| game.list == list))
             .filter(|game| !self.only_new || game.game_id.is_none())
             .filter(|game| format::matches(&game.name, &query))
             .map(|game| Row {
+                finished_here: game
+                    .game_id
+                    .is_some_and(|id| state.finished_of(id).next().is_some()),
                 same_title: by_title.get(&format::fold(&game.name)).copied(),
                 game: game.clone(),
             })
@@ -116,13 +126,34 @@ impl Render for PlatformView {
         let configured = match self.platform {
             Platform::Steam => state.integrations.steam,
             Platform::Playstation => state.integrations.playstation,
+            Platform::Vndb => state.integrations.vndb,
         };
-        let total = state
-            .library
-            .platform_games
-            .iter()
-            .filter(|game| game.platform == self.platform)
-            .count();
+        let count = |list: Option<AccountList>| {
+            let games = state.library.platform_games.iter();
+            games
+                .filter(|game| game.platform == self.platform)
+                .filter(|game| list.is_none_or(|list| game.list == list))
+                .count()
+        };
+        let total = count(None);
+        let lists: Vec<(Option<AccountList>, String)> = AccountList::ALL
+            .into_iter()
+            .map(|list| (list, count(Some(list))))
+            // The list being shown stays, even if a sync has just emptied it.
+            .filter(|(list, count)| *count > 0 || self.list == Some(*list))
+            .map(|(list, count)| {
+                let label = format::account_list(self.platform, list);
+                (Some(list), format!("{label} {count}"))
+            })
+            .collect();
+        // One list alone would only repeat the total.
+        let lists = if lists.len() > 1 || self.list.is_some() {
+            std::iter::once((None, format!("Todos {total}")))
+                .chain(lists)
+                .collect()
+        } else {
+            vec![]
+        };
         let syncing = self.syncing;
         let disconnected = !configured && total == 0;
         let rows = self.rows(cx);
@@ -173,7 +204,11 @@ impl Render for PlatformView {
             .child(
                 page_header(
                     format::platform(self.platform),
-                    "Jogos da sua conta. Só entra no catálogo o que você adicionar.",
+                    if self.platform == Platform::Vndb {
+                        "Sua lista de visual novels. Só entra no catálogo o que você adicionar."
+                    } else {
+                        "Jogos da sua conta. Só entra no catálogo o que você adicionar."
+                    },
                 )
                 .child(
                     Button::new("sync")
@@ -189,6 +224,7 @@ impl Render for PlatformView {
                 this.child(
                     h_flex()
                         .flex_none()
+                        .flex_wrap()
                         .gap_2()
                         .child(
                             div().w(px(240.)).child(
@@ -197,6 +233,15 @@ impl Render for PlatformView {
                                     .cleanable(true),
                             ),
                         )
+                        .children(lists.into_iter().enumerate().map(|(index, (list, label))| {
+                            chip(("list", index), label, self.list == list).on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.list = list;
+                                    cx.notify();
+                                },
+                            ))
+                        }))
+                        .child(div().w(px(1.)).h(px(20.)).bg(color(theme::BORDER)))
                         .child(
                             chip("only-new", "Fora do catálogo", self.only_new).on_click(
                                 cx.listener(|this, _, _, cx| {
@@ -213,14 +258,17 @@ impl Render for PlatformView {
 
 fn render_row(index: usize, row: &Row, cx: &mut App) -> AnyElement {
     let game = &row.game;
+    let hidden = game.image_explicit && !AppState::get(cx).config.show_explicit_covers;
     let image = game
         .image_url
         .as_deref()
+        .filter(|_| !hidden)
         .and_then(|url| images::load(url, ImageSize::Cover, cx));
-    // Steam images are banners, PlayStation ones are square.
+    // Steam images are banners, PlayStation ones are square, VNDB ones are covers.
     let image_width = match game.platform {
         Platform::Steam => px(102.),
         Platform::Playstation => px(48.),
+        Platform::Vndb => px(34.),
     };
     h_flex()
         .h(ROW_HEIGHT)
@@ -269,37 +317,68 @@ fn render_row(index: usize, row: &Row, cx: &mut App) -> AnyElement {
                         .gap_3()
                         .text_sm()
                         .text_color(color(theme::MUTED))
-                        .child(format::playtime(game.playtime_minutes))
-                        .children(
-                            game.trophy_progress
-                                .map(|progress| format!("{progress}% dos troféus")),
-                        )
-                        .children(
-                            game.last_played_at
-                                .map(|date| format::date(date.date_naive())),
-                        ),
+                        .children(account_details(game)),
                 ),
         )
         .children(row_actions(index, row))
         .into_any_element()
 }
 
+/// What the account knows about a game, in words.
+pub fn account_details(game: &PlatformGame) -> Vec<String> {
+    let mut details = Vec::new();
+    // Steam and PlayStation only tell a wishlist from the rest, and the rest has play time.
+    if game.platform == Platform::Vndb || game.list == AccountList::Wishlist {
+        details.push(match game.list {
+            AccountList::Library => "Na sua lista".to_owned(),
+            AccountList::Playing => "Lendo".to_owned(),
+            AccountList::Finished => "Terminado".to_owned(),
+            AccountList::Paused => "Pausado".to_owned(),
+            AccountList::Dropped => "Largado".to_owned(),
+            AccountList::Wishlist => match game.added_at {
+                Some(date) => format!("Na wishlist desde {}", format::date(date.date_naive())),
+                None => "Na wishlist".to_owned(),
+            },
+        });
+    } else {
+        details.push(format::playtime(game.playtime_minutes));
+    }
+    details.extend(
+        game.trophy_progress
+            .map(|progress| format!("{progress}% dos troféus")),
+    );
+    details.extend(
+        game.last_played_at
+            .map(|date| format!("Última vez em {}", format::date(date.date_naive()))),
+    );
+    details.extend(match (game.started_on, game.finished_on) {
+        (Some(start), Some(finish)) => Some(format!(
+            "{} a {}",
+            format::date(start),
+            format::date(finish)
+        )),
+        (Some(start), None) => Some(format!("Desde {}", format::date(start))),
+        (None, Some(finish)) => Some(format!("Em {}", format::date(finish))),
+        (None, None) => None,
+    });
+    details.extend(game.rating.map(|rating| format!("Nota {rating}")));
+    details
+}
+
 fn row_actions(index: usize, row: &Row) -> Vec<Button> {
+    let finished_there = row.game.list == AccountList::Finished;
     if let Some(id) = row.game.game_id {
-        return vec![
-            Button::new(("open", index))
-                .ghost()
-                .label("Ver no catálogo")
-                .on_click(move |_, _, cx| AppState::navigate(Route::Game(id), cx)),
-        ];
+        let open = Button::new(("open", index))
+            .ghost()
+            .label("Ver no catálogo")
+            .on_click(move |_, _, cx| AppState::navigate(Route::Game(id), cx));
+        if !finished_there || row.finished_here {
+            return vec![open];
+        }
+        return vec![open, add_finished(index, &row.game)];
     }
     let add = |id: &'static str, label: &'static str, game_id, status| {
-        let request = AddPlatformGame {
-            platform: row.game.platform,
-            external_id: row.game.external_id.clone(),
-            game_id,
-            status,
-        };
+        let request = add_request(&row.game, game_id, status);
         Button::new((id, index))
             .label(label)
             .on_click(move |_, window, cx| {
@@ -309,11 +388,47 @@ fn row_actions(index: usize, row: &Row) -> Vec<Button> {
                 });
             })
     };
-    match row.same_title {
-        Some(id) => vec![add("link", "Vincular ao catálogo", Some(id), None)],
-        None => vec![
-            add("add", "Só catalogar", None, None).ghost(),
-            add("backlog", "Pôr no backlog", None, Some(GameStatus::Backlog)),
-        ],
+    if let Some(id) = row.same_title {
+        return vec![add("link", "Vincular ao catálogo", Some(id), None)];
+    }
+    let main = match row.game.list {
+        AccountList::Finished => add_finished(index, &row.game),
+        AccountList::Wishlist => add(
+            "wishlist",
+            "Pôr nos desejos",
+            None,
+            Some(GameStatus::Wishlist),
+        ),
+        AccountList::Playing => add("playing", "Pôr em jogando", None, Some(GameStatus::Playing)),
+        AccountList::Paused => add("paused", "Pôr em pausados", None, Some(GameStatus::Paused)),
+        AccountList::Dropped => add(
+            "dropped",
+            "Pôr em largados",
+            None,
+            Some(GameStatus::Dropped),
+        ),
+        AccountList::Library => add("backlog", "Pôr no backlog", None, Some(GameStatus::Backlog)),
+    };
+    vec![add("add", "Só catalogar", None, None).ghost(), main]
+}
+
+/// Opens the form for the user to confirm the playthrough.
+fn add_finished(index: usize, game: &PlatformGame) -> Button {
+    let source = game.clone();
+    Button::new(("finish", index))
+        .label("Adicionar aos zerados")
+        .on_click(move |_, window, cx| FinishedForm::open_from_account(&source, window, cx))
+}
+
+fn add_request(
+    game: &PlatformGame,
+    game_id: Option<i64>,
+    status: Option<GameStatus>,
+) -> AddPlatformGame {
+    AddPlatformGame {
+        platform: game.platform,
+        external_id: game.external_id.clone(),
+        game_id,
+        status,
     }
 }

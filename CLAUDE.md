@@ -50,8 +50,9 @@ provider; it only talks to our backend. Provider credentials live only on the se
    variant on purpose: do not add one. `tests/api.rs` guards this rule.
 2. A game may be finished many times (replays, other platforms): one `Game`, many
    `FinishedEntry`.
-3. Platform syncs (Steam, PlayStation) write only to `platform_games`. A synced game enters
-   the catalogue only when the user clicks to add it.
+3. Account syncs (Steam, PlayStation, VNDB) write only to `platform_games`. A synced game
+   enters the catalogue only when the user clicks to add it. `AccountList::Finished` is what
+   VNDB says; it may prefill the form for "Jogos Zerados", which the user still has to save.
 4. Automatic metadata matching accepts a single unambiguous title match. When in doubt it
    does nothing and lets the user choose.
 5. Never invent data. Unknown dates and ratings stay empty.
@@ -72,8 +73,8 @@ provider; it only talks to our backend. Provider credentials live only on the se
 | Provider     | Used for                       | Credentials (server env)                     |
 | ------------ | ------------------------------ | -------------------------------------------- |
 | IGDB         | Metadata, covers               | `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET`       |
-| VNDB         | Visual novel metadata, covers  | none                                         |
-| Steam        | Store search, owned games      | `STEAM_API_KEY`, `STEAM_ID` (sync only)      |
+| VNDB         | Metadata, covers, user's list  | `VNDB_USER`, `VNDB_TOKEN` (list only)        |
+| Steam        | Store search, games, wishlist  | `STEAM_API_KEY`, `STEAM_ID` (sync only)      |
 | PlayStation  | Played games, trophies         | `PSN_NPSSO` (unofficial API, expires ~60 d)  |
 | SteamGridDB  | Alternative covers and heroes  | `STEAMGRIDDB_API_KEY`                        |
 
