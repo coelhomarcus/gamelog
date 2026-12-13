@@ -18,8 +18,9 @@ use gamelog_server::{
     routes::{AppState, router},
 };
 use gamelog_shared::{
-    AccountList, Artwork, FinishedEntry, Game, GameStatus, ImportReport, Library, MatchReport,
-    PlatformGame, SearchResult, StorePrice, SyncReport, TimeSource,
+    AccountList, AchievementReport, Artwork, FinishedEntry, Game, GameStatus, ImportReport,
+    Library, MatchReport, Platform, PlatformGame, SearchResult, StorePrice, SyncReport, TimeSource,
+    TrophyGrade,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -970,4 +971,161 @@ async fn steam_prices_come_in_reais_and_are_kept_for_a_while() {
         assert_eq!(prices[0].current_formatted, "R$ 99,95");
         assert_eq!(prices[0].discount_percent, 50);
     }
+}
+
+impl TestApp {
+    async fn mock_family(&self, apps: Value) {
+        self.mock(
+            "GET",
+            "/steam_api/IFamilyGroupsService/GetFamilyGroupForUser/v1/",
+            json!({ "response": { "family_groupid": "555", "is_not_member_of_any_group": false } }),
+        )
+        .await;
+        Mock::given(method("GET"))
+            .and(path(
+                "/steam_api/IFamilyGroupsService/GetSharedLibraryApps/v1/",
+            ))
+            .and(query_param("family_groupid", "555"))
+            .and(query_param("key", "steam-key"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({ "response": { "apps": apps } })),
+            )
+            .mount(&self.providers)
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn steam_family_games_are_synced_and_kept_when_the_family_fails() {
+    let app = TestApp::new().await;
+    let me = "76561190000000001";
+    app.mock_steam(json!([{ "appid": 10, "name": "Control" }]), json!({}))
+        .await;
+    app.mock_family(json!([
+        { "appid": 20, "name": "Lent", "owner_steamids": ["76561190000000002"], "exclude_reason": 0 },
+        { "appid": 30, "name": "Kept by owner", "owner_steamids": ["76561190000000002"], "exclude_reason": 1 },
+        { "appid": 40, "name": "Mine too", "owner_steamids": [me], "exclude_reason": 0 },
+        { "appid": 10, "name": "Control", "owner_steamids": [76561190000000002_i64] }
+    ]))
+    .await;
+    let sync = "/api/platform-games/sync/steam";
+    let report: SyncReport = app.ok(Method::POST, sync, Value::Null).await;
+    assert_eq!(report.family_error, None);
+    let steam = |library: Library| -> Vec<(String, bool)> {
+        let mut games: Vec<_> = library
+            .platform_games
+            .into_iter()
+            .map(|game| (game.external_id, game.shared))
+            .collect();
+        games.sort();
+        games
+    };
+    let expected = [("10".to_owned(), false), ("20".to_owned(), true)];
+    assert_eq!(steam(app.library().await), expected);
+
+    app.providers.reset().await;
+    app.mock_steam(json!([{ "appid": 10, "name": "Control" }]), json!({}))
+        .await;
+    Mock::given(method("GET"))
+        .and(path(
+            "/steam_api/IFamilyGroupsService/GetFamilyGroupForUser/v1/",
+        ))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&app.providers)
+        .await;
+    let report: SyncReport = app.ok(Method::POST, sync, Value::Null).await;
+    assert!(report.family_error.unwrap().contains("Steam family"));
+    assert_eq!(steam(app.library().await), expected);
+}
+
+#[tokio::test]
+async fn achievements_come_from_steam_and_playstation() {
+    let app = TestApp::new().await;
+    app.mock_steam(json!([{ "appid": 10, "name": "Astro Bot" }]), json!({}))
+        .await;
+    app.mock_psn().await;
+    for platform in ["steam", "playstation"] {
+        let uri = format!("/api/platform-games/sync/{platform}");
+        let _: Value = app.ok(Method::POST, &uri, Value::Null).await;
+    }
+    let game = app.create_game(json!({ "title": "Astro Bot" })).await;
+    for (platform, external_id) in [("steam", "10"), ("playstation", "PPSA1")] {
+        let link = json!({ "platform": platform, "external_id": external_id,
+                           "game_id": game.id, "finished_id": null });
+        let _: PlatformGame = app.ok(Method::PUT, "/api/platform-games/link", link).await;
+    }
+
+    app.mock(
+        "GET",
+        "/steam_api/ISteamUserStats/GetSchemaForGame/v2/",
+        json!({ "game": { "availableGameStats": { "achievements": [
+            { "name": "A1", "displayName": "Primeiro passo", "description": "Comece",
+              "icon": "https://cdn/a1.jpg", "icongray": "https://cdn/a1g.jpg", "hidden": 0 },
+            { "name": "A2", "displayName": "Segredo", "icon": "https://cdn/a2.jpg",
+              "icongray": "https://cdn/a2g.jpg", "hidden": 1 }
+        ] } } }),
+    )
+    .await;
+    app.mock(
+        "GET",
+        "/steam_api/ISteamUserStats/GetPlayerAchievements/v1/",
+        json!({ "playerstats": { "success": true, "achievements": [
+            { "apiname": "A1", "achieved": 1, "unlocktime": 1700000000 },
+            { "apiname": "A2", "achieved": 0, "unlocktime": 0 }
+        ] } }),
+    )
+    .await;
+    app.mock(
+        "GET",
+        "/steam_api/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2/",
+        json!({ "achievementpercentages": { "achievements": [
+            { "name": "A1", "percent": "81.5" }, { "name": "A2", "percent": 3.25 }
+        ] } }),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path(
+            "/psn_api/trophy/v1/npCommunicationIds/N1/trophyGroups/all/trophies",
+        ))
+        .and(query_param("npServiceName", "trophy2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "trophies": [
+            { "trophyId": 0, "trophyHidden": false, "trophyType": "platinum",
+              "trophyName": "Platina", "trophyDetail": "Tudo", "trophyIconUrl": "https://psn/0.png" }
+        ] })))
+        .mount(&app.providers)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(
+            "/psn_api/trophy/v1/users/me/npCommunicationIds/N1/trophyGroups/all/trophies",
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "trophies": [
+            { "trophyId": 0, "earned": true, "earnedDateTime": "2026-06-20T10:00:00Z",
+              "trophyEarnedRate": "12.5" }
+        ] })),
+        )
+        .mount(&app.providers)
+        .await;
+
+    let uri = format!("/api/games/{}/achievements", game.id);
+    let report: AchievementReport = app.ok(Method::GET, &uri, Value::Null).await;
+    assert_eq!(report.errors, Vec::<String>::new());
+    let steam = report
+        .sets
+        .iter()
+        .find(|set| set.platform == Platform::Steam)
+        .unwrap();
+    let first = &steam.achievements[0];
+    assert!(first.unlocked && first.unlocked_at.is_some());
+    assert_eq!(first.rarity, Some(81.5));
+    let secret = &steam.achievements[1];
+    assert!(secret.hidden && !secret.unlocked);
+    assert_eq!(secret.icon_url.as_deref(), Some("https://cdn/a2g.jpg"));
+    let psn = report
+        .sets
+        .iter()
+        .find(|set| set.platform == Platform::Playstation)
+        .unwrap();
+    assert_eq!(psn.achievements[0].grade, Some(TrophyGrade::Platinum));
+    assert!(psn.achievements[0].unlocked);
 }

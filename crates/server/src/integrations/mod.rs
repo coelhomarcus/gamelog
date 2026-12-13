@@ -10,8 +10,8 @@ mod vndb;
 use std::time::Duration;
 
 use gamelog_shared::{
-    Artwork, ArtworkKind, IntegrationStatus, Platform, PlatformGame, Provider, SearchResult,
-    StorePrice, TimeToBeat,
+    AchievementReport, AchievementSet, Artwork, ArtworkKind, IntegrationStatus, Platform,
+    PlatformGame, Provider, SearchResult, StorePrice, TimeToBeat,
 };
 use reqwest::{Client, RequestBuilder, redirect};
 use serde::de::DeserializeOwned;
@@ -85,6 +85,8 @@ pub struct AccountGames {
     pub games: Vec<PlatformGame>,
     /// Set when only the wishlist failed, which is no reason to lose the rest.
     pub wishlist_error: Option<String>,
+    /// Set when only the games lent by the Steam family failed.
+    pub family_error: Option<String>,
 }
 
 impl From<Vec<PlatformGame>> for AccountGames {
@@ -92,6 +94,7 @@ impl From<Vec<PlatformGame>> for AccountGames {
         Self {
             games,
             wishlist_error: None,
+            family_error: None,
         }
     }
 }
@@ -170,7 +173,7 @@ impl Integrations {
     /// Everything the account reports, wishlist included.
     pub async fn account_games(&self, platform: Platform) -> Result<AccountGames> {
         match platform {
-            Platform::Steam => self.steam.account_games().await.map(AccountGames::from),
+            Platform::Steam => self.steam.account_games().await,
             Platform::Playstation => self.playstation.account_games().await,
             Platform::Vndb => self.vndb.account_games().await.map(AccountGames::from),
         }
@@ -198,6 +201,39 @@ impl Integrations {
     /// Games of HowLongToBeat that may be the one searched for, with their times.
     pub async fn search_hltb(&self, query: &str) -> Result<Vec<HltbGame>> {
         self.hltb.search(query).await
+    }
+
+    /// Achievements and trophies of the account games linked to one catalogue game. An account
+    /// that fails is reported and the others are still read.
+    pub async fn achievements(&self, linked: &[PlatformGame]) -> AchievementReport {
+        let mut report = AchievementReport::default();
+        for game in linked {
+            let result = match game.platform {
+                Platform::Steam => match game.external_id.parse() {
+                    Ok(app_id) => self.steam.achievements(app_id).await,
+                    Err(_) => continue,
+                },
+                Platform::Playstation => match &game.trophy_id {
+                    Some(trophy_id) => {
+                        let ps5 = game.system.as_deref() == Some("PS5");
+                        self.playstation.trophies(trophy_id, ps5).await
+                    }
+                    None => continue,
+                },
+                Platform::Vndb => continue,
+            };
+            match result {
+                Ok(achievements) if achievements.is_empty() => {}
+                Ok(achievements) => report.sets.push(AchievementSet {
+                    platform: game.platform,
+                    external_id: game.external_id.clone(),
+                    name: game.name.clone(),
+                    achievements,
+                }),
+                Err(error) => report.errors.push(error.to_string()),
+            }
+        }
+        report
     }
 
     /// What Steam charges now for each app it sells.

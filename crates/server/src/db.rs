@@ -134,6 +134,8 @@ struct PlatformGameRow {
     finished_id: Option<i64>,
     unlinked: bool,
     hidden: bool,
+    shared: bool,
+    trophy_id: Option<String>,
 }
 
 impl PlatformGameRow {
@@ -158,6 +160,8 @@ impl PlatformGameRow {
             finished_id: self.finished_id,
             unlinked: self.unlinked,
             hidden: self.hidden,
+            shared: self.shared,
+            trophy_id: self.trophy_id,
         })
     }
 }
@@ -391,12 +395,13 @@ impl Db {
     }
 
     /// Replaces what `platform` reported before, keeping the links the user made.
-    /// `keep_wishlist` is for a sync that could not read it.
+    /// `keep_wishlist` and `keep_shared` are for a sync that could not read them.
     pub async fn replace_platform_games(
         &self,
         platform: Platform,
         games: &[PlatformGame],
         keep_wishlist: bool,
+        keep_shared: bool,
     ) -> Result<()> {
         let mut transaction = self.pool.begin().await?;
         let links: Vec<(String, Option<i64>, Option<i64>, bool)> = sqlx::query_as(
@@ -415,10 +420,11 @@ impl Db {
 
         sqlx::query(
             "DELETE FROM platform_games
-             WHERE platform = $1 AND NOT ($2 AND list = 'wishlist')",
+             WHERE platform = $1 AND NOT ($2 AND list = 'wishlist') AND NOT ($3 AND shared)",
         )
         .bind(platform.as_str())
         .bind(keep_wishlist)
+        .bind(keep_shared)
         .execute(&mut *transaction)
         .await?;
         // One statement for many rows: the database may be a network away.
@@ -427,7 +433,7 @@ impl Db {
                 "INSERT INTO platform_games (platform, external_id, name, list, image_url,
                      image_explicit, playtime_minutes, last_played_at, trophy_progress, system,
                      added_at, started_on, finished_on, rating, alternative_titles, game_id,
-                     finished_id, unlinked) ",
+                     finished_id, unlinked, shared, trophy_id) ",
             );
             insert.push_values(chunk, |mut row, game| {
                 let (game_id, finished_id, unlinked) =
@@ -449,7 +455,9 @@ impl Db {
                     .push_bind(Json(&game.alternative_titles))
                     .push_bind(game_id)
                     .push_bind(finished_id)
-                    .push_bind(unlinked);
+                    .push_bind(unlinked)
+                    .push_bind(game.shared)
+                    .push_bind(&game.trophy_id);
             });
             insert
                 .push(" ON CONFLICT DO NOTHING")
@@ -509,6 +517,22 @@ impl Db {
         .await?;
         found(result.rows_affected(), "platform game")?;
         self.platform_game(link.platform, &link.external_id).await
+    }
+
+    /// The account games linked to a catalogue game.
+    pub async fn platform_games_of(&self, game_id: i64) -> Result<Vec<PlatformGame>> {
+        let rows: Vec<PlatformGameRow> = sqlx::query_as(concat!(
+            "SELECT * FROM ",
+            platform_games!(),
+            " WHERE game_id = $1 ORDER BY platform, name"
+        ))
+        .bind(game_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(PlatformGameRow::into_domain)
+            .collect())
     }
 
     pub async fn hide_platform_game(&self, request: &HidePlatformGame) -> Result<PlatformGame> {

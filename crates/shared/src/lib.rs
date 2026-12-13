@@ -228,6 +228,12 @@ pub struct PlatformGame {
     /// The user does not want to see it in the account.
     #[serde(default)]
     pub hidden: bool,
+    /// Lent by another member of the Steam family, not owned.
+    #[serde(default)]
+    pub shared: bool,
+    /// The PlayStation trophy list of the game (`npCommunicationId`).
+    #[serde(default)]
+    pub trophy_id: Option<String>,
 }
 
 impl PlatformGame {
@@ -252,6 +258,8 @@ impl PlatformGame {
             finished_id: None,
             unlinked: false,
             hidden: false,
+            shared: false,
+            trophy_id: None,
         }
     }
 }
@@ -373,6 +381,49 @@ pub struct Artwork {
     pub explicit: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrophyGrade {
+    Bronze,
+    Silver,
+    Gold,
+    Platinum,
+}
+
+/// One Steam achievement or PlayStation trophy.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Achievement {
+    pub name: String,
+    /// Withheld by some sources while a hidden achievement is locked.
+    pub description: Option<String>,
+    pub icon_url: Option<String>,
+    pub unlocked: bool,
+    pub unlocked_at: Option<DateTime<Utc>>,
+    /// The source keeps it secret until it is unlocked.
+    pub hidden: bool,
+    /// PlayStation only.
+    pub grade: Option<TrophyGrade>,
+    /// Percent of players who have it.
+    pub rarity: Option<f32>,
+}
+
+/// The achievements of one account game linked to a catalogue game.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AchievementSet {
+    pub platform: Platform,
+    pub external_id: String,
+    pub name: String,
+    pub achievements: Vec<Achievement>,
+}
+
+/// Achievements of a game, and the accounts that could not be read.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AchievementReport {
+    pub sets: Vec<AchievementSet>,
+    /// One line per account that failed. The others are still shown.
+    pub errors: Vec<String>,
+}
+
 /// What a game costs on Steam now, in cents of `currency`. Free games have none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorePrice {
@@ -413,6 +464,9 @@ pub struct SyncReport {
     /// Why the wishlist could not be read. The rest was synced and the previous wishlist kept.
     #[serde(default)]
     pub wishlist_error: Option<String>,
+    /// Why the games lent by the Steam family could not be read. The previous ones were kept.
+    #[serde(default)]
+    pub family_error: Option<String>,
 }
 
 /// Outcome of automatic metadata matching. `game` is `None` when nothing matched safely.

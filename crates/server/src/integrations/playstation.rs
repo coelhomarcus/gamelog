@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use futures_util::future::join_all;
-use gamelog_shared::{AccountList, Platform, PlatformGame};
+use gamelog_shared::{AccountList, Achievement, Platform, PlatformGame, TrophyGrade};
 use reqwest::{Client, Url, header};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -262,6 +262,7 @@ impl PlayStation {
         Ok(AccountGames {
             games,
             wishlist_error,
+            family_error: None,
         })
     }
 
@@ -470,17 +471,18 @@ fn merge(titles: Vec<Title>, trophies: Vec<TrophyTitle>) -> Vec<PlatformGame> {
                 _ => "PS4",
             };
             let name = title.localized_name.unwrap_or(title.name);
-            let trophy_progress = trophies.get_mut(&key(&name)).and_then(|list| {
+            let trophy = trophies.get_mut(&key(&name)).and_then(|list| {
                 let index = list
                     .iter()
                     .position(|trophy| trophy.trophy_title_platform.contains(system))?;
-                Some(list.remove(index).progress)
+                Some(list.remove(index))
             });
             PlatformGame {
                 image_url: title.image_url,
                 playtime_minutes: title.play_duration.as_deref().map_or(0, duration_minutes),
                 last_played_at: title.last_played_date_time,
-                trophy_progress,
+                trophy_progress: trophy.as_ref().map(|trophy| trophy.progress),
+                trophy_id: trophy.map(|trophy| trophy.np_communication_id),
                 system: Some(system.into()),
                 ..PlatformGame::new(Platform::Playstation, title.title_id, name)
             }
@@ -497,6 +499,7 @@ fn merge(titles: Vec<Title>, trophies: Vec<TrophyTitle>) -> Vec<PlatformGame> {
             last_played_at: trophy.last_updated_date_time,
             trophy_progress: Some(trophy.progress),
             system: Some(trophy.trophy_title_platform),
+            trophy_id: Some(trophy.np_communication_id.clone()),
             ..PlatformGame::new(
                 Platform::Playstation,
                 trophy.np_communication_id,
@@ -549,5 +552,105 @@ mod tests {
             Some("v3.abc".into())
         );
         assert_eq!(authorization_code("https://sony.com/?error=login"), None);
+    }
+}
+
+#[derive(Deserialize)]
+struct TrophyList<T> {
+    #[serde(default = "Vec::new")]
+    trophies: Vec<T>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TrophyDefinition {
+    trophy_id: i64,
+    #[serde(default)]
+    trophy_hidden: bool,
+    trophy_type: String,
+    trophy_name: Option<String>,
+    trophy_detail: Option<String>,
+    trophy_icon_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EarnedTrophy {
+    trophy_id: i64,
+    #[serde(default)]
+    earned: bool,
+    earned_date_time: Option<DateTime<Utc>>,
+    /// A percentage, as a string.
+    trophy_earned_rate: Option<String>,
+}
+
+impl PlayStation {
+    /// The trophies of one trophy list, with what the user earned. PS5 lists live in another
+    /// service than the older ones.
+    pub async fn trophies(&self, trophy_id: &str, ps5: bool) -> Result<Vec<Achievement>> {
+        let credentials = self
+            .credentials
+            .as_ref()
+            .ok_or(Error::NotConfigured(NAME))?;
+        let token = self.sign_in(&credentials.npsso).await?;
+        let service = if ps5 { "trophy2" } else { "trophy" };
+        let request = |path: String| {
+            self.http
+                .get(format!("{}/trophy/v1/{path}", self.api))
+                .query(&[("npServiceName", service)])
+                .header(header::ACCEPT_LANGUAGE, credentials.locale.as_str())
+                .bearer_auth(&token)
+        };
+        let definitions: TrophyList<TrophyDefinition> = fetch_json(
+            NAME,
+            request(format!(
+                "npCommunicationIds/{trophy_id}/trophyGroups/all/trophies"
+            )),
+        )
+        .await?;
+        let earned: TrophyList<EarnedTrophy> = fetch_json(
+            NAME,
+            request(format!(
+                "users/me/npCommunicationIds/{trophy_id}/trophyGroups/all/trophies"
+            )),
+        )
+        .await?;
+        let earned: HashMap<i64, EarnedTrophy> = earned
+            .trophies
+            .into_iter()
+            .map(|trophy| (trophy.trophy_id, trophy))
+            .collect();
+        Ok(definitions
+            .trophies
+            .into_iter()
+            .map(|definition| {
+                let progress = earned.get(&definition.trophy_id);
+                let unlocked = progress.is_some_and(|trophy| trophy.earned);
+                Achievement {
+                    name: definition
+                        .trophy_name
+                        .unwrap_or_else(|| format!("Troféu {}", definition.trophy_id)),
+                    description: definition
+                        .trophy_detail
+                        .filter(|text| !text.trim().is_empty()),
+                    icon_url: definition.trophy_icon_url,
+                    unlocked,
+                    unlocked_at: progress
+                        .filter(|_| unlocked)
+                        .and_then(|trophy| trophy.earned_date_time),
+                    hidden: definition.trophy_hidden,
+                    grade: match definition.trophy_type.as_str() {
+                        "bronze" => Some(TrophyGrade::Bronze),
+                        "silver" => Some(TrophyGrade::Silver),
+                        "gold" => Some(TrophyGrade::Gold),
+                        "platinum" => Some(TrophyGrade::Platinum),
+                        _ => None,
+                    },
+                    rarity: progress
+                        .and_then(|trophy| trophy.trophy_earned_rate.as_deref())
+                        .and_then(|rate| rate.parse().ok()),
+                }
+            })
+            .collect())
     }
 }

@@ -9,9 +9,10 @@ use axum::{
     routing::{delete, get, post, put},
 };
 use gamelog_shared::{
-    AddPlatformGame, Artwork, ArtworkKind, FinishedEntry, FinishedInput, Game, GameInput,
-    GameStatus, HidePlatformGame, ImportReport, IntegrationStatus, Library, LinkPlatformGame,
-    MatchReport, Platform, PlatformGame, Provider, SearchResult, StorePrice, SyncReport,
+    AchievementReport, AddPlatformGame, Artwork, ArtworkKind, FinishedEntry, FinishedInput, Game,
+    GameInput, GameStatus, HidePlatformGame, ImportReport, IntegrationStatus, Library,
+    LinkPlatformGame, MatchReport, Platform, PlatformGame, Provider, SearchResult, StorePrice,
+    SyncReport,
 };
 use serde::Deserialize;
 use subtle::ConstantTimeEq;
@@ -41,6 +42,7 @@ pub fn router(state: AppState) -> Router {
         .route("/games/{id}", put(update_game).delete(delete_game))
         .route("/games/{id}/match", post(match_game))
         .route("/games/{id}/time-to-beat", post(find_time_to_beat))
+        .route("/games/{id}/achievements", get(achievements))
         .route("/finished", post(create_finished))
         .route("/finished/{id}", put(update_finished))
         .route("/finished/{id}", delete(delete_finished))
@@ -118,6 +120,15 @@ async fn match_game(
         None => None,
     };
     Ok(Json(MatchReport { game }))
+}
+
+async fn achievements(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<AchievementReport>> {
+    state.db.game(id).await?;
+    let linked = state.db.platform_games_of(id).await?;
+    Ok(Json(state.integrations.achievements(&linked).await))
 }
 
 /// Looks the times up again. When nothing is found, the times already known stay.
@@ -220,16 +231,23 @@ async fn sync_platform(
     let AccountGames {
         games,
         wishlist_error,
+        family_error,
     } = state.integrations.account_games(platform).await?;
     state
         .db
-        .replace_platform_games(platform, &games, wishlist_error.is_some())
+        .replace_platform_games(
+            platform,
+            &games,
+            wishlist_error.is_some(),
+            family_error.is_some(),
+        )
         .await?;
     let links = matching::recognize(platform, &state.db.library().await?);
     state.db.link_recognized(&links).await?;
     Ok(Json(SyncReport {
         total: games.len(),
         wishlist_error,
+        family_error,
     }))
 }
 

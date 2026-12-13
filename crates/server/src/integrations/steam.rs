@@ -4,19 +4,23 @@ use std::{
 };
 
 use chrono::DateTime;
-use gamelog_shared::{AccountList, Platform, PlatformGame, Provider, SearchResult, StorePrice};
+use gamelog_shared::{
+    AccountList, Achievement, Platform, PlatformGame, Provider, SearchResult, StorePrice,
+};
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::Mutex;
 
-use super::fetch_json;
+use super::{AccountGames, fetch_json};
 use crate::{
     config::SteamCredentials,
     error::{Error, Result},
 };
 
 const NAME: &str = "Steam";
+/// How errors of the family library are signed, apart from the rest of Steam.
+const FAMILY: &str = "Steam family";
 const ASSET_BASE: &str = "https://shared.akamai.steamstatic.com/store_item_assets";
 /// Ids per store request. They travel in the URL, which must stay short.
 const DETAILS_CHUNK: usize = 50;
@@ -94,6 +98,39 @@ struct Release {
     steam_release_date: Option<i64>,
     /// Set (non-zero) when the game came out elsewhere before Steam.
     original_release_date: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct FamilyGroup {
+    /// A 64-bit id, sent as a string or as a number.
+    family_groupid: Option<serde_json::Value>,
+    #[serde(default)]
+    is_not_member_of_any_group: bool,
+}
+
+#[derive(Deserialize)]
+struct SharedLibrary {
+    #[serde(default)]
+    apps: Vec<SharedApp>,
+}
+
+#[derive(Deserialize)]
+struct SharedApp {
+    appid: i64,
+    name: Option<String>,
+    #[serde(default)]
+    owner_steamids: Vec<serde_json::Value>,
+    /// Zero when the game can be played; otherwise why the owner or Steam keeps it.
+    exclude_reason: Option<i64>,
+}
+
+/// Steam sends 64-bit ids as strings or as numbers, depending on the service.
+fn id_string(value: &serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::String(id) => Some(id.clone()),
+        serde_json::Value::Number(id) => Some(id.to_string()),
+        _ => None,
+    }
 }
 
 #[derive(Deserialize)]
@@ -276,8 +313,9 @@ impl Steam {
             .collect())
     }
 
-    /// Owned games, then the wishlist.
-    pub async fn account_games(&self) -> Result<Vec<PlatformGame>> {
+    /// Owned games, the wishlist, then the games the Steam family lends, which come from an
+    /// undocumented service and may fail on their own.
+    pub async fn account_games(&self) -> Result<AccountGames> {
         let credentials = self
             .credentials
             .as_ref()
@@ -292,13 +330,95 @@ impl Steam {
         }
         let mut games = self.owned_games(credentials).await?;
         let wishlist = self.wishlist(credentials).await?;
-        let owned: HashSet<String> = games.iter().map(|game| game.external_id.clone()).collect();
+        let mut known: HashSet<String> =
+            games.iter().map(|game| game.external_id.clone()).collect();
         games.extend(
             wishlist
                 .into_iter()
-                .filter(|game| !owned.contains(&game.external_id)),
+                .filter(|game| !known.contains(&game.external_id)),
         );
-        Ok(games)
+        let family_error = match self.family_games(credentials).await {
+            Ok(lent) => {
+                // A lent game the user also wishes for is played, not wished for.
+                let lent: Vec<PlatformGame> = lent
+                    .into_iter()
+                    .filter(|game| known.insert(game.external_id.clone()))
+                    .collect();
+                games.extend(lent);
+                None
+            }
+            Err(error) => Some(error.to_string()),
+        };
+        Ok(AccountGames {
+            games,
+            wishlist_error: None,
+            family_error,
+        })
+    }
+
+    /// Games other members of the family lend, leaving out the ones they keep to themselves.
+    async fn family_games(&self, credentials: &SteamCredentials) -> Result<Vec<PlatformGame>> {
+        let group: Envelope<FamilyGroup> = fetch_json(
+            FAMILY,
+            self.http
+                .get(format!(
+                    "{}/IFamilyGroupsService/GetFamilyGroupForUser/v1/",
+                    self.api
+                ))
+                .query(&[
+                    ("key", credentials.api_key.as_str()),
+                    ("steamid", credentials.steam_id.as_str()),
+                ]),
+        )
+        .await?;
+        let Some(group_id) = group
+            .response
+            .family_groupid
+            .as_ref()
+            .and_then(id_string)
+            .filter(|_| !group.response.is_not_member_of_any_group)
+        else {
+            return Ok(vec![]);
+        };
+        let library: Envelope<SharedLibrary> = fetch_json(
+            FAMILY,
+            self.http
+                .get(format!(
+                    "{}/IFamilyGroupsService/GetSharedLibraryApps/v1/",
+                    self.api
+                ))
+                .query(&[
+                    ("key", credentials.api_key.as_str()),
+                    ("steamid", credentials.steam_id.as_str()),
+                    ("family_groupid", group_id.as_str()),
+                    ("include_own", "false"),
+                    ("include_excluded", "false"),
+                    ("include_free", "false"),
+                    ("language", "english"),
+                ]),
+        )
+        .await?;
+        Ok(library
+            .response
+            .apps
+            .into_iter()
+            .filter(|app| app.exclude_reason.unwrap_or(0) == 0)
+            .filter(|app| {
+                !app.owner_steamids
+                    .iter()
+                    .filter_map(id_string)
+                    .any(|owner| owner == credentials.steam_id)
+            })
+            .filter_map(|app| {
+                let name = app.name.filter(|name| !name.trim().is_empty())?;
+                Some(PlatformGame {
+                    image_url: Some(format!("{ASSET_BASE}/steam/apps/{}/header.jpg", app.appid)),
+                    system: Some("PC".into()),
+                    shared: true,
+                    ..PlatformGame::new(Platform::Steam, app.appid.to_string(), name)
+                })
+            })
+            .collect())
     }
 
     async fn wishlist(&self, credentials: &SteamCredentials) -> Result<Vec<PlatformGame>> {
@@ -419,5 +539,185 @@ impl StoreItem {
             genres: vec![],
             platforms: vec!["PC".into()],
         })
+    }
+}
+
+#[derive(Deserialize)]
+struct SchemaReply {
+    #[serde(default)]
+    game: Schema,
+}
+
+#[derive(Default, Deserialize)]
+struct Schema {
+    #[serde(rename = "availableGameStats", default)]
+    stats: SchemaStats,
+}
+
+#[derive(Default, Deserialize)]
+struct SchemaStats {
+    #[serde(default)]
+    achievements: Vec<SchemaAchievement>,
+}
+
+#[derive(Deserialize)]
+struct SchemaAchievement {
+    name: String,
+    #[serde(rename = "displayName")]
+    display_name: Option<String>,
+    description: Option<String>,
+    icon: Option<String>,
+    icongray: Option<String>,
+    #[serde(default)]
+    hidden: u8,
+}
+
+#[derive(Deserialize)]
+struct PlayerReply {
+    playerstats: PlayerStats,
+}
+
+#[derive(Deserialize)]
+struct PlayerStats {
+    #[serde(default)]
+    achievements: Vec<PlayerAchievement>,
+}
+
+#[derive(Deserialize)]
+struct PlayerAchievement {
+    apiname: String,
+    achieved: u8,
+    #[serde(default)]
+    unlocktime: i64,
+}
+
+#[derive(Deserialize)]
+struct GlobalReply {
+    achievementpercentages: GlobalPercentages,
+}
+
+#[derive(Deserialize)]
+struct GlobalPercentages {
+    #[serde(default)]
+    achievements: Vec<GlobalAchievement>,
+}
+
+#[derive(Deserialize)]
+struct GlobalAchievement {
+    name: String,
+    /// A number in older replies and a string in newer ones.
+    percent: serde_json::Value,
+}
+
+impl Steam {
+    /// The achievements of an app, with what the user unlocked. Empty when it has none.
+    pub async fn achievements(&self, app_id: i64) -> Result<Vec<Achievement>> {
+        let credentials = self
+            .credentials
+            .as_ref()
+            .ok_or(Error::NotConfigured(NAME))?;
+        let app = app_id.to_string();
+        let schema: SchemaReply = fetch_json(
+            NAME,
+            self.http
+                .get(format!("{}/ISteamUserStats/GetSchemaForGame/v2/", self.api))
+                .query(&[
+                    ("key", credentials.api_key.as_str()),
+                    ("appid", app.as_str()),
+                    ("l", "brazilian"),
+                ]),
+        )
+        .await?;
+        let schema = schema.game.stats.achievements;
+        if schema.is_empty() {
+            return Ok(vec![]);
+        }
+        let response = self
+            .http
+            .get(format!(
+                "{}/ISteamUserStats/GetPlayerAchievements/v1/",
+                self.api
+            ))
+            .query(&[
+                ("key", credentials.api_key.as_str()),
+                ("steamid", credentials.steam_id.as_str()),
+                ("appid", app.as_str()),
+            ])
+            .send()
+            .await
+            .map_err(|e| Error::http(NAME, e))?;
+        let unlocked: HashMap<String, i64> = match response.status().as_u16() {
+            // The user never played it, so nothing is unlocked.
+            400 => HashMap::new(),
+            403 => {
+                return Err(Error::upstream(
+                    NAME,
+                    "achievements are private; set \"Game details\" to public",
+                ));
+            }
+            status if !(200..300).contains(&status) => {
+                return Err(Error::upstream(NAME, format!("HTTP {status}")));
+            }
+            _ => {
+                let reply: PlayerReply = response.json().await.map_err(|e| Error::http(NAME, e))?;
+                reply
+                    .playerstats
+                    .achievements
+                    .into_iter()
+                    .filter(|achievement| achievement.achieved == 1)
+                    .map(|achievement| (achievement.apiname, achievement.unlocktime))
+                    .collect()
+            }
+        };
+        // Rarity is a bonus: without it the list is still right.
+        let rarity: HashMap<String, f32> = fetch_json::<GlobalReply>(
+            NAME,
+            self.http
+                .get(format!(
+                    "{}/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2/",
+                    self.api
+                ))
+                .query(&[("gameid", app.as_str())]),
+        )
+        .await
+        .map(|reply| {
+            reply
+                .achievementpercentages
+                .achievements
+                .into_iter()
+                .filter_map(|global| {
+                    let percent = match &global.percent {
+                        serde_json::Value::Number(value) => value.as_f64()? as f32,
+                        serde_json::Value::String(value) => value.parse().ok()?,
+                        _ => return None,
+                    };
+                    Some((global.name, percent))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+        Ok(schema
+            .into_iter()
+            .map(|entry| {
+                let time = unlocked.get(&entry.name).copied();
+                let icon = if time.is_some() {
+                    entry.icon
+                } else {
+                    entry.icongray.or(entry.icon)
+                };
+                Achievement {
+                    name: entry.display_name.unwrap_or_else(|| entry.name.clone()),
+                    description: entry.description.filter(|text| !text.trim().is_empty()),
+                    icon_url: icon,
+                    unlocked: time.is_some(),
+                    unlocked_at: time
+                        .filter(|seconds| *seconds > 0)
+                        .and_then(|seconds| DateTime::from_timestamp(seconds, 0)),
+                    hidden: entry.hidden == 1,
+                    grade: None,
+                    rarity: rarity.get(&entry.name).copied(),
+                }
+            })
+            .collect())
     }
 }
