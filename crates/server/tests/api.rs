@@ -1225,3 +1225,33 @@ async fn steam_images_follow_the_store_paths() {
         Some(format!("{base}/20/header.jpg").as_str())
     );
 }
+
+#[tokio::test]
+async fn steam_sync_asks_for_free_licences_and_unvetted_apps() {
+    let app = TestApp::new().await;
+    app.mock_steam(json!([{ "appid": 10, "name": "Control" }]), json!({}))
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/steam_api/IPlayerService/GetOwnedGames/v1/"))
+        .and(query_param("include_free_sub", "1"))
+        .and(query_param("skip_unvetted_apps", "0"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "response": {
+            "games": [{ "appid": 10, "name": "Control" }, { "appid": 30, "name": "Katawa Shoujo" }]
+        } })),
+        )
+        .with_priority(1)
+        .mount(&app.providers)
+        .await;
+    let _: Value = app
+        .ok(Method::POST, "/api/platform-games/sync/steam", Value::Null)
+        .await;
+    let names: Vec<String> = app
+        .library()
+        .await
+        .platform_games
+        .into_iter()
+        .map(|game| game.name)
+        .collect();
+    assert!(names.contains(&"Katawa Shoujo".to_owned()));
+}

@@ -498,6 +498,11 @@ impl Steam {
                     ("steamid", credentials.steam_id.as_str()),
                     ("include_appinfo", "1"),
                     ("include_played_free_games", "1"),
+                    // Free licences the user claimed, even if never played.
+                    ("include_free_sub", "1"),
+                    // Steam skips "unvetted" apps by default, which leaves out some new releases
+                    // and games whose store setup is unusual, though the user owns them.
+                    ("skip_unvetted_apps", "0"),
                 ]),
         )
         .await?;
