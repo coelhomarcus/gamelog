@@ -18,7 +18,7 @@ use crate::{
     format,
     state::{AppState, Friends, Phase, Route, notify_error},
     theme::{self, color},
-    widgets::{ICON_BUTTON, avatar, icon_only, placeholder},
+    widgets::{ICON_BUTTON, avatar, icon_only, placeholder, platform_icon},
 };
 
 const OPEN_WIDTH: Pixels = px(248.);
@@ -498,12 +498,9 @@ fn row(platform: Platform, friend: Friend, cx: &mut App) -> impl IntoElement + u
                 ),
         )
         .child(
-            Icon::new(match platform {
-                Platform::Playstation => IconName::Gamepad2,
-                _ => IconName::Monitor,
-            })
-            .size_3p5()
-            .text_color(color(theme::MUTED)),
+            platform_icon(platform)
+                .size_3p5()
+                .text_color(color(theme::MUTED)),
         )
 }
 

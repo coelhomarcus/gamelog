@@ -514,6 +514,16 @@ pub fn system_tag(system: impl Into<SharedString>) -> Div {
     }
 }
 
+/// The logo of a platform, in the colour of the text. Simple Icons has none for VNDB.
+pub fn platform_icon(platform: Platform) -> Icon {
+    let logo: &[u8] = match platform {
+        Platform::Steam => include_bytes!("../assets/platforms/steam.svg"),
+        Platform::Playstation => include_bytes!("../assets/platforms/playstation.svg"),
+        Platform::Vndb => return Icon::new(IconName::BookOpen),
+    };
+    Icon::empty().data(logo)
+}
+
 /// Drawn on a grid of 16 pixels, so this is the size it is sharp at.
 fn system_icon(system: &str) -> Option<Icon> {
     Some(systems::find(system)?.icon().size(px(16.)))

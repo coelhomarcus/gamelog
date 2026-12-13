@@ -33,7 +33,9 @@ use crate::{
         tiles,
         wishlist::{WishlistView, wishes},
     },
-    widgets::{ICON_BUTTON, REFRESH_TURN, avatar, cover, empty_state, refresh_button},
+    widgets::{
+        ICON_BUTTON, REFRESH_TURN, avatar, cover, empty_state, platform_icon, refresh_button,
+    },
 };
 
 const SIDEBAR_WIDTH: Pixels = px(228.);
@@ -245,13 +247,13 @@ impl Shell {
             .map(|game| (game.id, game.data.clone()))
             .collect();
         let total = state.library.games.len();
-        let account = |platform: Platform, icon: IconName| {
+        let account = |platform: Platform| {
             let count = overview(platform, state);
             let expired =
                 platform == Platform::Playstation && state.integrations.playstation_expired;
             nav_item(
                 Route::Platform(platform),
-                icon,
+                platform_icon(platform),
                 format::platform(platform),
                 (count > 0).then_some(count),
                 route,
@@ -269,9 +271,9 @@ impl Shell {
         };
 
         let account_items = [
-            account(Platform::Steam, IconName::Monitor),
-            account(Platform::Playstation, IconName::Gamepad2),
-            account(Platform::Vndb, IconName::BookOpen),
+            account(Platform::Steam),
+            account(Platform::Playstation),
+            account(Platform::Vndb),
         ];
         let backlog = state.count_with_status(GameStatus::Backlog);
         let wishes = wishes(state);

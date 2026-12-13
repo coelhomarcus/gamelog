@@ -42,8 +42,8 @@ crates/
     src/widgets.rs       Covers, stars, chips and other pieces the screens share.
     src/views/           One module per screen or dialog.
     assets/              `logo.svg` and the `icon.ico` made from it by `examples/render_icon.rs`.
-                         `systems/` has the icons we drew for the consoles, `fonts/` Figtree and
-                         its licence.
+                         `systems/` has the icons we drew for the consoles, `platforms/` the logos of
+                         the accounts (from Simple Icons, CC0), `fonts/` Figtree and its licence.
 docs/        The owner's source data. Read-only, and never committed: the repository is public.
 ```
 
