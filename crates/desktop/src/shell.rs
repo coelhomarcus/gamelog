@@ -9,6 +9,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputState},
+    tooltip::Tooltip,
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
@@ -219,6 +220,8 @@ impl Shell {
         let playing = state.count_with_status(GameStatus::Playing);
         let account = |platform: Platform, icon: IconName| {
             let count = overview(platform, state);
+            let expired =
+                platform == Platform::Playstation && state.integrations.playstation_expired;
             nav_item(
                 Route::Platform(platform),
                 icon,
@@ -226,6 +229,16 @@ impl Shell {
                 (count > 0).then_some(count),
                 route,
             )
+            .when(expired, |this| {
+                this.child(
+                    Icon::new(IconName::TriangleAlert)
+                        .size_4()
+                        .text_color(color(theme::GOLD)),
+                )
+                .tooltip(|window, cx| {
+                    Tooltip::new("O acesso à PlayStation venceu").build(window, cx)
+                })
+            })
         };
 
         let account_items = [
@@ -415,7 +428,7 @@ fn nav_item(
     label: &'static str,
     count: Option<usize>,
     current: Route,
-) -> impl IntoElement {
+) -> Stateful<Div> {
     let active = target == current;
     h_flex()
         .id(label)

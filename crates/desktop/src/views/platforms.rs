@@ -16,6 +16,7 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::*, *};
 
 use crate::{
+    api::ApiError,
     config::Layout,
     format,
     state::{AppState, Route, change, set_hidden, submit},
@@ -27,10 +28,13 @@ use crate::{
         tiles::{GRID_GAP, PAGE_PADDING, columns},
     },
     widgets::{
-        ICON_BUTTON, Shape, artwork, chip, empty_state, icon_only, layout_toggle, page_header, tag,
-        toolbar,
+        ICON_BUTTON, Shape, artwork, chip, empty_state, icon_only, layout_toggle, page_header,
+        panel, tag, toolbar,
     },
 };
+
+/// Shows the `npsso` of whoever is signed in to playstation.com.
+pub const NPSSO_PAGE: &str = "https://ca.account.sony.com/api/v1/ssocookie";
 
 const ROW_HEIGHT: Pixels = px(64.);
 
@@ -105,22 +109,25 @@ impl PlatformView {
                     cx.notify();
                 })
                 .ok();
-                if let Ok(report) = result {
+                if let Ok(report) = &result {
                     let message = format!(
                         "{}: {}",
                         format::platform(platform),
                         format::count(report.total, "jogo encontrado", "jogos encontrados")
                     );
                     toast::success(message, window, cx);
-                    if let Some(error) = report.wishlist_error {
+                    if let Some(error) = &report.wishlist_error {
                         let message = format!("A wishlist não foi atualizada. {error}");
                         toast::warning(message, window, cx);
                     }
-                    if let Some(error) = report.family_error {
+                    if let Some(error) = &report.family_error {
                         let message =
                             format!("Os jogos da Família Steam não foram atualizados. {error}");
                         toast::warning(message, window, cx);
                     }
+                    AppState::global(cx).update(cx, |state, cx| state.reload(cx));
+                } else if matches!(result, Err(ApiError::Upstream(_))) {
+                    // The server may have just learned that the sign-in expired.
                     AppState::global(cx).update(cx, |state, cx| state.reload(cx));
                 }
             },
@@ -279,6 +286,8 @@ impl Render for PlatformView {
             .filter(|game| game.platform == self.platform)
             .count();
         let syncing = self.syncing;
+        let expired =
+            self.platform == Platform::Playstation && state.integrations.playstation_expired;
         let disconnected = !configured && total == 0;
         let rows = self.rows(cx);
 
@@ -329,11 +338,65 @@ impl Render for PlatformView {
                         .on_click(cx.listener(|this, _, window, cx| this.sync(window, cx))),
                 ),
             )
+            .when(expired, |this| {
+                this.child(div().px(PAGE_PADDING).child(expired_notice()))
+            })
             .when(!disconnected, |this| {
                 this.child(toolbar(self.filters(cx), layout_toggle(cx)).px(PAGE_PADDING))
             })
             .child(body)
     }
+}
+
+/// What to do once Sony stops accepting the sign-in. Only the user can get a new one.
+fn expired_notice() -> impl IntoElement {
+    const STEPS: [&str; 3] = [
+        "1. Entre na sua conta em playstation.com, no navegador.",
+        "2. Abra a página do npsso e copie o valor. Ele vale como uma senha.",
+        "3. No Dokploy, troque o PSN_NPSSO por ele e faça o deploy.",
+    ];
+    panel()
+        .border_color(color(theme::GOLD).opacity(0.5))
+        .child(
+            h_flex()
+                .items_start()
+                .gap_3()
+                .child(
+                    Icon::new(IconName::TriangleAlert)
+                        .size_5()
+                        .text_color(color(theme::GOLD)),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(color(theme::STRONG))
+                                .child("O acesso à PlayStation venceu"),
+                        )
+                        .child(div().text_color(color(theme::MUTED)).child(
+                            "Seus jogos continuam aqui, mas param de atualizar até você trocar o código.",
+                        ))
+                        .children(STEPS.map(|step| div().child(step))),
+                ),
+        )
+        .child(
+            h_flex()
+                .gap_2()
+                .child(
+                    Button::new("open-playstation")
+                        .label("Abrir playstation.com")
+                        .on_click(|_, _, cx| cx.open_url("https://www.playstation.com")),
+                )
+                .child(
+                    Button::new("open-npsso")
+                        .label("Página do npsso")
+                        .on_click(|_, _, cx| cx.open_url(NPSSO_PAGE)),
+                ),
+        )
 }
 
 fn image(game: &PlatformGame, shape: Shape, width: Pixels, cx: &mut App) -> Div {

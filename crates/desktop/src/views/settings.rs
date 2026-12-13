@@ -28,7 +28,7 @@ use crate::{
     state::{AppState, Phase, Route, notify_error, set_hidden, submit},
     theme::{self, color},
     toast,
-    views::{game_form::text_input, tiles::PAGE_PADDING},
+    views::{game_form::text_input, platforms::NPSSO_PAGE, tiles::PAGE_PADDING},
     widgets::{field, page_header, panel, section_title, tag},
 };
 
@@ -51,6 +51,8 @@ struct Integration {
     setup: &'static str,
     link: Option<(&'static str, &'static str)>,
     active: bool,
+    /// It has credentials that stopped working.
+    expired: bool,
 }
 
 impl SettingsView {
@@ -505,6 +507,7 @@ fn integrations(cx: &App) -> impl IntoElement {
             setup: "Crie um aplicativo na Twitch e defina IGDB_CLIENT_ID e IGDB_CLIENT_SECRET.",
             link: Some(("Console da Twitch", "https://dev.twitch.tv/console/apps")),
             active: status.igdb,
+            expired: false,
         },
         Integration {
             name: "VNDB",
@@ -512,6 +515,7 @@ fn integrations(cx: &App) -> impl IntoElement {
             setup: "Defina VNDB_USER com seu nome de usuário ou id. Se a lista for privada, crie um token no seu perfil, em Applications, e defina também VNDB_TOKEN.",
             link: Some(("Abrir o VNDB", "https://vndb.org")),
             active: status.vndb,
+            expired: false,
         },
         Integration {
             name: "Steam",
@@ -519,16 +523,15 @@ fn integrations(cx: &App) -> impl IntoElement {
             setup: "Defina STEAM_API_KEY e STEAM_ID, e deixe os detalhes de jogos públicos no perfil. A wishlist também precisa estar pública.",
             link: Some(("Chave da Steam", "https://steamcommunity.com/dev/apikey")),
             active: status.steam,
+            expired: false,
         },
         Integration {
             name: "PlayStation",
             purpose: "Seus jogos, horas, troféus e wishlist",
             setup: "Entre em playstation.com, abra o link, copie o valor npsso e defina PSN_NPSSO. Ele expira depois de uns dois meses e vale como uma senha. Se a sua loja não for a do Brasil, defina também PSN_LOCALE, como en-US.",
-            link: Some((
-                "Página do npsso",
-                "https://ca.account.sony.com/api/v1/ssocookie",
-            )),
-            active: status.playstation,
+            link: Some(("Página do npsso", NPSSO_PAGE)),
+            active: status.playstation && !status.playstation_expired,
+            expired: status.playstation_expired,
         },
         Integration {
             name: "SteamGridDB",
@@ -539,6 +542,7 @@ fn integrations(cx: &App) -> impl IntoElement {
                 "https://www.steamgriddb.com/profile/preferences/api",
             )),
             active: status.steamgriddb,
+            expired: false,
         },
         Integration {
             name: "HowLongToBeat",
@@ -546,6 +550,7 @@ fn integrations(cx: &App) -> impl IntoElement {
             setup: "",
             link: None,
             active: true,
+            expired: false,
         },
     ];
     section("Integrações")
@@ -584,6 +589,8 @@ fn integrations(cx: &App) -> impl IntoElement {
                                 .child(div().text_color(color(theme::MUTED)).child(
                                     if item.active {
                                         "Ativo"
+                                    } else if item.expired {
+                                        "Acesso vencido"
                                     } else {
                                         "Não configurado"
                                     },
