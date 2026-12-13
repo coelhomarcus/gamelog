@@ -28,6 +28,7 @@ crates/
     src/db.rs            The only module that contains SQL.
     src/routes.rs        HTTP handlers. Thin: validate, call db/integrations, reply.
     src/matching.rs      Title normalisation and conservative auto-matching.
+    src/sync.rs          Account syncs: on request and, for every configured account, every 2 hours.
     src/integrations/    One module per provider, each with an overridable base URL.
   desktop/   GPUI application.
     src/api.rs           HTTP client. Runs on a Tokio runtime, awaited from GPUI tasks.
@@ -58,6 +59,7 @@ provider; it only talks to our backend. Provider credentials live only on the se
    VNDB says; it may prefill the form for "Jogos Zerados", which the user still has to save.
    A sync may link what it recognises without doubt (`matching::recognize`): `game_id` is the
    game and `finished_id` the playthrough. What the user linked or unlinked is never changed.
+   The scheduled sync ignores an empty account: it is more likely a failure of the provider.
 4. Automatic metadata matching accepts a single unambiguous title match. When in doubt it
    does nothing and lets the user choose.
 5. Never invent data. Unknown dates and ratings stay empty.

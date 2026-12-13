@@ -16,6 +16,7 @@ use gamelog_server::{
     db::Db,
     integrations::{Endpoints, Integrations},
     routes::{AppState, router},
+    sync,
 };
 use gamelog_shared::{
     AccountList, AccountProfile, AchievementReport, Artwork, Backup, FinishedEntry, Game,
@@ -36,6 +37,7 @@ const TOKEN: &str = "a-test-token-of-enough-length";
 
 struct TestApp {
     router: Router,
+    state: AppState,
     providers: MockServer,
 }
 
@@ -70,12 +72,16 @@ impl TestApp {
             Integrations::new(credentials, Endpoints::all_at(&providers.uri())).unwrap();
         dotenvy::dotenv().ok();
         let database = database_options("TEST_DATABASE_URL").unwrap();
-        let router = router(AppState {
+        let state = AppState {
             db: Db::temporary(database).await.unwrap(),
             integrations: Arc::new(integrations),
             api_token: TOKEN.into(),
-        });
-        Self { router, providers }
+        };
+        Self {
+            router: router(state.clone()),
+            state,
+            providers,
+        }
     }
 
     async fn send(&self, method: Method, uri: &str, body: Body) -> (StatusCode, Vec<u8>) {
@@ -406,6 +412,31 @@ async fn syncs_and_matching_never_touch_finished_games() {
     assert_eq!(after.finished, before.finished);
     assert_eq!(after.games.len(), before.games.len());
     assert_eq!(after.platform_games.len(), 6);
+}
+
+#[tokio::test]
+async fn scheduled_sync_reads_every_account_and_ignores_empty_ones() {
+    let app = TestApp::new().await;
+    app.seed().await;
+    let before = app.library().await;
+    app.mock_steam(
+        json!([{ "appid": 1332010, "name": "Echoes of Dust", "playtime_forever": 420 }]),
+        json!({}),
+    )
+    .await;
+    app.mock_psn().await;
+    app.mock_vndb_list().await;
+    sync::all(&app.state).await;
+    let synced = app.library().await;
+    assert_eq!(synced.platform_games.len(), 6);
+    assert_eq!(synced.finished, before.finished);
+    assert_eq!(synced.games, before.games);
+
+    // Steam answers with an empty account and the others do not answer at all.
+    app.providers.reset().await;
+    app.mock_steam(json!([]), json!({})).await;
+    sync::all(&app.state).await;
+    assert_eq!(app.library().await.platform_games, synced.platform_games);
 }
 
 #[tokio::test]

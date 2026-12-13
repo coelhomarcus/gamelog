@@ -24,8 +24,8 @@ use tower_http::trace::TraceLayer;
 use crate::{
     db::Db,
     error::{Error, Result},
-    integrations::{AccountGames, Integrations},
-    matching,
+    integrations::Integrations,
+    matching, sync,
 };
 
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
@@ -237,27 +237,7 @@ async fn sync_platform(
     State(state): State<AppState>,
     Path(platform): Path<Platform>,
 ) -> Result<Json<SyncReport>> {
-    let AccountGames {
-        games,
-        wishlist_error,
-        family_error,
-    } = state.integrations.account_games(platform).await?;
-    state
-        .db
-        .replace_platform_games(
-            platform,
-            &games,
-            wishlist_error.is_some(),
-            family_error.is_some(),
-        )
-        .await?;
-    let links = matching::recognize(platform, &state.db.library().await?);
-    state.db.link_recognized(&links).await?;
-    Ok(Json(SyncReport {
-        total: games.len(),
-        wishlist_error,
-        family_error,
-    }))
+    Ok(Json(sync::account(&state, platform).await?))
 }
 
 async fn add_platform_game(

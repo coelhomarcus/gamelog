@@ -6,6 +6,7 @@ use gamelog_server::{
     db::Db,
     integrations::{Endpoints, Integrations},
     routes::{self, AppState},
+    sync,
 };
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
@@ -29,13 +30,15 @@ async fn main() -> Result<()> {
     let integrations = Integrations::new(config.credentials, Endpoints::default())?;
     tracing::info!(status = ?integrations.status(), "integrations");
 
-    let app = routes::router(AppState {
+    let state = AppState {
         db,
         integrations: Arc::new(integrations),
         api_token: config.api_token.into(),
-    });
+    };
+    let app = routes::router(state.clone());
     let listener = TcpListener::bind(config.bind_addr).await?;
     tracing::info!("listening on http://{}", listener.local_addr()?);
+    tokio::spawn(sync::run(state));
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await?;
