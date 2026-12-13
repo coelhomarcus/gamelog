@@ -7,9 +7,7 @@ use gamelog_shared::{FinishedEntry, Game};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
-    h_flex,
-    scroll::ScrollableElement as _,
-    v_flex,
+    h_flex, v_flex,
 };
 use gpui_kit::{prelude::*, *};
 
@@ -23,7 +21,7 @@ use crate::{
     },
     widgets::{
         Backdrop, aspect_ratio, backdrop, chip, empty_state, layout_toggle, no_art, page_header,
-        sort_menu, stars, tag, toolbar,
+        scroll_area, sort_menu, stars, tag, toolbar,
     },
 };
 
@@ -49,6 +47,7 @@ const SORTS: [(Sort, &str); 3] = [
 pub struct FinishedView {
     system: Option<SharedString>,
     sort: Sort,
+    scroll: ScrollHandle,
 }
 
 struct Playthrough {
@@ -160,16 +159,13 @@ impl Render for FinishedView {
                 let tiles = found.into_iter().map(|entry| entry.tile).collect();
                 vec![tiles::render(tiles, window, cx)]
             };
-            v_flex()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scrollbar()
+            let content = v_flex()
                 .px(PAGE_PADDING)
                 .gap_8()
                 .pb_8()
                 .children(banner)
-                .children(groups)
-                .into_any_element()
+                .children(groups);
+            scroll_area("finished-scroll", &self.scroll, content).into_any_element()
         };
 
         let view = cx.entity().downgrade();

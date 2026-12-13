@@ -10,6 +10,7 @@ use gpui_kit::component::{
     dialog::DialogButtonProps,
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
+    scroll::ScrollableElement as _,
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
@@ -413,6 +414,28 @@ pub fn status_badge(status: GameStatus) -> Div {
                 .bg(theme::status_color(status)),
         )
         .child(format::status(status))
+}
+
+/// A vertical scroll area whose position lives in `handle`, owned by the screen. The position
+/// then survives a visit to a game page, which does not draw the screen.
+pub fn scroll_area(
+    id: &'static str,
+    handle: &ScrollHandle,
+    content: impl IntoElement,
+) -> impl IntoElement {
+    div()
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .child(
+            div()
+                .id(id)
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(handle)
+                .child(content),
+        )
+        .vertical_scrollbar(handle)
 }
 
 /// "-50%", for a game on sale.

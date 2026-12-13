@@ -6,9 +6,7 @@ use gamelog_shared::{Game, GameInput, GameStatus};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
-    h_flex,
-    scroll::ScrollableElement as _,
-    v_flex,
+    h_flex, v_flex,
 };
 use gpui_kit::{prelude::*, *};
 
@@ -19,7 +17,7 @@ use crate::{
         game_form::GameForm,
         tiles::{self, PAGE_PADDING, Tile},
     },
-    widgets::{chip, empty_state, layout_toggle, page_header, sort_menu, toolbar},
+    widgets::{chip, empty_state, layout_toggle, page_header, scroll_area, sort_menu, toolbar},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +46,7 @@ const SORTS: [(Sort, &str); 3] = [
 pub struct LibraryView {
     filter: Filter,
     sort: Sort,
+    scroll: ScrollHandle,
 }
 
 impl LibraryView {
@@ -55,6 +54,7 @@ impl LibraryView {
         Self {
             filter: Filter::Open,
             sort: Sort::Added,
+            scroll: ScrollHandle::new(),
         }
     }
 
@@ -127,6 +127,7 @@ impl LibraryView {
                         chip(("filter", index), label, self.filter == filter).on_click(cx.listener(
                             move |this, _, _, cx| {
                                 this.filter = filter;
+                                this.scroll.set_offset(Point::default());
                                 cx.notify();
                             },
                         ))
@@ -146,14 +147,11 @@ impl Render for LibraryView {
             )
             .into_any_element()
         } else {
-            v_flex()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scrollbar()
+            let content = v_flex()
                 .px(PAGE_PADDING)
                 .pb_8()
-                .child(tiles::render(tiles, window, cx))
-                .into_any_element()
+                .child(tiles::render(tiles, window, cx));
+            scroll_area("library-scroll", &self.scroll, content).into_any_element()
         };
 
         let view = cx.entity().downgrade();
