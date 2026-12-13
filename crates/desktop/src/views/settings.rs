@@ -545,6 +545,14 @@ fn integrations(cx: &App) -> impl IntoElement {
             expired: false,
         },
         Integration {
+            name: "iiDB",
+            purpose: "Mais capas e banners, principalmente de consoles antigos",
+            setup: "Entre com sua conta iiSU no site, copie a chave de API no seu perfil e defina IIDB_API_KEY.",
+            link: Some(("Abrir o iiDB", "https://iisu.network")),
+            active: status.iidb,
+            expired: false,
+        },
+        Integration {
             name: "HowLongToBeat",
             purpose: "Tempo para zerar quando o IGDB não tem. Não usa chave, mas depende do site, que muda sem aviso",
             setup: "",

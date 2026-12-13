@@ -11,10 +11,10 @@ use std::{
 };
 
 use gamelog_shared::{
-    AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkKind, ErrorBody,
-    FinishedEntry, FinishedInput, Game, GameInput, HidePlatformGame, IntegrationStatus, Library,
-    LinkPlatformGame, MatchReport, Platform, PlatformGame, Provider, SearchResult, StorePrice,
-    SyncReport,
+    AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame, ArtworkKind,
+    ArtworkSource, ErrorBody, FinishedEntry, FinishedInput, Game, GameInput, HidePlatformGame,
+    IntegrationStatus, Library, LinkPlatformGame, MatchReport, Platform, PlatformGame, Provider,
+    SearchResult, StorePrice, SyncReport,
 };
 use reqwest::{Client, Method, RequestBuilder, StatusCode, Url};
 use serde::{Serialize, de::DeserializeOwned};
@@ -156,9 +156,22 @@ impl Api {
         decode(request).await
     }
 
+    pub async fn artwork_games(
+        self,
+        source: ArtworkSource,
+        title: String,
+    ) -> ApiResult<Vec<ArtworkGame>> {
+        let request = self
+            .request(Method::GET, "artwork/games")?
+            .query(&[("source", artwork_source(source)), ("title", &title)]);
+        decode(request).await
+    }
+
     pub async fn artwork(
         self,
+        source: ArtworkSource,
         kind: ArtworkKind,
+        game: Option<i64>,
         title: String,
         steam_app_id: Option<i64>,
     ) -> ApiResult<Vec<Artwork>> {
@@ -166,9 +179,14 @@ impl Api {
             ArtworkKind::Cover => "cover",
             ArtworkKind::Hero => "hero",
         };
-        let mut request = self
-            .request(Method::GET, "artwork")?
-            .query(&[("kind", kind), ("title", &title)]);
+        let mut request = self.request(Method::GET, "artwork")?.query(&[
+            ("source", artwork_source(source)),
+            ("kind", kind),
+            ("title", &title),
+        ]);
+        if let Some(id) = game {
+            request = request.query(&[("game", id)]);
+        }
         if let Some(id) = steam_app_id {
             request = request.query(&[("steam_app_id", id)]);
         }
@@ -289,6 +307,13 @@ fn is_local(host: &str) -> bool {
             Ok(IpAddr::V6(ip)) => ip.is_loopback(),
             Err(_) => false,
         }
+}
+
+fn artwork_source(source: ArtworkSource) -> &'static str {
+    match source {
+        ArtworkSource::Steamgriddb => "steamgriddb",
+        ArtworkSource::Iidb => "iidb",
+    }
 }
 
 #[cfg(test)]
