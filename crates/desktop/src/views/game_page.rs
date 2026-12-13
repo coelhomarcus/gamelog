@@ -34,8 +34,8 @@ use crate::{
 };
 
 const HERO_MIN_HEIGHT: Pixels = px(340.);
-/// Most of the window height the banner may take.
-const HERO_MAX_SHARE: f32 = 0.55;
+/// The part of the window height the banner takes.
+const HERO_SHARE: f32 = 0.5;
 /// How far the content climbs over the banner.
 const OVERLAP: Pixels = px(170.);
 const SIDE_WIDTH: Pixels = px(248.);
@@ -116,17 +116,18 @@ fn back_button() -> Button {
 fn hero(game: &Game, window: &Window, cx: &mut App) -> impl IntoElement + use<> {
     let black = color(theme::BACKGROUND);
     let width = window.viewport_size().width - SIDEBAR_WIDTH;
-    let (height, art) = match backdrop(&game.data, cx) {
+    // Only the window decides the height. Taken from the image, the page would jump down as
+    // soon as it loaded.
+    let height = (window.viewport_size().height * HERO_SHARE).max(HERO_MIN_HEIGHT);
+    let art = match backdrop(&game.data, cx) {
         // The art takes the whole width and starts at its top, where the faces are. Whatever
         // does not fit is at the bottom, already faded into the page.
         Some(Backdrop::Banner(image)) => {
             let whole = width / aspect_ratio(&image);
-            let limit = (window.viewport_size().height * HERO_MAX_SHARE).max(HERO_MIN_HEIGHT);
-            let height = whole.clamp(HERO_MIN_HEIGHT, limit);
-            (height, Some((image, whole.max(height))))
+            Some((image, whole.max(height)))
         }
-        Some(Backdrop::Blur(image)) => (HERO_MIN_HEIGHT, Some((image, HERO_MIN_HEIGHT))),
-        None => (HERO_MIN_HEIGHT, None),
+        Some(Backdrop::Blur(image)) => Some((image, height)),
+        None => None,
     };
     div()
         .relative()
