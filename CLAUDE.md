@@ -37,6 +37,7 @@ crates/
     src/api.rs           HTTP client. Runs on a Tokio runtime, awaited from GPUI tasks.
     src/state.rs         `AppState` entity: the in-memory copy of the library.
     src/images.rs        Cover download, downscale and disk cache.
+    src/launcher.rs      The Steam games installed on this computer, read from Steam's own files.
     src/systems.rs       The systems games are played on, and their icons.
     src/theme.rs         Palette and typography. Colours come from here, never inline.
     src/widgets.rs       Covers, stars, chips and other pieces the screens share.
@@ -49,6 +50,9 @@ docs/        The owner's source data. Read-only, and never committed: the reposi
 
 Dependency direction: `desktop -> shared <- server`. The desktop app never talks to a game
 provider; it only talks to our backend. Provider credentials live only on the server.
+What is installed on this computer is the exception that is not a provider: the desktop reads the
+manifests Steam keeps on disk and starts or installs games through `steam://` addresses, which
+Steam's client handles. Nothing it reads there is sent to the server.
 
 ## Domain rules
 
