@@ -19,7 +19,7 @@ use crate::{
     api::Subject,
     format,
     images::{self, ImageSize, Picture},
-    shell::SIDEBAR_WIDTH,
+    shell::page_width,
     state::{Achievements, AppState, Lookup, Presentation, change},
     theme::{self, color},
     views::{
@@ -47,8 +47,8 @@ const HERO_SHARE: f32 = 0.5;
 /// How far the content climbs over the banner.
 const OVERLAP: Pixels = px(170.);
 const SIDE_WIDTH: Pixels = px(248.);
-/// Below this, the facts go above the text instead of beside it.
-const WIDE_WINDOW: Pixels = px(1240.);
+/// From this width of the page on, the facts get a column of their own.
+const WIDE_PAGE: Pixels = px(1012.);
 
 pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
     let state = AppState::get(cx);
@@ -73,8 +73,9 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         Some(Presentation::Ready(showcase)) => showcase.reviews.clone(),
         _ => None,
     };
-    let is_wide = window.viewport_size().width >= WIDE_WINDOW;
-    let text_width = text_column_width(window.viewport_size().width, is_wide);
+    let page_width = page_width(window, cx);
+    let is_wide = page_width >= WIDE_PAGE;
+    let text_width = text_column_width(page_width, is_wide);
     let achievement_columns = achievement_columns(text_width);
 
     let text = v_flex()
@@ -153,7 +154,7 @@ fn back_button() -> Button {
 
 fn hero(game: &Game, window: &Window, cx: &mut App) -> impl IntoElement + use<> {
     let black = color(theme::BACKGROUND);
-    let width = window.viewport_size().width - SIDEBAR_WIDTH;
+    let width = page_width(window, cx);
     // Only the window decides the height. Taken from the image, the page would jump down as
     // soon as it loaded.
     let height = (window.viewport_size().height * HERO_SHARE).max(HERO_MIN_HEIGHT);
@@ -989,16 +990,16 @@ const ACHIEVEMENT_MAX: Pixels = px(72.);
 const ACHIEVEMENT_ROWS: usize = 2;
 
 /// Width of the column with the description, notes and achievements. The page lays its columns
-/// out from the window width, so this follows from it.
-fn text_column_width(window_width: Pixels, is_wide: bool) -> Pixels {
+/// out from its own width, so this follows from it.
+fn text_column_width(page_width: Pixels, is_wide: bool) -> Pixels {
     let facts = if is_wide { px(210. + 40.) } else { px(0.) };
     // Page padding, cover column and its gap, and the facts column.
-    window_width - SIDEBAR_WIDTH - PAGE_PADDING * 2. - SIDE_WIDTH - px(32.) - facts
+    page_width - PAGE_PADDING * 2. - SIDE_WIDTH - px(32.) - facts
 }
 
 /// Columns of the achievement grid and the side of each achievement: as few columns as keep each achievement at most `ACHIEVEMENT_MAX`,
-/// so they fill the row without growing without end. The page lays its columns out from the
-/// window width, so the width of the grid follows from it.
+/// so they fill the row without growing without end. The page lays its columns out from
+/// its own width, so the width of the grid follows from it.
 fn achievement_columns(text_width: Pixels) -> (usize, Pixels) {
     // The panel takes its padding and border.
     let grid = text_width - px(42.);

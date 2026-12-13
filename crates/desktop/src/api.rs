@@ -11,10 +11,10 @@ use std::{
 };
 
 use gamelog_shared::{
-    AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame, ArtworkKind,
-    ArtworkSource, ErrorBody, FinishedEntry, FinishedInput, Game, GameInput, HidePlatformGame,
-    IntegrationStatus, Library, LinkPlatformGame, MatchReport, Platform, PlatformGame, Provider,
-    SearchResult, Showcase, StorePrice, SyncReport,
+    AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame,
+    ArtworkKind, ArtworkSource, ErrorBody, FinishedEntry, FinishedInput, Game, GameInput,
+    HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport, Platform,
+    PlatformGame, Provider, SearchResult, Showcase, StorePrice, SyncReport,
 };
 use reqwest::{Client, Method, RequestBuilder, StatusCode, Url};
 use serde::{Serialize, de::DeserializeOwned};
@@ -23,7 +23,7 @@ use tokio::{runtime::Runtime, task::JoinHandle};
 pub type ApiResult<T> = Result<T, ApiError>;
 
 /// Messages are shown to the user, hence the Portuguese.
-#[derive(Debug, Clone, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum ApiError {
     #[error("O endereço do servidor é inválido. Exemplo: https://gamelog.seudominio.com")]
     BadAddress,
@@ -238,6 +238,11 @@ impl Api {
     /// Name and avatar of the connected accounts that have them.
     pub async fn account_profiles(self) -> ApiResult<Vec<AccountProfile>> {
         self.get("accounts/profiles").await
+    }
+
+    /// What the friends on the connected accounts are doing.
+    pub async fn friends(self) -> ApiResult<Vec<AccountFriends>> {
+        self.get("accounts/friends").await
     }
 
     /// Prices of the apps Steam sells. Free ones are left out.

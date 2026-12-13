@@ -11,7 +11,7 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     config::Layout,
     format,
-    shell::SIDEBAR_WIDTH,
+    shell::page_width,
     state::{AppState, Route},
     theme::{self, color},
     views::{wish_dialog, wishlist::Wish},
@@ -195,13 +195,13 @@ impl Tile {
 }
 
 /// Width of a screen without its padding.
-pub fn content_width(window: &Window) -> Pixels {
-    window.viewport_size().width - SIDEBAR_WIDTH - PAGE_PADDING * 2.
+pub fn content_width(window: &Window, cx: &App) -> Pixels {
+    page_width(window, cx) - PAGE_PADDING * 2.
 }
 
 /// How many cards fit side by side, and how wide they get to fill the line.
-pub fn columns(shape: Shape, window: &Window) -> (usize, Pixels) {
-    let available = content_width(window);
+pub fn columns(shape: Shape, window: &Window, cx: &App) -> (usize, Pixels) {
+    let available = content_width(window, cx);
     let count = ((available + GRID_GAP) / (shape.min_card_width() + GRID_GAP))
         .floor()
         .max(1.);
@@ -217,7 +217,7 @@ fn shape_of(tiles: &[Tile]) -> Shape {
 pub fn render(tiles: Vec<Tile>, window: &Window, cx: &mut App) -> Div {
     match AppState::get(cx).config.layout {
         Layout::Grid => {
-            let (_, width) = columns(shape_of(&tiles), window);
+            let (_, width) = columns(shape_of(&tiles), window, cx);
             let cards: Vec<_> = tiles
                 .into_iter()
                 .map(|tile| card(tile, width, cx))
@@ -241,7 +241,7 @@ pub fn render(tiles: Vec<Tile>, window: &Window, cx: &mut App) -> Div {
 /// How many tiles fill `lines` lines of cards, or the rows that take about as much room.
 pub fn tiles_in(lines: usize, shape: Shape, window: &Window, cx: &App) -> usize {
     match AppState::get(cx).config.layout {
-        Layout::Grid => lines * columns(shape, window).0,
+        Layout::Grid => lines * columns(shape, window, cx).0,
         Layout::List => lines * 3,
     }
 }
@@ -271,7 +271,7 @@ pub fn page(
             (heading, list)
         }
         Layout::Grid => {
-            let (columns, width) = columns(shape_of(&tiles), window);
+            let (columns, width) = columns(shape_of(&tiles), window, cx);
             let lines = tiles.len().div_ceil(columns);
             let list = uniform_list("tile-lines", lines, move |range, _, cx| {
                 range
@@ -310,7 +310,7 @@ pub fn page(
 
 /// Tiles side by side, always as cards. Give it at most as many as `columns` says.
 pub fn line(tiles: Vec<Tile>, window: &Window, cx: &mut App) -> Div {
-    let (_, width) = columns(shape_of(&tiles), window);
+    let (_, width) = columns(shape_of(&tiles), window, cx);
     let cards: Vec<_> = tiles
         .into_iter()
         .map(|tile| card(tile, width, cx))
@@ -521,8 +521,8 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
 }
 
 /// The shape of a screen of covers while the catalogue loads, so it does not pop in.
-pub fn skeleton(window: &Window) -> Div {
-    let (count, width) = columns(Shape::Portrait, window);
+pub fn skeleton(window: &Window, cx: &App) -> Div {
+    let (count, width) = columns(Shape::Portrait, window, cx);
     let height = Shape::Portrait.height(width);
     let card = move |_| {
         v_flex()

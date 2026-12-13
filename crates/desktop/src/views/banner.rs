@@ -175,7 +175,7 @@ impl Render for Banner {
             self.rotation = None;
         }
 
-        let width = tiles::content_width(window);
+        let width = tiles::content_width(window, cx);
         let height = (width / RATIO).clamp(MIN_HEIGHT, MAX_HEIGHT);
         let below = self
             .previous

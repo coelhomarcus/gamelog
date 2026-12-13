@@ -15,13 +15,13 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::*, *};
 
 use crate::{
-    format,
-    images::{self, ImageSize, Picture},
+    format, images,
     state::{AppState, Phase, Route, notify_error},
     theme::{self, color},
     toast,
     views::{
         backlog::BacklogView,
+        friends::{self, FriendsBar},
         game_form::text_input,
         game_page,
         home::HomeView,
@@ -33,10 +33,10 @@ use crate::{
         tiles,
         wishlist::{WishlistView, wishes},
     },
-    widgets::{ICON_BUTTON, REFRESH_TURN, cover, empty_state, placeholder, refresh_button},
+    widgets::{ICON_BUTTON, REFRESH_TURN, avatar, cover, empty_state, refresh_button},
 };
 
-pub const SIDEBAR_WIDTH: Pixels = px(228.);
+const SIDEBAR_WIDTH: Pixels = px(228.);
 const TITLE_BAR_HEIGHT: Pixels = px(56.);
 const SEARCH_WIDTH: Pixels = px(520.);
 /// The others are in the carousel of the home page.
@@ -44,6 +44,12 @@ const MAX_PLAYING: usize = 5;
 const AVATAR_SIZE: Pixels = px(30.);
 /// From one overlapped avatar to the next.
 const AVATAR_STEP: Pixels = px(22.);
+
+/// Width of the current screen: what the bars at both sides leave. The screens lay themselves out
+/// from it.
+pub fn page_width(window: &Window, cx: &App) -> Pixels {
+    window.viewport_size().width - SIDEBAR_WIDTH - friends::width(window, cx)
+}
 
 static LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
     let svg = include_bytes!("../assets/logo.svg").to_vec();
@@ -64,6 +70,7 @@ pub struct Shell {
     vndb: Entity<PlatformView>,
     stats: Entity<StatsView>,
     settings: Entity<SettingsView>,
+    friends: Entity<FriendsBar>,
     last_route: Route,
     /// The account whose avatar the pointer is on, named beside the group.
     hovered_account: Option<Platform>,
@@ -95,6 +102,7 @@ impl Shell {
             vndb: cx.new(|cx| PlatformView::new(Platform::Vndb, window, cx)),
             stats: cx.new(|_| StatsView::default()),
             settings: cx.new(|cx| SettingsView::new(window, cx)),
+            friends: cx.new(|_| FriendsBar::default()),
             _state_changed: cx.observe_in(
                 &AppState::global(cx),
                 window,
@@ -373,7 +381,7 @@ impl Shell {
                     .on_click(|_, _, cx| AppState::navigate(Route::Settings, cx)),
             )
             .into_any_element(),
-            Phase::Loading => tiles::skeleton(window).into_any_element(),
+            Phase::Loading => tiles::skeleton(window, cx).into_any_element(),
             Phase::Failed(message) => {
                 empty_state(IconName::ServerOff, "Catálogo indisponível", message)
                     .child(
@@ -406,6 +414,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let has_friends = friends::width(window, cx) > px(0.);
         // GPUI moves the focus only to an element that tracks it, so without this a click on
         // empty space leaves the search bar focused.
         v_flex()
@@ -426,7 +435,8 @@ impl Render for Shell {
                             .min_w_0()
                             .h_full()
                             .child(self.content(window, cx)),
-                    ),
+                    )
+                    .when(has_friends, |this| this.child(self.friends.clone())),
             )
     }
 }
@@ -531,30 +541,7 @@ impl Shell {
             .enumerate()
             .map(|(index, profile)| {
                 let platform = profile.platform;
-                let picture = profile
-                    .avatar_url
-                    .as_deref()
-                    .map(|url| images::picture(url, ImageSize::Thumb, cx));
-                let face = match picture {
-                    Some(Picture::Ready(image)) => img(image)
-                        .size_full()
-                        .rounded_full()
-                        .object_fit(ObjectFit::Cover)
-                        .into_any_element(),
-                    Some(Picture::Loading) => {
-                        placeholder().size_full().rounded_full().into_any_element()
-                    }
-                    Some(Picture::Missing) | None => div()
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color(theme::STRONG))
-                        .child(profile.name.chars().next().unwrap_or('?').to_string())
-                        .into_any_element(),
-                };
+                let face = avatar(profile.avatar_url.as_deref(), &profile.name, cx);
                 div()
                     // Without an id GPUI never reports the pointer leaving.
                     .id(("account-avatar", index))

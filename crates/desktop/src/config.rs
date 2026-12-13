@@ -23,6 +23,8 @@ pub enum Layout {
 pub struct Config {
     pub server_url: String,
     pub layout: Layout,
+    /// The bar of friends shows only who is online, by the avatar.
+    pub friends_collapsed: bool,
     /// Show covers their source flagged as sexual or violent.
     pub show_explicit_covers: bool,
 }

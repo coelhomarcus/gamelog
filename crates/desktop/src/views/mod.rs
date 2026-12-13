@@ -3,6 +3,7 @@ pub mod artwork_picker;
 pub mod backlog;
 pub mod banner;
 pub mod finished_form;
+pub mod friends;
 pub mod gallery;
 pub mod game_form;
 pub mod game_page;

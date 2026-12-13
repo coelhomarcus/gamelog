@@ -493,6 +493,30 @@ pub fn scroll_area(
         .vertical_scrollbar(handle)
 }
 
+/// The round picture of an account, or the first letter of its name. It fills its frame.
+pub fn avatar(url: Option<&str>, name: &str, cx: &mut App) -> AnyElement {
+    match url.map(|url| images::picture(url, ImageSize::Thumb, cx)) {
+        Some(Picture::Ready(image)) => img(image)
+            .size_full()
+            .rounded_full()
+            .object_fit(ObjectFit::Cover)
+            .into_any_element(),
+        Some(Picture::Loading) => placeholder().size_full().rounded_full().into_any_element(),
+        Some(Picture::Missing) | None => div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(color(theme::RAISED))
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(color(theme::STRONG))
+            .child(name.chars().next().unwrap_or('?').to_string())
+            .into_any_element(),
+    }
+}
+
 /// "-50%", for a game on sale.
 pub fn discount_badge(percent: u8) -> Div {
     div()

@@ -239,7 +239,7 @@ impl PlatformView {
                     .collect()
             }),
             Layout::Grid => {
-                let (columns, width) = columns(shape, window);
+                let (columns, width) = columns(shape, window, cx);
                 let lines = rows.len().div_ceil(columns);
                 uniform_list("account-grid", lines, move |range, _, cx| {
                     range

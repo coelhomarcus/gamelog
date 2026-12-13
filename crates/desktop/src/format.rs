@@ -1,6 +1,6 @@
 //! Text shown to the user, in Brazilian Portuguese.
 
-use chrono::{Datelike, NaiveDate};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use gamelog_shared::{AccountList, FinishedInput, GameStatus, Platform, Provider};
 
 pub const MONTHS: [&str; 12] = [
@@ -100,6 +100,19 @@ pub fn count(count: usize, singular: &str, plural: &str) -> String {
     format!("{count} {}", if count == 1 { singular } else { plural })
 }
 
+/// How long ago something happened: "há 3 h".
+pub fn ago(then: DateTime<Utc>, now: DateTime<Utc>) -> String {
+    let minutes = (now - then).num_minutes();
+    match minutes {
+        ..=0 => "agora há pouco".into(),
+        1..60 => format!("há {minutes} min"),
+        60..1440 => format!("há {} h", minutes / 60),
+        1440..43_200 => format!("há {}", days(minutes / 1440)),
+        43_200..525_600 => format!("há {}", count((minutes / 43_200) as usize, "mês", "meses")),
+        _ => format!("há {}", count((minutes / 525_600) as usize, "ano", "anos")),
+    }
+}
+
 /// "431.299".
 pub fn thousands(number: u32) -> String {
     let digits = number.to_string();
@@ -160,6 +173,19 @@ mod tests {
         assert_eq!(thousands(431), "431");
         assert_eq!(thousands(12_345), "12.345");
         assert_eq!(thousands(1_431_299), "1.431.299");
+    }
+
+    #[test]
+    fn tells_how_long_ago() {
+        let now = DateTime::from_timestamp(1_700_000_000, 0).unwrap();
+        let before = |minutes| ago(now - chrono::Duration::minutes(minutes), now);
+        assert_eq!(before(0), "agora há pouco");
+        assert_eq!(before(59), "há 59 min");
+        assert_eq!(before(60), "há 1 h");
+        assert_eq!(before(1440), "há 1 dia");
+        assert_eq!(before(60 * 24 * 65), "há 2 meses");
+        assert_eq!(before(60 * 24 * 364), "há 12 meses");
+        assert_eq!(before(60 * 24 * 365), "há 1 ano");
     }
 
     #[test]

@@ -42,7 +42,7 @@ impl Render for HomeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = AppState::get(cx);
         // Only a line of each is shown, however many there are.
-        let (count, _) = tiles::columns(Shape::Portrait, window);
+        let (count, _) = tiles::columns(Shape::Portrait, window, cx);
 
         let mut backlog: Vec<&Game> = state.with_status(GameStatus::Backlog).collect();
         backlog.sort_by_key(|game| Reverse((game.created_at, game.id)));
@@ -57,7 +57,7 @@ impl Render for HomeView {
         on_sale.retain(|wish| wish.discount(state).is_some());
         on_sale.sort_by_key(|wish| Reverse(wish.discount(state)));
         // Nearly all come from the Steam wishlist, whose art is wide.
-        let (wide_count, _) = tiles::columns(Shape::Wide, window);
+        let (wide_count, _) = tiles::columns(Shape::Wide, window, cx);
         let on_sale: Vec<Tile> = on_sale
             .iter()
             .take(wide_count)

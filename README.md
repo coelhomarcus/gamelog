@@ -11,6 +11,7 @@ run on a private server. One user, no accounts.
   and notes. Those are only edited by hand; no sync ever writes to them.
 - **Backlog**: what is left to play.
 - **Desejados**: the wishlists of Steam, PlayStation and VNDB, and the wished games on none of them.
+- **Amigos**: a bar at the right with who is online on Steam and PlayStation, and what they are playing.
 - **Integrations**: IGDB, VNDB, Steam, PlayStation, SteamGridDB, iiDB and HowLongToBeat.
 
 Architecture and conventions are in [CLAUDE.md](CLAUDE.md).

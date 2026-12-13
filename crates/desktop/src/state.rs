@@ -1,10 +1,11 @@
 //! The in-memory copy of the library and the actions shared by every screen.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
 
 use gamelog_shared::{
-    AccountList, AccountProfile, AchievementReport, FinishedEntry, Game, GameStatus,
-    HidePlatformGame, IntegrationStatus, Library, Platform, PlatformGame, Showcase, StorePrice,
+    AccountFriends, AccountList, AccountProfile, AchievementReport, FinishedEntry, Game,
+    GameStatus, HidePlatformGame, IntegrationStatus, Library, Platform, PlatformGame, Showcase,
+    StorePrice,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task, Window};
 
@@ -13,6 +14,9 @@ use crate::{
     config::{self, Config},
     toast,
 };
+
+/// The server keeps its answer for a little less.
+const FRIENDS_INTERVAL: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
@@ -67,6 +71,14 @@ pub enum Presentation {
     Failed(SharedString),
 }
 
+/// The friends on the connected accounts, as last read.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Friends {
+    Pending,
+    Ready(Vec<AccountFriends>),
+    Failed(ApiError),
+}
+
 /// Where a request for the time to beat of a game stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Lookup {
@@ -92,6 +104,7 @@ pub struct AppState {
     pub prices_pending: bool,
     /// The connected accounts as the sidebar shows them.
     pub profiles: Vec<AccountProfile>,
+    pub friends: Friends,
     /// Achievements of the games opened since the app started.
     pub achievements: HashMap<i64, Achievements>,
     /// Presentations of the games opened since the app started.
@@ -129,11 +142,15 @@ impl AppState {
             prices: HashMap::new(),
             prices_pending: false,
             profiles: Vec::new(),
+            friends: Friends::Pending,
             achievements: HashMap::new(),
             presentations: HashMap::new(),
             api,
         });
-        state.update(cx, |state, cx| state.reload(cx));
+        state.update(cx, |state, cx| {
+            state.reload(cx);
+            state.watch_friends(cx);
+        });
         cx.set_global(GlobalState(state));
     }
 
@@ -296,6 +313,7 @@ impl AppState {
 
     pub fn connect(&mut self, api: Api, cx: &mut Context<Self>) {
         self.api = Some(api);
+        self.friends = Friends::Pending;
         self.phase = Phase::Loading;
         self.reload(cx);
     }
@@ -324,6 +342,7 @@ impl AppState {
                         this.phase = Phase::Ready;
                         this.load_prices(cx);
                         this.load_profiles(cx);
+                        this.load_friends(cx).detach();
                     }
                     Err(error) => this.phase = Phase::Failed(error.to_string().into()),
                 }
@@ -352,6 +371,41 @@ impl AppState {
             .ok();
         })
         .detach();
+    }
+
+    /// Keeps the friends up to date for as long as the app runs.
+    fn watch_friends(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(FRIENDS_INTERVAL).await;
+                let Ok(request) = this.update(cx, |this, cx| this.load_friends(cx)) else {
+                    return;
+                };
+                request.await;
+            }
+        })
+        .detach();
+    }
+
+    fn load_friends(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        let Some(api) = self.api.clone() else {
+            return Task::ready(());
+        };
+        let request = api.spawn(|api| api.friends());
+        cx.spawn(async move |this, cx| {
+            let friends = match flatten(request.await) {
+                Ok(accounts) => Friends::Ready(accounts),
+                Err(error) => Friends::Failed(error),
+            };
+            this.update(cx, |this, cx| {
+                // Every change draws the whole window again.
+                if this.friends != friends {
+                    this.friends = friends;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
     }
 
     /// Asks for the Steam prices of the catalogue, then of the Steam wishlist. Prices are a bonus, so
