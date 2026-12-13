@@ -1,12 +1,12 @@
 use std::time::{Duration, Instant};
 
-use chrono::DateTime;
-use gamelog_shared::{Provider, SearchResult};
+use chrono::{DateTime, Utc};
+use gamelog_shared::{Provider, SearchResult, TimeSource, TimeToBeat};
 use reqwest::Client;
 use serde::Deserialize;
 use tokio::sync::Mutex;
 
-use super::fetch_json;
+use super::{fetch_json, seconds};
 use crate::{
     config::IgdbCredentials,
     error::{Error, Result},
@@ -56,6 +56,15 @@ struct IgdbGame {
     platforms: Vec<IgdbPlatform>,
     #[serde(default)]
     alternative_names: Vec<Named>,
+}
+
+/// Averages in seconds. IGDB calls them by how players play, not by what they finish.
+#[derive(Deserialize)]
+struct IgdbTimeToBeat {
+    hastily: Option<u32>,
+    normally: Option<u32>,
+    completely: Option<u32>,
+    count: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -144,6 +153,39 @@ impl Igdb {
         )
         .await?;
         Ok(games.into_iter().map(SearchResult::from).collect())
+    }
+
+    /// What players report for a game, or `None` when nobody did.
+    pub async fn time_to_beat(&self, game_id: i64) -> Result<Option<TimeToBeat>> {
+        let credentials = self
+            .credentials
+            .as_ref()
+            .ok_or(Error::NotConfigured(NAME))?;
+        let token = self.token(credentials).await?;
+        let rows: Vec<IgdbTimeToBeat> = fetch_json(
+            NAME,
+            self.http
+                .post(format!("{}/game_time_to_beats", self.api))
+                .header("Client-ID", &credentials.client_id)
+                .bearer_auth(token)
+                .body(format!(
+                    "fields hastily, normally, completely, count; where game_id = {game_id};"
+                )),
+        )
+        .await?;
+        let Some(row) = rows.into_iter().next() else {
+            return Ok(None);
+        };
+        let times = TimeToBeat {
+            source: TimeSource::Igdb,
+            external_id: game_id.to_string(),
+            main: seconds(row.hastily),
+            extra: seconds(row.normally),
+            complete: seconds(row.completely),
+            submissions: row.count.filter(|count| *count > 0),
+            fetched_at: Utc::now(),
+        };
+        Ok((!times.is_empty()).then_some(times))
     }
 
     async fn token(&self, credentials: &IgdbCredentials) -> Result<String> {

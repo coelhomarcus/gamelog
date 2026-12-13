@@ -68,8 +68,41 @@ pub struct Game {
     pub id: i64,
     #[serde(flatten)]
     pub data: GameInput,
+    /// Filled by the server on request, never by the user, so it is not part of [`GameInput`].
+    #[serde(default)]
+    pub time_to_beat: Option<TimeToBeat>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TimeSource {
+    Igdb,
+    Howlongtobeat,
+}
+
+/// How long players take to finish a game, in seconds. A time nobody reported stays empty.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TimeToBeat {
+    pub source: TimeSource,
+    /// The id of the game at the source.
+    pub external_id: String,
+    /// The story alone.
+    pub main: Option<u32>,
+    /// The story and some side content.
+    pub extra: Option<u32>,
+    /// Everything.
+    pub complete: Option<u32>,
+    /// How many players the averages come from, when the source says.
+    pub submissions: Option<u32>,
+    pub fetched_at: DateTime<Utc>,
+}
+
+impl TimeToBeat {
+    pub fn is_empty(&self) -> bool {
+        self.main.is_none() && self.extra.is_none() && self.complete.is_none()
+    }
 }
 
 /// The editable part of one completed playthrough.

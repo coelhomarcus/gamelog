@@ -40,6 +40,7 @@ pub fn router(state: AppState) -> Router {
         .route("/games", post(create_game))
         .route("/games/{id}", put(update_game).delete(delete_game))
         .route("/games/{id}/match", post(match_game))
+        .route("/games/{id}/time-to-beat", post(find_time_to_beat))
         .route("/finished", post(create_finished))
         .route("/finished/{id}", put(update_finished))
         .route("/finished/{id}", delete(delete_finished))
@@ -115,6 +116,18 @@ async fn match_game(
         None => None,
     };
     Ok(Json(MatchReport { game }))
+}
+
+/// Looks the times up again. When nothing is found, the times already known stay.
+async fn find_time_to_beat(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Game>> {
+    let game = state.db.game(id).await?;
+    match matching::time_to_beat(&state.integrations, &game.data).await? {
+        Some(times) => Ok(Json(state.db.set_time_to_beat(id, &times).await?)),
+        None => Ok(Json(game)),
+    }
 }
 
 async fn create_finished(

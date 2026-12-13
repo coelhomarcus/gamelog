@@ -19,7 +19,7 @@ use gamelog_server::{
 };
 use gamelog_shared::{
     AccountList, Artwork, FinishedEntry, Game, GameStatus, ImportReport, Library, MatchReport,
-    SearchResult, SyncReport,
+    SearchResult, SyncReport, TimeSource,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -746,4 +746,153 @@ async fn provider_problems_are_reported_without_leaking_credentials() {
         .await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert!(!String::from_utf8_lossy(&body).contains("steam-key"));
+}
+
+impl TestApp {
+    async fn create_game(&self, input: Value) -> Game {
+        self.ok(Method::POST, "/api/games", input).await
+    }
+
+    async fn find_time_to_beat(&self, id: i64) -> Game {
+        let uri = format!("/api/games/{id}/time-to-beat");
+        self.ok(Method::POST, &uri, Value::Null).await
+    }
+
+    async fn mock_igdb_times(&self, game_id: i64, reply: Value) {
+        self.mock(
+            "POST",
+            "/twitch/token",
+            json!({ "access_token": "t", "expires_in": 3600 }),
+        )
+        .await;
+        Mock::given(method("POST"))
+            .and(path("/igdb/game_time_to_beats"))
+            .and(body_string_contains(format!("where game_id = {game_id};")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(reply))
+            .mount(&self.providers)
+            .await;
+    }
+
+    /// The search of HowLongToBeat under `api`, such as `/api/search/site`.
+    async fn mock_hltb(&self, api: &str, results: Value) {
+        self.mock(
+            "GET",
+            &format!("/hltb{api}/init"),
+            json!({ "token": "hltb-token", "hpKey": "hp-k", "hpVal": "hp-v" }),
+        )
+        .await;
+        Mock::given(method("POST"))
+            .and(path(format!("/hltb{api}")))
+            .and(has_header("x-auth-token", "hltb-token"))
+            .and(has_header("x-hp-key", "hp-k"))
+            .and(body_partial_json(
+                json!({ "searchTerms": ["Echoes", "of", "Dust"], "hp-k": "hp-v" }),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": results })))
+            .mount(&self.providers)
+            .await;
+    }
+}
+
+fn hltb_game(id: i64, name: &str, year: i64) -> Value {
+    json!({ "game_id": id, "game_name": name, "game_alias": "", "release_world": year,
+            "comp_main": 36000, "comp_plus": 54000, "comp_100": 0, "comp_all_count": 120 })
+}
+
+#[tokio::test]
+async fn time_to_beat_comes_from_igdb_and_is_forgotten_with_another_game() {
+    let app = TestApp::new().await;
+    let game = app
+        .create_game(json!({ "title": "Echoes of Dust", "igdb_id": 7 }))
+        .await;
+    app.mock_igdb_times(
+        7,
+        json!([{ "hastily": 30000, "normally": 45000, "completely": 0, "count": 12 }]),
+    )
+    .await;
+
+    let found = app.find_time_to_beat(game.id).await;
+    let times = found.time_to_beat.unwrap();
+    assert_eq!(times.source, TimeSource::Igdb);
+    assert_eq!(
+        (times.main, times.extra, times.complete, times.submissions),
+        (Some(30000), Some(45000), None, Some(12))
+    );
+    assert_eq!(found.updated_at, game.updated_at);
+
+    let mut input = serde_json::to_value(&found.data).unwrap();
+    input["notes"] = json!("still the same game");
+    let uri = format!("/api/games/{}", game.id);
+    let kept: Game = app.ok(Method::PUT, &uri, input.clone()).await;
+    assert!(kept.time_to_beat.is_some());
+    input["igdb_id"] = json!(8);
+    let changed: Game = app.ok(Method::PUT, &uri, input).await;
+    assert_eq!(changed.time_to_beat, None);
+}
+
+#[tokio::test]
+async fn time_to_beat_falls_back_to_howlongtobeat() {
+    let app = TestApp::new().await;
+    let game = app
+        .create_game(json!({ "title": "Echoes of Dust", "igdb_id": 7 }))
+        .await;
+    app.mock_igdb_times(7, json!([])).await;
+    app.mock_hltb(
+        "/api/search/site",
+        json!([
+            hltb_game(1, "Echoes of Dust", 2020),
+            hltb_game(2, "Echoes of Dust: Prologue", 2019)
+        ]),
+    )
+    .await;
+
+    let times = app.find_time_to_beat(game.id).await.time_to_beat.unwrap();
+    assert_eq!(times.source, TimeSource::Howlongtobeat);
+    assert_eq!(times.external_id, "1");
+    assert_eq!((times.main, times.complete), (Some(36000), None));
+}
+
+#[tokio::test]
+async fn howlongtobeat_is_followed_when_it_moves_its_api() {
+    let app = TestApp::with_credentials(Credentials::default()).await;
+    let game = app.create_game(json!({ "title": "Echoes of Dust" })).await;
+    Mock::given(method("GET"))
+        .and(path("/hltb/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"<script src="/_next/static/chunks/main.js"></script>
+               <script src="/_next/static/chunks/search.js"></script>"#,
+        ))
+        .mount(&app.providers)
+        .await;
+    app.mock_hltb(
+        "/api/finder/v2",
+        json!([hltb_game(1, "Echoes of Dust", 2020)]),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/hltb/_next/static/chunks/search.js"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string("fetch(`/api/finder/v2/init?t=${Date.now()}`)"),
+        )
+        .mount(&app.providers)
+        .await;
+
+    let times = app.find_time_to_beat(game.id).await.time_to_beat.unwrap();
+    assert_eq!(times.source, TimeSource::Howlongtobeat);
+}
+
+#[tokio::test]
+async fn time_to_beat_stays_empty_when_in_doubt() {
+    let app = TestApp::with_credentials(Credentials::default()).await;
+    let game = app.create_game(json!({ "title": "Echoes of Dust" })).await;
+    app.mock_hltb(
+        "/api/search/site",
+        json!([
+            hltb_game(1, "Echoes of Dust", 2020),
+            hltb_game(2, "Echoes of Dust", 2024)
+        ]),
+    )
+    .await;
+    assert_eq!(app.find_time_to_beat(game.id).await.time_to_beat, None);
 }

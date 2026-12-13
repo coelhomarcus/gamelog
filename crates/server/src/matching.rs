@@ -5,10 +5,13 @@ use std::collections::{HashMap, HashSet};
 use chrono::Datelike;
 use gamelog_shared::{
     AccountList, Game, GameInput, Library, LinkPlatformGame, Platform, PlatformGame, Provider,
-    SearchResult,
+    SearchResult, TimeToBeat,
 };
 
-use crate::{error::Result, integrations::Integrations};
+use crate::{
+    error::Result,
+    integrations::{HltbGame, Integrations},
+};
 
 /// Systems whose games commonly have a Steam release. For older consoles the Steam page is
 /// usually a different game: a remake or a reboot with the same name.
@@ -48,6 +51,84 @@ pub async fn auto_match(
         Some(error) if !answered => Err(error),
         _ => Ok(None),
     }
+}
+
+/// How long a game takes: what IGDB players report, else what HowLongToBeat players do. `None`
+/// when neither knows the game without doubt or has times for it.
+///
+/// A provider that fails is skipped, unless all of them fail.
+pub async fn time_to_beat(
+    integrations: &Integrations,
+    game: &GameInput,
+) -> Result<Option<TimeToBeat>> {
+    let (mut answered, mut last_error) = (false, None);
+    if integrations.status().igdb {
+        match igdb_time_to_beat(integrations, game).await {
+            Ok(Some(times)) => return Ok(Some(times)),
+            Ok(None) => answered = true,
+            Err(error) => last_error = Some(error),
+        }
+    }
+    match integrations.search_hltb(split_year(&game.title).0).await {
+        Ok(results) => {
+            if let Some(found) = pick_hltb(&game.title, results) {
+                return Ok(found.into_times());
+            }
+            answered = true;
+        }
+        Err(error) => last_error = Some(error),
+    }
+    match last_error {
+        Some(error) if !answered => Err(error),
+        _ => Ok(None),
+    }
+}
+
+/// Uses the IGDB game the catalogue knows, or else the one its title names without doubt.
+async fn igdb_time_to_beat(
+    integrations: &Integrations,
+    game: &GameInput,
+) -> Result<Option<TimeToBeat>> {
+    let id = match game.igdb_id {
+        Some(id) => Some(id),
+        None => {
+            let results = integrations
+                .search(Provider::Igdb, split_year(&game.title).0)
+                .await?;
+            let system = game.platform.as_deref().unwrap_or("PC");
+            pick(&game.title, system, results).and_then(|found| found.external_id.parse().ok())
+        }
+    };
+    match id {
+        Some(id) => integrations.igdb_time_to_beat(id).await,
+        None => Ok(None),
+    }
+}
+
+/// The one HowLongToBeat game the title names, with the same rules as [`pick`].
+fn pick_hltb(title: &str, results: Vec<HltbGame>) -> Option<HltbGame> {
+    let (name, year) = split_year(title);
+    let wanted = normalize(name);
+    if wanted.is_empty() {
+        return None;
+    }
+    let mut candidates: Vec<HltbGame> = results
+        .into_iter()
+        .filter(|game| {
+            game.names()
+                .any(|candidate| normalize(split_year(candidate).0) == wanted)
+        })
+        .collect();
+    if let Some(year) = year {
+        candidates.retain(|game| game.year() == Some(year));
+    }
+    if candidates.len() > 1 {
+        let by_title = |game: &HltbGame| normalize(split_year(&game.game_name).0) == wanted;
+        if candidates.iter().filter(|game| by_title(game)).count() == 1 {
+            candidates.retain(by_title);
+        }
+    }
+    (candidates.len() == 1).then(|| candidates.remove(0))
 }
 
 fn pick(title: &str, system: &str, results: Vec<SearchResult>) -> Option<SearchResult> {
@@ -291,6 +372,7 @@ mod tests {
                 platform: Some(system.into()),
                 ..Default::default()
             },
+            time_to_beat: None,
             created_at: Default::default(),
             updated_at: Default::default(),
         };

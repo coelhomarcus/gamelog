@@ -1,5 +1,6 @@
 //! Clients for third-party game services.
 
+mod hltb;
 mod igdb;
 mod playstation;
 mod steam;
@@ -10,6 +11,7 @@ use std::time::Duration;
 
 use gamelog_shared::{
     Artwork, ArtworkKind, IntegrationStatus, Platform, PlatformGame, Provider, SearchResult,
+    TimeToBeat,
 };
 use reqwest::{Client, RequestBuilder, redirect};
 use serde::de::DeserializeOwned;
@@ -18,6 +20,15 @@ use crate::{
     config::Credentials,
     error::{Error, Result},
 };
+
+pub use hltb::HltbGame;
+
+/// A duration in whole seconds. Providers report a missing one as zero or less.
+fn seconds<T: TryInto<u32>>(value: Option<T>) -> Option<u32> {
+    value
+        .and_then(|value| value.try_into().ok())
+        .filter(|seconds| *seconds > 0)
+}
 
 /// Base URLs, replaced by a mock server in tests.
 #[derive(Clone)]
@@ -31,6 +42,7 @@ pub struct Endpoints {
     pub psn_api: String,
     pub psn_store: String,
     pub steamgriddb: String,
+    pub hltb: String,
 }
 
 impl Default for Endpoints {
@@ -45,6 +57,7 @@ impl Default for Endpoints {
             psn_api: "https://m.np.playstation.com/api".into(),
             psn_store: "https://web.np.playstation.com/api/graphql/v1".into(),
             steamgriddb: "https://www.steamgriddb.com/api/v2".into(),
+            hltb: "https://howlongtobeat.com".into(),
         }
     }
 }
@@ -62,6 +75,7 @@ impl Endpoints {
             psn_api: format!("{base}/psn_api"),
             psn_store: format!("{base}/psn_store"),
             steamgriddb: format!("{base}/steamgriddb"),
+            hltb: format!("{base}/hltb"),
         }
     }
 }
@@ -88,6 +102,7 @@ pub struct Integrations {
     steam: steam::Steam,
     playstation: playstation::PlayStation,
     steamgriddb: steamgriddb::SteamGridDb,
+    hltb: hltb::Hltb,
 }
 
 impl Integrations {
@@ -125,10 +140,11 @@ impl Integrations {
                 credentials.playstation,
             ),
             steamgriddb: steamgriddb::SteamGridDb::new(
-                http,
+                http.clone(),
                 endpoints.steamgriddb,
                 credentials.steamgriddb_key,
             ),
+            hltb: hltb::Hltb::new(http, endpoints.hltb),
         })
     }
 
@@ -171,6 +187,16 @@ impl Integrations {
     /// Metadata for a known Steam app.
     pub async fn steam_app(&self, app_id: i64) -> Result<Option<SearchResult>> {
         Ok(self.steam.details(&[app_id]).await?.into_iter().next())
+    }
+
+    /// What IGDB players report for a game, or `None` when nobody did.
+    pub async fn igdb_time_to_beat(&self, igdb_id: i64) -> Result<Option<TimeToBeat>> {
+        self.igdb.time_to_beat(igdb_id).await
+    }
+
+    /// Games of HowLongToBeat that may be the one searched for, with their times.
+    pub async fn search_hltb(&self, query: &str) -> Result<Vec<HltbGame>> {
+        self.hltb.search(query).await
     }
 
     /// Metadata for a known visual novel.

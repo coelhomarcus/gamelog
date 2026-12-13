@@ -6,7 +6,7 @@ use anyhow::Context as _;
 use chrono::{DateTime, NaiveDate, Utc};
 use gamelog_shared::{
     AccountList, FinishedEntry, FinishedInput, Game, GameInput, GameStatus, Library,
-    LinkPlatformGame, Platform, PlatformGame,
+    LinkPlatformGame, Platform, PlatformGame, TimeToBeat,
 };
 use sqlx::{
     FromRow, PgConnection, PgPool, QueryBuilder,
@@ -42,6 +42,7 @@ struct GameRow {
     igdb_id: Option<i64>,
     vndb_id: Option<String>,
     steam_app_id: Option<i64>,
+    time_to_beat: Option<Json<TimeToBeat>>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
 }
@@ -67,6 +68,7 @@ impl From<GameRow> for Game {
                 vndb_id: row.vndb_id,
                 steam_app_id: row.steam_app_id,
             },
+            time_to_beat: row.time_to_beat.map(|times| times.0),
             created_at: row.created_at,
             updated_at: row.updated_at,
         }
@@ -224,7 +226,11 @@ impl Db {
             "UPDATE games SET title = $1, status = $2, platform = $3, started_on = $4, notes = $5,
                  cover_url = $6, cover_explicit = $7, hero_url = $8, summary = $9, release_date = $10,
                  developer = $11, genres = $12, igdb_id = $13, vndb_id = $14, steam_app_id = $15,
-                 updated_at = $16
+                 updated_at = $16,
+                 -- The times belong to the game they were looked up for. Another title or
+                 -- IGDB game may be another game, so they are forgotten.
+                 time_to_beat = CASE WHEN title = $1 AND igdb_id IS NOT DISTINCT FROM $13
+                                     THEN time_to_beat END
              WHERE id = $17",
         )
         .bind(&input.title)
@@ -246,6 +252,20 @@ impl Db {
         .bind(id)
         .execute(&mut *transaction)
         .await?;
+        found(result.rows_affected(), "game")?;
+        let game = fetch_game(&mut transaction, id).await?;
+        transaction.commit().await?;
+        Ok(game)
+    }
+
+    /// Not a user edit, so `updated_at` stays.
+    pub async fn set_time_to_beat(&self, id: i64, times: &TimeToBeat) -> Result<Game> {
+        let mut transaction = self.pool.begin().await?;
+        let result = sqlx::query("UPDATE games SET time_to_beat = $1 WHERE id = $2")
+            .bind(Json(times))
+            .bind(id)
+            .execute(&mut *transaction)
+            .await?;
         found(result.rows_affected(), "game")?;
         let game = fetch_game(&mut transaction, id).await?;
         transaction.commit().await?;
