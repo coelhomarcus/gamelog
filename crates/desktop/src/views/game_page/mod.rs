@@ -1,5 +1,7 @@
 //! Everything about one game.
 
+use std::path::Path;
+
 use gamelog_shared::{FinishedEntry, Game, GameStatus, Kinship, PlatformGame, Reviews, StorePrice};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -16,8 +18,9 @@ use crate::{
     api::Subject,
     edit::Edit,
     format,
+    launcher::Start,
     shell::page_width,
-    state::{AppState, Loaded, Presentation, change, install_on_steam, play_on_steam},
+    state::{AppState, Loaded, Presentation, change, install_on_steam, play},
     theme::{self, TypeScale as _, color},
     views::{
         artwork_picker::ArtworkPicker, finished_form::FinishedForm, friends, game_form::GameForm,
@@ -314,23 +317,33 @@ fn side(game: &Game, finished: &[FinishedEntry], cx: &mut App) -> impl IntoEleme
         .child(tools(game))
 }
 
-/// "Jogar" when Steam has the game on this computer, "Instalar" when it could. Nothing for a game
-/// Steam does not have.
+/// "Jogar" when this computer can start the game, "Instalar" when Steam could install it.
 fn launch(game: &Game, cx: &App) -> Option<AnyElement> {
     let state = AppState::get(cx);
     let name = game.data.title.clone();
-    if let Some(installed) = state.installed_of(game.id) {
-        let app_id = installed.app_id;
-        let mut details = vec![format!("Instalado · {}", format::bytes(installed.size))];
-        if installed.is_pending {
-            details.push("a Steam atualiza antes de abrir".to_owned());
-        }
+    let id = game.id;
+    if let Some(start) = state.start_of(id) {
+        let details = match start {
+            Start::Steam(installed) => {
+                let mut details = vec![format!("Instalado · {}", format::bytes(installed.size))];
+                if installed.is_pending {
+                    details.push("a Steam atualiza antes de abrir".to_owned());
+                }
+                details
+            }
+            Start::Program(path) => vec![format!("Abre {}", file_name(&path))],
+            Start::Emulated { emulator, file } => vec![format!(
+                "{} no {}",
+                file_name(&file),
+                program_name(&emulator.program)
+            )],
+        };
         let play = Button::new("play")
             .primary()
             .w_full()
             .icon(IconName::Play)
             .label("Jogar")
-            .on_click(move |_, window, cx| play_on_steam(app_id, &name, window, cx));
+            .on_click(move |_, window, cx| play(id, window, cx));
         let details = div()
             .text_xs()
             .text_center()
@@ -344,6 +357,19 @@ fn launch(game: &Game, cx: &App) -> Option<AnyElement> {
                 .into_any_element(),
         );
     }
+    if state.config.launches.contains_key(&id) {
+        let system = game.data.platform.clone().unwrap_or_default();
+        return Some(
+            div()
+                .text_xs()
+                .text_center()
+                .text_color(color(theme::GOLD))
+                .child(format!(
+                    "Para jogar, defina em Configurações o emulador de {system}."
+                ))
+                .into_any_element(),
+        );
+    }
     let app_id = state
         .steam_app_of(game.id)
         .filter(|id| state.can_install(*id))?;
@@ -353,6 +379,22 @@ fn launch(game: &Game, cx: &App) -> Option<AnyElement> {
         .label("Instalar na Steam")
         .on_click(move |_, window, cx| install_on_steam(app_id, &name, window, cx));
     Some(install.into_any_element())
+}
+
+/// "Okami.iso", for a path.
+pub fn file_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
+/// "pcsx2-qt", for the program of an emulator.
+fn program_name(path: &Path) -> String {
+    path.file_stem().map_or_else(
+        || file_name(path),
+        |name| name.to_string_lossy().into_owned(),
+    )
 }
 
 /// Changes the status in one click. Clicking the current one clears it.

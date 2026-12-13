@@ -117,7 +117,7 @@ pub struct LibraryView {
     system: Option<SharedString>,
     /// Only the games of this genre, chosen on the page of a game.
     genre: Option<SharedString>,
-    /// Only what Steam has on this computer, ready to start.
+    /// Only what this computer can start.
     only_installed: bool,
     sort: Sort,
     scroll: ScrollHandle,
@@ -186,7 +186,7 @@ impl LibraryView {
     }
 
     fn is_shown(&self, game: &Game, state: &AppState) -> bool {
-        self.of_genre(game) && (!self.only_installed || state.installed_of(game.id).is_some())
+        self.of_genre(game) && (!self.only_installed || state.can_play(game.id))
     }
 
     fn of_genre(&self, game: &Game) -> bool {
@@ -292,11 +292,11 @@ impl LibraryView {
         )
     }
 
-    /// Not there while Steam has none of the catalogue on this computer.
+    /// Not there while this computer can start none of the catalogue.
     fn installed_filter(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let state = AppState::get(cx);
         let installed = (state.library.games.iter())
-            .filter(|game| state.installed_of(game.id).is_some())
+            .filter(|game| state.can_play(game.id))
             .count();
         (installed > 0 || self.only_installed).then(|| {
             let label = format!("Instalados {installed}");

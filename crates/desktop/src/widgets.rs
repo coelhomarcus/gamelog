@@ -730,7 +730,7 @@ pub fn avatar(url: Option<&str>, name: &str, cx: &mut App) -> AnyElement {
     }
 }
 
-/// The corner mark of a game Steam has on this computer, ready to play.
+/// The corner mark of a game this computer can start.
 pub fn installed_badge(id: impl Into<ElementId>) -> Stateful<Div> {
     h_flex()
         .id(id)

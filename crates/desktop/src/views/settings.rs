@@ -28,7 +28,9 @@ use crate::{
     state::{AppState, Phase, Route, SettingsTab, notify_error, set_hidden, submit},
     theme::{self, TypeScale as _, color},
     toast,
-    views::{game_form::text_input, platforms::NPSSO_PAGE, tiles::PAGE_PADDING},
+    views::{
+        emulators::Emulators, game_form::text_input, platforms::NPSSO_PAGE, tiles::PAGE_PADDING,
+    },
     widgets::{choice, choices, field, page_header, panel, section_title, tag},
 };
 
@@ -43,6 +45,7 @@ pub struct SettingsView {
     /// Finds account games to hide.
     hide_search: Entity<InputState>,
     _hide_search_changed: Subscription,
+    emulators: Entity<Emulators>,
 }
 
 struct Integration {
@@ -81,6 +84,7 @@ impl SettingsView {
                 }
             }),
             hide_search,
+            emulators: cx.new(|cx| Emulators::new(window, cx)),
         }
     }
 
@@ -535,6 +539,9 @@ impl Render for SettingsView {
             SettingsTab::General => vec![
                 self.application(cx).into_any_element(),
                 self.covers(cx).into_any_element(),
+                section("Emuladores")
+                    .child(self.emulators.clone())
+                    .into_any_element(),
             ],
             SettingsTab::Server => vec![self.connection(cx).into_any_element()],
             SettingsTab::Integrations => vec![integrations(cx).into_any_element()],

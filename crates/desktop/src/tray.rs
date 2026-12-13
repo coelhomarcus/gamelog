@@ -16,7 +16,7 @@ use tray_icon::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOW, ShowWindow};
 
-use crate::state::{AppState, play_on_steam, sync_accounts};
+use crate::state::{AppState, play, sync_accounts};
 
 /// The id `build.rs` gives `assets/icon.ico` in the executable's resources.
 const ICON_RESOURCE: u16 = 1;
@@ -24,7 +24,7 @@ const ICON_RESOURCE: u16 = 1;
 const OPEN: &str = "open";
 const SYNC: &str = "sync";
 const QUIT: &str = "quit";
-/// Followed by the Steam app id of the game to start.
+/// Followed by the id of the game to start.
 const PLAY: &str = "play:";
 /// The games "Jogar" offers, the last played first.
 const RECENT_GAMES: usize = 5;
@@ -39,7 +39,7 @@ enum Command {
 struct Tray {
     /// The icon disappears when this is dropped.
     _icon: TrayIcon,
-    /// "Jogar", filled with the installed games of the catalogue.
+    /// "Jogar", filled with the games of the catalogue this computer can start.
     recent: Submenu,
     /// What `recent` lists now, as (app id, title).
     shown: Vec<(i64, String)>,
@@ -82,7 +82,7 @@ pub fn init(cx: &mut App) -> Result<()> {
             SYNC => Command::Sync,
             QUIT => Command::Quit,
             _ => match id.strip_prefix(PLAY).and_then(|app_id| app_id.parse().ok()) {
-                Some(app_id) => Command::Play(app_id),
+                Some(game_id) => Command::Play(game_id),
                 None => return,
             },
         };
@@ -132,18 +132,11 @@ fn run(command: Command, cx: &mut App) {
             window.activate_window();
         }),
         Command::Sync => in_main_window(cx, sync_accounts),
-        Command::Play(app_id) => in_main_window(cx, |window, cx| {
-            let name = AppState::get(cx)
-                .installed
-                .get(&app_id)
-                .map(|game| game.name.clone())
-                .unwrap_or_default();
-            play_on_steam(app_id, &name, window, cx);
-        }),
+        Command::Play(game_id) => in_main_window(cx, |window, cx| play(game_id, window, cx)),
     }
 }
 
-/// Lists in "Jogar" the installed games of the catalogue played last. The menu is rebuilt only
+/// Lists in "Jogar" the games this computer can start, the last played first. The menu is rebuilt only
 /// when that list changes, though the state changes far more often.
 fn show_recent(cx: &mut App) {
     if !cx.has_global::<Tray>() {
@@ -155,8 +148,8 @@ fn show_recent(cx: &mut App) {
         return;
     }
     while tray.recent.remove_at(0).is_some() {}
-    for (app_id, title) in &games {
-        let item = MenuItem::with_id(format!("{PLAY}{app_id}"), title, true, None);
+    for (game_id, title) in &games {
+        let item = MenuItem::with_id(format!("{PLAY}{game_id}"), title, true, None);
         if let Err(error) = tray.recent.append(&item) {
             eprintln!("cannot list a game in the tray: {error}");
         }
@@ -167,12 +160,12 @@ fn show_recent(cx: &mut App) {
 
 fn recent_games(state: &AppState) -> Vec<(i64, String)> {
     let mut games: Vec<_> = (state.library.games.iter())
-        .filter_map(|game| Some((state.installed_of(game.id)?, game.data.title.clone())))
+        .filter(|game| state.can_play(game.id))
         .collect();
-    games.sort_by_key(|(installed, _)| Reverse(installed.last_played));
+    games.sort_by_key(|game| Reverse(state.last_played(game.id)));
     (games.into_iter())
         .take(RECENT_GAMES)
-        .map(|(installed, title)| (installed.app_id, title))
+        .map(|game| (game.id, game.data.title.clone()))
         .collect()
 }
 

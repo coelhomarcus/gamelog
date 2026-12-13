@@ -40,7 +40,7 @@ const SORTS: [(Sort, &str); 4] = [
 pub struct BacklogView {
     /// Only what Steam sells for less right now.
     only_on_sale: bool,
-    /// Only what Steam has on this computer, ready to start.
+    /// Only what this computer can start.
     only_installed: bool,
     sort: Sort,
     scroll: ScrollHandle,
@@ -61,7 +61,7 @@ impl BacklogView {
         let mut games: Vec<&Game> = state
             .with_status(GameStatus::Backlog)
             .filter(|game| !self.only_on_sale || state.on_sale(game).is_some())
-            .filter(|game| !self.only_installed || state.installed_of(game.id).is_some())
+            .filter(|game| !self.only_installed || state.can_play(game.id))
             .collect();
         match self.sort {
             Sort::Added => games.sort_by_key(|game| Reverse((game.created_at, game.id))),
@@ -75,12 +75,12 @@ impl BacklogView {
             .collect()
     }
 
-    /// Not there while none of the backlog is installed.
+    /// Not there while this computer can start none of the backlog.
     fn installed_filter(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let state = AppState::get(cx);
         let installed = state
             .with_status(GameStatus::Backlog)
-            .filter(|game| state.installed_of(game.id).is_some())
+            .filter(|game| state.can_play(game.id))
             .count();
         (installed > 0 || self.only_installed).then(|| {
             let label = format!("Instalados {installed}");

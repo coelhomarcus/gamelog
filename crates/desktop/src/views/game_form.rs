@@ -1,6 +1,6 @@
 //! The form to add or edit a game, plus the form fields other dialogs reuse.
 
-use std::rc::Rc;
+use std::{path::PathBuf, rc::Rc};
 
 use chrono::{Datelike, Local, NaiveDate};
 use gamelog_shared::{FinishedInput, GameInput, GameStatus};
@@ -16,7 +16,7 @@ use gpui_kit::{prelude::*, *};
 
 use crate::{
     edit::Edit,
-    format,
+    format, launcher,
     state::{AppState, Route, notify_error, submit},
     theme::{self, color},
     toast,
@@ -32,7 +32,7 @@ type OnBack = Rc<dyn Fn(&mut App)>;
 
 /// Everything the user can change in the form.
 type Fields = (
-    [SharedString; 5],
+    [SharedString; 6],
     Option<String>,
     Option<u8>,
     Option<GameStatus>,
@@ -55,6 +55,8 @@ pub struct GameForm {
     rating: Entity<RatingPicker>,
     cover_url: Entity<InputState>,
     notes: Entity<TextareaState>,
+    /// The program, shortcut or file of an emulator that opens the game on this computer.
+    launch: Entity<InputState>,
     /// Offered beside the other buttons when there is somewhere to go back to.
     on_back: Option<OnBack>,
     saving: bool,
@@ -111,7 +113,7 @@ impl GameForm {
             window,
             cx,
         );
-        let subscriptions: Vec<Subscription> = vec![
+        let mut subscriptions: Vec<Subscription> = vec![
             cx.subscribe(&title, |_, _, event, cx| {
                 // The warning about a game with the same title follows the typing.
                 if matches!(event, InputEvent::Change) {
@@ -127,6 +129,16 @@ impl GameForm {
                 }
             }),
         ];
+        let launch = (id.and_then(|id| AppState::get(cx).config.launches.get(&id)))
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        let launch = text_input(&launch, r"C:\Jogos\...", window, cx);
+        subscriptions.push(cx.subscribe(&launch, |_, _, event, cx| {
+            // The hint below follows what the file is.
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        }));
         let was_found =
             game.igdb_id.is_some() || game.vndb_id.is_some() || game.steam_app_id.is_some();
         let mut form = Self {
@@ -138,6 +150,7 @@ impl GameForm {
             started_on: date_input(game.started_on, window, cx),
             finished_on: date_input(Some(Local::now().date_naive()), window, cx),
             rating: cx.new(|_| RatingPicker::new(None)),
+            launch,
             cover_url,
             notes: cx.new(|cx| {
                 TextareaState::new(window, cx)
@@ -155,7 +168,8 @@ impl GameForm {
     }
 
     fn fields(&self, cx: &App) -> Fields {
-        let [title, cover_url] = [&self.title, &self.cover_url].map(|input| input.read(cx).value());
+        let [title, cover_url, launch] =
+            [&self.title, &self.cover_url, &self.launch].map(|input| input.read(cx).value());
         let [started_on, finished_on] =
             [&self.started_on, &self.finished_on].map(|date| date.read(cx).text(cx));
         (
@@ -165,6 +179,7 @@ impl GameForm {
                 finished_on,
                 cover_url,
                 self.notes.read(cx).value(),
+                launch,
             ],
             chosen_system(&self.system, cx),
             self.rating.read(cx).rating,
@@ -250,6 +265,7 @@ impl GameForm {
             Ok(input) => input,
             Err(problem) => return notify_error(problem, window, cx),
         };
+        let launch = self.launch_path(cx);
         let id = self.id;
         self.saving = true;
         cx.notify();
@@ -281,6 +297,7 @@ impl GameForm {
                 })
                 .ok();
                 let Ok((game, recorded)) = result else { return };
+                set_launch(game.id, launch, window, cx);
                 let title = game.data.title.clone();
                 let mut edits = vec![Edit::Game(game)];
                 match recorded {
@@ -294,6 +311,71 @@ impl GameForm {
                 AppState::global(cx).update(cx, |state, cx| state.apply(edits, cx));
             },
         );
+    }
+
+    /// What "Como abrir" holds. Explorer's "Copiar como caminho" puts quotes around it.
+    fn launch_path(&self, cx: &App) -> Option<PathBuf> {
+        let path = self.launch.read(cx).value();
+        let path = path.trim().trim_matches('"').trim();
+        (!path.is_empty()).then(|| PathBuf::from(path))
+    }
+
+    fn choose_launch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Escolher".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            this.update_in(cx, |this, window, cx| {
+                let path = path.display().to_string();
+                this.launch
+                    .update(cx, |input, cx| input.set_value(path, window, cx));
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// "Como abrir", with what the chosen file will do.
+    fn launch_field(&self, cx: &mut Context<Self>) -> Div {
+        let hint = match self.launch_path(cx) {
+            None => "Um programa, um atalho ou a ROM de um emulador. Vazio, o jogo abre pela Steam quando ela o tem.".to_owned(),
+            Some(path) if launcher::is_program(&path) => "O GameLog abre esse programa para jogar.".to_owned(),
+            Some(_) => match chosen_system(&self.system, cx) {
+                None => "Escolha a plataforma, para o GameLog saber qual emulador abre esse arquivo.".to_owned(),
+                Some(system) if has_emulator(&system, cx) => {
+                    format!("Abre no emulador de {system}, definido em Configurações.")
+                }
+                Some(system) => {
+                    format!("Defina em Configurações o emulador de {system}, que abre esse arquivo.")
+                }
+            },
+        };
+        field(
+            "Como abrir neste computador",
+            v_flex()
+                .gap_1p5()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(Input::new(&self.launch).cleanable(true).flex_1())
+                        .child(Button::new("choose-launch").label("Escolher…").on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.choose_launch(window, cx);
+                            }),
+                        )),
+                )
+                .child(div().text_xs().text_color(color(theme::MUTED)).child(hint)),
+        )
     }
 
     /// A game of the catalogue with the title of the one being added.
@@ -435,6 +517,7 @@ impl Render for GameForm {
                         this.child(field("Começou em", self.started_on.clone()).w(px(170.)))
                     }),
             )
+            .child(self.launch_field(cx))
             .when(self.is_typed, |this| {
                 this.child(field(
                     "Endereço da capa (opcional)",
@@ -450,6 +533,37 @@ impl Render for GameForm {
                 Textarea::new(&self.notes),
             ))
     }
+}
+
+/// Keeps on this computer how a game opens, or forgets it when `path` is `None`.
+fn set_launch(game_id: i64, path: Option<PathBuf>, window: &mut Window, cx: &mut App) {
+    let saved = AppState::global(cx).update(cx, |state, cx| {
+        let launches = &mut state.config.launches;
+        let before = match &path {
+            Some(path) => launches.insert(game_id, path.clone()),
+            None => launches.remove(&game_id),
+        };
+        if before == path {
+            return Ok(());
+        }
+        state.revision += 1;
+        cx.notify();
+        state.config.save()
+    });
+    if let Err(error) = saved {
+        notify_error(
+            format!("Não foi possível salvar como abrir o jogo: {error}"),
+            window,
+            cx,
+        );
+    }
+}
+
+fn has_emulator(system: &str, cx: &App) -> bool {
+    let emulators = &AppState::get(cx).config.emulators;
+    emulators
+        .keys()
+        .any(|code| code.eq_ignore_ascii_case(system))
 }
 
 pub fn text_input(

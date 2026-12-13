@@ -1,18 +1,25 @@
-//! The Steam games installed on this computer, and the way to start them.
+//! The games this computer can start, and the way to start them.
 //!
 //! Steam keeps a manifest (`appmanifest_<id>.acf`) for each game in each of its libraries, and
 //! lists the libraries in `libraryfolders.vdf`. Reading them takes no request to anyone. Starting
 //! or installing a game goes through a `steam://` address, so Steam's own client does the work:
 //! it updates the game first, asks where to install it, and so on.
+//!
+//! Any other game starts from what the user set for it here: a program, a shortcut, or the file of
+//! a game that the emulator of its system opens.
 
 use std::{
     collections::HashMap,
     fs, io,
+    os::windows::process::CommandExt as _,
     path::{Path, PathBuf},
+    process::Command,
 };
 
 use chrono::{DateTime, Utc};
 use windows_registry::CURRENT_USER;
+
+use crate::config::Emulator;
 
 const STEAM_KEY: &str = r"Software\Valve\Steam";
 /// `StateFlags` of a game ready to play; anything else is downloading, updating or broken.
@@ -28,9 +35,78 @@ pub struct Installed {
     /// Steam has something to do before it can be played: an update or a download.
     pub is_pending: bool,
     pub last_played: Option<DateTime<Utc>>,
+    /// Where its files are, so that its processes can be told apart from any other.
+    pub dir: PathBuf,
 }
 
 pub type InstalledGames = HashMap<i64, Installed>;
+
+/// Files Windows starts by itself. Anything else is the file of a game, for an emulator.
+const PROGRAMS: [&str; 6] = ["exe", "bat", "cmd", "lnk", "url", "appref-ms"];
+/// Of [`PROGRAMS`], those only the shell can open: a process started for them would not be the game.
+const SHORTCUTS: [&str; 3] = ["lnk", "url", "appref-ms"];
+
+/// How a game starts on this computer.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Start {
+    Steam(Installed),
+    /// A program or a shortcut the user chose.
+    Program(PathBuf),
+    /// A file the emulator of the game's system opens.
+    Emulated {
+        emulator: Emulator,
+        file: PathBuf,
+    },
+}
+
+pub fn is_program(path: &Path) -> bool {
+    has_extension(path, &PROGRAMS)
+}
+
+pub fn is_shortcut(path: &Path) -> bool {
+    has_extension(path, &SHORTCUTS)
+}
+
+fn has_extension(path: &Path, extensions: &[&str]) -> bool {
+    let extension = path.extension().and_then(|extension| extension.to_str());
+    extension.is_some_and(|extension| {
+        extensions
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(extension))
+    })
+}
+
+/// Starts a program or an emulator, from its own folder as its shortcuts would. Answers the id of
+/// the process. Blocks: run it off the main thread. Steam and shortcuts are opened by the shell.
+pub fn run(program: &Path, arguments: Option<String>) -> io::Result<u32> {
+    if !program.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("{} não existe mais", program.display()),
+        ));
+    }
+    let mut command = Command::new(program);
+    if let Some(dir) = program.parent() {
+        command.current_dir(dir);
+    }
+    // Passed as typed: the user wrote them for the emulator's own parser, quotes included.
+    if let Some(arguments) = arguments {
+        command.raw_arg(arguments);
+    }
+    Ok(command.spawn()?.id())
+}
+
+/// What the emulator is given to open `file`.
+pub fn arguments(template: &str, file: &Path) -> String {
+    let quoted = format!("\"{}\"", file.display());
+    if template.contains("{rom}") {
+        // Quotes the user put around it already would be doubled.
+        return template
+            .replace("\"{rom}\"", &quoted)
+            .replace("{rom}", &quoted);
+    }
+    format!("{template} {quoted}").trim().to_owned()
+}
 
 /// Reads every library of Steam. Blocks: run it off the main thread. No Steam means no games.
 pub fn scan() -> InstalledGames {
@@ -91,7 +167,10 @@ fn manifests(library: &Path) -> io::Result<Vec<Installed>> {
             .and_then(|name| name.to_str())
             .is_some_and(|name| name.starts_with("appmanifest_") && name.ends_with(".acf"));
         // A manifest being written or cut short is skipped; the next scan reads it.
-        if is_manifest && let Some(game) = fs::read_to_string(&path).ok().and_then(|t| manifest(&t))
+        if is_manifest
+            && let Some(game) = fs::read_to_string(&path)
+                .ok()
+                .and_then(|text| manifest(&text, library))
         {
             games.push(game);
         }
@@ -99,7 +178,8 @@ fn manifests(library: &Path) -> io::Result<Vec<Installed>> {
     Ok(games)
 }
 
-fn manifest(text: &str) -> Option<Installed> {
+/// `library` is the `steamapps` folder the manifest is in.
+fn manifest(text: &str, library: &Path) -> Option<Installed> {
     let first = |key: &str| values(text, key).into_iter().next();
     let flags: u32 = first("StateFlags")?.parse().ok()?;
     let last_played = first("LastPlayed")
@@ -114,6 +194,7 @@ fn manifest(text: &str) -> Option<Installed> {
             .unwrap_or(0),
         is_pending: flags != FULLY_INSTALLED,
         last_played,
+        dir: library.join("common").join(first("installdir")?),
     })
 }
 
@@ -154,7 +235,7 @@ fn quoted(line: &str) -> impl Iterator<Item = String> + '_ {
 mod tests {
     use std::{fs, path::Path};
 
-    use super::{libraries, manifest, manifests, values};
+    use super::{arguments, is_program, is_shortcut, libraries, manifest, manifests, values};
 
     const MANIFEST: &str = r#""AppState"
 {
@@ -174,25 +255,63 @@ mod tests {
 
     #[test]
     fn reads_a_manifest() {
-        let game = manifest(MANIFEST).unwrap();
+        let game = manifest(MANIFEST, Path::new("D:/SteamLibrary/steamapps")).unwrap();
         assert_eq!(game.app_id, 12210);
         assert_eq!(game.name, "Grand Theft Auto IV: The Complete Edition");
         assert_eq!(game.size, 23_972_777_816);
         assert!(!game.is_pending);
         assert_eq!(game.last_played.unwrap().timestamp(), 1_796_674_244);
+        assert_eq!(
+            game.dir,
+            Path::new("D:/SteamLibrary/steamapps/common/Grand Theft Auto IV")
+        );
     }
 
     #[test]
     fn a_game_with_an_update_to_do_is_pending() {
         let updating = MANIFEST.replace(r#""StateFlags"		"4""#, r#""StateFlags"		"6""#);
-        assert!(manifest(&updating).unwrap().is_pending);
+        assert!(manifest(&updating, Path::new("lib")).unwrap().is_pending);
         let never_played = MANIFEST.replace("1796674244", "0");
-        assert_eq!(manifest(&never_played).unwrap().last_played, None);
+        assert_eq!(
+            manifest(&never_played, Path::new("lib"))
+                .unwrap()
+                .last_played,
+            None
+        );
+    }
+
+    #[test]
+    fn tells_programs_from_files_of_games() {
+        assert!(is_program(Path::new(r"C:\Games\Max Payne\MaxPayne.EXE")));
+        assert!(is_program(Path::new(r"C:\Users\me\Desktop\GTA V.lnk")));
+        assert!(is_shortcut(Path::new(r"C:\Users\me\Desktop\GTA V.lnk")));
+        assert!(!is_shortcut(Path::new(r"C:\Games\Max Payne\MaxPayne.exe")));
+        assert!(!is_program(Path::new(r"D:\ROMs\PS2\Okami.iso")));
+        assert!(!is_program(Path::new(r"D:\ROMs\no extension")));
+    }
+
+    #[test]
+    fn gives_the_emulator_the_file_of_the_game() {
+        let file = Path::new(r"D:\ROMs\PS2\Okami (USA).iso");
+        let quoted = r#""D:\ROMs\PS2\Okami (USA).iso""#;
+        assert_eq!(arguments("", file), quoted);
+        assert_eq!(
+            arguments("-fullscreen", file),
+            format!("-fullscreen {quoted}")
+        );
+        assert_eq!(
+            arguments("-batch {rom} -fullscreen", file),
+            format!("-batch {quoted} -fullscreen")
+        );
+        assert_eq!(arguments(r#"-e "{rom}""#, file), format!("-e {quoted}"));
     }
 
     #[test]
     fn a_cut_manifest_is_no_game() {
-        assert_eq!(manifest(r#""AppState" { "appid" "12210""#), None);
+        assert_eq!(
+            manifest(r#""AppState" { "appid" "12210""#, Path::new("lib")),
+            None
+        );
     }
 
     #[test]

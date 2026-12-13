@@ -7,7 +7,9 @@ use gpui_kit::{prelude::*, *};
 
 use crate::{
     format,
-    state::{AppState, add_to_catalogue, change, install_on_steam, play_on_steam, set_hidden},
+    state::{
+        AppState, add_to_catalogue, change, install_on_steam, play, play_on_steam, set_hidden,
+    },
 };
 
 /// What a tile stands for, by id. The menu reads the rest from the state when it opens, so that
@@ -79,7 +81,19 @@ impl TileMenu {
                 let account = account.as_ref().filter(|a| a.platform == Platform::Steam)?;
                 Some((account.external_id.parse().ok()?, account.name.clone()))
             });
-        if let Some((app_id, name)) = steam {
+        if let Some(id) = game
+            .as_ref()
+            .map(|game| game.id)
+            .filter(|id| state.can_play(*id))
+        {
+            menu = menu
+                .item(
+                    PopupMenuItem::new("Jogar")
+                        .icon(IconName::Play)
+                        .on_click(move |_, window, cx| play(id, window, cx)),
+                )
+                .separator();
+        } else if let Some((app_id, name)) = steam {
             if state.installed.contains_key(&app_id) {
                 menu = menu
                     .item(

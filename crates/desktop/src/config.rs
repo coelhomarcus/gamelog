@@ -1,6 +1,6 @@
 //! Local settings. The API token is kept in Windows Credential Manager, not in the file.
 
-use std::{env, fs, path::PathBuf};
+use std::{collections::BTreeMap, env, fs, path::PathBuf};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -18,6 +18,15 @@ pub enum Layout {
     List,
 }
 
+/// A program that opens the games of a system, set once for all of them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Emulator {
+    pub program: PathBuf,
+    /// What it is given. `{rom}` stands for the file of the game; without it, the file goes last.
+    pub arguments: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -29,6 +38,11 @@ pub struct Config {
     pub show_explicit_covers: bool,
     /// Closing the window quits instead of leaving the app in the notification area.
     pub quit_on_close: bool,
+    /// How each game Steam does not start opens here, by its id: a program, a shortcut, or the file
+    /// an emulator reads. Paths of this computer, so they stay out of the server.
+    pub launches: BTreeMap<i64, PathBuf>,
+    /// By the code of the system.
+    pub emulators: BTreeMap<String, Emulator>,
 }
 
 impl Config {

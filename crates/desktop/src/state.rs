@@ -5,6 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use chrono::{DateTime, Utc};
 use gamelog_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, AddPlatformGame, FinishedEntry,
     FriendOwner, Game, GameStatus, HidePlatformGame, IntegrationStatus, Library, Platform,
@@ -15,10 +16,10 @@ use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task
 
 use crate::{
     api::{Api, ApiError, ApiResult, Subject, runtime},
-    config::{self, Config},
+    config::{self, Config, Emulator},
     edit::{self, Edit, IntoEdits},
     format,
-    launcher::{self, Installed, InstalledGames},
+    launcher::{self, Installed, InstalledGames, Start},
     toast,
 };
 
@@ -911,6 +912,41 @@ impl AppState {
         self.installed.get(&self.steam_app_of(game_id)?)
     }
 
+    /// How this computer starts a game: what the user set for it first, then Steam.
+    pub fn start_of(&self, game_id: i64) -> Option<Start> {
+        let Some(path) = self.config.launches.get(&game_id) else {
+            return self.installed_of(game_id).cloned().map(Start::Steam);
+        };
+        if launcher::is_program(path) {
+            return Some(Start::Program(path.clone()));
+        }
+        Some(Start::Emulated {
+            emulator: self.emulator_of(game_id)?.clone(),
+            file: path.clone(),
+        })
+    }
+
+    /// When the game was last played on this computer, as far as Steam knows.
+    pub fn last_played(&self, game_id: i64) -> Option<DateTime<Utc>> {
+        self.installed_of(game_id)?.last_played
+    }
+
+    /// [`Self::start_of`] without building the answer, for filters that ask it of every game.
+    pub fn can_play(&self, game_id: i64) -> bool {
+        match self.config.launches.get(&game_id) {
+            Some(path) => launcher::is_program(path) || self.emulator_of(game_id).is_some(),
+            None => self.installed_of(game_id).is_some(),
+        }
+    }
+
+    /// The emulator set for the system the game is played on.
+    pub fn emulator_of(&self, game_id: i64) -> Option<&Emulator> {
+        let system = self.game(game_id)?.data.platform.as_deref()?.trim();
+        (self.config.emulators.iter())
+            .find(|(code, _)| code.eq_ignore_ascii_case(system))
+            .map(|(_, emulator)| emulator)
+    }
+
     /// Steam would install `app_id`: the account owns it, or the Steam family lends it.
     pub fn can_install(&self, app_id: i64) -> bool {
         let id = app_id.to_string();
@@ -1110,6 +1146,54 @@ pub fn set_hidden(game: &PlatformGame, hidden: bool, window: &mut Window, cx: &m
 pub fn play_on_steam(app_id: i64, name: &str, window: &mut Window, cx: &mut App) {
     cx.open_url(&launcher::play_url(app_id));
     toast::success(format!("Abrindo {name} na Steam"), window, cx);
+}
+
+/// Starts a game of the catalogue the way [`AppState::start_of`] says.
+pub fn play(game_id: i64, window: &mut Window, cx: &mut App) {
+    let state = AppState::get(cx);
+    let Some(game) = state.game(game_id) else {
+        return;
+    };
+    let name = game.data.title.clone();
+    let (program, arguments) = match state.start_of(game_id) {
+        None => {
+            let problem = match state.config.launches.contains_key(&game_id) {
+                true => format!("Defina em Configurações o emulador que abre {name}."),
+                false => format!("{name} não tem como abrir neste computador."),
+            };
+            return notify_error(problem, window, cx);
+        }
+        Some(Start::Steam(installed)) => return play_on_steam(installed.app_id, &name, window, cx),
+        Some(Start::Program(path)) if launcher::is_shortcut(&path) => (path, None),
+        Some(Start::Program(path)) => (path, Some(None)),
+        Some(Start::Emulated { emulator, file }) => {
+            let arguments = launcher::arguments(&emulator.arguments, &file);
+            (emulator.program, Some(Some(arguments)))
+        }
+    };
+    // `None`: a shortcut, which only the shell opens; it says nothing back when that fails.
+    let Some(arguments) = arguments else {
+        cx.open_with_system(&program);
+        return toast::success(format!("Abrindo {name}"), window, cx);
+    };
+    let started = runtime().spawn_blocking(move || launcher::run(&program, arguments));
+    window
+        .spawn(cx, async move |cx| {
+            let started = started
+                .await
+                .map_err(std::io::Error::other)
+                .and_then(|run| run);
+            cx.update(|window, cx| match started {
+                Ok(_) => toast::success(format!("Abrindo {name}"), window, cx),
+                Err(error) => notify_error(
+                    format!("Não foi possível abrir {name}: {error}"),
+                    window,
+                    cx,
+                ),
+            })
+            .ok();
+        })
+        .detach();
 }
 
 /// Asks Steam to install a game. Steam asks where, and shows the download.

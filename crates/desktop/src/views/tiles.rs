@@ -548,7 +548,7 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
 
 /// Only a game of the catalogue: the others have no page that offers to play them.
 fn is_installed(tile: &Tile, cx: &App) -> bool {
-    matches!(tile.opens, Opens::Game(id) if AppState::get(cx).installed_of(id).is_some())
+    matches!(tile.opens, Opens::Game(id) if AppState::get(cx).can_play(id))
 }
 
 fn replay(time: usize) -> Option<Div> {
