@@ -28,6 +28,9 @@ struct CachedToken {
     expires_at: Instant,
 }
 
+/// Narrower ones look blurred across a window.
+const MIN_BANNER_WIDTH: u32 = 1280;
+
 #[derive(Deserialize)]
 struct TokenResponse {
     access_token: String,
@@ -42,7 +45,7 @@ struct IgdbGame {
     first_release_date: Option<i64>,
     cover: Option<Image>,
     #[serde(default)]
-    artworks: Vec<Image>,
+    artworks: Vec<Artwork>,
     #[serde(default)]
     screenshots: Vec<Image>,
     #[serde(default)]
@@ -58,6 +61,24 @@ struct IgdbGame {
 #[derive(Deserialize)]
 struct Image {
     image_id: String,
+}
+
+/// Fans and publishers upload artworks in any proportion, posters included.
+#[derive(Deserialize)]
+struct Artwork {
+    #[serde(flatten)]
+    image: Image,
+    width: Option<u32>,
+    height: Option<u32>,
+}
+
+impl Artwork {
+    fn is_banner(&self) -> bool {
+        let (Some(width), Some(height)) = (self.width, self.height) else {
+            return false;
+        };
+        width >= MIN_BANNER_WIDTH && width * 2 >= height * 3
+    }
 }
 
 #[derive(Deserialize)]
@@ -109,7 +130,7 @@ impl Igdb {
         let body = format!(
             "search \"{query}\"; \
              fields name, summary, first_release_date, cover.image_id, artworks.image_id, \
-             screenshots.image_id, involved_companies.company.name, involved_companies.developer, \
+             artworks.width, artworks.height, screenshots.image_id, involved_companies.company.name, involved_companies.developer, \
              genres.name, platforms.name, platforms.abbreviation, alternative_names.name; \
              limit 25;"
         );
@@ -162,7 +183,10 @@ impl From<IgdbGame> for SearchResult {
             cover_explicit: false,
             hero_url: game
                 .artworks
-                .first()
+                .iter()
+                .find(|artwork| artwork.is_banner())
+                .or(game.artworks.first())
+                .map(|artwork| &artwork.image)
                 .or(game.screenshots.first())
                 .map(|a| image(a, "t_1080p")),
             summary: game.summary,

@@ -355,7 +355,9 @@ async fn syncs_and_matching_never_touch_finished_games() {
     app.mock(
         "POST",
         "/igdb/games",
-        json!([{ "id": 7, "name": "Echoes of Dust", "cover": { "image_id": "co1" } }]),
+        json!([{ "id": 7, "name": "Echoes of Dust", "cover": { "image_id": "co1" },
+                 "artworks": [{ "image_id": "poster", "width": 1500, "height": 2000 },
+                              { "image_id": "banner", "width": 3840, "height": 2160 }] }]),
     )
     .await;
 
@@ -370,7 +372,9 @@ async fn syncs_and_matching_never_touch_finished_games() {
         .unwrap();
     let uri = format!("/api/games/{}/match", echoes.id);
     let matched: MatchReport = app.ok(Method::POST, &uri, Value::Null).await;
-    assert_eq!(matched.game.unwrap().data.igdb_id, Some(7));
+    let matched = matched.game.unwrap().data;
+    assert_eq!(matched.igdb_id, Some(7));
+    assert!(matched.hero_url.unwrap().ends_with("/banner.jpg"));
 
     let after = app.library().await;
     assert_eq!(after.finished, before.finished);
