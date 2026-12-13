@@ -37,7 +37,11 @@ crates/
     src/api.rs           HTTP client. Runs on a Tokio runtime, awaited from GPUI tasks.
     src/state.rs         `AppState` entity: the in-memory copy of the library.
     src/images.rs        Cover download, downscale and disk cache.
-    src/launcher.rs      The Steam games installed on this computer, read from Steam's own files.
+    src/launcher.rs      How this computer starts each game: Steam's own files, or a program,
+                         shortcut or emulator the user chose (paths kept in the local config).
+    src/sessions.rs      Play sessions, measured from the processes of the games.
+    src/shortcut.rs      Windows shortcuts: those put on the desktop, and those the user chose.
+    src/instance.rs      One GameLog at a time; a later one hands over `--play <id>` and quits.
     src/systems.rs       The systems games are played on, and their icons.
     src/theme.rs         Palette and typography. Colours come from here, never inline.
     src/widgets.rs       Covers, stars, chips and other pieces the screens share.
@@ -50,9 +54,11 @@ docs/        The owner's source data. Read-only, and never committed: the reposi
 
 Dependency direction: `desktop -> shared <- server`. The desktop app never talks to a game
 provider; it only talks to our backend. Provider credentials live only on the server.
-What is installed on this computer is the exception that is not a provider: the desktop reads the
-manifests Steam keeps on disk and starts or installs games through `steam://` addresses, which
-Steam's client handles. Nothing it reads there is sent to the server.
+What is on this computer is the exception that is not a provider: the desktop reads the manifests
+Steam keeps on disk, starts or installs games through `steam://` addresses, which Steam's client
+handles, starts the programs and emulators the user chose, and reads which processes run to measure
+play sessions. Only the sessions (a game, a start and an end) reach the server; paths, processes
+and what Steam has installed stay on this computer.
 
 ## Domain rules
 
@@ -74,7 +80,9 @@ Steam's client handles. Nothing it reads there is sent to the server.
    wishlist only counts when the user asked for the sync.
 4. Automatic metadata matching accepts a single unambiguous title match. When in doubt it
    does nothing and lets the user choose.
-5. Never invent data. Unknown dates and ratings stay empty.
+. Play sessions are measured by the desktop while a game's processes run, however it was started,
+   and written to `play_sessions` without asking. They never touch `finished_entries` or the status
+   of a game: when a game starts, the desktop only offers to move it to "Jogando".
 
 ## Database
 
@@ -95,7 +103,7 @@ Steam's client handles. Nothing it reads there is sent to the server.
 | VNDB         | Metadata, covers, screenshots, user's list | `VNDB_USER`, `VNDB_TOKEN` (list only)        |
 | Steam        | Store search, prices, screenshots, reviews, games, family, wishlist, achievements, friends | `STEAM_API_KEY`, `STEAM_ID` (sync only) |
 | PlayStation  | Games, trophies, wishlist, friends | `PSN_NPSSO` (unofficial API, expires ~60 d)  |
-| SteamGridDB  | Alternative covers and heroes  | `STEAMGRIDDB_API_KEY`                        |
+| SteamGridDB  | Alternative covers, heroes and the icons of desktop shortcuts | `STEAMGRIDDB_API_KEY`                        |
 | iiDB         | Alternative covers and heroes  | `IIDB_API_KEY`                               |
 | HowLongToBeat | Time to beat when IGDB has none | None (private site API, renamed at times)   |
 | DeepL        | Descriptions in Portuguese, only on request | `DEEPL_API_KEY`                       |
@@ -145,7 +153,8 @@ Building needs the MSVC toolchain (Visual Studio Build Tools with the Windows SD
 
 - Server: environment variables, documented in `.env.example`. `API_TOKEN` and `DATABASE_URL` are
   mandatory.
-- Desktop: server URL in `%APPDATA%\GameLog\config.json`; the token in Windows
+- Desktop: server URL, how each game opens and the emulators in `%APPDATA%\GameLog\config.json`;
+  sessions still running or not sent yet in `sessions.json` beside it; the token in Windows
   Credential Manager. `GAMELOG_CONFIG_DIR` overrides the directory for tests, in which case
   the token is read from `GAMELOG_API_TOKEN` and Credential Manager is left alone.
 - Never commit `.env`, tokens or database files.
