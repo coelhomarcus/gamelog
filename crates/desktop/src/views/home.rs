@@ -97,18 +97,11 @@ impl Render for HomeView {
 
         let sections = [
             Section {
-                id: "home-backlog",
-                title: "Próximos do backlog",
-                subtitle: Some("Os mais curtos primeiro"),
-                link: Some(("Ver backlog", Route::Backlog)),
-                tiles: backlog,
-            },
-            Section {
-                id: "home-on-sale",
-                title: "Desejados em promoção",
+                id: "home-finished",
+                title: "Zerados recentemente",
                 subtitle: None,
-                link: Some(("Ver desejados", Route::Wishlist)),
-                tiles: on_sale,
+                link: Some(("Ver biblioteca", Route::Library)),
+                tiles: finished,
             },
             Section {
                 id: "home-trending",
@@ -118,6 +111,13 @@ impl Render for HomeView {
                 tiles: trending,
             },
             Section {
+                id: "home-on-sale",
+                title: "Desejados em promoção",
+                subtitle: None,
+                link: Some(("Ver desejados", Route::Wishlist)),
+                tiles: on_sale,
+            },
+            Section {
                 id: "home-recommended",
                 title: "Recomendados para você",
                 subtitle: Some("Parecidos com os que você deu nota alta"),
@@ -125,11 +125,11 @@ impl Render for HomeView {
                 tiles: recommended,
             },
             Section {
-                id: "home-finished",
-                title: "Zerados recentemente",
-                subtitle: None,
-                link: Some(("Ver biblioteca", Route::Library)),
-                tiles: finished,
+                id: "home-backlog",
+                title: "Próximos do backlog",
+                subtitle: Some("Os mais curtos primeiro"),
+                link: Some(("Ver backlog", Route::Backlog)),
+                tiles: backlog,
             },
         ];
         let sections: Vec<_> = sections
