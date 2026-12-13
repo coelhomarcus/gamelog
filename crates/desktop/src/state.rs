@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use gamelog_shared::{
     FinishedEntry, Game, GameStatus, HidePlatformGame, IntegrationStatus, Library, Platform,
-    PlatformGame,
+    PlatformGame, StorePrice,
 };
 use gpui_kit::component::{WindowExt as _, notification::Notification};
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Window};
@@ -62,6 +62,8 @@ pub struct AppState {
     pub matching: Option<MatchProgress>,
     /// Games whose time to beat was looked up since the app started.
     pub time_lookups: HashMap<i64, Lookup>,
+    /// Steam prices of the catalogue, by app id. Empty until they arrive.
+    pub prices: HashMap<i64, StorePrice>,
     api: Option<Api>,
 }
 
@@ -92,6 +94,7 @@ impl AppState {
             integrations: IntegrationStatus::default(),
             matching: None,
             time_lookups: HashMap::new(),
+            prices: HashMap::new(),
             api,
         });
         state.update(cx, |state, cx| state.reload(cx));
@@ -184,6 +187,7 @@ impl AppState {
                     Ok(library) => {
                         this.library = library;
                         this.phase = Phase::Ready;
+                        this.load_prices(cx);
                     }
                     Err(error) => this.phase = Phase::Failed(error.to_string().into()),
                 }
@@ -195,6 +199,46 @@ impl AppState {
             .ok();
         })
         .detach();
+    }
+
+    /// Asks for the Steam prices of the catalogue. Prices are a bonus, so a failure leaves the
+    /// ones already known and says nothing.
+    fn load_prices(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else { return };
+        let app_ids: Vec<i64> = self
+            .library
+            .games
+            .iter()
+            .filter_map(|game| game.data.steam_app_id)
+            .collect();
+        if app_ids.is_empty() {
+            return;
+        }
+        let request = api.spawn(move |api| api.steam_prices(app_ids));
+        cx.spawn(async move |this, cx| {
+            let Ok(prices) = flatten(request.await) else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.prices = prices
+                    .into_iter()
+                    .map(|price| (price.steam_app_id, price))
+                    .collect();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn price_of(&self, game: &Game) -> Option<&StorePrice> {
+        self.prices.get(&game.data.steam_app_id?)
+    }
+
+    /// A game being sold for less than usual.
+    pub fn on_sale(&self, game: &Game) -> Option<&StorePrice> {
+        self.price_of(game)
+            .filter(|price| price.discount_percent > 0)
     }
 
     /// Looks up metadata for every game without a cover, one at a time to stay within the

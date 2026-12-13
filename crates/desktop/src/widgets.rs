@@ -415,6 +415,19 @@ pub fn status_badge(status: GameStatus) -> Div {
         .child(format::status(status))
 }
 
+/// "-50%", for a game on sale.
+pub fn discount_badge(percent: u8) -> Div {
+    div()
+        .flex_none()
+        .px_1p5()
+        .rounded(px(4.))
+        .bg(color(theme::SUCCESS))
+        .text_xs()
+        .font_weight(FontWeight::BOLD)
+        .text_color(color(theme::BACKGROUND))
+        .child(format!("-{percent}%"))
+}
+
 pub fn rating_badge(rating: u8) -> Div {
     h_flex()
         .flex_none()

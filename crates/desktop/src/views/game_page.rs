@@ -1,6 +1,6 @@
 //! Everything about one game.
 
-use gamelog_shared::{FinishedEntry, Game, GameStatus, PlatformGame, TimeSource};
+use gamelog_shared::{FinishedEntry, Game, GameStatus, PlatformGame, StorePrice, TimeSource};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, Icon, Sizable as _, WindowExt as _,
@@ -28,8 +28,8 @@ use crate::{
         tiles::PAGE_PADDING,
     },
     widgets::{
-        Backdrop, Shape, artwork, aspect_ratio, backdrop, confirm_removal, cover, empty_state,
-        no_art, panel, section_title, stars, tag,
+        Backdrop, Shape, artwork, aspect_ratio, backdrop, confirm_removal, cover, discount_badge,
+        empty_state, no_art, panel, section_title, stars, tag,
     },
 };
 
@@ -56,6 +56,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
     let finished: Vec<FinishedEntry> = state.finished_of(id).cloned().collect();
     let accounts: Vec<PlatformGame> = state.platform_games_of(id).cloned().collect();
     let lookup = state.time_lookups.get(&id).cloned();
+    let price = state.price_of(&game).cloned();
     let is_wide = window.viewport_size().width >= WIDE_WINDOW;
 
     let text = v_flex()
@@ -66,7 +67,9 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         .child(playthroughs(&game, finished.clone(), &accounts))
         .children(text_section("Anotações", Some(&game.data.notes)))
         .child(activity(id, accounts, cx));
-    let facts = facts(&game).child(time_to_beat(&game, lookup));
+    let facts = facts(&game)
+        .children(price.map(steam_price))
+        .child(time_to_beat(&game, lookup));
 
     v_flex()
         .size_full()
@@ -425,6 +428,42 @@ fn facts(game: &Game) -> Div {
                 )
                 .into_any_element()
         }))
+}
+
+/// What Steam charges now, with the usual price when it is on sale.
+fn steam_price(price: StorePrice) -> impl IntoElement {
+    let on_sale = price.discount_percent > 0;
+    v_flex()
+        .gap_1()
+        .child(
+            div()
+                .text_sm()
+                .text_color(color(theme::MUTED))
+                .child("Preço na Steam"),
+        )
+        .child(
+            h_flex()
+                .gap_2()
+                .child(
+                    div()
+                        .text_lg()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(color(theme::STRONG))
+                        .child(price.current_formatted),
+                )
+                .when(on_sale, |this| {
+                    this.child(discount_badge(price.discount_percent))
+                }),
+        )
+        .when(on_sale, |this| {
+            this.child(
+                div()
+                    .text_xs()
+                    .text_color(color(theme::MUTED))
+                    .line_through()
+                    .child(price.initial_formatted),
+            )
+        })
 }
 
 /// What players report, with where it comes from and a way to ask again.

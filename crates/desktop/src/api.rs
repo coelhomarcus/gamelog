@@ -13,7 +13,7 @@ use std::{
 use gamelog_shared::{
     AddPlatformGame, Artwork, ArtworkKind, ErrorBody, FinishedEntry, FinishedInput, Game,
     GameInput, HidePlatformGame, ImportReport, IntegrationStatus, Library, LinkPlatformGame,
-    MatchReport, Platform, PlatformGame, Provider, SearchResult, SyncReport,
+    MatchReport, Platform, PlatformGame, Provider, SearchResult, StorePrice, SyncReport,
 };
 use reqwest::{Client, Method, RequestBuilder, StatusCode, Url};
 use serde::{Serialize, de::DeserializeOwned};
@@ -177,6 +177,11 @@ impl Api {
     pub async fn link_platform_game(&self, link: LinkPlatformGame) -> ApiResult<PlatformGame> {
         self.with_body(Method::PUT, "platform-games/link", &link)
             .await
+    }
+
+    /// Prices of the apps Steam sells. Free ones are left out.
+    pub async fn steam_prices(self, app_ids: Vec<i64>) -> ApiResult<Vec<StorePrice>> {
+        self.with_body(Method::POST, "prices/steam", &app_ids).await
     }
 
     pub async fn hide_platform_game(&self, request: HidePlatformGame) -> ApiResult<PlatformGame> {

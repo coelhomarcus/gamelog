@@ -27,6 +27,8 @@ enum Filter {
     /// Games with any status: what is left to play.
     Open,
     Status(GameStatus),
+    /// Games with a status that Steam sells for less right now.
+    OnSale,
     Everything,
 }
 
@@ -57,13 +59,15 @@ impl LibraryView {
     }
 
     fn tiles(&self, cx: &App) -> Vec<Tile> {
-        let mut games: Vec<&Game> = AppState::get(cx)
+        let state = AppState::get(cx);
+        let mut games: Vec<&Game> = state
             .library
             .games
             .iter()
             .filter(|game| match self.filter {
                 Filter::Open => game.data.status.is_some(),
                 Filter::Status(status) => game.data.status == Some(status),
+                Filter::OnSale => game.data.status.is_some() && state.on_sale(game).is_some(),
                 Filter::Everything => true,
             })
             .collect();
@@ -72,7 +76,13 @@ impl LibraryView {
             Sort::Title => games.sort_by_key(|game| format::fold(&game.data.title)),
             Sort::Released => games.sort_by_key(|game| Reverse(game.data.release_date)),
         }
-        games.into_iter().map(Tile::catalogued).collect()
+        games
+            .into_iter()
+            .map(|game| {
+                let discount = state.on_sale(game).map(|price| price.discount_percent);
+                Tile::catalogued(game, discount)
+            })
+            .collect()
     }
 
     fn filters(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -84,6 +94,12 @@ impl LibraryView {
             .iter()
             .filter(|game| game.data.status.is_some())
             .count();
+        let on_sale = state
+            .library
+            .games
+            .iter()
+            .filter(|game| game.data.status.is_some() && state.on_sale(game).is_some())
+            .count();
         let filters: Vec<(Filter, String)> =
             std::iter::once((Filter::Open, format!("Em aberto {open}")))
                 .chain(GameStatus::ALL.into_iter().map(|status| {
@@ -94,6 +110,10 @@ impl LibraryView {
                     );
                     (Filter::Status(status), label)
                 }))
+                .chain(
+                    (on_sale > 0 || self.filter == Filter::OnSale)
+                        .then(|| (Filter::OnSale, format!("Em promoção {on_sale}"))),
+                )
                 .chain([(Filter::Everything, format!("Catálogo inteiro {total}"))])
                 .collect();
         h_flex()

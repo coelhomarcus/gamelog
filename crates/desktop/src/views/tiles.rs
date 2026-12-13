@@ -11,7 +11,7 @@ use crate::{
     shell::SIDEBAR_WIDTH,
     state::{AppState, Route},
     theme::{self, color},
-    widgets::{Shape, cover_image, rating_badge, stars, status_badge, tag},
+    widgets::{Shape, cover_image, discount_badge, rating_badge, stars, status_badge, tag},
 };
 
 /// Space on each side of a screen.
@@ -30,6 +30,8 @@ pub struct Tile {
     cover_url: Option<String>,
     cover_explicit: bool,
     system: Option<String>,
+    /// Percent off on Steam right now.
+    discount: Option<u8>,
     details: Details,
 }
 
@@ -57,6 +59,7 @@ impl Tile {
             cover_url: game.data.cover_url.clone(),
             cover_explicit: game.data.cover_explicit,
             system,
+            discount: None,
             details,
         }
     }
@@ -71,12 +74,15 @@ impl Tile {
         Self::new(entry.id, game, entry.data.platform.clone(), details)
     }
 
-    pub fn catalogued(game: &Game) -> Self {
+    pub fn catalogued(game: &Game, discount: Option<u8>) -> Self {
         let details = Details::Catalogued {
             status: game.data.status,
             released: game.data.release_date,
         };
-        Self::new(game.id, game, game.data.platform.clone(), details)
+        Self {
+            discount,
+            ..Self::new(game.id, game, game.data.platform.clone(), details)
+        }
     }
 }
 
@@ -157,6 +163,10 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
             div()
                 .relative()
                 .child(image)
+                .children(
+                    tile.discount
+                        .map(|percent| discount_badge(percent).absolute().top_2().left_2()),
+                )
                 // Drawn over the image, so it does not change size when the outline shows up.
                 .child(
                     div()
@@ -259,6 +269,7 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
             cell()
                 .gap_2()
                 .children(tile.system.map(tag))
+                .children(tile.discount.map(discount_badge))
                 .children(match tile.details {
                     Details::Finished { time, .. } => replay(time),
                     Details::Catalogued { .. } => None,
