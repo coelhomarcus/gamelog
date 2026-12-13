@@ -3,7 +3,10 @@
 //! Sony has no public API for this data, so we sign in the way the mobile app does, using the
 //! `npsso` cookie the owner copies from their browser. It can break whenever Sony changes it.
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use chrono::{DateTime, Utc};
 use futures_util::future::join_all;
@@ -112,6 +115,8 @@ pub struct PlayStation {
     account: String,
     store: String,
     credentials: Option<PlayStationCredentials>,
+    /// Sony refused the last sign-in.
+    refused: AtomicBool,
 }
 
 #[derive(Deserialize)]
@@ -240,11 +245,17 @@ impl PlayStation {
             account,
             store,
             credentials,
+            refused: AtomicBool::new(false),
         }
     }
 
     pub fn is_configured(&self) -> bool {
         self.credentials.is_some()
+    }
+
+    /// Whether Sony refused the last sign-in. Only the owner can fix that, with a new `npsso`.
+    pub fn is_refused(&self) -> bool {
+        self.refused.load(Ordering::Relaxed)
     }
 
     /// Played games, then the wishlist, which comes from a more fragile source.
@@ -410,14 +421,20 @@ impl PlayStation {
             .send()
             .await
             .map_err(|e| Error::http(NAME, e))?;
-        let code = response
+        // Sony answers a good and a bad cookie alike with a redirect. Anything else is an outage,
+        // which says nothing about the cookie.
+        let location = response
             .headers()
             .get(header::LOCATION)
             .and_then(|location| location.to_str().ok())
-            .and_then(authorization_code)
             .ok_or_else(|| {
-                Error::upstream(NAME, "sign-in refused; PSN_NPSSO is wrong or has expired")
+                Error::upstream(NAME, format!("sign-in answered {}", response.status()))
             })?;
+        let code = authorization_code(location);
+        self.refused.store(code.is_none(), Ordering::Relaxed);
+        let code = code.ok_or_else(|| {
+            Error::upstream(NAME, "sign-in refused; PSN_NPSSO is wrong or has expired")
+        })?;
         let token: TokenResponse = fetch_json(
             NAME,
             self.http

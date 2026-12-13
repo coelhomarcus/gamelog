@@ -177,6 +177,7 @@ impl Integrations {
             vndb: self.vndb.has_account(),
             steam: self.steam.is_configured(),
             playstation: self.playstation.is_configured(),
+            playstation_expired: self.playstation.is_refused(),
             steamgriddb: self.steamgriddb.is_configured(),
         }
     }

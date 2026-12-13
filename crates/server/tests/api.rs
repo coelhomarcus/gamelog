@@ -20,8 +20,8 @@ use gamelog_server::{
 };
 use gamelog_shared::{
     AccountList, AccountProfile, AchievementReport, Artwork, Backup, FinishedEntry, Game,
-    GameStatus, Library, MatchReport, Platform, PlatformGame, SearchResult, StorePrice, SyncReport,
-    TimeSource, TimeToBeat, TrophyGrade,
+    GameStatus, IntegrationStatus, Library, MatchReport, Platform, PlatformGame, SearchResult,
+    StorePrice, SyncReport, TimeSource, TimeToBeat, TrophyGrade,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -437,6 +437,36 @@ async fn scheduled_sync_reads_every_account_and_ignores_empty_ones() {
     app.mock_steam(json!([]), json!({})).await;
     sync::all(&app.state).await;
     assert_eq!(app.library().await.platform_games, synced.platform_games);
+}
+
+#[tokio::test]
+async fn an_expired_playstation_sign_in_is_reported_until_it_works_again() {
+    let app = TestApp::new().await;
+    let expired = async || {
+        let status: IntegrationStatus = app.ok(Method::GET, "/api/integrations", Value::Null).await;
+        status.playstation_expired
+    };
+    let refuse = ResponseTemplate::new(302).insert_header(
+        "location",
+        "com.scee.psxandroid.scecompcall://redirect/?error=login_required&error_code=4165",
+    );
+    assert!(!expired().await);
+
+    // An outage says nothing about the cookie.
+    sync::all(&app.state).await;
+    assert!(!expired().await);
+
+    Mock::given(path("/psn_auth/authorize"))
+        .respond_with(refuse)
+        .mount(&app.providers)
+        .await;
+    sync::all(&app.state).await;
+    assert!(expired().await);
+
+    app.providers.reset().await;
+    app.mock_psn().await;
+    sync::all(&app.state).await;
+    assert!(!expired().await);
 }
 
 #[tokio::test]

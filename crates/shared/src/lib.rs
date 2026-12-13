@@ -454,6 +454,9 @@ pub struct IntegrationStatus {
     pub vndb: bool,
     pub steam: bool,
     pub playstation: bool,
+    /// Sony refused the last sign-in, so `PSN_NPSSO` is wrong or has expired.
+    #[serde(default)]
+    pub playstation_expired: bool,
     pub steamgriddb: bool,
 }
 
