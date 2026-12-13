@@ -23,8 +23,7 @@ cargo run -p gamelog-server
 cargo run -p gamelog-desktop   # in another terminal
 ```
 
-In the app, open **Configurações**, enter `http://127.0.0.1:8080` and the `API_TOKEN`, then
-use **Importar CSV** to load an existing list (columns: name, start, finish, platform, notes).
+In the app, open **Configurações** and enter `http://127.0.0.1:8080` and the `API_TOKEN`.
 
 The tests also need `TEST_DATABASE_URL` in `.env`. They only create temporary tables.
 

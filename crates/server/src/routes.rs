@@ -10,9 +10,8 @@ use axum::{
 };
 use gamelog_shared::{
     AchievementReport, AddPlatformGame, Artwork, ArtworkKind, FinishedEntry, FinishedInput, Game,
-    GameInput, GameStatus, HidePlatformGame, ImportReport, IntegrationStatus, Library,
-    LinkPlatformGame, MatchReport, Platform, PlatformGame, Provider, SearchResult, StorePrice,
-    SyncReport,
+    GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
+    MatchReport, Platform, PlatformGame, Provider, SearchResult, StorePrice, SyncReport,
 };
 use serde::Deserialize;
 use subtle::ConstantTimeEq;
@@ -21,7 +20,6 @@ use tower_http::trace::TraceLayer;
 use crate::{
     db::Db,
     error::{Error, Result},
-    importer,
     integrations::{AccountGames, Integrations},
     matching,
 };
@@ -46,7 +44,6 @@ pub fn router(state: AppState) -> Router {
         .route("/finished", post(create_finished))
         .route("/finished/{id}", put(update_finished))
         .route("/finished/{id}", delete(delete_finished))
-        .route("/import/csv", post(import_csv))
         .route("/integrations", get(integrations))
         .route("/search", get(search))
         .route("/artwork", get(artwork))
@@ -163,10 +160,6 @@ async fn update_finished(
 async fn delete_finished(State(state): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode> {
     state.db.delete_finished(id).await?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-async fn import_csv(State(state): State<AppState>, content: String) -> Result<Json<ImportReport>> {
-    Ok(Json(importer::import_csv(&state.db, &content).await?))
 }
 
 async fn integrations(State(state): State<AppState>) -> Json<IntegrationStatus> {

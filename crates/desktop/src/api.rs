@@ -12,9 +12,8 @@ use std::{
 
 use gamelog_shared::{
     AchievementReport, AddPlatformGame, Artwork, ArtworkKind, ErrorBody, FinishedEntry,
-    FinishedInput, Game, GameInput, HidePlatformGame, ImportReport, IntegrationStatus, Library,
-    LinkPlatformGame, MatchReport, Platform, PlatformGame, Provider, SearchResult, StorePrice,
-    SyncReport,
+    FinishedInput, Game, GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
+    MatchReport, Platform, PlatformGame, Provider, SearchResult, StorePrice, SyncReport,
 };
 use reqwest::{Client, Method, RequestBuilder, StatusCode, Url};
 use serde::{Serialize, de::DeserializeOwned};
@@ -129,14 +128,6 @@ impl Api {
 
     pub async fn delete_finished(&self, id: i64) -> ApiResult<()> {
         self.delete(&format!("finished/{id}")).await
-    }
-
-    pub async fn import_csv(self, content: String) -> ApiResult<ImportReport> {
-        let request = self
-            .request(Method::POST, "import/csv")?
-            .header("Content-Type", "text/csv; charset=utf-8")
-            .body(content);
-        decode(request).await
     }
 
     pub async fn search(self, provider: Provider, query: String) -> ApiResult<Vec<SearchResult>> {

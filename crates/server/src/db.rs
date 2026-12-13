@@ -347,53 +347,6 @@ impl Db {
         found(result.rows_affected(), "finished entry")
     }
 
-    /// Runs the whole import in one transaction, so a failure leaves nothing behind.
-    pub async fn import(
-        &self,
-        games: &[(GameInput, Vec<FinishedInput>)],
-    ) -> Result<(usize, usize)> {
-        let mut transaction = self.pool.begin().await?;
-        let (mut games_created, mut finished_created) = (0, 0);
-        for (input, entries) in games {
-            let existing: Option<i64> =
-                sqlx::query_scalar("SELECT id FROM games WHERE title = $1 ORDER BY id LIMIT 1")
-                    .bind(&input.title)
-                    .fetch_optional(&mut *transaction)
-                    .await?;
-            let game_id = match existing {
-                Some(id) => id,
-                None => {
-                    games_created += 1;
-                    insert_game(&mut transaction, input).await?
-                }
-            };
-            for entry in entries {
-                let entry = FinishedInput {
-                    game_id,
-                    ..entry.clone()
-                };
-                let duplicate: bool = sqlx::query_scalar(
-                    "SELECT EXISTS (SELECT 1 FROM finished_entries
-                     WHERE game_id = $1 AND started_on IS NOT DISTINCT FROM $2
-                       AND finished_on IS NOT DISTINCT FROM $3
-                       AND platform IS NOT DISTINCT FROM $4)",
-                )
-                .bind(game_id)
-                .bind(entry.started_on)
-                .bind(entry.finished_on)
-                .bind(&entry.platform)
-                .fetch_one(&mut *transaction)
-                .await?;
-                if !duplicate {
-                    insert_finished(&mut transaction, &entry).await?;
-                    finished_created += 1;
-                }
-            }
-        }
-        transaction.commit().await?;
-        Ok((games_created, finished_created))
-    }
-
     /// Replaces what `platform` reported before, keeping the links the user made.
     /// `keep_wishlist` and `keep_shared` are for a sync that could not read them.
     pub async fn replace_platform_games(

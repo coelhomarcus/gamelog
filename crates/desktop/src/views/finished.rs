@@ -131,7 +131,7 @@ impl Render for FinishedView {
             let (title, text) = if total == 0 {
                 (
                     "Nenhum jogo zerado ainda",
-                    "Adicione um jogo aqui ou importe seu CSV em Configurações.",
+                    "Adicione aqui o primeiro jogo que você zerou.",
                 )
             } else {
                 (

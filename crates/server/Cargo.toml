@@ -9,7 +9,6 @@ anyhow.workspace = true
 axum = "0.8"
 gamelog-shared.workspace = true
 chrono.workspace = true
-csv = "1"
 dotenvy = "0.15"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 reqwest.workspace = true

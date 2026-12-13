@@ -1,9 +1,6 @@
-//! Server connection, integrations, import and preferences.
+//! Server connection, integrations and preferences.
 
-use std::path::Path;
-
-use anyhow::{Context as _, Result, bail};
-use gamelog_shared::{ImportReport, PlatformGame};
+use gamelog_shared::PlatformGame;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, Icon, Sizable as _, WindowExt as _,
@@ -21,26 +18,21 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     api::Api,
     autostart, config, format,
-    state::{AppState, Phase, Route, notify_error, set_hidden, submit},
+    state::{AppState, Phase, Route, notify_error, set_hidden},
     theme::{self, color},
     views::{game_form::text_input, tiles::PAGE_PADDING},
     widgets::{field, page_header, panel, section_title, tag},
 };
 
-const MAX_CSV_BYTES: u64 = 2 * 1024 * 1024;
-
 pub struct SettingsView {
     server_url: Entity<InputState>,
     token: Entity<InputState>,
     connecting: bool,
-    importing: bool,
     /// Read from the registry when the screen is built, since Windows settings can change it too.
     autostart: bool,
     /// Finds account games to hide.
     hide_search: Entity<InputState>,
     _hide_search_changed: Subscription,
-    /// Shown until the next import, because the warnings need attention.
-    report: Option<ImportReport>,
 }
 
 struct Integration {
@@ -68,7 +60,6 @@ impl SettingsView {
                     })
             }),
             connecting: false,
-            importing: false,
             autostart: autostart::is_enabled(),
             _hide_search_changed: cx.subscribe(&hide_search, |_, _, event, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -76,7 +67,6 @@ impl SettingsView {
                 }
             }),
             hide_search,
-            report: None,
         }
     }
 
@@ -121,54 +111,6 @@ impl SettingsView {
             .ok();
         })
         .detach();
-    }
-
-    fn choose_csv(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Importar".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            let content = cx
-                .background_executor()
-                .spawn(async move { read_csv(&path) })
-                .await;
-            this.update_in(cx, |this, window, cx| match content {
-                Ok(content) => this.import(content, window, cx),
-                Err(error) => notify_error(error.to_string(), window, cx),
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    fn import(&mut self, content: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.importing = true;
-        self.report = None;
-        cx.notify();
-        let view = cx.entity().downgrade();
-        submit(
-            window,
-            cx,
-            move |api| api.import_csv(content),
-            move |result, _, cx| {
-                view.update(cx, |view, cx| {
-                    view.importing = false;
-                    view.report = result.ok();
-                    cx.notify();
-                })
-                .ok();
-                AppState::global(cx).update(cx, |state, cx| state.reload(cx));
-            },
-        );
     }
 
     fn connection(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -243,18 +185,7 @@ impl SettingsView {
                     }),
             ),
         };
-        section("Catálogo")
-            .child(setting_row(
-                "Importar CSV",
-                "Colunas: nome, início, término, versão e observação. Linhas repetidas são ignoradas.",
-                Button::new("import")
-                    .label("Escolher arquivo")
-                    .loading(self.importing)
-                    .disabled(self.importing || !ready)
-                    .on_click(cx.listener(|this, _, window, cx| this.choose_csv(window, cx))),
-            ))
-            .children(self.report.as_ref().map(render_report))
-            .child(covers)
+        section("Catálogo").child(covers)
     }
 
     fn set_autostart(&mut self, enabled: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -390,7 +321,7 @@ impl Render for SettingsView {
             .pt_6()
             .gap_5()
             .child(
-                page_header("Configurações", "Conexão, importação e integrações")
+                page_header("Configurações", "Conexão, catálogo e integrações")
                     .px(PAGE_PADDING)
                     .when(connected, |this| {
                         this.child(
@@ -546,45 +477,4 @@ fn setting_row(
             ),
         )
         .child(div().flex_none().child(control))
-}
-
-fn render_report(report: &ImportReport) -> impl IntoElement {
-    v_flex()
-        .gap_1()
-        .p_3()
-        .rounded(px(8.))
-        .bg(color(theme::RAISED))
-        .child(format!(
-            "Importado: {} e {}. {}.",
-            format::count(report.games_created, "jogo novo", "jogos novos"),
-            format::count(report.finished_created, "zerado novo", "zerados novos"),
-            format::count(
-                report.rows_skipped,
-                "linha já existia",
-                "linhas já existiam"
-            ),
-        ))
-        .when(!report.warnings.is_empty(), |this| {
-            this.child(
-                div()
-                    .text_color(color(theme::ACCENT))
-                    .child("Confira as datas destes jogos, o término está antes do início:"),
-            )
-            .children(report.warnings.iter().map(|warning| {
-                // The server words it as "Title: finished on X but started on Y".
-                let title = warning.split(": finished on").next().unwrap_or(warning);
-                div().child(title.to_owned())
-            }))
-        })
-}
-
-fn read_csv(path: &Path) -> Result<String> {
-    let size = std::fs::metadata(path)
-        .context("Não foi possível abrir o arquivo.")?
-        .len();
-    if size > MAX_CSV_BYTES {
-        bail!("O arquivo passa de 2 MB.");
-    }
-    let bytes = std::fs::read(path).context("Não foi possível ler o arquivo.")?;
-    String::from_utf8(bytes).context("O arquivo precisa estar em UTF-8.")
 }

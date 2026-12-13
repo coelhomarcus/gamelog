@@ -27,7 +27,6 @@ crates/
     migrations/          SQL migrations, applied on startup. See "Database".
     src/db.rs            The only module that contains SQL.
     src/routes.rs        HTTP handlers. Thin: validate, call db/integrations, reply.
-    src/importer.rs      CSV import of the original catalogue.
     src/matching.rs      Title normalisation and conservative auto-matching.
     src/integrations/    One module per provider, each with an overridable base URL.
   desktop/   GPUI application.

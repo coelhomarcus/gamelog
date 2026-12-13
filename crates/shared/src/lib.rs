@@ -450,15 +450,6 @@ pub struct IntegrationStatus {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ImportReport {
-    pub games_created: usize,
-    pub finished_created: usize,
-    pub rows_skipped: usize,
-    /// Rows that were imported as written but look wrong.
-    pub warnings: Vec<String>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncReport {
     pub total: usize,
     /// Why the wishlist could not be read. The rest was synced and the previous wishlist kept.

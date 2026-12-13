@@ -18,9 +18,8 @@ use gamelog_server::{
     routes::{AppState, router},
 };
 use gamelog_shared::{
-    AccountList, AchievementReport, Artwork, FinishedEntry, Game, GameStatus, ImportReport,
-    Library, MatchReport, Platform, PlatformGame, SearchResult, StorePrice, SyncReport, TimeSource,
-    TrophyGrade,
+    AccountList, AchievementReport, Artwork, FinishedEntry, Game, GameStatus, Library, MatchReport,
+    Platform, PlatformGame, SearchResult, StorePrice, SyncReport, TimeSource, TrophyGrade,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -33,7 +32,6 @@ use wiremock::{
 };
 
 const TOKEN: &str = "a-test-token-of-enough-length";
-const CATALOGUE: &str = include_str!("fixtures/catalogue.csv");
 
 struct TestApp {
     router: Router,
@@ -107,12 +105,61 @@ impl TestApp {
         self.ok(Method::GET, "/api/library", Value::Null).await
     }
 
-    async fn import(&self) -> ImportReport {
-        let (status, bytes) = self
-            .send(Method::POST, "/api/import/csv", CATALOGUE.into())
+    /// A small catalogue: one game being played, one finished twice and a few finished once.
+    async fn seed(&self) {
+        let space: Game = self
+            .ok(
+                Method::POST,
+                "/api/games",
+                json!({ "title": "Space Courier", "status": "playing", "platform": "PC",
+                        "started_on": "2026-03-10" }),
+            )
             .await;
-        assert_eq!(status, StatusCode::OK);
-        serde_json::from_slice(&bytes).unwrap()
+        assert_eq!(space.data.status, Some(GameStatus::Playing));
+        let playthroughs = [
+            (
+                "Iron Lighthouse",
+                "PS5",
+                Some("2026-02-01"),
+                "2026-02-09",
+                "Final A, com a DLC",
+            ),
+            ("Echoes of Dust", "PC", Some("2026-01-05"), "2026-01-12", ""),
+            (
+                "Echoes of Dust",
+                "PS4",
+                Some("2019-06-02"),
+                "2019-06-20",
+                "Primeira vez",
+            ),
+            ("Backwards Clock", "PC", None, "2023-05-05", ""),
+            ("幽霊の家", "PC", Some("2025-06-08"), "2025-06-08", ""),
+        ];
+        let mut games: HashMap<&str, i64> = HashMap::new();
+        for (title, platform, started_on, finished_on, notes) in playthroughs {
+            let game_id = match games.get(title) {
+                Some(id) => *id,
+                None => {
+                    let game: Game = self
+                        .ok(
+                            Method::POST,
+                            "/api/games",
+                            json!({ "title": title, "platform": platform }),
+                        )
+                        .await;
+                    games.insert(title, game.id);
+                    game.id
+                }
+            };
+            let _: FinishedEntry = self
+                .ok(
+                    Method::POST,
+                    "/api/finished",
+                    json!({ "game_id": game_id, "started_on": started_on,
+                            "finished_on": finished_on, "platform": platform, "notes": notes }),
+                )
+                .await;
+        }
     }
 
     async fn mock(&self, verb: &str, at: &str, reply: Value) {
@@ -236,30 +283,6 @@ async fn requires_the_token_except_for_health() {
 }
 
 #[tokio::test]
-async fn imports_the_catalogue_once() {
-    let app = TestApp::new().await;
-    let report = app.import().await;
-    // 6 rows: 5 finished, 1 in progress. "Echoes of Dust" was finished twice.
-    assert_eq!(report.finished_created, 5);
-    assert_eq!(report.games_created, 5);
-    assert_eq!(report.rows_skipped, 0);
-    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
-
-    let library = app.library().await;
-    let playing: Vec<_> = library
-        .games
-        .iter()
-        .filter(|game| game.data.status == Some(GameStatus::Playing))
-        .map(|game| game.data.title.as_str())
-        .collect();
-    assert_eq!(playing, ["Space Courier"]);
-
-    let again = app.import().await;
-    assert_eq!((again.games_created, again.finished_created), (0, 0));
-    assert_eq!(app.library().await, library);
-}
-
-#[tokio::test]
 async fn finishing_is_explicit_and_editable() {
     let app = TestApp::new().await;
     let game: Game = app
@@ -338,7 +361,7 @@ async fn rejects_invalid_input() {
 #[tokio::test]
 async fn syncs_and_matching_never_touch_finished_games() {
     let app = TestApp::new().await;
-    app.import().await;
+    app.seed().await;
     let before = app.library().await;
 
     app.mock_steam(
@@ -448,7 +471,7 @@ async fn adding_a_platform_game_links_it_and_survives_a_sync() {
 #[tokio::test]
 async fn account_games_link_to_playthroughs_and_links_survive_syncs() {
     let app = TestApp::new().await;
-    app.import().await;
+    app.seed().await;
     let before = app.library().await;
     let game = |title: &str| {
         let found = before.games.iter().find(|game| game.data.title == title);
