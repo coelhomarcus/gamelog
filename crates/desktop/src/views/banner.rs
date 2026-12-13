@@ -15,7 +15,7 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     format,
     state::{AppState, Route},
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     views::tiles,
     widgets::{
         Backdrop, ICON_BUTTON, aspect_ratio, backdrop, icon_only, no_art, placeholder, stars,
@@ -365,8 +365,7 @@ fn layer(slide: &Slide, width: Pixels, height: Pixels, cx: &mut App) -> Div {
         )
         .child(
             div()
-                .text_size(px(34.))
-                .line_height(px(40.))
+                .text_step(theme::TITLE)
                 .font_weight(FontWeight::BOLD)
                 .text_color(color(theme::STRONG))
                 .line_clamp(2)
@@ -406,8 +405,7 @@ fn totals(state: &AppState) -> Div {
         v_flex()
             .child(
                 div()
-                    .text_size(px(34.))
-                    .line_height(px(40.))
+                    .text_step(theme::TITLE)
                     .font_weight(FontWeight::BOLD)
                     .text_color(color(theme::STRONG))
                     .child(number.to_string()),

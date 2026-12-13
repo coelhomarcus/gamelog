@@ -139,7 +139,7 @@ fn catalogue_match(id: i64, game: GameInput, cx: &mut App) -> impl IntoElement +
         .w(px(264.))
         .p_2()
         .gap_3()
-        .rounded(px(12.))
+        .rounded(theme::RADIUS_LG)
         .border_1()
         .border_color(color(theme::BORDER))
         .bg(color(theme::SURFACE))

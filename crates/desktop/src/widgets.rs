@@ -22,7 +22,7 @@ use crate::{
     images::{self, ImageSize, Picture},
     state::{AppState, notify_error},
     systems,
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
 };
 
 /// Proportions of an image frame. Each source has its own kind of art, so a grid takes the
@@ -129,7 +129,11 @@ pub fn artwork(
     } else {
         ImageSize::Cover
     };
-    let radius = if is_small { px(5.) } else { px(8.) };
+    let radius = if is_small {
+        theme::RADIUS_SM
+    } else {
+        theme::RADIUS
+    };
     let picture = url.map(|url| images::picture(url, size, cx));
     let frame = div()
         .relative()
@@ -289,7 +293,7 @@ pub fn backdrop(game: &GameInput, cx: &mut App) -> Option<Backdrop> {
 
 /// A pulsing block that holds the place of something still loading, so it does not pop in.
 pub fn placeholder() -> Skeleton {
-    Skeleton::new().rounded(px(6.))
+    Skeleton::new().rounded(theme::RADIUS_SM)
 }
 
 /// Frames the options of which exactly one holds, each a [`choice`]. What can be turned on and off
@@ -302,9 +306,9 @@ pub fn choices(options: impl IntoIterator<Item = impl IntoElement>) -> Div {
         .self_start()
         .max_w_full()
         .flex_wrap()
-        .p(px(2.))
-        .gap(px(2.))
-        .rounded(px(8.))
+        .p_0p5()
+        .gap_0p5()
+        .rounded(theme::RADIUS)
         .border_1()
         .border_color(color(theme::BORDER))
         .children(options)
@@ -336,9 +340,9 @@ fn bare_choice(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
     h_flex()
         .id(id)
         .flex_none()
-        .h(px(26.))
+        .h(theme::CONTROL_HEIGHT_SM)
         .px_3()
-        .rounded(px(6.))
+        .rounded(theme::RADIUS_SM)
         .text_sm()
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
@@ -367,10 +371,10 @@ pub fn toggle(
     h_flex()
         .id(id)
         .flex_none()
-        .h(px(32.))
+        .h(theme::CONTROL_HEIGHT)
         .px_2()
         .gap_2()
-        .rounded(px(8.))
+        .rounded(theme::RADIUS)
         .text_sm()
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
@@ -386,7 +390,7 @@ pub fn toggle(
                 .items_center()
                 .justify_center()
                 .size(px(16.))
-                .rounded(px(4.))
+                .rounded(theme::RADIUS_XS)
                 .border_1()
                 .border_color(color(if checked {
                     theme::PRIMARY
@@ -413,10 +417,10 @@ pub fn layout_toggle(cx: &App) -> impl IntoElement + use<> {
     ];
     h_flex()
         .flex_none()
-        .h(px(32.))
-        .p(px(2.))
-        .gap(px(2.))
-        .rounded(px(8.))
+        .h(theme::CONTROL_HEIGHT)
+        .p_0p5()
+        .gap_0p5()
+        .rounded(theme::RADIUS)
         .border_1()
         .border_color(color(theme::BORDER))
         .children(options.into_iter().map(|(layout, icon, tooltip)| {
@@ -426,9 +430,9 @@ pub fn layout_toggle(cx: &App) -> impl IntoElement + use<> {
                 .flex()
                 .items_center()
                 .justify_center()
-                .w(px(32.))
+                .w(theme::CONTROL_HEIGHT)
                 .h_full()
-                .rounded(px(6.))
+                .rounded(theme::RADIUS_SM)
                 .cursor_pointer()
                 .text_color(color(if selected {
                     theme::STRONG
@@ -501,7 +505,7 @@ pub fn panel() -> Div {
     v_flex()
         .p_5()
         .gap_4()
-        .rounded(px(14.))
+        .rounded(theme::RADIUS_XL)
         .border_1()
         .border_color(color(theme::BORDER))
         .bg(color(theme::SURFACE))
@@ -548,7 +552,7 @@ fn bare_tag() -> Div {
         .flex_none()
         .px_1p5()
         .py_0p5()
-        .rounded(px(4.))
+        .rounded(theme::RADIUS_XS)
         .bg(color(theme::RAISED))
         .text_xs()
         .text_color(color(theme::MUTED))
@@ -645,7 +649,7 @@ pub fn discount_badge(percent: u8) -> Div {
     div()
         .flex_none()
         .px_1p5()
-        .rounded(px(4.))
+        .rounded(theme::RADIUS_XS)
         .bg(color(theme::SUCCESS))
         .text_xs()
         .font_weight(FontWeight::BOLD)
@@ -673,8 +677,7 @@ pub fn page_header(title: &'static str, subtitle: impl Into<SharedString>) -> Di
             .gap_0p5()
             .child(
                 div()
-                    .text_size(px(28.))
-                    .line_height(px(36.))
+                    .text_step(theme::HEADING)
                     .font_weight(FontWeight::BOLD)
                     .text_color(color(theme::STRONG))
                     .child(title),
@@ -703,13 +706,13 @@ pub fn group_heading(icon: Option<Icon>, title: impl Into<SharedString>, count: 
         }))
         .child(
             div()
-                .text_size(px(22.))
+                .text_step(theme::SUBHEADING)
                 .font_weight(FontWeight::BOLD)
                 .text_color(color(theme::STRONG))
                 .child(title.into()),
         )
         .child(tag(count.to_string()))
-        .child(div().flex_1().h(px(1.)).bg(color(theme::BORDER)))
+        .child(div().flex_1().h(theme::HAIRLINE).bg(color(theme::BORDER)))
 }
 
 /// A labelled form field.

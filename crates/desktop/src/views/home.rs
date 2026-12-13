@@ -13,7 +13,7 @@ use gpui_kit::{prelude::*, *};
 
 use crate::{
     state::{AppState, Loaded, Route},
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     views::{
         backlog::shortest_first,
         banner::Banner,
@@ -184,7 +184,7 @@ impl Section {
                         h_flex()
                             .items_baseline()
                             .gap_3()
-                            .child(section_title(self.title).text_size(px(18.)))
+                            .child(section_title(self.title).text_step(theme::SECTION))
                             .children(self.subtitle.map(|subtitle| {
                                 div()
                                     .text_sm()

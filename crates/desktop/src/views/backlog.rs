@@ -139,7 +139,7 @@ impl Render for BacklogView {
             .child(
                 toolbar(
                     h_flex()
-                        .h(px(32.))
+                        .h(theme::CONTROL_HEIGHT)
                         .text_sm()
                         .text_color(color(theme::MUTED))
                         .child(shown),

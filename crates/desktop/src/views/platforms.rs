@@ -415,7 +415,7 @@ fn render_card(
         .w(width)
         .p(PADDING)
         .gap_2()
-        .rounded(px(14.))
+        .rounded(theme::RADIUS_XL)
         .border_1()
         .border_color(color(theme::BORDER))
         .bg(color(theme::SURFACE))

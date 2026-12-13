@@ -7,7 +7,7 @@ use std::borrow::Cow;
 
 use gamelog_shared::GameStatus;
 use gpui_kit::component::{Theme, ThemeMode};
-use gpui_kit::{App, Hsla, px, rgb, rgba};
+use gpui_kit::{App, Hsla, Pixels, Styled, px, rgb, rgba};
 
 pub const BACKGROUND: u32 = 0x060305;
 pub const SURFACE: u32 = 0x110b11;
@@ -32,6 +32,71 @@ pub const BRONZE: u32 = 0xc4834f;
 pub const SILVER: u32 = 0xb9c0c9;
 pub const GOLD: u32 = 0xe2b33c;
 pub const PLATINUM: u32 = 0x9fc3e6;
+
+// Corners, from small marks to floating cards. Spacing comes from the steps of GPUI itself
+// (`gap_2`, `p_3`…), so only what those do not cover is here.
+pub const RADIUS_XS: Pixels = px(4.);
+/// Chips, skeletons and small covers.
+pub const RADIUS_SM: Pixels = px(6.);
+/// Covers, buttons and inputs.
+pub const RADIUS: Pixels = px(8.);
+/// Panels inside a dialog.
+pub const RADIUS_LG: Pixels = px(12.);
+/// Cards and toasts.
+pub const RADIUS_XL: Pixels = px(14.);
+
+/// Height of buttons, inputs and segmented choices.
+pub const CONTROL_HEIGHT: Pixels = px(32.);
+pub const CONTROL_HEIGHT_SM: Pixels = px(26.);
+/// Width of a divider line.
+pub const HAIRLINE: Pixels = px(1.);
+
+/// A step of the type scale. The small steps are GPUI's own (`text_xs` to `text_lg`); these are
+/// the ones above and below them.
+#[derive(Debug, Clone, Copy)]
+pub struct TextStep {
+    pub size: Pixels,
+    pub line: Pixels,
+}
+
+/// The title of a game and the big numbers of the statistics.
+pub const DISPLAY: TextStep = TextStep {
+    size: px(38.),
+    line: px(44.),
+};
+/// The title over a banner.
+pub const TITLE: TextStep = TextStep {
+    size: px(34.),
+    line: px(40.),
+};
+/// Big figures inside a form or an empty screen.
+pub const HEADING: TextStep = TextStep {
+    size: px(30.),
+    line: px(36.),
+};
+/// The title of a dialog.
+pub const SUBHEADING: TextStep = TextStep {
+    size: px(20.),
+    line: px(28.),
+};
+/// The title of a section of a page.
+pub const SECTION: TextStep = TextStep {
+    size: px(18.),
+    line: px(24.),
+};
+/// Labels under icons, where nothing else fits.
+pub const MICRO: TextStep = TextStep {
+    size: px(10.),
+    line: px(12.),
+};
+
+pub trait TypeScale: Styled + Sized {
+    fn text_step(self, step: TextStep) -> Self {
+        self.text_size(step.size).line_height(step.line)
+    }
+}
+
+impl<T: Styled> TypeScale for T {}
 
 const FONT: &str = "Figtree";
 const FONT_FILES: [&[u8]; 4] = [
@@ -66,8 +131,8 @@ pub fn init(cx: &mut App) {
             theme.font_family = FONT.into();
         }
         theme.font_size = px(14.);
-        theme.radius = px(8.);
-        theme.radius_lg = px(14.);
+        theme.radius = RADIUS;
+        theme.radius_lg = RADIUS_XL;
 
         let colors = &mut theme.colors;
         colors.background = color(BACKGROUND);

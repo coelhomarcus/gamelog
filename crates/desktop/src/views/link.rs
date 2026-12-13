@@ -93,7 +93,7 @@ fn result_row(id: impl Into<ElementId>) -> Stateful<Div> {
         .px_3()
         .py_2()
         .gap_4()
-        .rounded(px(8.))
+        .rounded(theme::RADIUS)
         .cursor_pointer()
         .hover(|this| this.bg(color(theme::RAISED)))
 }
@@ -374,7 +374,7 @@ impl Render for LinkDialog {
         let header = h_flex()
             .p_3()
             .gap_4()
-            .rounded(px(10.))
+            .rounded(theme::RADIUS_LG)
             .bg(color(theme::RAISED))
             .child(account_image(item, cx))
             .child(names(item.name.clone(), details));

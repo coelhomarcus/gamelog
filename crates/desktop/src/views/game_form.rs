@@ -18,7 +18,7 @@ use crate::{
     edit::Edit,
     format,
     state::{AppState, Route, notify_error, submit},
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     toast,
     views::{
         playthrough_fields::{RatingPicker, playthrough_dates},
@@ -286,7 +286,7 @@ impl GameForm {
             .gap_1()
             .child(
                 div()
-                    .text_size(px(20.))
+                    .text_step(theme::SUBHEADING)
                     .font_weight(FontWeight::BOLD)
                     .text_color(color(theme::STRONG))
                     .child(self.game.title.clone()),

@@ -26,7 +26,7 @@ use crate::{
     api::Api,
     autostart, config, format,
     state::{AppState, Phase, Route, SettingsTab, notify_error, set_hidden, submit},
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     toast,
     views::{game_form::text_input, platforms::NPSSO_PAGE, tiles::PAGE_PADDING},
     widgets::{choice, choices, field, page_header, panel, section_title, tag},
@@ -436,7 +436,7 @@ impl SettingsView {
                 )
             })
             .when(has_matches || searching, |this| {
-                this.child(div().h(px(1.)).bg(color(theme::BORDER)))
+                this.child(div().h(theme::HAIRLINE).bg(color(theme::BORDER)))
             })
             .when(hidden.is_empty(), |this| {
                 this.child(
@@ -706,7 +706,7 @@ fn centered(content: Div) -> Div {
 fn section(title: &'static str) -> Div {
     panel()
         .flex_none()
-        .child(section_title(title).text_size(px(17.)))
+        .child(section_title(title).text_step(theme::SECTION))
 }
 
 fn setting_row(

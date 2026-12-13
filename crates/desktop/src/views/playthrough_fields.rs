@@ -11,7 +11,7 @@ use gpui_kit::{prelude::*, *};
 
 use crate::{
     format,
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     widgets::{field, star},
 };
 
@@ -75,8 +75,7 @@ impl Render for RatingPicker {
                 .gap_1()
                 .child(
                     div()
-                        .text_size(px(30.))
-                        .line_height(px(36.))
+                        .text_step(theme::HEADING)
                         .font_weight(FontWeight::BOLD)
                         .text_color(color(theme::STRONG))
                         .child(rating.to_string()),

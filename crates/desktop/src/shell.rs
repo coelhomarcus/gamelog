@@ -18,7 +18,7 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     format, images,
     state::{AppState, Phase, Route, SettingsTab, notify_error},
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     toast,
     views::{
         backlog::BacklogView,
@@ -202,7 +202,7 @@ impl Shell {
         let shortcut = || {
             div()
                 .px_1p5()
-                .rounded(px(4.))
+                .rounded(theme::RADIUS_XS)
                 .border_1()
                 .border_color(color(theme::BORDER))
                 .text_xs()
@@ -223,7 +223,7 @@ impl Shell {
                     .child(img(LOGO.clone()).size(px(26.)))
                     .child(
                         div()
-                            .text_size(px(17.))
+                            .text_step(theme::SECTION)
                             .font_weight(FontWeight::BOLD)
                             .text_color(color(theme::STRONG))
                             .child("GameLog"),
@@ -561,7 +561,7 @@ fn game_shortcut(
         .px_3()
         .py_1p5()
         .gap_3()
-        .rounded(px(8.))
+        .rounded(theme::RADIUS)
         .cursor_pointer()
         .text_sm()
         .when(active, |this| {
@@ -591,7 +591,7 @@ fn nav_item(
         .h(px(38.))
         .px_3()
         .gap_3()
-        .rounded(px(8.))
+        .rounded(theme::RADIUS)
         .cursor_pointer()
         .font_weight(FontWeight::MEDIUM)
         .text_color(color(if active { theme::STRONG } else { theme::MUTED }))

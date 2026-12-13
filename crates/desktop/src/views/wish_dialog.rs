@@ -17,7 +17,7 @@ use crate::{
     api::Subject,
     format,
     state::{AppState, Presentation, Route, add_to_catalogue, set_hidden, submit},
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     views::{
         add_game::{found_game, typed_game},
         friends,
@@ -269,7 +269,7 @@ impl WishDialog {
             .justify_between()
             .gap_4()
             .p_4()
-            .rounded(px(10.))
+            .rounded(theme::RADIUS_LG)
             .bg(color(theme::RAISED))
             .child(match price {
                 Some(price) => price_tag(price).into_any_element(),
@@ -459,7 +459,7 @@ fn price_tag(price: StorePrice) -> impl IntoElement {
                 })
                 .child(
                     div()
-                        .text_size(px(20.))
+                        .text_step(theme::SUBHEADING)
                         .font_weight(FontWeight::BOLD)
                         .text_color(color(theme::STRONG))
                         .child(price.current_formatted),

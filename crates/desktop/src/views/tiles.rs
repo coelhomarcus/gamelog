@@ -521,7 +521,7 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
                         .id("outline")
                         .absolute()
                         .inset_0()
-                        .rounded(px(8.))
+                        .rounded(theme::RADIUS)
                         .border_2()
                         .border_color(transparent_black())
                         .group_hover("tile", |this| this.border_color(color(theme::ACCENT))),
@@ -700,7 +700,7 @@ pub fn skeleton(window: &Window, cx: &App) -> Div {
         v_flex()
             .w(width)
             .gap_2()
-            .child(placeholder().w_full().h(height).rounded(px(8.)))
+            .child(placeholder().w_full().h(height).rounded(theme::RADIUS))
             .child(placeholder().w(width * 0.75))
             .child(placeholder().w(width * 0.45).h_3())
     };

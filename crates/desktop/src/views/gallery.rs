@@ -189,7 +189,7 @@ impl Gallery {
             .flex_none()
             .w(width)
             .h((width / RATIO).floor())
-            .rounded(px(8.))
+            .rounded(theme::RADIUS)
             .overflow_hidden()
             .bg(color(theme::RAISED))
             .when(loading, |this| {
@@ -207,7 +207,7 @@ impl Gallery {
                     .absolute()
                     .inset_0()
                     .size_full()
-                    .rounded(px(8.))
+                    .rounded(theme::RADIUS)
                     // Older games are not 16:9, and cropping would cut off what they show.
                     .object_fit(ObjectFit::Contain)
             }))
@@ -286,7 +286,7 @@ pub fn thumb(
         .flex_none()
         .w(width)
         .h(height)
-        .rounded(px(6.))
+        .rounded(theme::RADIUS_SM)
         .overflow_hidden()
         .bg(color(theme::RAISED))
         .cursor_pointer()
@@ -294,7 +294,7 @@ pub fn thumb(
             Picture::Ready(image) => this.child(
                 img(image)
                     .size_full()
-                    .rounded(px(6.))
+                    .rounded(theme::RADIUS_SM)
                     .object_fit(ObjectFit::Cover),
             ),
             Picture::Loading => this.child(placeholder().size_full()),
@@ -365,7 +365,7 @@ impl Render for Gallery {
                             .items_center()
                             .justify_center()
                             .gap_2()
-                            .rounded(px(8.))
+                            .rounded(theme::RADIUS)
                             .bg(color(theme::RAISED))
                             .text_color(color(theme::MUTED))
                             .child(Icon::new(IconName::ImageOff).size_8())
@@ -373,7 +373,7 @@ impl Render for Gallery {
                     )
                     .children(hidden_note),
                 None => frame
-                    .child(placeholder().w(width).h(height).rounded(px(8.)))
+                    .child(placeholder().w(width).h(height).rounded(theme::RADIUS))
                     .child(placeholder().w(width).h(STRIP_HEIGHT)),
             };
         }

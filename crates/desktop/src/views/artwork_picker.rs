@@ -355,7 +355,7 @@ impl ArtworkPicker {
                     .id(("artwork", index))
                     .w(width)
                     .h(height)
-                    .rounded(px(8.))
+                    .rounded(theme::RADIUS)
                     .overflow_hidden()
                     .bg(color(theme::RAISED))
                     .cursor_pointer()
@@ -363,7 +363,7 @@ impl ArtworkPicker {
                     .children(image.map(|image| {
                         img(image)
                             .size_full()
-                            .rounded(px(8.))
+                            .rounded(theme::RADIUS)
                             .object_fit(ObjectFit::Cover)
                     }))
                     .on_click(cx.listener(move |this, _, window, cx| {

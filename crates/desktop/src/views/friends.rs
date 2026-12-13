@@ -262,7 +262,7 @@ impl FriendsBar {
             items.push(
                 heading("Offline", offline.len())
                     .id("friends-offline")
-                    .rounded(px(6.))
+                    .rounded(theme::RADIUS_SM)
                     .cursor_pointer()
                     .hover(|this| this.text_color(color(theme::STRONG)))
                     .child(div().flex_1())
@@ -466,7 +466,7 @@ fn row(platform: Platform, friend: Friend, cx: &mut App) -> impl IntoElement + u
         .px_2()
         .py_1p5()
         .gap_3()
-        .rounded(px(8.))
+        .rounded(theme::RADIUS)
         .hover(|this| this.bg(color(theme::SURFACE)))
         .child(face)
         .child(

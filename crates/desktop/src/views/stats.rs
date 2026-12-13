@@ -10,7 +10,7 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     format,
     state::AppState,
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     views::tiles::PAGE_PADDING,
     widgets::{choice, choices, empty_state, page_header, panel, section_title},
 };
@@ -230,8 +230,7 @@ fn tile(value: String, label: impl Into<SharedString>) -> impl IntoElement {
         .gap_1()
         .child(
             div()
-                .text_size(px(38.))
-                .line_height(px(42.))
+                .text_step(theme::DISPLAY)
                 .font_weight(FontWeight::BOLD)
                 .text_color(color(theme::STRONG))
                 .child(value),
@@ -283,12 +282,12 @@ fn column_chart(id: &'static str, data: Vec<(String, usize)>) -> impl IntoElemen
                                 .w_full()
                                 .max_w(px(44.))
                                 .h(px(height))
-                                .rounded_t(px(4.))
+                                .rounded_t(theme::RADIUS_XS)
                                 .bg(color(theme::PRIMARY))
                                 .group_hover("column", |this| this.bg(color(theme::ACCENT))),
                         ),
                 )
-                .child(div().w_full().h(px(1.)).bg(color(theme::BORDER)))
+                .child(div().w_full().h(theme::HAIRLINE).bg(color(theme::BORDER)))
                 .child(
                     div()
                         .pt_1p5()
@@ -331,7 +330,7 @@ fn bar_list(title: &'static str, data: Vec<(String, i64, String)>) -> Div {
                     div()
                         .w(relative(value as f32 / max as f32))
                         .h(px(6.))
-                        .rounded_r(px(3.))
+                        .rounded_r(theme::RADIUS_XS)
                         .bg(color(theme::PRIMARY)),
                 )
         }))

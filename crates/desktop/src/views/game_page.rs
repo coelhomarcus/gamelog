@@ -22,7 +22,7 @@ use crate::{
     images::{self, ImageSize, Picture},
     shell::page_width,
     state::{Achievements, AppState, Loaded, Lookup, Presentation, Route, change},
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     views::{
         artwork_picker::ArtworkPicker,
         finished_form::FinishedForm,
@@ -243,8 +243,7 @@ fn heading(game: &Game) -> impl IntoElement + use<> {
         .gap_2()
         .child(
             div()
-                .text_size(px(38.))
-                .line_height(px(44.))
+                .text_step(theme::DISPLAY)
                 .font_weight(FontWeight::BOLD)
                 .text_color(color(theme::STRONG))
                 .line_clamp(2)
@@ -307,7 +306,7 @@ fn side(game: &Game, finished: &[FinishedEntry], cx: &mut App) -> impl IntoEleme
                             },
                         )),
                 )
-                .child(div().h(px(1.)).bg(color(theme::BORDER)))
+                .child(div().h(theme::HAIRLINE).bg(color(theme::BORDER)))
                 .child(status_picker(game)),
         )
         .child(tools(game))
@@ -330,7 +329,7 @@ fn status_picker(game: &Game) -> impl IntoElement + use<> {
                 .py_1p5()
                 .gap_1()
                 .items_center()
-                .rounded(px(8.))
+                .rounded(theme::RADIUS)
                 .cursor_pointer()
                 .text_color(color(theme::MUTED))
                 .when(selected, |this| {
@@ -354,8 +353,7 @@ fn status_picker(game: &Game) -> impl IntoElement + use<> {
                 .child(Icon::new(status_icon(status)).size_5())
                 .child(
                     div()
-                        .text_size(px(10.))
-                        .line_height(px(12.))
+                        .text_step(theme::MICRO)
                         .whitespace_nowrap()
                         .child(format::status(status)),
                 )
@@ -753,7 +751,7 @@ fn playthrough(
                 )))
                 .px_1p5()
                 .gap_1()
-                .rounded(px(4.))
+                .rounded(theme::RADIUS_XS)
                 .text_xs()
                 .text_color(color(theme::ACCENT))
                 .bg(color(theme::PRIMARY).opacity(0.18))
