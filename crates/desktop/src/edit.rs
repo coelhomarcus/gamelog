@@ -5,7 +5,7 @@
 
 use std::cmp::Reverse;
 
-use gamelog_shared::{FinishedEntry, Game, Library, Platform, PlatformGame};
+use gamelog_shared::{FinishedEntry, Game, Library, Platform, PlatformGame, PlaySession};
 
 #[derive(Debug, Clone)]
 pub enum Edit {
@@ -19,6 +19,8 @@ pub enum Edit {
     FinishedRemoved(i64),
     /// An account game as the server now has it.
     Account(PlatformGame),
+    /// A play session the server recorded, or recorded again with a later end.
+    Session(PlaySession),
     /// An account game that now stands for a game of the catalogue, as adding it does.
     Linked {
         platform: Platform,
@@ -36,6 +38,12 @@ impl From<Game> for Edit {
 impl From<FinishedEntry> for Edit {
     fn from(entry: FinishedEntry) -> Self {
         Self::Finished(entry)
+    }
+}
+
+impl From<PlaySession> for Edit {
+    fn from(session: PlaySession) -> Self {
+        Self::Session(session)
     }
 }
 
@@ -67,6 +75,9 @@ pub fn apply(library: &mut Library, edit: Edit) {
         Edit::Game(game) => put_game(library, game),
         Edit::GameRemoved(id) => {
             library.games.retain(|game| game.id != id);
+            library
+                .sessions
+                .retain(|session| session.data.game_id != id);
             let mut removed = Vec::new();
             library.finished.retain(|entry| {
                 let keep = entry.data.game_id != id;
@@ -115,6 +126,16 @@ pub fn apply(library: &mut Library, edit: Edit) {
                 Some(slot) => *slot = game,
                 None => library.platform_games.push(game),
             }
+        }
+        Edit::Session(session) => {
+            library.sessions.retain(|other| other.id != session.id);
+            // The latest first, as the server sends them.
+            let at = library
+                .sessions
+                .iter()
+                .position(|other| other.data.started_at < session.data.started_at)
+                .unwrap_or(library.sessions.len());
+            library.sessions.insert(at, session);
         }
         Edit::Linked {
             platform,

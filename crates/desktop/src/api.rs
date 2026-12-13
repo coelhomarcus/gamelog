@@ -14,8 +14,8 @@ use gamelog_shared::{
     AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame,
     ArtworkKind, ArtworkSource, ErrorBody, FinishedEntry, FinishedInput, FriendOwner, Game,
     GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport,
-    Platform, PlatformGame, Provider, Recommendation, SearchResult, Showcase, SimilarGame,
-    StorePrice, SyncReport, Translation, TranslationRequest, TrendingGame,
+    Platform, PlatformGame, PlaySession, PlaySessionInput, Provider, Recommendation, SearchResult,
+    Showcase, SimilarGame, StorePrice, SyncReport, Translation, TranslationRequest, TrendingGame,
 };
 use reqwest::{Client, Method, RequestBuilder, StatusCode, Url};
 use serde::{Serialize, de::DeserializeOwned};
@@ -139,6 +139,10 @@ impl Api {
 
     pub async fn delete_finished(&self, id: i64) -> ApiResult<()> {
         self.delete(&format!("finished/{id}")).await
+    }
+
+    pub async fn record_session(&self, input: PlaySessionInput) -> ApiResult<PlaySession> {
+        self.with_body(Method::POST, "sessions", &input).await
     }
 
     /// The backup as the server wrote it, so that fields this build does not know survive.

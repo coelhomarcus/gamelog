@@ -5,12 +5,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Local, Utc};
 use gamelog_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, AddPlatformGame, FinishedEntry,
     FriendOwner, Game, GameStatus, HidePlatformGame, IntegrationStatus, Library, Platform,
-    PlatformGame, Recommendation, Showcase, SimilarGame, StorePrice, TranslationRequest,
-    TrendingGame,
+    PlatformGame, PlaySession, Recommendation, Showcase, SimilarGame, StorePrice,
+    TranslationRequest, TrendingGame,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task, Window};
 
@@ -20,6 +20,7 @@ use crate::{
     edit::{self, Edit, IntoEdits},
     format,
     launcher::{self, Installed, InstalledGames, Start},
+    sessions::{self, Found, Journal, Watch},
     toast,
 };
 
@@ -170,6 +171,11 @@ pub struct AppState {
     /// The Steam games on this computer, by app id. Empty until the first reading, and on a
     /// computer without Steam.
     pub installed: InstalledGames,
+    /// The games running now and the sessions the server has not taken yet.
+    pub journal: Journal,
+    /// Processes GameLog started, by game, so that games with no folder to watch are found too.
+    launched: Vec<(i64, u32)>,
+    sending_sessions: bool,
     /// Grows whenever the library or the prices change, so that what is worked out from them
     /// can be kept until then.
     pub revision: u64,
@@ -217,6 +223,9 @@ impl AppState {
             owners: HashMap::new(),
             trending: None,
             installed: InstalledGames::new(),
+            journal: Journal::load(),
+            launched: Vec::new(),
+            sending_sessions: false,
             revision: 0,
             api,
         });
@@ -224,6 +233,7 @@ impl AppState {
             state.reload(cx);
             state.watch_friends(cx);
             state.watch_installed(cx);
+            state.watch_sessions(cx);
         });
         cx.set_global(GlobalState(state));
     }
@@ -254,6 +264,9 @@ impl AppState {
             owners: HashMap::new(),
             trending: None,
             installed: InstalledGames::new(),
+            journal: Journal::default(),
+            launched: Vec::new(),
+            sending_sessions: false,
             revision: 0,
             api: None,
         }
@@ -712,6 +725,121 @@ impl AppState {
         .detach();
     }
 
+    fn watch_sessions(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(watch) = this.update(cx, |this, _| this.watched()) else {
+                    return;
+                };
+                let Ok(found) = runtime()
+                    .spawn_blocking(move || sessions::running(&watch))
+                    .await
+                else {
+                    return;
+                };
+                if this.update(cx, |this, cx| this.saw(found, cx)).is_err() {
+                    return;
+                }
+                cx.background_executor().timer(sessions::POLL).await;
+            }
+        })
+        .detach();
+    }
+
+    /// Where the processes of the games this computer can start come from.
+    fn watched(&self) -> Watch {
+        let mut watch = Watch {
+            pids: self.launched.clone(),
+            ..Watch::default()
+        };
+        for game in &self.library.games {
+            match self.config.launches.get(&game.id) {
+                Some(path) if launcher::is_program(path) && !launcher::is_shortcut(path) => {
+                    watch.program(game.id, path);
+                }
+                // A shortcut or the file of an emulator: only what GameLog starts for it.
+                Some(_) => {}
+                None => {
+                    if let Some(installed) = self.installed_of(game.id) {
+                        watch.dirs.push((game.id, installed.dir.clone()));
+                    }
+                }
+            }
+        }
+        watch
+    }
+
+    fn saw(&mut self, found: Found, cx: &mut Context<Self>) {
+        self.launched = found.pids;
+        let before = self.journal.clone();
+        let started = self.journal.saw(&found.games, Utc::now());
+        if self.journal == before {
+            return;
+        }
+        if self.journal.running.keys().ne(before.running.keys()) {
+            cx.notify();
+        }
+        let journal = self.journal.clone();
+        runtime().spawn_blocking(move || {
+            if let Err(error) = journal.save() {
+                eprintln!("cannot keep the play sessions: {error:#}");
+            }
+        });
+        self.send_sessions(cx);
+        // Not while this state is being updated: the toast reads it.
+        cx.defer(move |cx| {
+            for game_id in started {
+                in_main_window(cx, |window, cx| offer_playing(game_id, window, cx));
+            }
+        });
+    }
+
+    /// Sends the sessions that ended. What fails is kept for the next look.
+    fn send_sessions(&mut self, cx: &mut Context<Self>) {
+        if self.sending_sessions || self.journal.unsent.is_empty() || self.phase != Phase::Ready {
+            return;
+        }
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        self.sending_sessions = true;
+        let sessions = self.journal.unsent.clone();
+        let request = api.spawn(|api| async move {
+            let mut answers = Vec::new();
+            for session in sessions {
+                let answer = api.record_session(session.clone()).await;
+                answers.push((session, answer));
+            }
+            Ok(answers)
+        });
+        cx.spawn(async move |this, cx| {
+            let answers = flatten(request.await).unwrap_or_default();
+            this.update(cx, |this, cx| {
+                this.sending_sessions = false;
+                let mut edits = Vec::new();
+                for (session, answer) in answers {
+                    match answer {
+                        Ok(recorded) => edits.push(Edit::Session(recorded)),
+                        // The game left the catalogue: nowhere to keep it.
+                        Err(ApiError::NotFound | ApiError::Rejected(_)) => {}
+                        Err(_) => continue,
+                    }
+                    this.journal.unsent.retain(|unsent| *unsent != session);
+                }
+                let journal = this.journal.clone();
+                runtime().spawn_blocking(move || journal.save().ok());
+                this.apply(edits, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Remembers a process GameLog started for a game.
+    pub fn launched(&mut self, game_id: i64, pid: u32) {
+        self.launched.push((game_id, pid));
+    }
+
     fn watch_friends(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
@@ -926,9 +1054,22 @@ impl AppState {
         })
     }
 
-    /// When the game was last played on this computer, as far as Steam knows.
+    /// When the game was last played on this computer, by Steam or by the sessions.
     pub fn last_played(&self, game_id: i64) -> Option<DateTime<Utc>> {
-        self.installed_of(game_id)?.last_played
+        let steam = self.installed_of(game_id).and_then(|game| game.last_played);
+        let session = (self.sessions_of(game_id))
+            .map(|session| session.data.ended_at)
+            .max();
+        let now = self
+            .journal
+            .running
+            .get(&game_id)
+            .map(|running| running.last_seen);
+        steam.max(session).max(now)
+    }
+
+    pub fn sessions_of(&self, game_id: i64) -> impl Iterator<Item = &PlaySession> {
+        (self.library.sessions.iter()).filter(move |session| session.data.game_id == game_id)
     }
 
     /// [`Self::start_of`] without building the answer, for filters that ask it of every game.
@@ -1184,7 +1325,10 @@ pub fn play(game_id: i64, window: &mut Window, cx: &mut App) {
                 .map_err(std::io::Error::other)
                 .and_then(|run| run);
             cx.update(|window, cx| match started {
-                Ok(_) => toast::success(format!("Abrindo {name}"), window, cx),
+                Ok(pid) => {
+                    AppState::global(cx).update(cx, |state, _| state.launched(game_id, pid));
+                    toast::success(format!("Abrindo {name}"), window, cx);
+                }
                 Err(error) => notify_error(
                     format!("Não foi possível abrir {name}: {error}"),
                     window,
@@ -1194,6 +1338,48 @@ pub fn play(game_id: i64, window: &mut Window, cx: &mut App) {
             .ok();
         })
         .detach();
+}
+
+/// A game started: offers to move it to "Jogando", and to note the day it began.
+fn offer_playing(game_id: i64, window: &mut Window, cx: &mut App) {
+    let Some(game) = AppState::get(cx).game(game_id) else {
+        return;
+    };
+    let title = &game.data.title;
+    let (message, label) = match game.data.status {
+        Some(GameStatus::Playing) if game.data.started_on.is_some() => return,
+        Some(GameStatus::Playing) => (format!("Você começou {title} hoje?"), "Registrar"),
+        Some(status) => (
+            format!(
+                "{title} está em {}. Mover para Jogando?",
+                format::status(status)
+            ),
+            "Mover",
+        ),
+        None => (format!("Mover {title} para Jogando?"), "Mover"),
+    };
+    let mut input = game.data.clone();
+    input.status = Some(GameStatus::Playing);
+    input.started_on = input.started_on.or(Some(Local::now().date_naive()));
+    toast::offer(
+        message,
+        label,
+        move |window, cx| {
+            let input = input.clone();
+            change(window, cx, "Jogo atualizado", move |api| async move {
+                api.update_game(game_id, input).await
+            });
+        },
+        window,
+        cx,
+    );
+}
+
+/// The app has a single window; dialogs and toasts are drawn inside it.
+pub fn in_main_window(cx: &mut App, f: impl FnOnce(&mut Window, &mut App)) {
+    if let Some(handle) = cx.windows().first().copied() {
+        handle.update(cx, |_, window, cx| f(window, cx)).ok();
+    }
 }
 
 /// Asks Steam to install a game. Steam asks where, and shows the download.

@@ -16,7 +16,7 @@ use tray_icon::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOW, ShowWindow};
 
-use crate::state::{AppState, play, sync_accounts};
+use crate::state::{AppState, in_main_window, play, sync_accounts};
 
 /// The id `build.rs` gives `assets/icon.ico` in the executable's resources.
 const ICON_RESOURCE: u16 = 1;
@@ -170,12 +170,6 @@ fn recent_games(state: &AppState) -> Vec<(i64, String)> {
 }
 
 /// The app has a single window; dialogs are drawn inside it.
-fn in_main_window(cx: &mut App, f: impl FnOnce(&mut Window, &mut App)) {
-    if let Some(handle) = cx.windows().first().copied() {
-        handle.update(cx, |_, window, cx| f(window, cx)).ok();
-    }
-}
-
 /// GPUI can only minimise a window, which would leave it in the taskbar.
 fn set_visible(window: &Window, visible: bool) {
     let Ok(handle) = HasWindowHandle::window_handle(window) else {

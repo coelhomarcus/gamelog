@@ -97,6 +97,11 @@ pub fn is_overridden() -> bool {
     env::var_os(CONFIG_DIR_VAR).is_some()
 }
 
+/// Where the app keeps its own files, beside the config.
+pub fn data_dir() -> Option<PathBuf> {
+    config_dir().ok()
+}
+
 fn config_dir() -> Result<PathBuf> {
     if let Some(dir) = env::var_os(CONFIG_DIR_VAR) {
         return Ok(dir.into());

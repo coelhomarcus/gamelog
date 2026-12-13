@@ -8,6 +8,7 @@ mod edit;
 mod format;
 mod images;
 mod launcher;
+mod sessions;
 mod shell;
 mod state;
 mod systems;

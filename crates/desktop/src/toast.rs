@@ -20,6 +20,8 @@ use crate::{
 
 /// How long a toast stays when the pointer is not on it.
 const SHOWN_FOR: Duration = Duration::from_secs(5);
+/// A question waits longer: the user may be busy starting the game it is about.
+const OFFER_SHOWN_FOR: Duration = Duration::from_secs(15);
 const WIDTH: Pixels = px(380.);
 /// Below the title bar, as gpui-component placed its toasts.
 const TOP: Pixels = px(50.);
@@ -33,6 +35,8 @@ pub enum Kind {
     Success,
     Warning,
     Error,
+    /// Something the app could do, which waits for the user to say yes.
+    Offer,
 }
 
 /// A button in a toast, such as "Desfazer". Clicking it also dismisses the toast.
@@ -73,6 +77,18 @@ pub fn success_with_undo(
 ) {
     let action: Action = ("Desfazer".into(), Rc::new(undo));
     show(Kind::Success, message.into(), Some(action), window, cx);
+}
+
+/// Asks before doing something the user may not want, such as changing a game they started.
+pub fn offer(
+    message: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    accept: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let action: Action = (label.into(), Rc::new(accept));
+    show(Kind::Offer, message.into(), Some(action), window, cx);
 }
 
 pub fn warning(message: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
@@ -119,9 +135,13 @@ impl Toasts {
             self.items.remove(0);
         }
         cx.notify();
+        let shown_for = match kind {
+            Kind::Offer => OFFER_SHOWN_FOR,
+            _ => SHOWN_FOR,
+        };
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(SHOWN_FOR).await;
+                cx.background_executor().timer(shown_for).await;
                 let waiting = this.update(cx, |toasts, cx| {
                     if toasts.hovered == Some(id) {
                         return true;
@@ -152,6 +172,7 @@ impl Toasts {
             Kind::Success => (IconName::CircleCheck, theme::SUCCESS),
             Kind::Warning => (IconName::TriangleAlert, theme::GOLD),
             Kind::Error => (IconName::CircleX, theme::DANGER),
+            Kind::Offer => (IconName::Play, theme::ACCENT),
         };
         h_flex()
             .id(("toast", id))

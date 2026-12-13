@@ -16,6 +16,8 @@ raw-window-handle = "0.6"
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# Only the processes: the rest would read disks, networks and sensors for nothing.
+sysinfo = { version = "0.31", default-features = false, features = ["system"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 tray-icon = { version = "0.28", default-features = false }
