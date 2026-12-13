@@ -39,7 +39,8 @@ The tests also need `TEST_DATABASE_URL` in `.env`. They only create temporary ta
 4. Deploy, check `https://your-domain/health`, then connect the app.
 
 Pending database migrations run every time the server starts, before it accepts requests. The
-container keeps no data of its own, so back up the PostgreSQL database.
+container keeps no data of its own: back up the PostgreSQL database, or use **Salvar backup** in
+**Configurações** to download the whole catalogue as JSON, which **Restaurar backup** loads back.
 
 ## Build the app
 

@@ -130,6 +130,24 @@ impl Api {
         self.delete(&format!("finished/{id}")).await
     }
 
+    /// The backup as the server wrote it, so that fields this build does not know survive.
+    pub async fn backup(self) -> ApiResult<String> {
+        send(self.request(Method::GET, "backup")?)
+            .await?
+            .text()
+            .await
+            .map_err(|e| ApiError::Other(e.without_url().to_string()))
+    }
+
+    /// Replaces the whole catalogue on the server with a backup file, sent as it was read.
+    pub async fn restore(self, backup: String) -> ApiResult<()> {
+        let request = self
+            .request(Method::POST, "restore")?
+            .header("Content-Type", "application/json")
+            .body(backup);
+        send(request).await.map(drop)
+    }
+
     pub async fn search(self, provider: Provider, query: String) -> ApiResult<Vec<SearchResult>> {
         let request = self
             .request(Method::GET, "search")?

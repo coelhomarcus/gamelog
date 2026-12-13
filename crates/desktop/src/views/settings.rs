@@ -1,10 +1,18 @@
-//! Server connection, integrations and preferences.
+//! Server connection, catalogue, backups, integrations and preferences.
 
-use gamelog_shared::PlatformGame;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use anyhow::{Context as _, Result, bail};
+use chrono::Local;
+use gamelog_shared::{BACKUP_VERSION, Backup, PlatformGame};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, Icon, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    button::{Button, ButtonVariant, ButtonVariants as _},
+    dialog::DialogButtonProps,
     h_flex,
     input::{Input, InputEvent, InputState},
     link::Link,
@@ -18,7 +26,7 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     api::Api,
     autostart, config, format,
-    state::{AppState, Phase, Route, notify_error, set_hidden},
+    state::{AppState, Phase, Route, notify_error, set_hidden, submit},
     theme::{self, color},
     views::{game_form::text_input, tiles::PAGE_PADDING},
     widgets::{field, page_header, panel, section_title, tag},
@@ -28,6 +36,8 @@ pub struct SettingsView {
     server_url: Entity<InputState>,
     token: Entity<InputState>,
     connecting: bool,
+    backing_up: bool,
+    restoring: bool,
     /// Read from the registry when the screen is built, since Windows settings can change it too.
     autostart: bool,
     /// Finds account games to hide.
@@ -60,6 +70,8 @@ impl SettingsView {
                     })
             }),
             connecting: false,
+            backing_up: false,
+            restoring: false,
             autostart: autostart::is_enabled(),
             _hide_search_changed: cx.subscribe(&hide_search, |_, _, event, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -111,6 +123,121 @@ impl SettingsView {
             .ok();
         })
         .detach();
+    }
+
+    /// Asks where to save, then downloads the backup and writes it there.
+    fn save_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(api) = AppState::get(cx).api() else {
+            return notify_error("Configure o servidor primeiro.", window, cx);
+        };
+        let name = format!("gamelog-backup-{}.json", Local::now().format("%Y-%m-%d"));
+        let path = cx.prompt_for_new_path(&documents(), Some(&name));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = path.await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.backing_up = true;
+                cx.notify();
+            })
+            .ok();
+            let saved = match crate::state::flatten(api.spawn(Api::backup).await) {
+                Ok(content) => {
+                    let target = path.clone();
+                    cx.background_executor()
+                        .spawn(async move { std::fs::write(target, content) })
+                        .await
+                        .map_err(|error| format!("Não foi possível salvar o arquivo: {error}"))
+                }
+                Err(error) => Err(error.to_string()),
+            };
+            this.update_in(cx, |this, window, cx| {
+                this.backing_up = false;
+                cx.notify();
+                match saved {
+                    Ok(()) => window.push_notification(
+                        Notification::success(format!("Backup salvo em {}", path.display())),
+                        cx,
+                    ),
+                    Err(message) => notify_error(message, window, cx),
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Reads a backup file and shows what it holds before anything is replaced.
+    fn choose_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Restaurar".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let read = cx
+                .background_executor()
+                .spawn(async move { read_backup(&path) })
+                .await;
+            this.update_in(cx, |this, window, cx| match read {
+                Ok((content, backup)) => this.confirm_restore(content, &backup, window, cx),
+                Err(error) => notify_error(error.to_string(), window, cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn confirm_restore(
+        &self,
+        content: String,
+        backup: &Backup,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let created = backup.created_at.with_timezone(&Local);
+        let description: SharedString = format!(
+            "O catálogo do servidor será apagado e trocado pelo backup de {} às {}: {}, {} e {}. \
+             Não dá para desfazer. Se quiser guardar o que está no servidor agora, salve um backup antes.",
+            created.format("%d/%m/%Y"),
+            created.format("%H:%M"),
+            format::count(backup.games.len(), "jogo", "jogos"),
+            format::count(backup.finished.len(), "zerado", "zerados"),
+            format::count(
+                backup.platform_games.len(),
+                "jogo das contas",
+                "jogos das contas"
+            ),
+        )
+        .into();
+        // Shared, not copied, because the dialog is built again on every frame.
+        let content: Arc<str> = content.into();
+        let view = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let (content, view) = (content.clone(), view.clone());
+            alert
+                .centered()
+                .title("Restaurar o backup?")
+                .description(description.clone())
+                .button_props(
+                    DialogButtonProps::default()
+                        .ok_text("Restaurar")
+                        .ok_variant(ButtonVariant::Danger)
+                        .cancel_text("Cancelar")
+                        .show_cancel(true),
+                )
+                .on_ok(move |_, window, cx| {
+                    restore(view.clone(), content.to_string(), window, cx);
+                    true
+                })
+        });
     }
 
     fn connection(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -185,7 +312,29 @@ impl SettingsView {
                     }),
             ),
         };
-        section("Catálogo").child(covers)
+        let connected = state.api().is_some();
+        section("Catálogo")
+            .child(covers)
+            .child(setting_row(
+                "Backup",
+                "Salva num arquivo tudo o que o servidor guarda: jogos, zerados, jogos das contas, vínculos e ocultos.",
+                Button::new("backup")
+                    .icon(IconName::ArrowDown)
+                    .label("Salvar backup")
+                    .loading(self.backing_up)
+                    .disabled(self.backing_up || !connected)
+                    .on_click(cx.listener(|this, _, window, cx| this.save_backup(window, cx))),
+            ))
+            .child(setting_row(
+                "Restaurar backup",
+                "Troca todo o catálogo do servidor pelo de um arquivo de backup. Pede confirmação antes.",
+                Button::new("restore")
+                    .label("Escolher arquivo")
+                    .loading(self.restoring)
+                    // A cover search would keep writing to games the restore replaced.
+                    .disabled(self.restoring || !connected || matching.is_some())
+                    .on_click(cx.listener(|this, _, window, cx| this.choose_backup(window, cx))),
+            ))
     }
 
     fn set_autostart(&mut self, enabled: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -321,7 +470,7 @@ impl Render for SettingsView {
             .pt_6()
             .gap_5()
             .child(
-                page_header("Configurações", "Conexão, catálogo e integrações")
+                page_header("Configurações", "Conexão, catálogo, backup e integrações")
                     .px(PAGE_PADDING)
                     .when(connected, |this| {
                         this.child(
@@ -477,4 +626,55 @@ fn setting_row(
             ),
         )
         .child(div().flex_none().child(control))
+}
+
+/// Bigger than any catalogue, small enough to keep in memory.
+const MAX_BACKUP_BYTES: u64 = 64 * 1024 * 1024;
+
+fn restore(view: WeakEntity<SettingsView>, content: String, window: &mut Window, cx: &mut App) {
+    view.update(cx, |view, cx| {
+        view.restoring = true;
+        cx.notify();
+    })
+    .ok();
+    submit(
+        window,
+        cx,
+        move |api| api.restore(content),
+        move |result, window, cx| {
+            view.update(cx, |view, cx| {
+                view.restoring = false;
+                cx.notify();
+            })
+            .ok();
+            if result.is_ok() {
+                AppState::global(cx).update(cx, |state, cx| state.reload(cx));
+                window.push_notification(Notification::success("Backup restaurado"), cx);
+            }
+        },
+    );
+}
+
+/// The file as it was written, to send untouched, and what it holds, to show the user.
+fn read_backup(path: &Path) -> Result<(String, Backup)> {
+    let size = std::fs::metadata(path)
+        .context("Não foi possível abrir o arquivo.")?
+        .len();
+    if size > MAX_BACKUP_BYTES {
+        bail!("O arquivo passa de 64 MB.");
+    }
+    let content = std::fs::read_to_string(path).context("Não foi possível ler o arquivo.")?;
+    let backup: Backup =
+        serde_json::from_str(&content).context("Esse arquivo não é um backup do GameLog.")?;
+    if backup.version > BACKUP_VERSION {
+        bail!("Esse backup é de uma versão mais nova do GameLog. Atualize o app e o servidor.");
+    }
+    Ok((content, backup))
+}
+
+/// Where the save dialog opens. Windows falls back to its own choice when it does not exist.
+fn documents() -> PathBuf {
+    std::env::var_os("USERPROFILE")
+        .map(|home| PathBuf::from(home).join("Documents"))
+        .unwrap_or_default()
 }
