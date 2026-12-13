@@ -23,8 +23,8 @@ use crate::{
         tiles::{self, PAGE_PADDING, Tile},
     },
     widgets::{
-        chip, empty_state, group_heading, layout_toggle, page_header, scroll_area, sort_menu,
-        system_chip, toolbar,
+        choice, choices, empty_state, group_heading, layout_toggle, page_header, scroll_area,
+        sort_menu, system_choice, toolbar,
     },
 };
 
@@ -158,16 +158,17 @@ impl LibraryView {
         }
     }
 
+    fn on_system(&self, system: &Option<String>) -> bool {
+        self.system
+            .as_ref()
+            .is_none_or(|wanted| system.as_deref() == Some(wanted.as_ref()))
+    }
+
     fn items(&self, cx: &App) -> Vec<Item> {
         let state = AppState::get(cx);
-        let on_system = |system: &Option<String>| {
-            self.system
-                .as_ref()
-                .is_none_or(|wanted| system.as_deref() == Some(wanted.as_ref()))
-        };
         let playthroughs = latest(state)
             .filter(|(entry, ..)| {
-                !matches!(self.filter, Filter::Status(_)) && on_system(&entry.data.platform)
+                !matches!(self.filter, Filter::Status(_)) && self.on_system(&entry.data.platform)
             })
             .map(|(entry, game, tile)| Item {
                 group: Group::finished(entry.data.finished_on),
@@ -182,7 +183,7 @@ impl LibraryView {
                 Filter::Finished => false,
                 Filter::Status(status) => game.data.status == Some(status),
             })
-            .filter(|game| on_system(&game.data.platform))
+            .filter(|game| self.on_system(&game.data.platform))
             .map(|game| Item {
                 group: Group::unfinished(game.data.status),
                 rating: None,
@@ -206,7 +207,10 @@ impl LibraryView {
 
     fn filters(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let state = AppState::get(cx);
-        let finished = state.library.finished.len();
+        // How many of the chosen system each one shows.
+        let finished = latest(state)
+            .filter(|(entry, ..)| self.on_system(&entry.data.platform))
+            .count();
         let mut filters = vec![
             // Without a number: a game finished twice is here twice, so it would not match the header.
             (Filter::All, "Todos".to_owned()),
@@ -214,50 +218,55 @@ impl LibraryView {
         ];
         for status in [GameStatus::Playing, GameStatus::Paused, GameStatus::Dropped] {
             let filter = Filter::Status(status);
-            let count = state.count_with_status(status);
-            if count > 0 || self.filter == filter {
+            let count = state
+                .with_status(status)
+                .filter(|game| self.on_system(&game.data.platform))
+                .count();
+            if state.count_with_status(status) > 0 || self.filter == filter {
                 filters.push((filter, format!("{} {count}", format::status_group(status))));
             }
         }
-        h_flex()
-            .flex_wrap()
-            .gap_2()
-            .children(
-                filters
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, (filter, label))| {
-                        chip(("filter", index), label, self.filter == filter).on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                this.filter = filter;
-                                this.scroll.set_offset(Point::default());
-                                cx.notify();
-                            },
-                        ))
-                    }),
-            )
+        choices(
+            filters
+                .into_iter()
+                .enumerate()
+                .map(|(index, (filter, label))| {
+                    choice(("filter", index), label, self.filter == filter).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.filter = filter;
+                            this.scroll.set_offset(Point::default());
+                            cx.notify();
+                        },
+                    ))
+                }),
+        )
+    }
+
+    fn choose_system(&mut self, system: Option<SharedString>, cx: &mut Context<Self>) {
+        self.system = system;
+        self.scroll.set_offset(Point::default());
+        cx.notify();
     }
 
     fn systems(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let systems = AppState::get(cx).known_systems();
-        h_flex()
-            .flex_none()
-            .flex_wrap()
-            .gap_2()
-            .children(systems.into_iter().map(|system| {
-                let selected = self.system.as_ref() == Some(&system);
-                system_chip(
-                    SharedString::from(format!("system-{system}")),
-                    &system,
-                    system.clone(),
-                    selected,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.system = (!selected).then(|| system.clone());
-                    this.scroll.set_offset(Point::default());
-                    cx.notify();
-                }))
+        let every = choice("every-system", "Todos os sistemas", self.system.is_none())
+            .on_click(cx.listener(|this, _, _, cx| this.choose_system(None, cx)))
+            .into_any_element();
+        let systems = systems.into_iter().map(|system| {
+            system_choice(
+                SharedString::from(format!("system-{system}")),
+                &system,
+                system.clone(),
+                self.system.as_ref() == Some(&system),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.choose_system(Some(system.clone()), cx);
             }))
+            .into_any_element()
+        });
+        let options: Vec<AnyElement> = std::iter::once(every).chain(systems).collect();
+        choices(options)
     }
 }
 

@@ -28,8 +28,8 @@ use crate::{
         tiles::{GRID_GAP, PAGE_PADDING, columns},
     },
     widgets::{
-        ICON_BUTTON, Shape, artwork, chip, empty_state, icon_only, layout_toggle, page_header,
-        panel, system_tag, toolbar,
+        ICON_BUTTON, Shape, artwork, choice, choices, empty_state, icon_only, layout_toggle,
+        page_header, panel, system_tag, toggle, toolbar,
     },
 };
 
@@ -134,6 +134,11 @@ impl PlatformView {
         );
     }
 
+    /// Whether the filter besides the list keeps a game.
+    fn passes(&self, game: &PlatformGame) -> bool {
+        !self.only_new || game.game_id.is_none()
+    }
+
     fn rows(&self, cx: &App) -> Vec<Row> {
         let state = AppState::get(cx);
         let query = self.search.read(cx).value();
@@ -152,7 +157,7 @@ impl PlatformView {
                 Some(list) => game.list == list,
                 None => in_overview(game.list),
             })
-            .filter(|game| !self.only_new || game.game_id.is_none())
+            .filter(|game| self.passes(game))
             .filter(|game| {
                 std::iter::once(&game.name)
                     .chain(&game.alternative_titles)
@@ -170,22 +175,21 @@ impl PlatformView {
 }
 
 impl PlatformView {
-    fn filters(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn lists(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let games = &AppState::get(cx).library.platform_games;
         let lists: Vec<(Option<AccountList>, String)> = AccountList::ALL
             .into_iter()
             .map(|list| {
-                let count = games
-                    .iter()
-                    .filter(|game| {
-                        game.platform == self.platform && !game.hidden && game.list == list
-                    })
-                    .count();
-                (list, count)
+                let in_list = games.iter().filter(|game| {
+                    game.platform == self.platform && !game.hidden && game.list == list
+                });
+                let total = in_list.clone().count();
+                let shown = in_list.filter(|game| self.passes(game)).count();
+                (list, total, shown)
             })
             // The list being shown stays, even if a sync has just emptied it.
-            .filter(|(list, count)| *count > 0 || self.list == Some(*list))
-            .map(|(list, count)| {
+            .filter(|(list, total, _)| *total > 0 || self.list == Some(*list))
+            .map(|(list, _, count)| {
                 let label = format::account_list(self.platform, list);
                 (Some(list), format!("{label} {count}"))
             })
@@ -193,7 +197,11 @@ impl PlatformView {
         // One list alone would only repeat "Todos", unless that leaves it out.
         let repeats = lists.len() == 1 && lists[0].0.is_some_and(in_overview);
         let lists = if !repeats || self.list.is_some() {
-            let total = overview(self.platform, AppState::get(cx));
+            let total = games
+                .iter()
+                .filter(|game| game.platform == self.platform && !game.hidden)
+                .filter(|game| in_overview(game.list) && self.passes(game))
+                .count();
             std::iter::once((None, format!("Todos {total}")))
                 .chain(lists)
                 .collect()
@@ -210,22 +218,27 @@ impl PlatformView {
                         .cleanable(true),
                 ),
             )
-            .children(lists.into_iter().enumerate().map(|(index, (list, label))| {
-                chip(("list", index), label, self.list == list).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        this.list = list;
-                        cx.notify();
+            .when(!lists.is_empty(), |this| {
+                this.child(choices(lists.into_iter().enumerate().map(
+                    |(index, (list, label))| {
+                        choice(("list", index), label, self.list == list).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.list = list;
+                                cx.notify();
+                            },
+                        ))
                     },
-                ))
-            }))
-            .child(
-                chip("only-new", "Fora do catálogo", self.only_new).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.only_new = !this.only_new;
-                        cx.notify();
-                    },
-                )),
-            )
+                )))
+            })
+    }
+
+    fn new_filter(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        toggle("only-new", "Fora do catálogo", self.only_new).on_click(cx.listener(
+            |this, _, _, cx| {
+                this.only_new = !this.only_new;
+                cx.notify();
+            },
+        ))
     }
 
     /// Accounts can have thousands of games, so only the visible lines are built.
@@ -342,7 +355,16 @@ impl Render for PlatformView {
                 this.child(div().px(PAGE_PADDING).child(expired_notice()))
             })
             .when(!disconnected, |this| {
-                this.child(toolbar(self.filters(cx), layout_toggle(cx)).px(PAGE_PADDING))
+                this.child(
+                    toolbar(
+                        self.lists(cx),
+                        h_flex()
+                            .gap_2()
+                            .child(self.new_filter(cx))
+                            .child(layout_toggle(cx)),
+                    )
+                    .px(PAGE_PADDING),
+                )
             })
             .child(body)
     }

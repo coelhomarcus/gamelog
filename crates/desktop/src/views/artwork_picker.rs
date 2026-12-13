@@ -19,7 +19,7 @@ use crate::{
     images::{self, ImageSize},
     state::{AppState, change, flatten},
     theme::{self, color},
-    widgets::{chip, empty_state},
+    widgets::{choice, choices, empty_state},
 };
 
 pub struct ArtworkPicker {
@@ -190,16 +190,12 @@ impl ArtworkPicker {
         h_flex()
             .flex_none()
             .justify_between()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .children(kinds.into_iter().map(|(kind, id, label)| {
-                        chip(id, label, self.kind == kind)
-                            .on_click(cx.listener(move |this, _, _, cx| this.set_kind(kind, cx)))
-                    })),
-            )
-            .child(h_flex().gap_2().children(sources.into_iter().map(|source| {
-                chip(
+            .child(choices(kinds.into_iter().map(|(kind, id, label)| {
+                choice(id, label, self.kind == kind)
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_kind(kind, cx)))
+            })))
+            .child(choices(sources.into_iter().map(|source| {
+                choice(
                     source_name(source),
                     source_name(source),
                     self.source == source,
@@ -242,7 +238,7 @@ impl ArtworkPicker {
                     Some(year) => format!("{} ({year})", game.name),
                     None => game.name.clone(),
                 };
-                chip(("game", id as u64), label, self.selected == Some(id)).on_click(cx.listener(
+                choice(("game", id as u64), label, self.selected == Some(id)).on_click(cx.listener(
                     move |this, _, _, cx| {
                         this.selected = Some(id);
                         this.fetch_images(cx);
@@ -256,7 +252,7 @@ impl ArtworkPicker {
                 .flex_none()
                 .max_h(px(104.))
                 .overflow_y_scroll()
-                .child(h_flex().flex_wrap().gap_2().children(games)),
+                .child(choices(games)),
         )
     }
 

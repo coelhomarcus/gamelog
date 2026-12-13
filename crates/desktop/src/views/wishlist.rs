@@ -21,8 +21,8 @@ use crate::{
         tiles::{self, PAGE_PADDING, Tile},
     },
     widgets::{
-        Shape, chip, empty_state, group_heading, layout_toggle, page_header, scroll_area,
-        sort_menu, toolbar,
+        Shape, choice, choices, empty_state, group_heading, layout_toggle, page_header,
+        scroll_area, sort_menu, toggle, toolbar,
     },
 };
 
@@ -201,46 +201,65 @@ impl WishlistView {
             .collect()
     }
 
-    fn filters(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// One source at a time, with how many of its wishes the other filter leaves.
+    fn sources(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let state = AppState::get(cx);
         let wishes = wishes(state);
-        let on_sale = wishes
+        let count = |source: Option<Source>| {
+            wishes
+                .iter()
+                .filter(|wish| source.is_none_or(|wanted| wish.source() == wanted))
+                .filter(|wish| !self.only_on_sale || wish.discount(state).is_some())
+                .count()
+        };
+        let sources: Vec<(Option<Source>, String)> =
+            std::iter::once((None, format!("Todos {}", count(None))))
+                .chain(
+                    SOURCES
+                        .into_iter()
+                        // The one being shown stays, even if a sync has just emptied it.
+                        .filter(|source| {
+                            self.source == Some(*source)
+                                || wishes.iter().any(|wish| wish.source() == *source)
+                        })
+                        .map(|source| {
+                            let count = count(Some(source));
+                            (Some(source), format!("{} {count}", source.title()))
+                        }),
+                )
+                .collect();
+        choices(
+            sources
+                .into_iter()
+                .enumerate()
+                .map(|(index, (source, label))| {
+                    choice(("source", index), label, self.source == source)
+                        .on_click(cx.listener(move |this, _, _, cx| this.choose(source, cx)))
+                }),
+        )
+    }
+
+    /// Not there while nothing is on sale.
+    fn sale_filter(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let state = AppState::get(cx);
+        let on_sale: Vec<Source> = wishes(state)
             .iter()
             .filter(|wish| wish.discount(state).is_some())
-            .count();
-        let sources: Vec<(Option<Source>, String)> =
-            std::iter::once((None, format!("Todos {}", wishes.len())))
-                .chain(SOURCES.into_iter().filter_map(|source| {
-                    let count = wishes.iter().filter(|wish| wish.source() == source).count();
-                    // The one being shown stays, even if a sync has just emptied it.
-                    (count > 0 || self.source == Some(source))
-                        .then(|| (Some(source), format!("{} {count}", source.title())))
-                }))
-                .collect();
-        let only_on_sale = self.only_on_sale;
-        h_flex()
-            .flex_wrap()
-            .gap_2()
-            .children(
-                sources
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, (source, label))| {
-                        chip(("source", index), label, self.source == source)
-                            .on_click(cx.listener(move |this, _, _, cx| this.choose(source, cx)))
-                    }),
+            .map(Wish::source)
+            .collect();
+        (!on_sale.is_empty() || self.only_on_sale).then(|| {
+            let count = on_sale
+                .iter()
+                .filter(|source| self.source.is_none_or(|wanted| wanted == **source))
+                .count();
+            toggle("on-sale", format!("Em promoção {count}"), self.only_on_sale).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.only_on_sale = !this.only_on_sale;
+                    this.back_to_top();
+                    cx.notify();
+                }),
             )
-            .when(on_sale > 0 || only_on_sale, |this| {
-                this.child(
-                    chip("on-sale", format!("Em promoção {on_sale}"), only_on_sale).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.only_on_sale = !this.only_on_sale;
-                            this.back_to_top();
-                            cx.notify();
-                        }),
-                    ),
-                )
-            })
+        })
     }
 
     /// The beginning of each source, one under the other.
@@ -332,9 +351,10 @@ impl Render for WishlistView {
             )
             .child(
                 toolbar(
-                    self.filters(cx),
+                    self.sources(cx),
                     h_flex()
                         .gap_2()
+                        .children(self.sale_filter(cx))
                         .child(sort_menu(&SORTS, self.sort, move |sort, cx| {
                             view.update(cx, |view, cx| {
                                 view.sort = sort;

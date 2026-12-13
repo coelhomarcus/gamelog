@@ -13,11 +13,12 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     format,
     state::AppState,
+    theme::{self, color},
     views::{
         add_game::AddGame,
         tiles::{self, PAGE_PADDING, Tile},
     },
-    widgets::{chip, empty_state, layout_toggle, page_header, scroll_area, sort_menu, toolbar},
+    widgets::{empty_state, layout_toggle, page_header, scroll_area, sort_menu, toggle, toolbar},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,32 +71,21 @@ impl BacklogView {
             .collect()
     }
 
-    fn filters(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// Not there while nothing is on sale.
+    fn sale_filter(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let state = AppState::get(cx);
-        let total = state.with_status(GameStatus::Backlog).count();
         let on_sale = state
             .with_status(GameStatus::Backlog)
             .filter(|game| state.on_sale(game).is_some())
             .count();
-        let mut filters = vec![(false, format!("Todos {total}"))];
-        if on_sale > 0 || self.only_on_sale {
-            filters.push((true, format!("Em promoção {on_sale}")));
-        }
-        h_flex()
-            .flex_wrap()
-            .gap_2()
-            .children(filters.into_iter().map(|(on_sale, label)| {
-                chip(
-                    ("on-sale", on_sale as u64),
-                    label,
-                    self.only_on_sale == on_sale,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.only_on_sale = on_sale;
-                    this.scroll.set_offset(Point::default());
-                    cx.notify();
-                }))
+        (on_sale > 0 || self.only_on_sale).then(|| {
+            let label = format!("Em promoção {on_sale}");
+            toggle("on-sale", label, self.only_on_sale).on_click(cx.listener(|this, _, _, cx| {
+                this.only_on_sale = !this.only_on_sale;
+                this.scroll.set_offset(Point::default());
+                cx.notify();
             }))
+        })
     }
 }
 
@@ -112,6 +102,7 @@ pub fn shortest_first(games: &mut [&Game]) {
 impl Render for BacklogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tiles = self.tiles(cx);
+        let shown = format::count(tiles.len(), "jogo", "jogos");
         let body = if tiles.is_empty() {
             empty_state(
                 IconName::Layers,
@@ -147,9 +138,14 @@ impl Render for BacklogView {
             )
             .child(
                 toolbar(
-                    self.filters(cx),
+                    h_flex()
+                        .h(px(32.))
+                        .text_sm()
+                        .text_color(color(theme::MUTED))
+                        .child(shown),
                     h_flex()
                         .gap_2()
+                        .children(self.sale_filter(cx))
                         .child(sort_menu(&SORTS, self.sort, move |sort, cx| {
                             view.update(cx, |view, cx| {
                                 view.sort = sort;

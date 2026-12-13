@@ -23,7 +23,7 @@ use crate::{
         playthrough_fields::{RatingPicker, playthrough_dates},
         system_select::{SystemSelect, chosen_system, system_field, system_select},
     },
-    widgets::{chip, cover, field},
+    widgets::{choice, choices, cover, field},
 };
 
 /// Width of the dialogs that show this form.
@@ -305,7 +305,7 @@ impl GameForm {
             .enumerate()
             .map(|(index, (status, label))| {
                 let selected = !self.is_finished && self.game.status == status;
-                chip(("status", index), label, selected).on_click(cx.listener(
+                choice(("status", index), label, selected).on_click(cx.listener(
                     move |this, _, _, cx| {
                         this.game.status = status;
                         this.is_finished = false;
@@ -315,19 +315,14 @@ impl GameForm {
             })
             .collect();
         let finished = is_new.then(|| {
-            chip("finished", "Zerado", self.is_finished).on_click(cx.listener(|this, _, _, cx| {
-                this.is_finished = true;
-                cx.notify();
-            }))
+            choice("finished", "Zerado", self.is_finished).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.is_finished = true;
+                    cx.notify();
+                },
+            ))
         });
-        field(
-            "Situação",
-            h_flex()
-                .flex_wrap()
-                .gap_1p5()
-                .children(finished)
-                .children(statuses),
-        )
+        field("Situação", choices(finished.into_iter().chain(statuses)))
     }
 }
 

@@ -12,7 +12,7 @@ use crate::{
     state::AppState,
     theme::{self, color},
     views::tiles::PAGE_PADDING,
-    widgets::{chip, empty_state, page_header, panel, section_title},
+    widgets::{choice, choices, empty_state, page_header, panel, section_title},
 };
 
 const CHART_HEIGHT: f32 = 150.;
@@ -188,28 +188,26 @@ impl Render for StatsView {
                     panel()
                         .flex_none()
                         .child(section_title(format!("Mês a mês em {year}")))
-                        .child(
-                            h_flex().flex_wrap().gap_1p5().children(
-                                stats
-                                    .years
-                                    .iter()
-                                    .rev()
-                                    .filter(|(_, count)| *count > 0)
-                                    .map(|&(option, _)| {
-                                        chip(
-                                            ("year-option", option as usize),
-                                            option.to_string(),
-                                            option == year,
-                                        )
-                                        .on_click(
-                                            cx.listener(move |this, _, _, cx| {
-                                                this.year = Some(option);
-                                                cx.notify();
-                                            }),
-                                        )
-                                    }),
-                            ),
-                        )
+                        .child(choices(
+                            stats
+                                .years
+                                .iter()
+                                .rev()
+                                .filter(|(_, count)| *count > 0)
+                                .map(|&(option, _)| {
+                                    choice(
+                                        ("year-option", option as usize),
+                                        option.to_string(),
+                                        option == year,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.year = Some(option);
+                                            cx.notify();
+                                        },
+                                    ))
+                                }),
+                        ))
                         .child(column_chart("month", by_month)),
                 )
                 .children(ratings)

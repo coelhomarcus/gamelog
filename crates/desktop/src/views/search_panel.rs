@@ -20,7 +20,7 @@ use crate::{
     format,
     state::{AppState, Route, flatten},
     theme::{self, color},
-    widgets::{chip, cover_image, empty_state, tag},
+    widgets::{choice, choices, cover_image, empty_state, tag},
 };
 
 /// Pause in the typing that starts a search.
@@ -278,8 +278,8 @@ impl Render for SearchPanel {
                             Input::new(&self.input).prefix(Icon::new(IconName::Search).size_4()),
                         ))
                     })
-                    .children(providers.into_iter().map(|provider| {
-                        chip(
+                    .child(choices(providers.into_iter().map(|provider| {
+                        choice(
                             provider.as_str(),
                             format::provider(provider),
                             current == provider,
@@ -288,7 +288,7 @@ impl Render for SearchPanel {
                             this.provider = Some(provider);
                             this.run(cx);
                         }))
-                    })),
+                    }))),
             )
             .child(self.results(cx))
     }

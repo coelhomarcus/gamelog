@@ -242,56 +242,116 @@ pub fn placeholder() -> Skeleton {
     Skeleton::new().rounded(px(6.))
 }
 
-/// A selectable button, used for filters and for choosing one of a few options.
-pub fn chip(
+/// Frames the options of which exactly one holds, each a [`choice`]. What can be turned on and off
+/// by itself is a [`toggle`], which looks different on purpose: side by side with the same look,
+/// nobody could tell which ones add up.
+pub fn choices(options: impl IntoIterator<Item = impl IntoElement>) -> Div {
+    h_flex()
+        .flex_none()
+        // A column would stretch the frame past the last option.
+        .self_start()
+        .max_w_full()
+        .flex_wrap()
+        .p(px(2.))
+        .gap(px(2.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(color(theme::BORDER))
+        .children(options)
+}
+
+/// One of the options in [`choices`].
+pub fn choice(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     selected: bool,
 ) -> Stateful<Div> {
-    bare_chip(id, selected).child(label.into())
+    bare_choice(id, selected).child(label.into())
 }
 
-/// A `chip` for a system, with its icon when there is one.
-pub fn system_chip(
+/// A [`choice`] of a system, with its icon when there is one.
+pub fn system_choice(
     id: impl Into<ElementId>,
     system: &str,
     label: impl Into<SharedString>,
     selected: bool,
 ) -> Stateful<Div> {
-    bare_chip(id, selected)
+    bare_choice(id, selected)
         .gap_1p5()
         .children(system_icon(system))
         .child(label.into())
 }
 
-fn bare_chip(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
+fn bare_choice(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
     h_flex()
         .id(id)
         .flex_none()
-        .h(px(32.))
+        .h(px(26.))
         .px_3()
-        .rounded(px(8.))
-        .border_1()
+        .rounded(px(6.))
         .text_sm()
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .map(|this| {
             if selected {
-                this.bg(color(theme::PRIMARY).opacity(0.24))
-                    .border_color(color(theme::PRIMARY))
+                this.bg(color(theme::PRIMARY))
                     .text_color(color(theme::STRONG))
                     // GPUI only follows the pointer on elements with a hover style. Without one it
                     // would miss the pointer leaving, and keep the text bright once unselected.
                     .hover(|this| this)
             } else {
-                this.border_color(color(theme::BORDER))
-                    .text_color(color(theme::MUTED))
-                    .hover(|this| {
-                        this.bg(color(theme::RAISED))
-                            .text_color(color(theme::STRONG))
-                    })
+                this.text_color(color(theme::MUTED)).hover(|this| {
+                    this.bg(color(theme::RAISED))
+                        .text_color(color(theme::STRONG))
+                })
             }
         })
+}
+
+/// A filter that is on or off whatever else is chosen, with a box to tick.
+pub fn toggle(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    checked: bool,
+) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .flex_none()
+        .h(px(32.))
+        .px_2()
+        .gap_2()
+        .rounded(px(8.))
+        .text_sm()
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .text_color(color(if checked { theme::STRONG } else { theme::MUTED }))
+        .hover(|this| {
+            this.bg(color(theme::RAISED))
+                .text_color(color(theme::STRONG))
+        })
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(16.))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(color(if checked {
+                    theme::PRIMARY
+                } else {
+                    theme::MUTED
+                }))
+                .when(checked, |this| {
+                    this.bg(color(theme::PRIMARY)).child(
+                        Icon::new(IconName::Check)
+                            .size(px(12.))
+                            .text_color(color(theme::STRONG)),
+                    )
+                }),
+        )
+        .child(label.into())
 }
 
 /// Switches every screen between grid and list, and remembers the choice.
@@ -372,14 +432,17 @@ pub fn sort_menu<S: Copy + PartialEq + 'static>(
         })
 }
 
-/// Filters on the left, how to see the result on the right.
-pub fn toolbar(filters: impl IntoElement, options: impl IntoElement) -> Div {
+/// What to look at on the left. What narrows it down and how to see it on the right, or below when
+/// both do not fit side by side.
+pub fn toolbar(choices: impl IntoElement, options: impl IntoElement) -> Div {
     h_flex()
         .flex_none()
+        .flex_wrap()
         .items_start()
         .justify_between()
-        .gap_4()
-        .child(div().flex_1().min_w_0().child(filters))
+        .gap_x_4()
+        .gap_y_3()
+        .child(div().flex_none().max_w_full().child(choices))
         .child(options)
 }
 
