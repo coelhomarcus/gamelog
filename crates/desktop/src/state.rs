@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use gamelog_shared::{
-    AchievementReport, FinishedEntry, Game, GameStatus, HidePlatformGame, IntegrationStatus,
-    Library, Platform, PlatformGame, StorePrice,
+    AccountList, AchievementReport, FinishedEntry, Game, GameStatus, HidePlatformGame,
+    IntegrationStatus, Library, Platform, PlatformGame, StorePrice,
 };
 use gpui_kit::component::{WindowExt as _, notification::Notification};
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Window};
@@ -142,8 +142,8 @@ impl AppState {
     /// and only for a game linked to an account that has them.
     pub fn load_achievements(&mut self, id: i64, again: bool, cx: &mut Context<Self>) {
         let has_source = self.platform_games_of(id).any(|game| {
-            game.platform == Platform::Steam
-                || (game.platform == Platform::Playstation && game.trophy_id.is_some())
+            game.list != AccountList::Wishlist
+                && matches!(game.platform, Platform::Steam | Platform::Playstation)
         });
         let known = self.achievements.get(&id);
         if !has_source
