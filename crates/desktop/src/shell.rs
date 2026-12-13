@@ -441,6 +441,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        images::begin_frame(cx);
         let friends = friends::mode(window, cx);
         // GPUI moves the focus only to an element that tracks it, so without this a click on
         // empty space leaves the search bar focused.
