@@ -101,39 +101,6 @@ struct Release {
 }
 
 #[derive(Deserialize)]
-struct FamilyGroup {
-    /// A 64-bit id, sent as a string or as a number.
-    family_groupid: Option<serde_json::Value>,
-    #[serde(default)]
-    is_not_member_of_any_group: bool,
-}
-
-#[derive(Deserialize)]
-struct SharedLibrary {
-    #[serde(default)]
-    apps: Vec<SharedApp>,
-}
-
-#[derive(Deserialize)]
-struct SharedApp {
-    appid: i64,
-    name: Option<String>,
-    #[serde(default)]
-    owner_steamids: Vec<serde_json::Value>,
-    /// Zero when the game can be played; otherwise why the owner or Steam keeps it.
-    exclude_reason: Option<i64>,
-}
-
-/// Steam sends 64-bit ids as strings or as numbers, depending on the service.
-fn id_string(value: &serde_json::Value) -> Option<String> {
-    match value {
-        serde_json::Value::String(id) => Some(id.clone()),
-        serde_json::Value::Number(id) => Some(id.to_string()),
-        _ => None,
-    }
-}
-
-#[derive(Deserialize)]
 struct AppDetails {
     #[serde(default)]
     success: bool,
@@ -339,8 +306,8 @@ impl Steam {
             .collect())
     }
 
-    /// Owned games, the wishlist, then the games the Steam family lends, which come from an
-    /// undocumented service and may fail on their own.
+    /// Owned games, the games the Steam family lends, then the wishlist. The family part may fail
+    /// on its own.
     pub async fn account_games(&self) -> Result<AccountGames> {
         let credentials = self
             .credentials
@@ -354,98 +321,39 @@ impl Steam {
                 "STEAM_ID must be the 17-digit SteamID64",
             ));
         }
-        let mut games = self.owned_games(credentials).await?;
-        let wishlist = self.wishlist(credentials).await?;
+        let mut games = self.owned_games(credentials, false).await?;
         let mut known: HashSet<String> =
             games.iter().map(|game| game.external_id.clone()).collect();
+        // Asked with the family licences, Steam adds the games the family lends. What the plain
+        // list does not have is lent. The family service itself needs a login session, which a
+        // server cannot keep; this needs only the API key.
+        let family_error = match self.owned_games(credentials, true).await {
+            Ok(all) => {
+                games.extend(
+                    all.into_iter()
+                        .filter(|game| known.insert(game.external_id.clone()))
+                        .map(|game| PlatformGame {
+                            shared: true,
+                            ..game
+                        }),
+                );
+                None
+            }
+            Err(error) => Some(error.to_string()),
+        };
+        // A game the user owns or plays already is not also wished for.
+        let wishlist = self.wishlist(credentials).await?;
         games.extend(
             wishlist
                 .into_iter()
                 .filter(|game| !known.contains(&game.external_id)),
         );
-        let family_error = match self.family_games(credentials).await {
-            Ok(lent) => {
-                // A lent game the user also wishes for is played, not wished for.
-                let lent: Vec<PlatformGame> = lent
-                    .into_iter()
-                    .filter(|game| known.insert(game.external_id.clone()))
-                    .collect();
-                games.extend(lent);
-                None
-            }
-            Err(error) => Some(error.to_string()),
-        };
         self.use_store_headers(&mut games).await;
         Ok(AccountGames {
             games,
             wishlist_error: None,
             family_error,
         })
-    }
-
-    /// Games other members of the family lend, leaving out the ones they keep to themselves.
-    async fn family_games(&self, credentials: &SteamCredentials) -> Result<Vec<PlatformGame>> {
-        let group: Envelope<FamilyGroup> = fetch_json(
-            FAMILY,
-            self.http
-                .get(format!(
-                    "{}/IFamilyGroupsService/GetFamilyGroupForUser/v1/",
-                    self.api
-                ))
-                .query(&[
-                    ("key", credentials.api_key.as_str()),
-                    ("steamid", credentials.steam_id.as_str()),
-                ]),
-        )
-        .await?;
-        let Some(group_id) = group
-            .response
-            .family_groupid
-            .as_ref()
-            .and_then(id_string)
-            .filter(|_| !group.response.is_not_member_of_any_group)
-        else {
-            return Ok(vec![]);
-        };
-        let library: Envelope<SharedLibrary> = fetch_json(
-            FAMILY,
-            self.http
-                .get(format!(
-                    "{}/IFamilyGroupsService/GetSharedLibraryApps/v1/",
-                    self.api
-                ))
-                .query(&[
-                    ("key", credentials.api_key.as_str()),
-                    ("steamid", credentials.steam_id.as_str()),
-                    ("family_groupid", group_id.as_str()),
-                    ("include_own", "false"),
-                    ("include_excluded", "false"),
-                    ("include_free", "false"),
-                    ("language", "english"),
-                ]),
-        )
-        .await?;
-        Ok(library
-            .response
-            .apps
-            .into_iter()
-            .filter(|app| app.exclude_reason.unwrap_or(0) == 0)
-            .filter(|app| {
-                !app.owner_steamids
-                    .iter()
-                    .filter_map(id_string)
-                    .any(|owner| owner == credentials.steam_id)
-            })
-            .filter_map(|app| {
-                let name = app.name.filter(|name| !name.trim().is_empty())?;
-                Some(PlatformGame {
-                    image_url: Some(format!("{ASSET_BASE}/steam/apps/{}/header.jpg", app.appid)),
-                    system: Some("PC".into()),
-                    shared: true,
-                    ..PlatformGame::new(Platform::Steam, app.appid.to_string(), name)
-                })
-            })
-            .collect())
     }
 
     async fn wishlist(&self, credentials: &SteamCredentials) -> Result<Vec<PlatformGame>> {
@@ -488,11 +396,18 @@ impl Steam {
             .collect())
     }
 
-    async fn owned_games(&self, credentials: &SteamCredentials) -> Result<Vec<PlatformGame>> {
+    /// The games of the account. With `family`, also the ones the Steam family lends.
+    async fn owned_games(
+        &self,
+        credentials: &SteamCredentials,
+        family: bool,
+    ) -> Result<Vec<PlatformGame>> {
+        let source = if family { FAMILY } else { NAME };
         let reply: Envelope<OwnedGames> = fetch_json(
-            NAME,
+            source,
             self.http
                 .get(format!("{}/IPlayerService/GetOwnedGames/v1/", self.api))
+                .query(&[("include_family_licenses", if family { "1" } else { "0" })])
                 .query(&[
                     ("key", credentials.api_key.as_str()),
                     ("steamid", credentials.steam_id.as_str()),

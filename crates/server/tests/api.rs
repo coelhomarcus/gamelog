@@ -974,22 +974,16 @@ async fn steam_prices_come_in_reais_and_are_kept_for_a_while() {
 }
 
 impl TestApp {
-    async fn mock_family(&self, apps: Value) {
-        self.mock(
-            "GET",
-            "/steam_api/IFamilyGroupsService/GetFamilyGroupForUser/v1/",
-            json!({ "response": { "family_groupid": "555", "is_not_member_of_any_group": false } }),
-        )
-        .await;
+    /// What Steam answers when asked with the family licences.
+    async fn mock_family(&self, games: Value) {
         Mock::given(method("GET"))
-            .and(path(
-                "/steam_api/IFamilyGroupsService/GetSharedLibraryApps/v1/",
-            ))
-            .and(query_param("family_groupid", "555"))
+            .and(path("/steam_api/IPlayerService/GetOwnedGames/v1/"))
+            .and(query_param("include_family_licenses", "1"))
             .and(query_param("key", "steam-key"))
             .respond_with(
-                ResponseTemplate::new(200).set_body_json(json!({ "response": { "apps": apps } })),
+                ResponseTemplate::new(200).set_body_json(json!({ "response": { "games": games } })),
             )
+            .with_priority(1)
             .mount(&self.providers)
             .await;
     }
@@ -998,39 +992,36 @@ impl TestApp {
 #[tokio::test]
 async fn steam_family_games_are_synced_and_kept_when_the_family_fails() {
     let app = TestApp::new().await;
-    let me = "76561190000000001";
     app.mock_steam(json!([{ "appid": 10, "name": "Control" }]), json!({}))
         .await;
     app.mock_family(json!([
-        { "appid": 20, "name": "Lent", "owner_steamids": ["76561190000000002"], "exclude_reason": 0 },
-        { "appid": 30, "name": "Kept by owner", "owner_steamids": ["76561190000000002"], "exclude_reason": 1 },
-        { "appid": 40, "name": "Mine too", "owner_steamids": [me], "exclude_reason": 0 },
-        { "appid": 10, "name": "Control", "owner_steamids": [76561190000000002_i64] }
+        { "appid": 10, "name": "Control" },
+        { "appid": 20, "name": "Resident Evil Requiem", "playtime_forever": 95 }
     ]))
     .await;
     let sync = "/api/platform-games/sync/steam";
     let report: SyncReport = app.ok(Method::POST, sync, Value::Null).await;
     assert_eq!(report.family_error, None);
-    let steam = |library: Library| -> Vec<(String, bool)> {
+    let steam = |library: Library| -> Vec<(String, bool, i64)> {
         let mut games: Vec<_> = library
             .platform_games
             .into_iter()
-            .map(|game| (game.external_id, game.shared))
+            .map(|game| (game.external_id, game.shared, game.playtime_minutes))
             .collect();
         games.sort();
         games
     };
-    let expected = [("10".to_owned(), false), ("20".to_owned(), true)];
+    let expected = [("10".to_owned(), false, 0), ("20".to_owned(), true, 95)];
     assert_eq!(steam(app.library().await), expected);
 
     app.providers.reset().await;
     app.mock_steam(json!([{ "appid": 10, "name": "Control" }]), json!({}))
         .await;
     Mock::given(method("GET"))
-        .and(path(
-            "/steam_api/IFamilyGroupsService/GetFamilyGroupForUser/v1/",
-        ))
-        .respond_with(ResponseTemplate::new(403))
+        .and(path("/steam_api/IPlayerService/GetOwnedGames/v1/"))
+        .and(query_param("include_family_licenses", "1"))
+        .respond_with(ResponseTemplate::new(500))
+        .with_priority(1)
         .mount(&app.providers)
         .await;
     let report: SyncReport = app.ok(Method::POST, sync, Value::Null).await;
