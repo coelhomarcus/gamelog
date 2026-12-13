@@ -12,7 +12,7 @@ use crate::{
     format,
     state::{AppState, Route},
     theme::{self, color},
-    views::{game_form::GameForm, search_panel::SearchPanel},
+    views::{game_form::GameForm, search_panel::SearchPanel, tiles::PAGE_PADDING},
     widgets::{cover, section_title, tag},
 };
 
@@ -104,9 +104,9 @@ impl Render for SearchView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .size_full()
-            .pt_4()
-            .px_8()
-            .gap_5()
+            .pt_6()
+            .px(PAGE_PADDING)
+            .gap_6()
             .children(self.catalogue_matches(cx))
             .child(
                 v_flex()
@@ -125,9 +125,11 @@ fn catalogue_match(id: i64, game: GameInput, cx: &mut App) -> impl IntoElement +
         .w(px(264.))
         .p_2()
         .gap_3()
-        .rounded(px(8.))
+        .rounded(px(12.))
+        .border_1()
+        .border_color(color(theme::BORDER))
         .bg(color(theme::SURFACE))
-        .hover(|this| this.bg(color(theme::RAISED)))
+        .hover(|this| this.border_color(color(theme::PRIMARY)))
         .cursor_pointer()
         .on_click(move |_, _, cx| AppState::navigate(Route::Game(id), cx))
         .child(cover(&game, px(40.), cx))
@@ -142,7 +144,8 @@ fn catalogue_match(id: i64, game: GameInput, cx: &mut App) -> impl IntoElement +
                         .w_full()
                         .truncate()
                         .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color(theme::STRONG))
                         .child(game.title),
                 )
                 .children(game.platform.map(tag)),

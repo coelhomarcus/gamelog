@@ -1,0 +1,253 @@
+//! Games of the catalogue as a grid of covers or as a list.
+
+use chrono::NaiveDate;
+use gamelog_shared::{FinishedEntry, Game, GameStatus};
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::{prelude::*, *};
+
+use crate::{
+    config::Layout,
+    format,
+    shell::SIDEBAR_WIDTH,
+    state::{AppState, Route},
+    theme::{self, color},
+    widgets::{Shape, cover_image, rating_badge, stars, status_badge, tag},
+};
+
+/// Space on each side of a screen.
+pub const PAGE_PADDING: Pixels = px(32.);
+pub const GRID_GAP: Pixels = px(18.);
+const LIST_COVER: Pixels = px(36.);
+const COLUMN: Pixels = px(120.);
+
+/// What one tile shows, copied out of the state so rendering can load images.
+pub struct Tile {
+    /// Unique on the screen. A game finished twice has two tiles.
+    key: u64,
+    game_id: i64,
+    pub title: String,
+    developer: Option<String>,
+    cover_url: Option<String>,
+    cover_explicit: bool,
+    system: Option<String>,
+    details: Details,
+}
+
+enum Details {
+    Finished {
+        on: Option<NaiveDate>,
+        days: Option<i64>,
+        rating: Option<u8>,
+    },
+    Catalogued {
+        status: Option<GameStatus>,
+        released: Option<NaiveDate>,
+    },
+}
+
+impl Tile {
+    fn new(key: i64, game: &Game, system: Option<String>, details: Details) -> Self {
+        Self {
+            key: key as u64,
+            game_id: game.id,
+            title: game.data.title.clone(),
+            developer: game.data.developer.clone(),
+            cover_url: game.data.cover_url.clone(),
+            cover_explicit: game.data.cover_explicit,
+            system,
+            details,
+        }
+    }
+
+    pub fn finished(entry: &FinishedEntry, game: &Game) -> Self {
+        let details = Details::Finished {
+            on: entry.data.finished_on,
+            days: format::duration(&entry.data),
+            rating: entry.data.rating,
+        };
+        Self::new(entry.id, game, entry.data.platform.clone(), details)
+    }
+
+    pub fn catalogued(game: &Game) -> Self {
+        let details = Details::Catalogued {
+            status: game.data.status,
+            released: game.data.release_date,
+        };
+        Self::new(game.id, game, game.data.platform.clone(), details)
+    }
+}
+
+/// How many cards fit side by side, and how wide they get to fill the line.
+pub fn columns(shape: Shape, window: &Window) -> (usize, Pixels) {
+    let available = window.viewport_size().width - SIDEBAR_WIDTH - PAGE_PADDING * 2.;
+    let count = ((available + GRID_GAP) / (shape.min_card_width() + GRID_GAP))
+        .floor()
+        .max(1.);
+    let width = (available + GRID_GAP) / count - GRID_GAP;
+    (count as usize, width.floor())
+}
+
+pub fn render(tiles: Vec<Tile>, window: &Window, cx: &mut App) -> Div {
+    match AppState::get(cx).config.layout {
+        Layout::Grid => {
+            let (_, width) = columns(Shape::Portrait, window);
+            let cards: Vec<_> = tiles
+                .into_iter()
+                .map(|tile| card(tile, width, cx))
+                .collect();
+            h_flex()
+                .flex_none()
+                .flex_wrap()
+                .items_start()
+                .gap_x(GRID_GAP)
+                .gap_y(px(22.))
+                .children(cards)
+        }
+        Layout::List => {
+            let heading = tiles.first().map(|tile| list_heading(&tile.details));
+            let rows: Vec<_> = tiles.into_iter().map(|tile| row(tile, cx)).collect();
+            v_flex().flex_none().children(heading).children(rows)
+        }
+    }
+}
+
+fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
+    let game_id = tile.game_id;
+    let image = cover_image(
+        &tile.title,
+        tile.cover_url.as_deref(),
+        tile.cover_explicit,
+        width,
+        cx,
+    );
+    let details = h_flex()
+        .h(px(20.))
+        .gap_2()
+        .text_xs()
+        .text_color(color(theme::MUTED));
+    let details = match tile.details {
+        Details::Finished { on, rating, .. } => details
+            .children(on.map(format::short_date))
+            .children(tile.system.map(tag))
+            .child(div().flex_1())
+            .children(rating.map(rating_badge)),
+        Details::Catalogued { status, .. } => details
+            .children(status.map(status_badge))
+            .children(tile.system.map(tag)),
+    };
+    v_flex()
+        .id(("tile", tile.key))
+        .group("tile")
+        .w(width)
+        .gap_2()
+        .cursor_pointer()
+        .on_click(move |_, _, cx| AppState::navigate(Route::Game(game_id), cx))
+        .child(
+            div()
+                .relative()
+                .child(image)
+                // Drawn over the image, so it does not change size when the outline shows up.
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(8.))
+                        .border_2()
+                        .border_color(transparent_black())
+                        .group_hover("tile", |this| this.border_color(color(theme::ACCENT))),
+                ),
+        )
+        .child(
+            v_flex()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color(theme::STRONG))
+                        .truncate()
+                        .child(tile.title),
+                )
+                .child(details),
+        )
+}
+
+fn list_heading(details: &Details) -> impl IntoElement + use<> {
+    let names = match details {
+        Details::Finished { .. } => ["Plataforma", "Terminado em", "Duração", "Nota"],
+        Details::Catalogued { .. } => ["Plataforma", "Situação", "Lançamento", ""],
+    };
+    h_flex()
+        .px_3()
+        .pb_2()
+        .gap_4()
+        .border_b_1()
+        .border_color(color(theme::BORDER))
+        .text_xs()
+        .text_color(color(theme::MUTED))
+        .child(div().flex_1().child("Jogo"))
+        .children(
+            names
+                .into_iter()
+                .filter(|name| !name.is_empty())
+                .map(|name| div().flex_none().w(COLUMN).child(name)),
+        )
+}
+
+fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
+    let game_id = tile.game_id;
+    let cell = || {
+        h_flex()
+            .flex_none()
+            .w(COLUMN)
+            .text_sm()
+            .text_color(color(theme::MUTED))
+    };
+    let image = cover_image(
+        &tile.title,
+        tile.cover_url.as_deref(),
+        tile.cover_explicit,
+        LIST_COVER,
+        cx,
+    );
+    h_flex()
+        .id(("tile", tile.key))
+        .px_3()
+        .py_2()
+        .gap_4()
+        .border_b_1()
+        .border_color(color(theme::BORDER))
+        .cursor_pointer()
+        .hover(|this| this.bg(color(theme::SURFACE)))
+        .on_click(move |_, _, cx| AppState::navigate(Route::Game(game_id), cx))
+        .child(
+            h_flex().flex_1().min_w_0().gap_4().child(image).child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color(theme::STRONG))
+                            .child(tile.title),
+                    )
+                    .children(tile.developer.map(|developer| {
+                        div()
+                            .truncate()
+                            .text_xs()
+                            .text_color(color(theme::MUTED))
+                            .child(developer)
+                    })),
+            ),
+        )
+        .child(cell().children(tile.system.map(tag)))
+        .map(|this| match tile.details {
+            Details::Finished { on, days, rating } => this
+                .child(cell().children(on.map(format::date)))
+                .child(cell().children(days.map(format::days)))
+                .child(cell().children(rating.map(|rating| stars(rating, px(14.))))),
+            Details::Catalogued { status, released } => this
+                .child(cell().children(status.map(status_badge)))
+                .child(cell().children(released.map(format::date))),
+        })
+}

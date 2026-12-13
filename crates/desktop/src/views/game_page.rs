@@ -1,33 +1,40 @@
 //! Everything about one game.
 
-use gamelog_shared::{FinishedEntry, Game, PlatformGame};
+use gamelog_shared::{FinishedEntry, Game, GameStatus, PlatformGame};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     scroll::ScrollableElement as _,
+    tooltip::Tooltip,
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
 
 use crate::{
     format,
-    images::{self, ImageSize},
     state::{AppState, change},
     theme::{self, color},
     views::{
         artwork_picker::ArtworkPicker, finished_form::FinishedForm, game_form::GameForm,
         game_form::text_input, platforms::account_details, search_panel::SearchPanel,
+        tiles::PAGE_PADDING,
     },
     widgets::{
-        confirm_removal, cover, empty_state, rating_badge, section_title, status_badge, tag,
+        Shape, artwork, backdrop, confirm_removal, cover, empty_state, no_art, panel,
+        section_title, stars, tag,
     },
 };
 
-const HERO_HEIGHT: Pixels = px(250.);
+const HERO_HEIGHT: Pixels = px(340.);
+/// How far the content climbs over the banner.
+const OVERLAP: Pixels = px(170.);
+const SIDE_WIDTH: Pixels = px(248.);
+/// Below this, the facts go above the text instead of beside it.
+const WIDE_WINDOW: Pixels = px(1240.);
 
-pub fn render(id: i64, _: &mut Window, cx: &mut App) -> AnyElement {
+pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
     let state = AppState::get(cx);
     let Some(game) = state.game(id).cloned() else {
         return empty_state(
@@ -39,7 +46,18 @@ pub fn render(id: i64, _: &mut Window, cx: &mut App) -> AnyElement {
         .into_any_element();
     };
     let finished: Vec<FinishedEntry> = state.finished_of(id).cloned().collect();
-    let platforms: Vec<PlatformGame> = state.platform_games_of(id).cloned().collect();
+    let accounts: Vec<PlatformGame> = state.platform_games_of(id).cloned().collect();
+    let is_wide = window.viewport_size().width >= WIDE_WINDOW;
+
+    let text = v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap_8()
+        .children(text_section("Sobre", game.data.summary.as_ref()))
+        .child(playthroughs(&game, finished.clone()))
+        .children(text_section("Anotações", Some(&game.data.notes)))
+        .children(activity(accounts, cx));
+    let facts = facts(&game);
 
     v_flex()
         .size_full()
@@ -52,21 +70,25 @@ pub fn render(id: i64, _: &mut Window, cx: &mut App) -> AnyElement {
                 .flex_none()
                 .items_start()
                 .gap_8()
-                .px_8()
+                .px(PAGE_PADDING)
                 .pb_10()
-                .mt(px(-110.))
-                .child(cover(&game.data, px(200.), cx).shadow_lg())
+                .mt(-OVERLAP)
+                .child(side(&game, &finished, cx))
                 .child(
                     v_flex()
                         .flex_1()
                         .min_w_0()
                         .gap_6()
                         .child(heading(&game))
-                        .child(actions(&game, !finished.is_empty()))
-                        .child(playthroughs(&game, finished))
-                        .children(activity(platforms))
-                        .children(text_section("Observação", Some(&game.data.notes)))
-                        .children(text_section("Sobre", game.data.summary.as_ref())),
+                        .child(if is_wide {
+                            h_flex()
+                                .items_start()
+                                .gap_10()
+                                .child(text)
+                                .child(facts.flex_none().w(px(210.)))
+                        } else {
+                            v_flex().gap_8().child(facts).child(text)
+                        }),
                 ),
         )
         .into_any_element()
@@ -79,21 +101,16 @@ fn back_button() -> Button {
         .on_click(|_, _, cx| AppState::back(cx))
 }
 
-fn hero(game: &Game, cx: &mut App) -> impl IntoElement {
-    let image = game
-        .data
-        .hero_url
-        .as_deref()
-        .and_then(|url| images::load(url, ImageSize::Hero, cx));
-    let background = color(theme::BACKGROUND);
+fn hero(game: &Game, cx: &mut App) -> impl IntoElement + use<> {
+    let black = color(theme::BACKGROUND);
     div()
         .relative()
         .flex_none()
         .w_full()
         .h(HERO_HEIGHT)
         .overflow_hidden()
-        .bg(color(theme::SURFACE))
-        .children(image.map(|image| {
+        .bg(no_art())
+        .children(backdrop(&game.data, cx).map(|image| {
             img(image)
                 .absolute()
                 .inset_0()
@@ -102,76 +119,185 @@ fn hero(game: &Game, cx: &mut App) -> impl IntoElement {
         }))
         // The title sits on the lower part of the banner and must stay readable.
         .child(div().absolute().inset_0().bg(linear_gradient(
-            180.,
-            linear_color_stop(background.opacity(0.15), 0.),
-            linear_color_stop(background, 1.),
+            90.,
+            linear_color_stop(black.opacity(0.65), 0.),
+            linear_color_stop(black.opacity(0.1), 0.8),
         )))
-        .child(div().absolute().top_4().left_8().child(back_button()))
-}
-
-fn heading(game: &Game) -> impl IntoElement {
-    let data = &game.data;
-    let details: Vec<String> = data
-        .developer
-        .clone()
-        .into_iter()
-        .chain(data.release_date.map(format::date))
-        .collect();
-    v_flex()
-        .h(px(110.))
-        .justify_end()
-        .gap_1()
+        .child(div().absolute().inset_0().bg(linear_gradient(
+            180.,
+            linear_color_stop(black.opacity(0.1), 0.15),
+            linear_color_stop(black, 1.),
+        )))
         .child(
             div()
-                .text_size(px(28.))
-                .line_height(px(34.))
+                .absolute()
+                .top_5()
+                .left(PAGE_PADDING)
+                .child(back_button()),
+        )
+}
+
+fn heading(game: &Game) -> impl IntoElement + use<> {
+    let data = &game.data;
+    let fact = |label: &'static str, value: String| {
+        h_flex().gap_1p5().child(label).child(
+            div()
                 .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color(theme::STRONG))
+                .child(value),
+        )
+    };
+    v_flex()
+        .h(OVERLAP - px(20.))
+        .justify_end()
+        .gap_2()
+        .child(
+            div()
+                .text_size(px(38.))
+                .line_height(px(44.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(color(theme::STRONG))
                 .line_clamp(2)
                 .child(data.title.clone()),
         )
         .child(
             h_flex()
-                .gap_3()
-                .text_color(color(theme::MUTED))
-                .children((!details.is_empty()).then(|| details.join(", ")))
-                .children(data.status.map(status_badge))
-                .children(data.platform.clone().map(tag))
-                .children(data.genres.iter().take(4).cloned().map(tag)),
+                .flex_wrap()
+                .gap_1p5()
+                .text_base()
+                .children(
+                    data.release_date
+                        .map(|date| fact("Lançado em", format::date(date))),
+                )
+                .children(
+                    data.developer
+                        .clone()
+                        .map(|developer| fact("por", developer)),
+                ),
         )
 }
 
-fn actions(game: &Game, finished_before: bool) -> impl IntoElement {
+/// The cover and everything the user does with the game.
+fn side(game: &Game, finished: &[FinishedEntry], cx: &mut App) -> impl IntoElement + use<> {
+    let id = game.id;
+    // The latest opinion is the one that counts.
+    let rating = finished.iter().find_map(|entry| entry.data.rating);
+    let image = cover(&game.data, SIDE_WIDTH, cx).shadow_lg();
+    v_flex()
+        .flex_none()
+        .w(SIDE_WIDTH)
+        .gap_3()
+        .child(image)
+        .child(
+            panel()
+                .p_3()
+                .child(
+                    Button::new("finish")
+                        .primary()
+                        .w_full()
+                        .icon(IconName::Trophy)
+                        .label(if finished.is_empty() {
+                            "Registrar zerado"
+                        } else {
+                            "Zerei de novo"
+                        })
+                        .on_click(move |_, window, cx| {
+                            FinishedForm::open_new(Some(id), window, cx);
+                        }),
+                )
+                .child(
+                    v_flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(stars(rating.unwrap_or(0), px(26.)))
+                        .child(div().text_xs().text_color(color(theme::MUTED)).child(
+                            match rating {
+                                Some(rating) => format!("Sua nota: {rating} de 10"),
+                                None => "Sem nota".to_owned(),
+                            },
+                        )),
+                )
+                .child(div().h(px(1.)).bg(color(theme::BORDER)))
+                .child(status_picker(game)),
+        )
+        .child(tools(game))
+}
+
+/// Changes the status in one click. Clicking the current one clears it.
+fn status_picker(game: &Game) -> impl IntoElement + use<> {
+    let id = game.id;
+    let current = game.data.status;
+    h_flex()
+        .justify_between()
+        .children(GameStatus::ALL.into_iter().map(|status| {
+            let selected = current == Some(status);
+            let mut input = game.data.clone();
+            input.status = (!selected).then_some(status);
+            let tint = theme::status_color(status);
+            v_flex()
+                .id(status.as_str())
+                .flex_1()
+                .py_1p5()
+                .gap_1()
+                .items_center()
+                .rounded(px(8.))
+                .cursor_pointer()
+                .text_color(color(theme::MUTED))
+                .when(selected, |this| {
+                    this.bg(tint.opacity(0.16)).text_color(tint)
+                })
+                .hover(|this| this.bg(color(theme::RAISED)).text_color(tint))
+                .tooltip(move |window, cx| {
+                    let hint = if selected {
+                        "Tirar a situação"
+                    } else {
+                        format::status(status)
+                    };
+                    Tooltip::new(hint).build(window, cx)
+                })
+                .on_click(move |_, window, cx| {
+                    let input = input.clone();
+                    change(window, cx, "Situação atualizada", move |api| async move {
+                        api.update_game(id, input).await
+                    });
+                })
+                .child(Icon::new(status_icon(status)).size_5())
+                .child(
+                    div()
+                        .text_size(px(10.))
+                        .line_height(px(12.))
+                        .whitespace_nowrap()
+                        .child(format::status(status)),
+                )
+        }))
+}
+
+fn status_icon(status: GameStatus) -> IconName {
+    match status {
+        GameStatus::Playing => IconName::Play,
+        GameStatus::Backlog => IconName::Layers,
+        GameStatus::Wishlist => IconName::Gift,
+        GameStatus::Paused => IconName::Pause,
+        GameStatus::Dropped => IconName::Ban,
+    }
+}
+
+fn tools(game: &Game) -> impl IntoElement + use<> {
     let id = game.id;
     let (edit, artwork, metadata) = (game.data.clone(), game.data.clone(), game.clone());
     let title = game.data.title.clone();
-    h_flex()
-        .flex_wrap()
+    v_flex()
         .gap_2()
         .child(
-            Button::new("finish")
-                .primary()
-                .icon(IconName::Trophy)
-                .label(if finished_before {
-                    "Zerei de novo"
-                } else {
-                    "Marcar como zerado"
-                })
-                .on_click(move |_, window, cx| FinishedForm::open_new(Some(id), window, cx)),
-        )
-        .child(
             Button::new("edit")
+                .w_full()
                 .icon(IconName::Pencil)
                 .label("Editar")
                 .on_click(move |_, window, cx| GameForm::open_edit(id, edit.clone(), window, cx)),
         )
         .child(
-            Button::new("metadata")
-                .icon(IconName::Database)
-                .label("Buscar informações")
-                .on_click(move |_, window, cx| open_metadata_search(metadata.clone(), window, cx)),
-        )
-        .child(
             Button::new("artwork")
+                .w_full()
                 .icon(IconName::Image)
                 .label("Trocar imagens")
                 .on_click(move |_, window, cx| {
@@ -179,10 +305,18 @@ fn actions(game: &Game, finished_before: bool) -> impl IntoElement {
                 }),
         )
         .child(
+            Button::new("metadata")
+                .w_full()
+                .icon(IconName::Database)
+                .label("Buscar informações")
+                .on_click(move |_, window, cx| open_metadata_search(metadata.clone(), window, cx)),
+        )
+        .child(
             Button::new("delete")
                 .ghost()
+                .w_full()
                 .icon(IconName::Trash)
-                .tooltip("Remover do catálogo")
+                .label("Remover do catálogo")
                 .on_click(move |_, window, cx| {
                     let finished = AppState::get(cx).finished_of(id).count();
                     let description = if finished == 0 {
@@ -207,6 +341,65 @@ fn actions(game: &Game, finished_before: bool) -> impl IntoElement {
                     );
                 }),
         )
+}
+
+fn facts(game: &Game) -> Div {
+    let data = &game.data;
+    let heading =
+        |label: &'static str| div().text_sm().text_color(color(theme::MUTED)).child(label);
+    let tags =
+        |label: &'static str, values: Vec<String>| {
+            (!values.is_empty()).then(|| {
+                v_flex().gap_2().child(heading(label)).child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap_1p5()
+                        .children(values.into_iter().map(|value| {
+                            tag(value)
+                                .px_2()
+                                .py_1()
+                                .border_1()
+                                .border_color(color(theme::BORDER))
+                                .text_color(color(theme::TEXT))
+                        })),
+                )
+            })
+        };
+    let pages = [
+        data.steam_app_id
+            .map(|id| ("Steam", format!("https://store.steampowered.com/app/{id}"))),
+        data.vndb_id
+            .as_ref()
+            .map(|id| ("VNDB", format!("https://vndb.org/{id}"))),
+    ];
+    let pages: Vec<_> = pages.into_iter().flatten().collect();
+    v_flex()
+        .gap_5()
+        .children(tags(
+            "Plataforma",
+            data.platform.clone().into_iter().collect(),
+        ))
+        .children(tags(
+            "Começou em",
+            data.started_on.map(format::date).into_iter().collect(),
+        ))
+        .children(tags("Gêneros", data.genres.clone()))
+        .children((!pages.is_empty()).then(|| {
+            v_flex()
+                .items_start()
+                .gap_2()
+                .child(heading("Ver em"))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .children(pages.into_iter().map(|(label, url)| {
+                            Button::new(label)
+                                .icon(IconName::ExternalLink)
+                                .label(label)
+                                .on_click(move |_, _, cx| cx.open_url(&url))
+                        })),
+                )
+        }))
 }
 
 /// Replaces the metadata of `game` with a result the user picks. The title stays.
@@ -242,11 +435,11 @@ fn open_metadata_search(game: Game, window: &mut Window, cx: &mut App) {
     });
 }
 
-fn playthroughs(game: &Game, entries: Vec<FinishedEntry>) -> impl IntoElement {
+fn playthroughs(game: &Game, entries: Vec<FinishedEntry>) -> impl IntoElement + use<> {
     let title = game.data.title.clone();
     let is_empty = entries.is_empty();
     v_flex()
-        .gap_2()
+        .gap_3()
         .child(section_title(match entries.len() {
             0 => "Ainda não zerado".to_owned(),
             1 => "Zerado 1 vez".to_owned(),
@@ -266,9 +459,11 @@ fn playthroughs(game: &Game, entries: Vec<FinishedEntry>) -> impl IntoElement {
         )
 }
 
+/// One time the game was finished, laid out as a review.
 fn playthrough(entry: FinishedEntry, title: String) -> impl IntoElement {
     let id = entry.id;
     let data = entry.data.clone();
+    let days = format::duration(&data).map(format::days);
     let dates = match (data.started_on, data.finished_on) {
         (Some(start), Some(finish)) if start == finish => format::date(finish),
         (Some(start), Some(finish)) => {
@@ -278,100 +473,124 @@ fn playthrough(entry: FinishedEntry, title: String) -> impl IntoElement {
         (Some(start), None) => format!("Começou em {}", format::date(start)),
         (None, None) => "Sem data".to_owned(),
     };
-    let days = data
-        .started_on
-        .zip(data.finished_on)
-        .and_then(|(start, finish)| format::days_between(start, finish))
-        .map(|days| format::count(days as usize, "dia", "dias"));
-    h_flex()
+    let summary = h_flex()
+        .flex_1()
+        .min_w_0()
+        .flex_wrap()
         .gap_3()
-        .p_3()
-        .rounded(px(8.))
-        .bg(color(theme::SURFACE))
+        .children(data.rating.map(|rating| stars(rating, px(18.))))
         .child(
-            Icon::new(IconName::Trophy)
-                .size_4()
-                .text_color(color(theme::AMBER)),
-        )
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_1()
+            h_flex()
+                .gap_1p5()
                 .child(
-                    h_flex()
-                        .gap_2()
-                        .flex_wrap()
-                        .child(dates)
-                        .children(
-                            days.map(|days| div().text_color(color(theme::MUTED)).child(days)),
-                        )
-                        .children(data.platform.map(tag))
-                        .children(data.rating.map(rating_badge)),
+                    Icon::new(IconName::Trophy)
+                        .size_4()
+                        .text_color(color(theme::ACCENT)),
                 )
-                .when(!data.notes.is_empty(), |this| {
-                    this.child(div().text_color(color(theme::MUTED)).child(data.notes))
-                }),
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color(theme::STRONG))
+                        .child("Zerado"),
+                ),
         )
+        .children(data.platform.map(tag));
+    let edit = Button::new(("edit-entry", id as u64))
+        .ghost()
+        .compact()
+        .icon(IconName::Pencil)
+        .tooltip("Editar")
+        .on_click(move |_, window, cx| FinishedForm::open_edit(entry.clone(), window, cx));
+    let remove = Button::new(("delete-entry", id as u64))
+        .ghost()
+        .compact()
+        .icon(IconName::Trash)
+        .tooltip("Remover dos zerados")
+        .on_click(move |_, window, cx| {
+            confirm_removal(
+                "Remover dos zerados?",
+                format!("{title} continua no catálogo, só esse registro é apagado."),
+                window,
+                cx,
+                move |window, cx| {
+                    change(window, cx, "Registro removido", move |api| async move {
+                        api.delete_finished(id).await
+                    });
+                },
+            );
+        });
+    let detail = |icon: IconName, text: String| {
+        h_flex()
+            .gap_1p5()
+            .child(Icon::new(icon).size_4())
+            .child(text)
+    };
+    panel()
+        .gap_3()
+        .child(h_flex().gap_1().child(summary).child(edit).child(remove))
+        .when(!data.notes.is_empty(), |this| {
+            this.child(div().line_height(relative(1.55)).child(data.notes))
+        })
         .child(
-            Button::new(("edit-entry", id as u64))
-                .ghost()
-                .compact()
-                .icon(IconName::Pencil)
-                .tooltip("Editar")
-                .on_click(move |_, window, cx| FinishedForm::open_edit(entry.clone(), window, cx)),
-        )
-        .child(
-            Button::new(("delete-entry", id as u64))
-                .ghost()
-                .compact()
-                .icon(IconName::Trash)
-                .tooltip("Remover dos zerados")
-                .on_click(move |_, window, cx| {
-                    confirm_removal(
-                        "Remover dos zerados?",
-                        format!("{title} continua no catálogo, só esse registro é apagado."),
-                        window,
-                        cx,
-                        move |window, cx| {
-                            change(window, cx, "Registro removido", move |api| async move {
-                                api.delete_finished(id).await
-                            });
-                        },
-                    );
-                }),
+            h_flex()
+                .gap_4()
+                .text_sm()
+                .text_color(color(theme::MUTED))
+                .child(detail(IconName::CalendarDays, dates))
+                .children(days.map(|days| detail(IconName::Clock, days))),
         )
 }
 
-fn activity(games: Vec<PlatformGame>) -> Option<impl IntoElement> {
+fn activity(games: Vec<PlatformGame>, cx: &mut App) -> Option<impl IntoElement + use<>> {
     if games.is_empty() {
         return None;
     }
+    let rows: Vec<_> = games
+        .into_iter()
+        .map(|game| {
+            let shape = Shape::of(game.platform);
+            let image = artwork(
+                &game.name,
+                game.image_url.as_deref(),
+                game.image_explicit,
+                shape,
+                shape.row_width(),
+                cx,
+            );
+            h_flex().gap_4().child(image).child(
+                v_flex()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color(theme::STRONG))
+                            .child(format::platform(game.platform)),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap_x_3()
+                            .text_sm()
+                            .text_color(color(theme::MUTED))
+                            .children(account_details(&game)),
+                    ),
+            )
+        })
+        .collect();
     Some(
         v_flex()
-            .gap_2()
+            .gap_3()
             .child(section_title("Nas suas contas"))
-            .children(games.into_iter().map(|game| {
-                h_flex()
-                    .gap_3()
-                    .child(tag(format::platform(game.platform)))
-                    .children(account_details(&game))
-            })),
+            .child(panel().children(rows)),
     )
 }
 
-fn text_section(title: &'static str, text: Option<&String>) -> Option<impl IntoElement> {
+fn text_section(title: &'static str, text: Option<&String>) -> Option<impl IntoElement + use<>> {
     let text = text.filter(|text| !text.trim().is_empty())?.clone();
     Some(
         v_flex()
             .gap_2()
-            .max_w(px(720.))
+            .max_w(px(760.))
             .child(section_title(title))
-            .child(
-                div()
-                    .line_height(relative(1.55))
-                    .text_color(color(theme::MUTED))
-                    .child(text),
-            ),
+            .child(div().line_height(relative(1.6)).child(text)),
     )
 }

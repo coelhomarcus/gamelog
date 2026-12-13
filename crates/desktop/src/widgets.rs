@@ -1,21 +1,76 @@
 //! Small pieces shared by several screens.
 
-use gamelog_shared::{GameInput, GameStatus};
+use std::sync::Arc;
+
+use gamelog_shared::{GameInput, GameStatus, Platform};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon, WindowExt as _, button::ButtonVariant, dialog::DialogButtonProps, h_flex, v_flex,
+    Icon, WindowExt as _,
+    button::{Button, ButtonVariant},
+    dialog::DialogButtonProps,
+    h_flex,
+    menu::{DropdownMenu as _, PopupMenuItem},
+    v_flex,
 };
 use gpui_kit::{prelude::*, *};
 
 use crate::{
+    config::Layout,
     format,
     images::{self, ImageSize},
-    state::AppState,
+    state::{AppState, notify_error},
     theme::{self, color},
 };
 
-/// A 2:3 cover. Falls back to the title when there is no image, it is still loading, or it is
-/// explicit and the user keeps those hidden.
+/// Proportions of an image frame. Each source has its own kind of art, so a grid takes the
+/// shape of what it shows instead of cropping everything into one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    /// Box art, used by the catalogue and by VNDB.
+    Portrait,
+    /// PlayStation.
+    Square,
+    /// The banners of the Steam library.
+    Wide,
+}
+
+impl Shape {
+    pub fn of(platform: Platform) -> Self {
+        match platform {
+            Platform::Steam => Self::Wide,
+            Platform::Playstation => Self::Square,
+            Platform::Vndb => Self::Portrait,
+        }
+    }
+
+    pub fn height(self, width: Pixels) -> Pixels {
+        match self {
+            Self::Portrait => width * 1.5,
+            Self::Square => width,
+            Self::Wide => width * (215. / 460.),
+        }
+    }
+
+    /// Width of a thumbnail in a list. The three shapes get about the same height.
+    pub fn row_width(self) -> Pixels {
+        match self {
+            Self::Portrait => px(32.),
+            Self::Square => px(46.),
+            Self::Wide => px(98.),
+        }
+    }
+
+    /// Narrowest a card of this shape gets in a grid.
+    pub fn min_card_width(self) -> Pixels {
+        match self {
+            Self::Portrait => px(152.),
+            Self::Square => px(184.),
+            Self::Wide => px(264.),
+        }
+    }
+}
+
+/// A portrait cover.
 pub fn cover(game: &GameInput, width: Pixels, cx: &mut App) -> Div {
     cover_image(
         &game.title,
@@ -33,32 +88,69 @@ pub fn cover_image(
     width: Pixels,
     cx: &mut App,
 ) -> Div {
+    artwork(title, url, explicit, Shape::Portrait, width, cx)
+}
+
+/// An image in a frame of the given shape. Falls back to the title when there is no image, it is
+/// still loading, or it is explicit and the user keeps those hidden.
+pub fn artwork(
+    title: &str,
+    url: Option<&str>,
+    explicit: bool,
+    shape: Shape,
+    width: Pixels,
+    cx: &mut App,
+) -> Div {
     let hidden = explicit && !AppState::get(cx).config.show_explicit_covers;
-    let size = if width <= px(60.) {
+    let url = url.filter(|_| !hidden);
+    let height = shape.height(width);
+    let is_small = width <= px(60.) || height <= px(60.);
+    let size = if is_small && shape != Shape::Wide {
         ImageSize::Thumb
     } else {
         ImageSize::Cover
     };
-    let image = url
-        .filter(|_| !hidden)
-        .and_then(|url| images::load(url, size, cx));
+    let radius = if is_small { px(5.) } else { px(8.) };
+    let image = url.and_then(|url| images::load(url, size, cx));
     let frame = div()
+        .relative()
         .flex_none()
         .w(width)
-        .h(width * 1.5)
-        .rounded(px(5.))
+        .h(height)
+        .rounded(radius)
         .overflow_hidden()
         .bg(color(theme::RAISED));
     if let Some(image) = image {
-        return frame.child(
-            img(image)
-                .size_full()
-                .rounded(px(5.))
-                .object_fit(ObjectFit::Cover),
-        );
+        let fits = is_small || fits(&image, width / height);
+        // Cropping art of another shape would cut its title off, so show it whole over a
+        // blurred copy of itself.
+        let backdrop = url
+            .filter(|_| !fits)
+            .and_then(|url| images::load(url, ImageSize::Blur, cx));
+        return frame
+            .children(backdrop.map(|image| {
+                img(image)
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .rounded(radius)
+                    .object_fit(ObjectFit::Cover)
+            }))
+            .child(
+                img(image)
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .when(fits, |this| this.rounded(radius))
+                    .object_fit(if fits {
+                        ObjectFit::Cover
+                    } else {
+                        ObjectFit::Contain
+                    }),
+            );
     }
     // There is no room for a readable title on a small cover.
-    if width <= px(80.) {
+    if width <= px(80.) || height <= px(60.) {
         return frame
             .flex()
             .items_center()
@@ -76,8 +168,7 @@ pub fn cover_image(
         .justify_end()
         .p_3()
         .gap_2()
-        .border_1()
-        .border_color(color(theme::BORDER))
+        .bg(no_art())
         .when(hidden, |this| {
             this.child(
                 Icon::new(IconName::EyeOff)
@@ -89,13 +180,40 @@ pub fn cover_image(
             div()
                 .text_sm()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(color(theme::MUTED))
-                .line_clamp(5)
+                .line_clamp(4)
                 .child(title.to_owned()),
         )
 }
 
-/// A selectable pill, used for filters and for choosing one of a few options.
+/// Stands in for missing art.
+pub fn no_art() -> Background {
+    linear_gradient(
+        160.,
+        linear_color_stop(color(theme::NO_ART), 0.),
+        linear_color_stop(color(theme::SURFACE), 1.),
+    )
+}
+
+/// Whether cropping the image to the proportions of the frame only trims its edges.
+fn fits(image: &RenderImage, frame: f32) -> bool {
+    let size = image.size(0);
+    let ratio = size.width.0 as f32 / size.height.0.max(1) as f32;
+    (0.78..=1.28).contains(&(ratio / frame))
+}
+
+/// Art to put behind a title: the banner of the game, or its cover blurred.
+pub fn backdrop(game: &GameInput, cx: &mut App) -> Option<Arc<RenderImage>> {
+    if let Some(url) = &game.hero_url
+        && let Some(image) = images::load(url, ImageSize::Hero, cx)
+    {
+        return Some(image);
+    }
+    let hidden = game.cover_explicit && !AppState::get(cx).config.show_explicit_covers;
+    let url = game.cover_url.as_deref().filter(|_| !hidden)?;
+    images::load(url, ImageSize::Blur, cx)
+}
+
+/// A selectable button, used for filters and for choosing one of a few options.
 pub fn chip(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -104,27 +222,161 @@ pub fn chip(
     h_flex()
         .id(id)
         .flex_none()
-        .h(px(28.))
+        .h(px(32.))
         .px_3()
-        .rounded_full()
+        .rounded(px(8.))
         .border_1()
         .text_sm()
+        .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .map(|this| {
             if selected {
-                this.bg(color(theme::TEXT))
-                    .border_color(color(theme::TEXT))
-                    .text_color(color(theme::BACKGROUND))
-                    .font_weight(FontWeight::MEDIUM)
+                this.bg(color(theme::PRIMARY).opacity(0.24))
+                    .border_color(color(theme::PRIMARY))
+                    .text_color(color(theme::STRONG))
             } else {
                 this.border_color(color(theme::BORDER))
                     .text_color(color(theme::MUTED))
-                    .hover(|this| this.bg(color(theme::RAISED)).text_color(color(theme::TEXT)))
+                    .hover(|this| {
+                        this.bg(color(theme::RAISED))
+                            .text_color(color(theme::STRONG))
+                    })
             }
         })
         .child(label.into())
 }
 
+/// Switches every screen between grid and list, and remembers the choice.
+pub fn layout_toggle(cx: &App) -> impl IntoElement + use<> {
+    let current = AppState::get(cx).config.layout;
+    let options = [
+        (Layout::Grid, IconName::LayoutGrid, "Ver em grade"),
+        (Layout::List, IconName::List, "Ver em lista"),
+    ];
+    h_flex()
+        .flex_none()
+        .h(px(32.))
+        .p(px(2.))
+        .gap(px(2.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(color(theme::BORDER))
+        .children(options.into_iter().map(|(layout, icon, tooltip)| {
+            let selected = layout == current;
+            div()
+                .id(tooltip)
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(32.))
+                .h_full()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .text_color(color(if selected {
+                    theme::STRONG
+                } else {
+                    theme::MUTED
+                }))
+                .when(selected, |this| this.bg(color(theme::PRIMARY)))
+                .when(!selected, |this| {
+                    this.hover(|this| this.bg(color(theme::RAISED)))
+                })
+                .tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(tooltip).build(window, cx)
+                })
+                .on_click(move |_, window, cx| {
+                    let saved = AppState::global(cx).update(cx, |state, cx| {
+                        state.config.layout = layout;
+                        cx.notify();
+                        state.config.save()
+                    });
+                    if let Err(error) = saved {
+                        notify_error(format!("Não foi possível salvar: {error}"), window, cx);
+                    }
+                })
+                .child(Icon::new(icon).size_4())
+        }))
+}
+
+/// A menu to choose the order of a screen.
+pub fn sort_menu<S: Copy + PartialEq + 'static>(
+    options: &'static [(S, &'static str)],
+    current: S,
+    on_pick: impl Fn(S, &mut App) + 'static,
+) -> impl IntoElement {
+    let label = options
+        .iter()
+        .find(|(option, _)| *option == current)
+        .map_or("", |(_, label)| label);
+    let on_pick = std::rc::Rc::new(on_pick);
+    Button::new("sort")
+        .icon(IconName::ArrowUpDown)
+        .label(label)
+        .dropdown_menu(move |menu, _, _| {
+            options.iter().fold(menu, |menu, &(option, label)| {
+                let on_pick = on_pick.clone();
+                menu.item(
+                    PopupMenuItem::new(label)
+                        .checked(option == current)
+                        .on_click(move |_, _, cx| on_pick(option, cx)),
+                )
+            })
+        })
+}
+
+/// Filters on the left, how to see the result on the right.
+pub fn toolbar(filters: impl IntoElement, options: impl IntoElement) -> Div {
+    h_flex()
+        .flex_none()
+        .items_start()
+        .justify_between()
+        .gap_4()
+        .child(div().flex_1().min_w_0().child(filters))
+        .child(options)
+}
+
+/// A bordered block that groups related content.
+pub fn panel() -> Div {
+    v_flex()
+        .p_5()
+        .gap_4()
+        .rounded(px(14.))
+        .border_1()
+        .border_color(color(theme::BORDER))
+        .bg(color(theme::SURFACE))
+}
+
+/// One of five stars. `rating` goes from 1 to 10, so each point is half a star.
+pub fn star(index: u8, rating: u8, size: Pixels) -> Div {
+    let filled = match rating.saturating_sub(index * 2) {
+        0 => 0.,
+        1 => 0.5,
+        _ => 1.,
+    };
+    let icon = || Icon::new(IconName::StarFill).size(size).flex_none();
+    div()
+        .relative()
+        .flex_none()
+        .size(size)
+        .child(icon().text_color(color(theme::EMPTY_STAR)))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .h_full()
+                .w(size * filled)
+                .overflow_hidden()
+                .child(icon().text_color(color(theme::ACCENT))),
+        )
+}
+
+pub fn stars(rating: u8, size: Pixels) -> Div {
+    h_flex()
+        .flex_none()
+        .gap(size * 0.14)
+        .children((0..5).map(|index| star(index, rating, size)))
+}
 /// A small read-only label.
 pub fn tag(label: impl Into<SharedString>) -> Div {
     div()
@@ -162,35 +414,32 @@ pub fn rating_badge(rating: u8) -> Div {
         .child(
             Icon::new(IconName::StarFill)
                 .size_3()
-                .text_color(color(theme::AMBER)),
+                .text_color(color(theme::ACCENT)),
         )
         .child(rating.to_string())
 }
 
 pub fn page_header(title: &'static str, subtitle: impl Into<SharedString>) -> Div {
-    h_flex()
-        .flex_none()
-        .justify_between()
-        .items_end()
-        .gap_4()
-        .child(
-            v_flex()
-                .gap_0p5()
-                .child(
-                    div()
-                        .text_size(px(26.))
-                        .line_height(px(34.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(title),
-                )
-                .child(div().text_color(color(theme::MUTED)).child(subtitle.into())),
-        )
+    h_flex().flex_none().justify_between().gap_4().child(
+        v_flex()
+            .gap_0p5()
+            .child(
+                div()
+                    .text_size(px(28.))
+                    .line_height(px(36.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(color(theme::STRONG))
+                    .child(title),
+            )
+            .child(div().text_color(color(theme::MUTED)).child(subtitle.into())),
+    )
 }
 
 pub fn section_title(title: impl Into<SharedString>) -> Div {
     div()
+        .text_base()
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(color(theme::TEXT))
+        .text_color(color(theme::STRONG))
         .child(title.into())
 }
 

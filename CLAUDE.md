@@ -34,8 +34,11 @@ crates/
     src/api.rs           HTTP client. Runs on a Tokio runtime, awaited from GPUI tasks.
     src/state.rs         `AppState` entity: the in-memory copy of the library.
     src/images.rs        Cover download, downscale and disk cache.
+    src/theme.rs         Palette and typography. Colours come from here, never inline.
+    src/widgets.rs       Covers, stars, chips and other pieces the screens share.
     src/views/           One module per screen or dialog.
     assets/              `logo.svg` and the `icon.ico` made from it by `examples/render_icon.rs`.
+                         `fonts/` has Figtree and its licence.
 docs/        The owner's source data. Read-only, and never committed: the repository is public.
 ```
 

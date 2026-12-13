@@ -224,6 +224,7 @@ impl SearchPanel {
                         div()
                             .text_base()
                             .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color(theme::STRONG))
                             .child(result.title),
                     )
                     .child(

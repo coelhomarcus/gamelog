@@ -9,3 +9,4 @@ pub mod search;
 pub mod search_panel;
 pub mod settings;
 pub mod stats;
+pub mod tiles;

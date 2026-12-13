@@ -1,10 +1,12 @@
 //! Games reported by one connected account. Nothing here enters the catalogue until the user
 //! adds it.
 
+use std::rc::Rc;
+
 use gamelog_shared::{AccountList, AddPlatformGame, GameStatus, Platform, PlatformGame};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Icon, WindowExt as _,
+    Disableable as _, Icon, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -15,12 +17,15 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::*, *};
 
 use crate::{
+    config::Layout,
     format,
-    images::{self, ImageSize},
     state::{AppState, Route, change, submit},
     theme::{self, color},
-    views::finished_form::FinishedForm,
-    widgets::{chip, empty_state, page_header, tag},
+    views::{
+        finished_form::FinishedForm,
+        tiles::{GRID_GAP, PAGE_PADDING, columns},
+    },
+    widgets::{Shape, artwork, chip, empty_state, layout_toggle, page_header, tag, toolbar},
 };
 
 const ROW_HEIGHT: Pixels = px(64.);
@@ -124,25 +129,18 @@ impl PlatformView {
     }
 }
 
-impl Render for PlatformView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let state = AppState::get(cx);
-        let configured = match self.platform {
-            Platform::Steam => state.integrations.steam,
-            Platform::Playstation => state.integrations.playstation,
-            Platform::Vndb => state.integrations.vndb,
-        };
-        let count = |list: Option<AccountList>| {
-            let games = state.library.platform_games.iter();
-            games
-                .filter(|game| game.platform == self.platform)
-                .filter(|game| list.is_none_or(|list| game.list == list))
-                .count()
-        };
-        let total = count(None);
+impl PlatformView {
+    fn filters(&self, total: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let games = &AppState::get(cx).library.platform_games;
         let lists: Vec<(Option<AccountList>, String)> = AccountList::ALL
             .into_iter()
-            .map(|list| (list, count(Some(list))))
+            .map(|list| {
+                let count = games
+                    .iter()
+                    .filter(|game| game.platform == self.platform && game.list == list)
+                    .count();
+                (list, count)
+            })
             // The list being shown stays, even if a sync has just emptied it.
             .filter(|(list, count)| *count > 0 || self.list == Some(*list))
             .map(|(list, count)| {
@@ -158,6 +156,91 @@ impl Render for PlatformView {
         } else {
             vec![]
         };
+        h_flex()
+            .flex_wrap()
+            .gap_2()
+            .child(
+                div().w(px(220.)).child(
+                    Input::new(&self.search)
+                        .prefix(Icon::new(IconName::Search).size_4())
+                        .cleanable(true),
+                ),
+            )
+            .children(lists.into_iter().enumerate().map(|(index, (list, label))| {
+                chip(("list", index), label, self.list == list).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.list = list;
+                        cx.notify();
+                    },
+                ))
+            }))
+            .child(
+                chip("only-new", "Fora do catálogo", self.only_new).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.only_new = !this.only_new;
+                        cx.notify();
+                    },
+                )),
+            )
+    }
+
+    /// Accounts can have thousands of games, so only the visible lines are built.
+    fn games(&self, rows: Vec<Row>, window: &Window, cx: &App) -> AnyElement {
+        let rows = Rc::new(rows);
+        let shape = Shape::of(self.platform);
+        let list = match AppState::get(cx).config.layout {
+            Layout::List => uniform_list("account-list", rows.len(), move |range, _, cx| {
+                range
+                    .map(|index| render_row(index, &rows[index], cx))
+                    .collect()
+            }),
+            Layout::Grid => {
+                let (columns, width) = columns(shape, window);
+                let lines = rows.len().div_ceil(columns);
+                uniform_list("account-grid", lines, move |range, _, cx| {
+                    range
+                        .map(|line| {
+                            let start = line * columns;
+                            let end = (start + columns).min(rows.len());
+                            let cards: Vec<_> = (start..end)
+                                .map(|index| render_card(index, &rows[index], shape, width, cx))
+                                .collect();
+                            h_flex()
+                                .items_start()
+                                .px(PAGE_PADDING)
+                                .pb(GRID_GAP)
+                                .gap(GRID_GAP)
+                                .children(cards)
+                                .into_any_element()
+                        })
+                        .collect()
+                })
+            }
+        };
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(list.track_scroll(&self.scroll).size_full())
+            .vertical_scrollbar(&self.scroll)
+            .into_any_element()
+    }
+}
+
+impl Render for PlatformView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = AppState::get(cx);
+        let configured = match self.platform {
+            Platform::Steam => state.integrations.steam,
+            Platform::Playstation => state.integrations.playstation,
+            Platform::Vndb => state.integrations.vndb,
+        };
+        let total = state
+            .library
+            .platform_games
+            .iter()
+            .filter(|game| game.platform == self.platform)
+            .count();
         let syncing = self.syncing;
         let disconnected = !configured && total == 0;
         let rows = self.rows(cx);
@@ -182,28 +265,12 @@ impl Render for PlatformView {
             };
             empty_state(IconName::Gamepad2, "Nada para mostrar", text).into_any_element()
         } else {
-            let rows = std::rc::Rc::new(rows);
-            div()
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .child(
-                    uniform_list("platform-games", rows.len(), move |range, _, cx| {
-                        range
-                            .map(|index| render_row(index, &rows[index], cx))
-                            .collect()
-                    })
-                    .track_scroll(&self.scroll)
-                    .size_full(),
-                )
-                .vertical_scrollbar(&self.scroll)
-                .into_any_element()
+            self.games(rows, window, cx)
         };
 
         v_flex()
             .size_full()
-            .pt_4()
-            .px_8()
+            .pt_6()
             .gap_5()
             .child(
                 page_header(
@@ -214,6 +281,7 @@ impl Render for PlatformView {
                         "Jogos da sua conta. Só entra no catálogo o que você adicionar."
                     },
                 )
+                .px(PAGE_PADDING)
                 .child(
                     Button::new("sync")
                         .primary()
@@ -225,106 +293,119 @@ impl Render for PlatformView {
                 ),
             )
             .when(!disconnected, |this| {
-                this.child(
-                    h_flex()
-                        .flex_none()
-                        .flex_wrap()
-                        .gap_2()
-                        .child(
-                            div().w(px(240.)).child(
-                                Input::new(&self.search)
-                                    .prefix(Icon::new(IconName::Search).size_4())
-                                    .cleanable(true),
-                            ),
-                        )
-                        .children(lists.into_iter().enumerate().map(|(index, (list, label))| {
-                            chip(("list", index), label, self.list == list).on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.list = list;
-                                    cx.notify();
-                                },
-                            ))
-                        }))
-                        .child(div().w(px(1.)).h(px(20.)).bg(color(theme::BORDER)))
-                        .child(
-                            chip("only-new", "Fora do catálogo", self.only_new).on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.only_new = !this.only_new;
-                                    cx.notify();
-                                }),
-                            ),
-                        ),
-                )
+                this.child(toolbar(self.filters(total, cx), layout_toggle(cx)).px(PAGE_PADDING))
             })
             .child(body)
     }
 }
 
-fn render_row(index: usize, row: &Row, cx: &mut App) -> AnyElement {
+fn image(game: &PlatformGame, shape: Shape, width: Pixels, cx: &mut App) -> Div {
+    artwork(
+        &game.name,
+        game.image_url.as_deref(),
+        game.image_explicit,
+        shape,
+        width,
+        cx,
+    )
+}
+
+fn render_card(
+    index: usize,
+    row: &Row,
+    shape: Shape,
+    width: Pixels,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
+    const PADDING: Pixels = px(8.);
     let game = &row.game;
-    let hidden = game.image_explicit && !AppState::get(cx).config.show_explicit_covers;
-    let image = game
-        .image_url
-        .as_deref()
-        .filter(|_| !hidden)
-        .and_then(|url| images::load(url, ImageSize::Cover, cx));
-    // Steam images are banners, PlayStation ones are square, VNDB ones are covers.
-    let image_width = match game.platform {
-        Platform::Steam => px(102.),
-        Platform::Playstation => px(48.),
-        Platform::Vndb => px(34.),
-    };
-    h_flex()
-        .h(ROW_HEIGHT)
-        .w_full()
-        .pr_4()
-        .gap_4()
-        .border_b_1()
+    v_flex()
+        .flex_none()
+        .w(width)
+        .p(PADDING)
+        .gap_2()
+        .rounded(px(14.))
+        .border_1()
         .border_color(color(theme::BORDER))
-        .child(
-            div()
-                .flex_none()
-                .w(image_width)
-                .h(px(48.))
-                .rounded(px(4.))
-                .overflow_hidden()
-                .bg(color(theme::RAISED))
-                .children(image.map(|image| {
-                    img(image)
-                        .size_full()
-                        .rounded(px(4.))
-                        .object_fit(ObjectFit::Cover)
-                })),
-        )
+        .bg(color(theme::SURFACE))
+        .hover(|this| this.border_color(color(theme::PRIMARY)))
+        // The border takes one pixel on each side.
+        .child(image(game, shape, width - PADDING * 2. - px(2.), cx))
         .child(
             v_flex()
-                .flex_1()
-                .min_w_0()
+                .px_1()
                 .child(
-                    h_flex()
-                        .gap_2()
-                        .child(
-                            div()
-                                .truncate()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(game.name.clone()),
-                        )
-                        .children(
-                            game.system
-                                .clone()
-                                .filter(|_| game.platform == Platform::Playstation)
-                                .map(tag),
-                        ),
+                    div()
+                        .h(px(20.))
+                        .truncate()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color(theme::STRONG))
+                        .child(game.name.clone()),
                 )
                 .child(
-                    h_flex()
-                        .gap_3()
-                        .text_sm()
+                    div()
+                        .h(px(18.))
+                        .truncate()
+                        .text_xs()
                         .text_color(color(theme::MUTED))
-                        .children(account_details(game)),
+                        .child(account_details(game).join(" · ")),
                 ),
         )
-        .children(row_actions(index, row))
+        .child(
+            h_flex()
+                .h(px(28.))
+                .gap_1()
+                .children(row_actions(index, row, true)),
+        )
+}
+
+fn render_row(index: usize, row: &Row, cx: &mut App) -> AnyElement {
+    let game = &row.game;
+    let shape = Shape::of(game.platform);
+    div()
+        .w_full()
+        .px(PAGE_PADDING)
+        .child(
+            h_flex()
+                .h(ROW_HEIGHT)
+                .px_3()
+                .gap_4()
+                .border_b_1()
+                .border_color(color(theme::BORDER))
+                .hover(|this| this.bg(color(theme::SURFACE)))
+                .child(image(game, shape, shape.row_width(), cx))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(color(theme::STRONG))
+                                        .child(game.name.clone()),
+                                )
+                                .children(
+                                    game.system
+                                        .clone()
+                                        .filter(|_| game.platform == Platform::Playstation)
+                                        .map(tag),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_3()
+                                .text_sm()
+                                .text_color(color(theme::MUTED))
+                                .children(account_details(game)),
+                        ),
+                )
+                .children(row_actions(index, row, false)),
+        )
         .into_any_element()
 }
 
@@ -369,58 +450,70 @@ pub fn account_details(game: &PlatformGame) -> Vec<String> {
     details
 }
 
-fn row_actions(index: usize, row: &Row) -> Vec<Button> {
+/// The buttons of a game. On a card there is room for one label, so the main action comes first
+/// and the other one is only an icon.
+fn row_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
+    let secondary = |button: Button, icon: IconName, label: &'static str| {
+        if on_card {
+            button.small().icon(icon).tooltip(label)
+        } else {
+            button.ghost().label(label)
+        }
+    };
+    let arrange = |main: Button, other: Button| {
+        if on_card {
+            vec![main.small().flex_1(), other]
+        } else {
+            vec![other, main]
+        }
+    };
+    let alone = |main: Button| vec![if on_card { main.small().flex_1() } else { main }];
+
     let finished_there = row.game.list == AccountList::Finished;
     if let Some(id) = row.game.game_id {
         let open = Button::new(("open", index))
-            .ghost()
-            .label("Ver no catálogo")
             .on_click(move |_, _, cx| AppState::navigate(Route::Game(id), cx));
+        const LABEL: &str = "Ver no catálogo";
         if !finished_there || row.finished_here {
-            return vec![open];
+            return alone(open.ghost().label(LABEL));
         }
-        return vec![open, add_finished(index, &row.game)];
+        return arrange(
+            add_finished(index, &row.game),
+            secondary(open, IconName::ArrowRight, LABEL),
+        );
     }
-    let add = |id: &'static str, label: &'static str, game_id, status| {
+    let add = |id: &'static str, game_id, status| {
         let request = add_request(&row.game, game_id, status);
-        Button::new((id, index))
-            .label(label)
-            .on_click(move |_, window, cx| {
-                let request = request.clone();
-                change(window, cx, "Catálogo atualizado", move |api| {
-                    api.add_platform_game(request)
-                });
-            })
+        Button::new((id, index)).on_click(move |_, window, cx| {
+            let request = request.clone();
+            change(window, cx, "Catálogo atualizado", move |api| {
+                api.add_platform_game(request)
+            });
+        })
     };
     if let Some(id) = row.same_title {
-        return vec![add("link", "Vincular ao catálogo", Some(id), None)];
+        return alone(add("link", Some(id), None).label("Vincular ao catálogo"));
     }
+    let with_status = |status, label: &'static str| add("add-to", None, Some(status)).label(label);
     let main = match row.game.list {
         AccountList::Finished => add_finished(index, &row.game),
-        AccountList::Wishlist => add(
-            "wishlist",
-            "Pôr nos desejos",
-            None,
-            Some(GameStatus::Wishlist),
-        ),
-        AccountList::Playing => add("playing", "Pôr em jogando", None, Some(GameStatus::Playing)),
-        AccountList::Paused => add("paused", "Pôr em pausados", None, Some(GameStatus::Paused)),
-        AccountList::Dropped => add(
-            "dropped",
-            "Pôr em largados",
-            None,
-            Some(GameStatus::Dropped),
-        ),
-        AccountList::Library => add("backlog", "Pôr no backlog", None, Some(GameStatus::Backlog)),
+        AccountList::Wishlist => with_status(GameStatus::Wishlist, "Pôr nos desejos"),
+        AccountList::Playing => with_status(GameStatus::Playing, "Pôr em jogando"),
+        AccountList::Paused => with_status(GameStatus::Paused, "Pôr em pausados"),
+        AccountList::Dropped => with_status(GameStatus::Dropped, "Pôr em largados"),
+        AccountList::Library => with_status(GameStatus::Backlog, "Pôr no backlog"),
     };
-    vec![add("add", "Só catalogar", None, None).ghost(), main]
+    arrange(
+        main,
+        secondary(add("add", None, None), IconName::Plus, "Só catalogar"),
+    )
 }
 
 /// Opens the form for the user to confirm the playthrough.
 fn add_finished(index: usize, game: &PlatformGame) -> Button {
     let source = game.clone();
     Button::new(("finish", index))
-        .label("Adicionar aos zerados")
+        .label("Pôr nos zerados")
         .on_click(move |_, window, cx| FinishedForm::open_from_account(&source, window, cx))
 }
 

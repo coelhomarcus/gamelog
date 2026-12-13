@@ -2,8 +2,9 @@
 
 use chrono::Local;
 use gamelog_shared::{AddPlatformGame, FinishedEntry, FinishedInput, GameInput, PlatformGame};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, WindowExt as _,
+    Disableable as _, Icon, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
@@ -17,10 +18,12 @@ use crate::{
     state::{AppState, notify_error, submit},
     theme::{self, color},
     views::game_form::{date_input, system_picker, text_input},
-    widgets::{chip, field},
+    widgets::{cover, cover_image, field, star, tag},
 };
 
 const MAX_SUGGESTIONS: usize = 5;
+const COVER_WIDTH: Pixels = px(184.);
+const STAR_SIZE: Pixels = px(42.);
 
 /// The game that was finished.
 enum Subject {
@@ -28,7 +31,7 @@ enum Subject {
     Typed,
     Known(i64, SharedString),
     /// A game of an account that is not in the catalogue yet.
-    Account(AddPlatformGame, SharedString),
+    Account(Box<PlatformGame>),
 }
 
 pub struct FinishedForm {
@@ -40,6 +43,8 @@ pub struct FinishedForm {
     system: Entity<InputState>,
     notes: Entity<TextareaState>,
     rating: Option<u8>,
+    /// The rating under the pointer, shown before it is chosen.
+    hovered: Option<u8>,
     saving: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -57,7 +62,7 @@ impl FinishedForm {
         let game = game.map_or(Subject::Typed, |game| {
             Subject::Known(game.id, game.data.title.into())
         });
-        Self::open("Adicionar aos zerados", game, None, input, window, cx);
+        Self::open("Registrar jogo zerado", game, None, input, window, cx);
     }
 
     /// Starts from the dates and vote of an account. The user still reviews them, and nothing is
@@ -73,17 +78,9 @@ impl FinishedForm {
         };
         let game = match known {
             Some(game) => Subject::Known(game.id, game.data.title.clone().into()),
-            None => Subject::Account(
-                AddPlatformGame {
-                    platform: source.platform,
-                    external_id: source.external_id.clone(),
-                    game_id: None,
-                    status: None,
-                },
-                source.name.clone().into(),
-            ),
+            None => Subject::Account(Box::new(source.clone())),
         };
-        Self::open("Adicionar aos zerados", game, None, input, window, cx);
+        Self::open("Registrar jogo zerado", game, None, input, window, cx);
     }
     pub fn open_edit(entry: FinishedEntry, window: &mut Window, cx: &mut App) {
         let Some(game) = AppState::get(cx).game(entry.data.game_id) else {
@@ -91,7 +88,7 @@ impl FinishedForm {
         };
         let game = Subject::Known(game.id, game.data.title.clone().into());
         Self::open(
-            "Editar jogo zerado",
+            "Editar registro",
             game,
             Some(entry.id),
             entry.data,
@@ -113,7 +110,7 @@ impl FinishedForm {
             let on_enter = form.clone();
             dialog
                 .title(heading)
-                .w(px(540.))
+                .w(px(760.))
                 .overlay_closable(false)
                 .on_ok(move |_, window, cx| {
                     on_enter.update(cx, |form, cx| form.save(window, cx));
@@ -156,11 +153,12 @@ impl FinishedForm {
             system,
             notes: cx.new(|cx| {
                 TextareaState::new(window, cx)
-                    .rows(3)
-                    .placeholder("Rota, final, emulador, com quem jogou...")
+                    .rows(5)
+                    .placeholder("O que achou? Rota, final, emulador, com quem jogou...")
                     .default_value(input.notes)
             }),
             rating: input.rating,
+            hovered: None,
             saving: false,
             _subscriptions: subscriptions,
         }
@@ -199,7 +197,15 @@ impl FinishedForm {
         // Typing the exact title of a known game means that game, not a second copy.
         let (known, account) = match &self.game {
             Subject::Known(id, _) => (Some(*id), None),
-            Subject::Account(request, _) => (None, Some(request.clone())),
+            Subject::Account(source) => {
+                let request = AddPlatformGame {
+                    platform: source.platform,
+                    external_id: source.external_id.clone(),
+                    game_id: None,
+                    status: None,
+                };
+                (None, Some(request))
+            }
             Subject::Typed => {
                 let wanted = format::fold(&title);
                 let games = &AppState::get(cx).library.games;
@@ -256,15 +262,61 @@ impl FinishedForm {
         );
     }
 
-    fn game_picker(&self, cx: &mut Context<Self>) -> Div {
-        if let Subject::Known(_, title) | Subject::Account(_, title) = &self.game {
-            return field(
-                "Jogo",
-                div().font_weight(FontWeight::SEMIBOLD).child(title.clone()),
-            );
+    /// What the review is about: cover, title and who made the game.
+    fn subject(&self, cx: &mut App) -> Div {
+        let column = v_flex().flex_none().w(COVER_WIDTH).gap_3();
+        let title = |title: SharedString| {
+            div()
+                .text_base()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color(theme::STRONG))
+                .line_clamp(3)
+                .child(title)
+        };
+        match &self.game {
+            Subject::Typed => column.child(
+                h_flex()
+                    .w(COVER_WIDTH)
+                    .h(COVER_WIDTH * 1.5)
+                    .justify_center()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_dashed()
+                    .border_color(color(theme::BORDER))
+                    .text_color(color(theme::MUTED))
+                    .child(Icon::new(IconName::Gamepad2).size_8()),
+            ),
+            Subject::Known(id, name) => {
+                let game = AppState::get(cx).game(*id).map(|game| game.data.clone());
+                column
+                    .children(game.as_ref().map(|game| cover(game, COVER_WIDTH, cx)))
+                    .child(title(name.clone()))
+                    .children(game.and_then(|game| game.developer).map(|developer| {
+                        div()
+                            .text_sm()
+                            .text_color(color(theme::MUTED))
+                            .child(developer)
+                    }))
+            }
+            Subject::Account(source) => column
+                .child(cover_image(
+                    &source.name,
+                    source.image_url.as_deref(),
+                    source.image_explicit,
+                    COVER_WIDTH,
+                    cx,
+                ))
+                .child(title(source.name.clone().into()))
+                .child(h_flex().child(tag(format::platform(source.platform)))),
+        }
+    }
+
+    fn game_search(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if !matches!(self.game, Subject::Typed) {
+            return None;
         }
         let query = self.title.read(cx).value();
-        let suggestions: Vec<(i64, SharedString)> = if query.trim().is_empty() {
+        let suggestions: Vec<(i64, GameInput)> = if query.trim().is_empty() {
             vec![]
         } else {
             let games = &AppState::get(cx).library.games;
@@ -272,26 +324,34 @@ impl FinishedForm {
                 .iter()
                 .filter(|game| format::matches(&game.data.title, &query))
                 .take(MAX_SUGGESTIONS)
-                .map(|game| (game.id, game.data.title.clone().into()))
+                .map(|game| (game.id, game.data.clone()))
                 .collect()
         };
-        field("Jogo", Input::new(&self.title)).child(
-            v_flex()
-                .children(suggestions.into_iter().map(|(id, title)| {
-                    h_flex()
-                        .id(("suggestion", id as u64))
-                        .h(px(30.))
-                        .px_2()
-                        .rounded(px(5.))
-                        .cursor_pointer()
-                        .hover(|this| this.bg(color(theme::RAISED)))
-                        .child(title.clone())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.game = Subject::Known(id, title.clone());
-                            cx.notify();
-                        }))
-                }))
-                .when(!query.trim().is_empty(), |this| {
+        let rows: Vec<_> = suggestions
+            .into_iter()
+            .map(|(id, game)| {
+                let image = cover(&game, px(24.), cx);
+                let title: SharedString = game.title.into();
+                h_flex()
+                    .id(("suggestion", id as u64))
+                    .px_2()
+                    .py_1()
+                    .gap_3()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(|this| this.bg(color(theme::RAISED)))
+                    .child(image)
+                    .child(div().flex_1().min_w_0().truncate().child(title.clone()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.game = Subject::Known(id, title.clone());
+                        cx.notify();
+                    }))
+            })
+            .collect();
+        Some(
+            field("Jogo", Input::new(&self.title)).child(v_flex().children(rows).when(
+                !query.trim().is_empty(),
+                |this| {
                     this.child(
                         div()
                             .px_2()
@@ -300,37 +360,121 @@ impl FinishedForm {
                             .text_color(color(theme::MUTED))
                             .child("Se o jogo não estiver no catálogo, ele será criado."),
                     )
-                }),
+                },
+            )),
         )
+    }
+
+    /// Five stars, where each half is one point of ten.
+    fn rating_picker(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let shown = self.hovered.or(self.rating);
+        let half = |rating: u8, is_left: bool| {
+            div()
+                .id(("rate", rating as usize))
+                .absolute()
+                .top_0()
+                .h_full()
+                .w(STAR_SIZE * 0.5)
+                .map(|this| {
+                    if is_left {
+                        this.left_0()
+                    } else {
+                        this.right_0()
+                    }
+                })
+                .cursor_pointer()
+                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                    if *hovered {
+                        this.hovered = Some(rating);
+                    } else if this.hovered == Some(rating) {
+                        this.hovered = None;
+                    }
+                    cx.notify();
+                }))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.rating = Some(rating);
+                    cx.notify();
+                }))
+        };
+        let picker = h_flex().gap_1p5().children((0..5_u8).map(|index| {
+            star(index, shown.unwrap_or(0), STAR_SIZE)
+                .child(half(index * 2 + 1, true))
+                .child(half(index * 2 + 2, false))
+        }));
+        let label = match shown {
+            Some(rating) => h_flex()
+                .items_baseline()
+                .gap_1()
+                .child(
+                    div()
+                        .text_size(px(30.))
+                        .line_height(px(36.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(color(theme::STRONG))
+                        .child(rating.to_string()),
+                )
+                .child(div().text_color(color(theme::MUTED)).child("de 10")),
+            None => div().text_color(color(theme::MUTED)).child("Dê uma nota"),
+        };
+        h_flex()
+            .h(STAR_SIZE)
+            .gap_5()
+            .child(picker)
+            .child(label)
+            .children(self.rating.map(|_| {
+                Button::new("clear-rating")
+                    .ghost()
+                    .compact()
+                    .icon(IconName::X)
+                    .tooltip("Tirar a nota")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.rating = None;
+                        this.hovered = None;
+                        cx.notify();
+                    }))
+            }))
+    }
+
+    fn dates(&self) -> impl IntoElement + use<> {
+        let finished_on = self.finished_on.clone();
+        h_flex()
+            .items_end()
+            .gap_3()
+            .child(field("Início", Input::new(&self.started_on)).flex_1())
+            .child(field("Término", Input::new(&self.finished_on)).flex_1())
+            .child(
+                Button::new("today")
+                    .label("Hoje")
+                    .tooltip("Terminei hoje")
+                    .on_click(move |_, window, cx| {
+                        let today = format::date(Local::now().date_naive());
+                        finished_on.update(cx, |input, cx| input.set_value(today, window, cx));
+                    }),
+            )
     }
 }
 
 impl Render for FinishedForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let controls = v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_5()
+            .children(self.game_search(cx))
+            .child(self.rating_picker(cx))
+            .child(self.dates())
+            .child(system_picker(&self.system, cx))
+            .child(field("Avaliação", Textarea::new(&self.notes)));
         v_flex()
             .pt_2()
-            .gap_4()
-            .child(self.game_picker(cx))
+            .gap_6()
             .child(
                 h_flex()
-                    .gap_4()
-                    .child(field("Início", Input::new(&self.started_on)).flex_1())
-                    .child(field("Término", Input::new(&self.finished_on)).flex_1()),
+                    .items_start()
+                    .gap_6()
+                    .child(self.subject(cx))
+                    .child(controls),
             )
-            .child(system_picker(&self.system, cx))
-            .child(field(
-                "Nota",
-                h_flex().gap_1().children((1..=10_u8).map(|rating| {
-                    let selected = self.rating == Some(rating);
-                    chip(("rating", rating as usize), rating.to_string(), selected).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.rating = (!selected).then_some(rating);
-                            cx.notify();
-                        }),
-                    )
-                })),
-            ))
-            .child(field("Observação", Textarea::new(&self.notes)))
             .child(
                 h_flex()
                     .justify_end()

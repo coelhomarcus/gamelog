@@ -11,7 +11,8 @@ use crate::{
     format,
     state::AppState,
     theme::{self, color},
-    widgets::{chip, empty_state, page_header, section_title},
+    views::tiles::PAGE_PADDING,
+    widgets::{chip, empty_state, page_header, panel, section_title},
 };
 
 const CHART_HEIGHT: f32 = 150.;
@@ -32,6 +33,8 @@ struct Stats {
     months: HashMap<(i32, u32), usize>,
     systems: Vec<(String, usize)>,
     longest: Vec<(String, i64)>,
+    /// Playthroughs with each rating, from 1 to 10.
+    ratings: [usize; 10],
 }
 
 impl Stats {
@@ -63,6 +66,12 @@ impl Stats {
             .iter()
             .filter_map(|entry| entry.data.rating.map(f64::from))
             .collect();
+        let mut by_rating = [0; 10];
+        for rating in finished.iter().filter_map(|entry| entry.data.rating) {
+            if let Some(count) = by_rating.get_mut(usize::from(rating).wrapping_sub(1)) {
+                *count += 1;
+            }
+        }
         let mut systems: Vec<_> = systems.into_iter().collect();
         systems.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         durations.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -85,6 +94,7 @@ impl Stats {
             months,
             systems,
             longest: durations.into_iter().take(8).collect(),
+            ratings: by_rating,
         }
     }
 }
@@ -92,15 +102,9 @@ impl Stats {
 impl Render for StatsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let stats = Stats::new(AppState::get(cx));
-        let page = v_flex()
-            .size_full()
-            .pt_4()
-            .px_8()
-            .gap_5()
-            .child(page_header(
-                "Estatísticas",
-                "Um resumo dos seus jogos zerados",
-            ));
+        let page = v_flex().size_full().pt_6().gap_5().child(
+            page_header("Estatísticas", "Um resumo dos seus jogos zerados").px(PAGE_PADDING),
+        );
         let Some(&(latest, latest_count)) = stats.years.last() else {
             return page.child(empty_state(
                 IconName::ChartColumn,
@@ -112,8 +116,7 @@ impl Render for StatsView {
 
         let tiles = h_flex()
             .flex_wrap()
-            .gap_x_12()
-            .gap_y_4()
+            .gap_4()
             .child(tile(stats.total.to_string(), "jogos zerados"))
             .child(tile(stats.distinct_games.to_string(), "jogos diferentes"))
             .child(tile(latest_count.to_string(), format!("em {latest}")))
@@ -155,25 +158,35 @@ impl Render for StatsView {
             })
             .collect();
 
+        let ratings = stats.average_rating.map(|_| {
+            let counts = stats.ratings.iter().enumerate();
+            let data = counts
+                .map(|(index, count)| ((index + 1).to_string(), *count))
+                .collect();
+            panel()
+                .flex_none()
+                .child(section_title("Suas notas"))
+                .child(column_chart("rating", data))
+        });
+
         page.child(
             v_flex()
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scrollbar()
-                .gap_10()
-                .pb_10()
+                .px(PAGE_PADDING)
+                .gap_4()
+                .pb_8()
                 .child(tiles.flex_none())
                 .child(
-                    v_flex()
+                    panel()
                         .flex_none()
-                        .gap_4()
                         .child(section_title("Zerados por ano"))
                         .child(column_chart("year", by_year)),
                 )
                 .child(
-                    v_flex()
+                    panel()
                         .flex_none()
-                        .gap_4()
                         .child(section_title(format!("Mês a mês em {year}")))
                         .child(
                             h_flex().flex_wrap().gap_1p5().children(
@@ -199,11 +212,12 @@ impl Render for StatsView {
                         )
                         .child(column_chart("month", by_month)),
                 )
+                .children(ratings)
                 .child(
                     h_flex()
                         .flex_none()
                         .items_start()
-                        .gap_12()
+                        .gap_4()
                         .child(bar_list("Por plataforma", systems).flex_1())
                         .child(bar_list("Os que levaram mais dias", longest).flex_1()),
                 ),
@@ -212,12 +226,16 @@ impl Render for StatsView {
 }
 
 fn tile(value: String, label: impl Into<SharedString>) -> impl IntoElement {
-    v_flex()
+    panel()
+        .flex_1()
+        .min_w(px(150.))
+        .gap_1()
         .child(
             div()
-                .text_size(px(32.))
-                .line_height(px(38.))
-                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(38.))
+                .line_height(px(42.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(color(theme::STRONG))
                 .child(value),
         )
         .child(div().text_color(color(theme::MUTED)).child(label.into()))
@@ -234,7 +252,6 @@ fn column_chart(id: &'static str, data: Vec<(String, usize)>) -> impl IntoElemen
     h_flex()
         .items_end()
         .gap_2()
-        .max_w(px(820.))
         .children(data.into_iter().enumerate().map(|(index, (label, count))| {
             let height = CHART_HEIGHT * count as f32 / max as f32;
             let tooltip = format!("{label}: {}", format::count(count, "jogo", "jogos"));
@@ -265,11 +282,11 @@ fn column_chart(id: &'static str, data: Vec<(String, usize)>) -> impl IntoElemen
                         .child(
                             div()
                                 .w_full()
-                                .max_w(px(36.))
+                                .max_w(px(44.))
                                 .h(px(height))
                                 .rounded_t(px(4.))
-                                .bg(color(theme::AMBER))
-                                .group_hover("column", |this| this.bg(color(theme::AMBER_HOVER))),
+                                .bg(color(theme::PRIMARY))
+                                .group_hover("column", |this| this.bg(color(theme::ACCENT))),
                         ),
                 )
                 .child(div().w_full().h(px(1.)).bg(color(theme::BORDER)))
@@ -291,7 +308,7 @@ fn bar_list(title: &'static str, data: Vec<(String, i64, String)>) -> Div {
         .max()
         .unwrap_or(0)
         .max(1);
-    v_flex()
+    panel()
         .min_w_0()
         .gap_3()
         .child(section_title(title))
@@ -316,7 +333,7 @@ fn bar_list(title: &'static str, data: Vec<(String, i64, String)>) -> Div {
                         .w(relative(value as f32 / max as f32))
                         .h(px(6.))
                         .rounded_r(px(3.))
-                        .bg(color(theme::AMBER)),
+                        .bg(color(theme::PRIMARY)),
                 )
         }))
 }

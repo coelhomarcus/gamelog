@@ -19,10 +19,13 @@ use crate::{api::runtime, config};
 const MAX_DOWNLOAD_BYTES: usize = 25 * 1024 * 1024;
 const MAX_PARALLEL_DOWNLOADS: usize = 8;
 const MAX_IN_MEMORY: usize = 600;
+const BLUR_SIGMA: f32 = 5.;
 
 /// Largest width an image is displayed at, in physical pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ImageSize {
+    /// A blurred version, to fill the space around or behind another image.
+    Blur = 64,
     Thumb = 120,
     Cover = 420,
     Hero = 1600,
@@ -158,6 +161,9 @@ async fn fetch(url: String, size: ImageSize) -> Result<DynamicImage> {
         if image.width() > width {
             let height = (image.height() * width / image.width()).max(1);
             image = image.resize_exact(width, height, FilterType::Lanczos3);
+        }
+        if size == ImageSize::Blur {
+            image = image.blur(BLUR_SIGMA);
         }
         // The cache is an optimisation: failing to write it must not lose the image.
         if let Some(path) = cached {

@@ -23,8 +23,8 @@ use crate::{
     config, format,
     state::{AppState, Phase, Route, notify_error, submit},
     theme::{self, color},
-    views::game_form::text_input,
-    widgets::{field, page_header, section_title},
+    views::{game_form::text_input, tiles::PAGE_PADDING},
+    widgets::{field, page_header, panel, section_title},
 };
 
 const MAX_CSV_BYTES: u64 = 2 * 1024 * 1024;
@@ -166,7 +166,7 @@ impl SettingsView {
                 "Ainda não conectado".into(),
             ),
             Phase::Loading => (IconName::CircleDashed, theme::MUTED, "Conectando...".into()),
-            Phase::Ready => (IconName::CircleCheck, 0x55c7b0, "Conectado".into()),
+            Phase::Ready => (IconName::CircleCheck, theme::SUCCESS, "Conectado".into()),
             Phase::Failed(message) => (IconName::CircleX, theme::DANGER, message.clone()),
         };
         section("Servidor")
@@ -270,28 +270,27 @@ impl Render for SettingsView {
         let connected = AppState::get(cx).phase == Phase::Ready;
         v_flex()
             .size_full()
-            .pt_4()
-            .px_8()
+            .pt_6()
             .gap_5()
             .child(
-                page_header("Configurações", "Conexão, importação e integrações").when(
-                    connected,
-                    |this| {
+                page_header("Configurações", "Conexão, importação e integrações")
+                    .px(PAGE_PADDING)
+                    .when(connected, |this| {
                         this.child(
                             Button::new("to-finished")
                                 .label("Ver jogos zerados")
                                 .on_click(|_, _, cx| AppState::navigate(Route::Finished, cx)),
                         )
-                    },
-                ),
+                    }),
             )
             .child(
                 v_flex()
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scrollbar()
-                    .gap_10()
-                    .pb_10()
+                    .px(PAGE_PADDING)
+                    .gap_4()
+                    .pb_8()
                     .child(self.connection(cx))
                     .child(self.data(cx))
                     .child(self.preferences(cx))
@@ -364,7 +363,7 @@ fn integrations(cx: &App) -> impl IntoElement {
                     .size_4()
                     .mt_0p5()
                     .text_color(color(if item.active {
-                        0x55c7b0
+                        theme::SUCCESS
                     } else {
                         theme::MUTED
                     })),
@@ -399,10 +398,9 @@ fn integrations(cx: &App) -> impl IntoElement {
 }
 
 fn section(title: &'static str) -> Div {
-    v_flex()
+    panel()
         .flex_none()
-        .max_w(px(680.))
-        .gap_4()
+        .max_w(px(820.))
         .child(section_title(title).text_size(px(17.)))
 }
 
@@ -430,7 +428,7 @@ fn render_report(report: &ImportReport) -> impl IntoElement {
         .gap_1()
         .p_3()
         .rounded(px(8.))
-        .bg(color(theme::SURFACE))
+        .bg(color(theme::RAISED))
         .child(format!(
             "Importado: {} e {}. {}.",
             format::count(report.games_created, "jogo novo", "jogos novos"),
@@ -444,7 +442,7 @@ fn render_report(report: &ImportReport) -> impl IntoElement {
         .when(!report.warnings.is_empty(), |this| {
             this.child(
                 div()
-                    .text_color(color(theme::AMBER))
+                    .text_color(color(theme::ACCENT))
                     .child("Confira as datas destes jogos, o término está antes do início:"),
             )
             .children(report.warnings.iter().map(|warning| {

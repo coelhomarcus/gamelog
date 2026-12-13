@@ -9,10 +9,20 @@ const APP_DIR: &str = "GameLog";
 const CONFIG_DIR_VAR: &str = "GAMELOG_CONFIG_DIR";
 const TOKEN_VAR: &str = "GAMELOG_API_TOKEN";
 
+/// How every screen shows its games.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Layout {
+    #[default]
+    Grid,
+    List,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub server_url: String,
+    pub layout: Layout,
     /// Show covers their source flagged as sexual or violent.
     pub show_explicit_covers: bool,
 }

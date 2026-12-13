@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, LazyLock};
 
-use gamelog_shared::{GameStatus, Platform};
+use gamelog_shared::{GameInput, GameStatus, Platform};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, Sizable as _, TitleBar,
@@ -22,11 +22,12 @@ use crate::{
         finished::FinishedView, game_form::text_input, game_page, library::LibraryView,
         platforms::PlatformView, search::SearchView, settings::SettingsView, stats::StatsView,
     },
-    widgets::empty_state,
+    widgets::{cover, empty_state},
 };
 
-const SIDEBAR_WIDTH: Pixels = px(212.);
-const TITLE_BAR_HEIGHT: Pixels = px(52.);
+pub const SIDEBAR_WIDTH: Pixels = px(228.);
+const TITLE_BAR_HEIGHT: Pixels = px(56.);
+const MAX_PLAYING: usize = 6;
 
 static LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
     let svg = include_bytes!("../assets/logo.svg").to_vec();
@@ -93,19 +94,20 @@ impl Shell {
         TitleBar::new()
             .h(TITLE_BAR_HEIGHT)
             .pl_0()
-            .bg(color(theme::SIDEBAR))
-            .border_color(color(theme::SIDEBAR))
+            .bg(color(theme::BACKGROUND))
+            .border_color(color(theme::BORDER))
             .child(
                 h_flex()
                     .flex_none()
                     .w(SIDEBAR_WIDTH)
                     .pl_6()
                     .gap_2p5()
-                    .child(img(LOGO.clone()).size(px(24.)))
+                    .child(img(LOGO.clone()).size(px(26.)))
                     .child(
                         div()
-                            .text_base()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(17.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(color(theme::STRONG))
                             .child("GameLog"),
                     ),
             )
@@ -140,6 +142,14 @@ impl Shell {
         let state = AppState::get(cx);
         let route = state.route;
         let finished = state.library.finished.len();
+        let current: Vec<(i64, GameInput)> = state
+            .library
+            .games
+            .iter()
+            .filter(|game| game.data.status == Some(GameStatus::Playing))
+            .take(MAX_PLAYING)
+            .map(|game| (game.id, game.data.clone()))
+            .collect();
         let playing = state.count_with_status(GameStatus::Playing);
         let account = |platform: Platform, icon: IconName| {
             let games = state.library.platform_games.iter();
@@ -153,14 +163,26 @@ impl Shell {
             )
         };
 
+        let account_items = [
+            account(Platform::Steam, IconName::Monitor),
+            account(Platform::Playstation, IconName::Gamepad2),
+            account(Platform::Vndb, IconName::BookOpen),
+        ];
+        let shortcuts: Vec<_> = current
+            .into_iter()
+            .map(|(id, game)| game_shortcut(id, game, route, cx))
+            .collect();
+
         v_flex()
             .flex_none()
             .w(SIDEBAR_WIDTH)
             .h_full()
             .px_3()
+            .pt_3()
             .pb_3()
             .gap_0p5()
-            .bg(color(theme::SIDEBAR))
+            .border_r_1()
+            .border_color(color(theme::BORDER))
             .child(nav_heading("Coleção"))
             .child(nav_item(
                 Route::Finished,
@@ -184,10 +206,18 @@ impl Shell {
                 route,
             ))
             .child(nav_heading("Contas").mt_4())
-            .child(account(Platform::Steam, IconName::Monitor))
-            .child(account(Platform::Playstation, IconName::Gamepad2))
-            .child(account(Platform::Vndb, IconName::BookOpen))
-            .child(div().flex_1())
+            .children(account_items)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .gap_0p5()
+                    .when(!shortcuts.is_empty(), |this| {
+                        this.child(nav_heading("Jogando agora").mt_4())
+                    })
+                    .children(shortcuts),
+            )
             .child(nav_item(
                 Route::Settings,
                 IconName::Settings,
@@ -196,6 +226,7 @@ impl Shell {
                 route,
             ))
     }
+
     fn content(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let state = AppState::get(cx);
         let route = state.route;
@@ -283,8 +314,39 @@ fn nav_heading(label: &'static str) -> Div {
         .pt_2()
         .pb_1()
         .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
         .text_color(color(theme::MUTED))
         .child(label)
+}
+
+/// A game being played, one click away from any screen.
+fn game_shortcut(
+    id: i64,
+    game: GameInput,
+    current: Route,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
+    let active = current == Route::Game(id);
+    h_flex()
+        .id(("playing", id as u64))
+        .flex_none()
+        .px_3()
+        .py_1p5()
+        .gap_3()
+        .rounded(px(8.))
+        .cursor_pointer()
+        .text_sm()
+        .when(active, |this| {
+            this.bg(color(theme::RAISED))
+                .text_color(color(theme::STRONG))
+        })
+        .hover(|this| {
+            this.bg(color(theme::SURFACE))
+                .text_color(color(theme::STRONG))
+        })
+        .on_click(move |_, _, cx| AppState::navigate(Route::Game(id), cx))
+        .child(cover(&game, px(24.), cx))
+        .child(div().flex_1().min_w_0().truncate().child(game.title))
 }
 
 fn nav_item(
@@ -297,24 +359,27 @@ fn nav_item(
     let active = target == current;
     h_flex()
         .id(label)
-        .h(px(36.))
+        .flex_none()
+        .h(px(38.))
         .px_3()
         .gap_3()
-        .rounded(px(6.))
+        .rounded(px(8.))
         .cursor_pointer()
-        .text_color(color(if active { theme::TEXT } else { theme::MUTED }))
-        .when(active, |this| {
-            this.bg(color(theme::RAISED))
-                .font_weight(FontWeight::MEDIUM)
-        })
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(color(if active { theme::STRONG } else { theme::MUTED }))
+        .when(active, |this| this.bg(color(theme::PRIMARY).opacity(0.22)))
         .when(!active, |this| {
             this.hover(|this| {
                 this.bg(color(theme::SURFACE))
-                    .text_color(color(theme::TEXT))
+                    .text_color(color(theme::STRONG))
             })
         })
         .on_click(move |_, _, cx| AppState::navigate(target, cx))
-        .child(Icon::new(icon).size_4())
+        .child(
+            Icon::new(icon)
+                .size_4()
+                .when(active, |this| this.text_color(color(theme::ACCENT))),
+        )
         .child(div().flex_1().child(label))
         .children(count.map(|count| {
             div()

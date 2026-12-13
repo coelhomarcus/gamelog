@@ -1,6 +1,8 @@
 //! The whole catalogue, filtered by backlog status.
 
-use gamelog_shared::{GameInput, GameStatus};
+use std::cmp::Reverse;
+
+use gamelog_shared::{Game, GameInput, GameStatus};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -12,12 +14,13 @@ use gpui_kit::{prelude::*, *};
 
 use crate::{
     format,
-    state::{AppState, Route},
-    views::game_form::GameForm,
-    widgets::{chip, cover, empty_state, page_header, status_badge, tag},
+    state::AppState,
+    views::{
+        game_form::GameForm,
+        tiles::{self, PAGE_PADDING, Tile},
+    },
+    widgets::{chip, empty_state, layout_toggle, page_header, sort_menu, toolbar},
 };
-
-const CARD_WIDTH: Pixels = px(148.);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Filter {
@@ -27,29 +30,34 @@ enum Filter {
     Everything,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sort {
+    Added,
+    Title,
+    Released,
+}
+
+const SORTS: [(Sort, &str); 3] = [
+    (Sort::Added, "Adicionados por último"),
+    (Sort::Title, "Título"),
+    (Sort::Released, "Lançamento"),
+];
+
 pub struct LibraryView {
     filter: Filter,
+    sort: Sort,
 }
 
 impl LibraryView {
     pub fn new() -> Self {
         Self {
             filter: Filter::Open,
+            sort: Sort::Added,
         }
     }
-}
 
-impl Render for LibraryView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let state = AppState::get(cx);
-        let total = state.library.games.len();
-        let open = state
-            .library
-            .games
-            .iter()
-            .filter(|game| game.data.status.is_some())
-            .count();
-        let games: Vec<(i64, GameInput)> = state
+    fn tiles(&self, cx: &App) -> Vec<Tile> {
+        let mut games: Vec<&Game> = AppState::get(cx)
             .library
             .games
             .iter()
@@ -58,8 +66,24 @@ impl Render for LibraryView {
                 Filter::Status(status) => game.data.status == Some(status),
                 Filter::Everything => true,
             })
-            .map(|game| (game.id, game.data.clone()))
             .collect();
+        match self.sort {
+            Sort::Added => games.sort_by_key(|game| Reverse((game.created_at, game.id))),
+            Sort::Title => games.sort_by_key(|game| format::fold(&game.data.title)),
+            Sort::Released => games.sort_by_key(|game| Reverse(game.data.release_date)),
+        }
+        games.into_iter().map(Tile::catalogued).collect()
+    }
+
+    fn filters(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let state = AppState::get(cx);
+        let total = state.library.games.len();
+        let open = state
+            .library
+            .games
+            .iter()
+            .filter(|game| game.data.status.is_some())
+            .count();
         let filters: Vec<(Filter, String)> =
             std::iter::once((Filter::Open, format!("Em aberto {open}")))
                 .chain(GameStatus::ALL.into_iter().map(|status| {
@@ -72,8 +96,29 @@ impl Render for LibraryView {
                 }))
                 .chain([(Filter::Everything, format!("Catálogo inteiro {total}"))])
                 .collect();
+        h_flex()
+            .flex_wrap()
+            .gap_2()
+            .children(
+                filters
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (filter, label))| {
+                        chip(("filter", index), label, self.filter == filter).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.filter = filter;
+                                cx.notify();
+                            },
+                        ))
+                    }),
+            )
+    }
+}
 
-        let body = if games.is_empty() {
+impl Render for LibraryView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tiles = self.tiles(cx);
+        let body = if tiles.is_empty() {
             empty_state(
                 IconName::LibraryBig,
                 "Nenhum jogo aqui",
@@ -85,33 +130,23 @@ impl Render for LibraryView {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scrollbar()
-                .child(
-                    h_flex()
-                        .flex_none()
-                        .flex_wrap()
-                        .items_start()
-                        .gap_x_5()
-                        .gap_y_6()
-                        .pb_8()
-                        .children(
-                            games
-                                .into_iter()
-                                .map(|(id, game)| render_card(id, game, cx)),
-                        ),
-                )
+                .px(PAGE_PADDING)
+                .pb_8()
+                .child(tiles::render(tiles, window, cx))
                 .into_any_element()
         };
 
+        let view = cx.entity().downgrade();
         v_flex()
             .size_full()
-            .pt_4()
-            .px_8()
+            .pt_6()
             .gap_5()
             .child(
                 page_header(
                     "Biblioteca",
                     "O que você está jogando, quer jogar ou deixou de lado",
                 )
+                .px(PAGE_PADDING)
                 .child(
                     Button::new("add-game")
                         .primary()
@@ -127,48 +162,21 @@ impl Render for LibraryView {
                 ),
             )
             .child(
-                h_flex().flex_none().flex_wrap().gap_2().children(
-                    filters
-                        .into_iter()
-                        .enumerate()
-                        .map(|(index, (filter, label))| {
-                            chip(("filter", index), label, self.filter == filter).on_click(
-                                cx.listener(move |this, _, _, cx| {
-                                    this.filter = filter;
-                                    cx.notify();
-                                }),
-                            )
-                        }),
-                ),
+                toolbar(
+                    self.filters(cx),
+                    h_flex()
+                        .gap_2()
+                        .child(sort_menu(&SORTS, self.sort, move |sort, cx| {
+                            view.update(cx, |view, cx| {
+                                view.sort = sort;
+                                cx.notify();
+                            })
+                            .ok();
+                        }))
+                        .child(layout_toggle(cx)),
+                )
+                .px(PAGE_PADDING),
             )
             .child(body)
     }
-}
-
-fn render_card(id: i64, game: GameInput, cx: &mut App) -> impl IntoElement + use<> {
-    v_flex()
-        .id(("game", id as u64))
-        .group("card")
-        .w(CARD_WIDTH)
-        .gap_2()
-        .cursor_pointer()
-        .on_click(move |_, _, cx| AppState::navigate(Route::Game(id), cx))
-        .child(cover(&game, CARD_WIDTH, cx).group_hover("card", |this| this.opacity(0.82)))
-        .child(
-            v_flex()
-                .gap_1()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .line_clamp(2)
-                        .child(game.title),
-                )
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .children(game.status.map(status_badge))
-                        .children(game.platform.map(tag)),
-                ),
-        )
 }

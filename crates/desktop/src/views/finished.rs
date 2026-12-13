@@ -1,6 +1,9 @@
 //! "Jogos Zerados": every finished playthrough, grouped by the year it ended.
 
-use chrono::{Datelike, NaiveDate};
+use std::cmp::Reverse;
+
+use chrono::{Datelike, Local, NaiveDate};
+use gamelog_shared::{FinishedEntry, Game};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -14,35 +17,50 @@ use crate::{
     format,
     state::{AppState, Route},
     theme::{self, color},
-    views::finished_form::FinishedForm,
-    widgets::{chip, cover_image, empty_state, page_header, rating_badge, tag},
+    views::{
+        finished_form::FinishedForm,
+        tiles::{self, PAGE_PADDING, Tile},
+    },
+    widgets::{
+        backdrop, chip, empty_state, layout_toggle, no_art, page_header, sort_menu, stars, tag,
+        toolbar,
+    },
 };
 
-const CARD_WIDTH: Pixels = px(148.);
+const BANNER_HEIGHT: Pixels = px(232.);
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Sort {
+    #[default]
+    Date,
+    Rating,
+    Title,
+}
+
+const SORTS: [(Sort, &str); 3] = [
+    (Sort::Date, "Mais recentes"),
+    (Sort::Rating, "Maior nota"),
+    (Sort::Title, "Título"),
+];
 
 #[derive(Default)]
 pub struct FinishedView {
     system: Option<SharedString>,
+    sort: Sort,
 }
 
-/// What a card shows, copied out of the state so rendering can load images.
-struct Card {
-    entry_id: i64,
-    game_id: i64,
-    title: String,
-    cover_url: Option<String>,
-    cover_explicit: bool,
+struct Playthrough {
     finished_on: Option<NaiveDate>,
-    system: Option<String>,
     rating: Option<u8>,
+    tile: Tile,
 }
 
 impl FinishedView {
-    /// Cards in the order of the library: latest finish first.
-    fn cards(&self, cx: &App) -> Vec<Card> {
+    fn playthroughs(&self, cx: &App) -> Vec<Playthrough> {
         let state = AppState::get(cx);
         let games = state.games_by_id();
-        state
+        // The library comes with the latest finish first.
+        let mut found: Vec<Playthrough> = state
             .library
             .finished
             .iter()
@@ -53,32 +71,26 @@ impl FinishedView {
             })
             .filter_map(|entry| {
                 let game = games.get(&entry.data.game_id)?;
-                Some(Card {
-                    entry_id: entry.id,
-                    game_id: game.id,
-                    title: game.data.title.clone(),
-                    cover_url: game.data.cover_url.clone(),
-                    cover_explicit: game.data.cover_explicit,
+                Some(Playthrough {
                     finished_on: entry.data.finished_on,
-                    system: entry.data.platform.clone(),
                     rating: entry.data.rating,
+                    tile: Tile::finished(entry, game),
                 })
             })
-            .collect()
+            .collect();
+        match self.sort {
+            Sort::Date => {}
+            Sort::Rating => found.sort_by_key(|entry| Reverse(entry.rating)),
+            Sort::Title => found.sort_by_key(|entry| format::fold(&entry.tile.title)),
+        }
+        found
     }
-}
 
-impl Render for FinishedView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let state = AppState::get(cx);
-        let total = state.library.finished.len();
-        let systems = state.known_systems();
-        let cards = self.cards(cx);
-
-        let filters = h_flex()
-            .flex_none()
-            .gap_2()
+    fn filters(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let systems = AppState::get(cx).known_systems();
+        h_flex()
             .flex_wrap()
+            .gap_2()
             .child(
                 chip("all-systems", "Todos", self.system.is_none()).on_click(cx.listener(
                     |this, _, _, cx| {
@@ -98,9 +110,16 @@ impl Render for FinishedView {
                     this.system = (!selected).then(|| system.clone());
                     cx.notify();
                 }))
-            }));
+            }))
+    }
+}
 
-        let body = if cards.is_empty() {
+impl Render for FinishedView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let total = AppState::get(cx).library.finished.len();
+        let found = self.playthroughs(cx);
+
+        let body = if found.is_empty() {
             let (title, text) = if total == 0 {
                 (
                     "Nenhum jogo zerado ainda",
@@ -114,60 +133,219 @@ impl Render for FinishedView {
             };
             empty_state(IconName::Trophy, title, text).into_any_element()
         } else {
+            let banner = (self.system.is_none() && self.sort == Sort::Date)
+                .then(|| banner(cx))
+                .flatten();
+            let groups: Vec<Div> = if self.sort == Sort::Date {
+                group_by_year(found)
+                    .into_iter()
+                    .map(|(year, tiles)| {
+                        v_flex()
+                            .flex_none()
+                            .gap_4()
+                            .child(year_heading(year, tiles.len()))
+                            .child(tiles::render(tiles, window, cx))
+                    })
+                    .collect()
+            } else {
+                let tiles = found.into_iter().map(|entry| entry.tile).collect();
+                vec![tiles::render(tiles, window, cx)]
+            };
             v_flex()
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scrollbar()
+                .px(PAGE_PADDING)
                 .gap_8()
                 .pb_8()
-                .children(group_by_year(cards).into_iter().map(|(year, cards)| {
-                    v_flex()
-                        .flex_none()
-                        .gap_4()
-                        .child(year_heading(year, cards.len()))
-                        .child(
-                            h_flex()
-                                .flex_wrap()
-                                .items_start()
-                                .gap_x_5()
-                                .gap_y_6()
-                                .children(cards.into_iter().map(|card| render_card(card, cx))),
-                        )
-                }))
+                .children(banner)
+                .children(groups)
                 .into_any_element()
         };
 
+        let view = cx.entity().downgrade();
         v_flex()
             .size_full()
-            .pt_4()
-            .px_8()
+            .pt_6()
             .gap_5()
             .child(
                 page_header(
                     "Jogos Zerados",
                     format::count(total, "jogo terminado", "jogos terminados"),
                 )
+                .px(PAGE_PADDING)
                 .child(
                     Button::new("add-finished")
                         .primary()
                         .icon(IconName::Plus)
-                        .label("Adicionar zerado")
+                        .label("Registrar zerado")
                         .on_click(|_, window, cx| FinishedForm::open_new(None, window, cx)),
                 ),
             )
-            .child(filters)
+            .child(
+                toolbar(
+                    self.filters(cx),
+                    h_flex()
+                        .gap_2()
+                        .child(sort_menu(&SORTS, self.sort, move |sort, cx| {
+                            view.update(cx, |view, cx| {
+                                view.sort = sort;
+                                cx.notify();
+                            })
+                            .ok();
+                        }))
+                        .child(layout_toggle(cx)),
+                )
+                .px(PAGE_PADDING),
+            )
             .child(body)
     }
 }
 
+/// The last finished game over its own art, next to the totals.
+fn banner(cx: &mut App) -> Option<impl IntoElement + use<>> {
+    let state = AppState::get(cx);
+    let entry: FinishedEntry = state.library.finished.first()?.clone();
+    let game: Game = state.game(entry.data.game_id)?.clone();
+    let this_year = Local::now().year();
+    let in_year = state
+        .library
+        .finished
+        .iter()
+        .filter(|entry| {
+            entry
+                .data
+                .finished_on
+                .is_some_and(|date| date.year() == this_year)
+        })
+        .count();
+    let playing = state.count_with_status(gamelog_shared::GameStatus::Playing);
+    let numbers = [
+        (state.library.finished.len(), "zerados".to_owned()),
+        (in_year, format!("em {this_year}")),
+        (playing, "jogando agora".to_owned()),
+    ];
+
+    let art = backdrop(&game.data, cx);
+    let has_art = art.is_some();
+    let black = color(theme::BACKGROUND);
+    let game_id = game.id;
+    Some(
+        div()
+            .id("banner")
+            .group("banner")
+            .relative()
+            .flex_none()
+            .w_full()
+            .h(BANNER_HEIGHT)
+            .rounded(px(14.))
+            .overflow_hidden()
+            .bg(no_art())
+            .cursor_pointer()
+            .on_click(move |_, _, cx| AppState::navigate(Route::Game(game_id), cx))
+            .children(art.map(|image| {
+                img(image)
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .rounded(px(14.))
+                    .object_fit(ObjectFit::Cover)
+            }))
+            // Keeps the text readable over any art.
+            .when(has_art, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(14.))
+                        .bg(linear_gradient(
+                            90.,
+                            linear_color_stop(black.opacity(0.8), 0.),
+                            linear_color_stop(black.opacity(0.1), 1.),
+                        )),
+                )
+            })
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(14.))
+                    .border_1()
+                    .border_color(color(theme::BORDER))
+                    .group_hover("banner", |this| this.border_color(color(theme::PRIMARY)))
+                    .bg(linear_gradient(
+                        180.,
+                        linear_color_stop(black.opacity(0.), 0.3),
+                        linear_color_stop(black.opacity(0.8), 1.),
+                    )),
+            )
+            .child(
+                h_flex()
+                    .absolute()
+                    .inset_0()
+                    .p_6()
+                    .gap_8()
+                    .items_end()
+                    .justify_between()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(color(theme::ACCENT))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child("Último zerado"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(32.))
+                                    .line_height(px(38.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(color(theme::STRONG))
+                                    .line_clamp(2)
+                                    .child(game.data.title.clone()),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_3()
+                                    .children(entry.data.finished_on.map(format::date))
+                                    .children(format::duration(&entry.data).map(format::days))
+                                    .children(entry.data.platform.clone().map(tag))
+                                    .children(
+                                        entry.data.rating.map(|rating| stars(rating, px(15.))),
+                                    ),
+                            ),
+                    )
+                    .child(h_flex().flex_none().gap_8().children(numbers.map(
+                        |(number, label)| {
+                            v_flex()
+                                .items_end()
+                                .child(
+                                    div()
+                                        .text_size(px(38.))
+                                        .line_height(px(42.))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(color(theme::STRONG))
+                                        .child(number.to_string()),
+                                )
+                                .child(div().text_sm().child(label))
+                        },
+                    ))),
+            ),
+    )
+}
+
 /// The input is already ordered, so equal years are neighbours.
-fn group_by_year(cards: Vec<Card>) -> Vec<(Option<i32>, Vec<Card>)> {
-    let mut groups: Vec<(Option<i32>, Vec<Card>)> = Vec::new();
-    for card in cards {
-        let year = card.finished_on.map(|date| date.year());
+fn group_by_year(entries: Vec<Playthrough>) -> Vec<(Option<i32>, Vec<Tile>)> {
+    let mut groups: Vec<(Option<i32>, Vec<Tile>)> = Vec::new();
+    for entry in entries {
+        let year = entry.finished_on.map(|date| date.year());
         match groups.last_mut() {
-            Some((current, group)) if *current == year => group.push(card),
-            _ => groups.push((year, vec![card])),
+            Some((current, group)) if *current == year => group.push(entry.tile),
+            _ => groups.push((year, vec![entry.tile])),
         }
     }
     groups
@@ -176,59 +354,13 @@ fn group_by_year(cards: Vec<Card>) -> Vec<(Option<i32>, Vec<Card>)> {
 fn year_heading(year: Option<i32>, count: usize) -> impl IntoElement {
     h_flex()
         .gap_3()
-        .items_center()
         .child(
             div()
-                .text_size(px(20.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(color(theme::AMBER))
+                .text_size(px(22.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(color(theme::STRONG))
                 .child(year.map_or_else(|| "Sem data".to_owned(), |year| year.to_string())),
         )
-        .child(
-            div()
-                .text_color(color(theme::MUTED))
-                .child(format::count(count, "jogo", "jogos")),
-        )
+        .child(tag(count.to_string()))
         .child(div().flex_1().h(px(1.)).bg(color(theme::BORDER)))
-}
-
-fn render_card(card: Card, cx: &mut App) -> impl IntoElement + use<> {
-    let game_id = card.game_id;
-    v_flex()
-        .id(("finished", card.entry_id as u64))
-        .group("card")
-        .w(CARD_WIDTH)
-        .gap_2()
-        .cursor_pointer()
-        .on_click(move |_, _, cx| AppState::navigate(Route::Game(game_id), cx))
-        .child(
-            cover_image(
-                &card.title,
-                card.cover_url.as_deref(),
-                card.cover_explicit,
-                CARD_WIDTH,
-                cx,
-            )
-            .group_hover("card", |this| this.opacity(0.82)),
-        )
-        .child(
-            v_flex()
-                .gap_1()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .line_clamp(2)
-                        .child(card.title),
-                )
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .text_xs()
-                        .text_color(color(theme::MUTED))
-                        .children(card.finished_on.map(format::short_date))
-                        .children(card.system.map(tag))
-                        .children(card.rating.map(rating_badge)),
-                ),
-        )
 }

@@ -1,7 +1,7 @@
 //! Text shown to the user, in Brazilian Portuguese.
 
 use chrono::{Datelike, NaiveDate};
-use gamelog_shared::{AccountList, GameStatus, Platform, Provider};
+use gamelog_shared::{AccountList, FinishedInput, GameStatus, Platform, Provider};
 
 pub const MONTHS: [&str; 12] = [
     "jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez",
@@ -94,6 +94,15 @@ pub fn count(count: usize, singular: &str, plural: &str) -> String {
 pub fn days_between(start: NaiveDate, finish: NaiveDate) -> Option<i64> {
     let days = (finish - start).num_days() + 1;
     (days > 0).then_some(days)
+}
+
+/// [`days_between`] the start and the end of a playthrough, when both are known.
+pub fn duration(entry: &FinishedInput) -> Option<i64> {
+    days_between(entry.started_on?, entry.finished_on?)
+}
+
+pub fn days(days: i64) -> String {
+    count(days as usize, "dia", "dias")
 }
 
 /// Case-insensitive search that ignores the accents of Portuguese and romanised titles.
