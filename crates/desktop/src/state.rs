@@ -838,8 +838,11 @@ impl AppState {
                 for (session, answer) in answers {
                     match answer {
                         Ok(recorded) => edits.push(Edit::Session(recorded)),
-                        // The game left the catalogue: nowhere to keep it.
-                        Err(ApiError::NotFound | ApiError::Rejected(_)) => {}
+                        // The game left the catalogue: nowhere to keep it. A server older than the
+                        // sessions answers the same, so the library has the last word.
+                        Err(ApiError::NotFound) if this.game(session.game_id).is_none() => {}
+                        // Refused as it is, it would be refused again.
+                        Err(ApiError::Rejected(_)) => {}
                         Err(_) => continue,
                     }
                     this.journal.unsent.retain(|unsent| *unsent != session);
