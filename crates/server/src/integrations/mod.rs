@@ -7,14 +7,15 @@ mod steam;
 mod steamgriddb;
 mod vndb;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gamelog_shared::{
-    AccountList, AchievementReport, AchievementSet, Artwork, ArtworkKind, IntegrationStatus,
-    Platform, PlatformGame, Provider, SearchResult, StorePrice, TimeToBeat,
+    AccountList, AccountProfile, AchievementReport, AchievementSet, Artwork, ArtworkKind,
+    IntegrationStatus, Platform, PlatformGame, Provider, SearchResult, StorePrice, TimeToBeat,
 };
 use reqwest::{Client, RequestBuilder, redirect};
 use serde::de::DeserializeOwned;
+use tokio::sync::Mutex;
 
 use crate::{
     config::Credentials,
@@ -30,6 +31,16 @@ fn seconds<T: TryInto<u32>>(value: Option<T>) -> Option<u32> {
         .filter(|seconds| *seconds > 0)
 }
 
+/// Who an account is: its name and picture, as the provider shows them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Profile {
+    pub name: String,
+    pub avatar_url: Option<String>,
+}
+
+/// How long a full set of account profiles is kept.
+const PROFILE_LIFETIME: Duration = Duration::from_secs(6 * 60 * 60);
+
 /// Base URLs, replaced by a mock server in tests.
 #[derive(Clone)]
 pub struct Endpoints {
@@ -40,6 +51,8 @@ pub struct Endpoints {
     pub steam_api: String,
     pub psn_auth: String,
     pub psn_api: String,
+    /// Says which account the PlayStation sign-in belongs to.
+    pub psn_account: String,
     pub psn_store: String,
     pub steamgriddb: String,
     pub hltb: String,
@@ -55,6 +68,7 @@ impl Default for Endpoints {
             steam_api: "https://api.steampowered.com".into(),
             psn_auth: "https://ca.account.sony.com/api/authz/v3/oauth".into(),
             psn_api: "https://m.np.playstation.com/api".into(),
+            psn_account: "https://dms.api.playstation.com/api".into(),
             psn_store: "https://web.np.playstation.com/api/graphql/v1".into(),
             steamgriddb: "https://www.steamgriddb.com/api/v2".into(),
             hltb: "https://howlongtobeat.com".into(),
@@ -73,6 +87,7 @@ impl Endpoints {
             steam_api: format!("{base}/steam_api"),
             psn_auth: format!("{base}/psn_auth"),
             psn_api: format!("{base}/psn_api"),
+            psn_account: format!("{base}/psn_account"),
             psn_store: format!("{base}/psn_store"),
             steamgriddb: format!("{base}/steamgriddb"),
             hltb: format!("{base}/hltb"),
@@ -106,6 +121,8 @@ pub struct Integrations {
     playstation: playstation::PlayStation,
     steamgriddb: steamgriddb::SteamGridDb,
     hltb: hltb::Hltb,
+    /// Profiles change rarely, and the PlayStation one costs a sign-in.
+    profiles: Mutex<Option<(Instant, Vec<AccountProfile>)>>,
 }
 
 impl Integrations {
@@ -140,6 +157,7 @@ impl Integrations {
                 no_redirect,
                 endpoints.psn_auth,
                 endpoints.psn_api,
+                endpoints.psn_account,
                 endpoints.psn_store,
                 credentials.playstation,
             ),
@@ -149,6 +167,7 @@ impl Integrations {
                 credentials.steamgriddb_key,
             ),
             hltb: hltb::Hltb::new(http, endpoints.hltb),
+            profiles: Mutex::new(None),
         })
     }
 
@@ -201,6 +220,54 @@ impl Integrations {
     /// Games of HowLongToBeat that may be the one searched for, with their times.
     pub async fn search_hltb(&self, query: &str) -> Result<Vec<HltbGame>> {
         self.hltb.search(query).await
+    }
+
+    /// Name and avatar of each configured account that has them. An account that fails is left
+    /// out and asked again next time; a full answer is kept for a while.
+    pub async fn profiles(&self) -> Vec<AccountProfile> {
+        let mut cached = self.profiles.lock().await;
+        if let Some((fetched, profiles)) = cached.as_ref()
+            && fetched.elapsed() < PROFILE_LIFETIME
+        {
+            return profiles.clone();
+        }
+        let (steam, playstation) = futures_util::join!(
+            async {
+                match self.steam.is_configured() {
+                    true => Some(self.steam.profile().await),
+                    false => None,
+                }
+            },
+            async {
+                match self.playstation.is_configured() {
+                    true => Some(self.playstation.profile().await),
+                    false => None,
+                }
+            },
+        );
+        let mut profiles = Vec::new();
+        let mut complete = true;
+        for (platform, result) in [
+            (Platform::Steam, steam),
+            (Platform::Playstation, playstation),
+        ] {
+            let Some(result) = result else { continue };
+            match result {
+                Ok(profile) => profiles.push(AccountProfile {
+                    platform,
+                    name: profile.name,
+                    avatar_url: profile.avatar_url,
+                }),
+                Err(error) => {
+                    complete = false;
+                    tracing::warn!(%error, "could not read an account profile");
+                }
+            }
+        }
+        if complete {
+            *cached = Some((Instant::now(), profiles.clone()));
+        }
+        profiles
     }
 
     /// Achievements and trophies of the account games linked to one catalogue game. An account

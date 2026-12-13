@@ -424,6 +424,14 @@ pub struct AchievementReport {
     pub errors: Vec<String>,
 }
 
+/// Who the user is on a connected account, for the sidebar.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AccountProfile {
+    pub platform: Platform,
+    pub name: String,
+    pub avatar_url: Option<String>,
+}
+
 /// What a game costs on Steam now, in cents of `currency`. Free games have none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorePrice {

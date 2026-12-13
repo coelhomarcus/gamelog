@@ -13,7 +13,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
-use super::{AccountGames, fetch_json};
+use super::{AccountGames, Profile, fetch_json};
 use crate::{
     config::PlayStationCredentials,
     error::{Error, Result},
@@ -109,6 +109,7 @@ pub struct PlayStation {
     http: Client,
     auth: String,
     api: String,
+    account: String,
     store: String,
     credentials: Option<PlayStationCredentials>,
 }
@@ -228,6 +229,7 @@ impl PlayStation {
         http: Client,
         auth: String,
         api: String,
+        account: String,
         store: String,
         credentials: Option<PlayStationCredentials>,
     ) -> Self {
@@ -235,6 +237,7 @@ impl PlayStation {
             http,
             auth,
             api,
+            account,
             store,
             credentials,
         }
@@ -708,5 +711,65 @@ impl PlayStation {
                 }
             })
             .collect())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MyAccount {
+    account_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UserProfile {
+    online_id: String,
+    #[serde(default)]
+    avatars: Vec<Avatar>,
+}
+
+#[derive(Deserialize)]
+struct Avatar {
+    size: String,
+    url: String,
+}
+
+impl PlayStation {
+    /// The online id and avatar of the signed-in account. The profile service wants the account
+    /// id, which only the device service knows.
+    pub async fn profile(&self) -> Result<Profile> {
+        let credentials = self
+            .credentials
+            .as_ref()
+            .ok_or(Error::NotConfigured(NAME))?;
+        let token = self.sign_in(&credentials.npsso).await?;
+        let account: MyAccount = fetch_json(
+            NAME,
+            self.http
+                .get(format!("{}/v1/devices/accounts/me", self.account))
+                .bearer_auth(&token),
+        )
+        .await?;
+        let profile: UserProfile = fetch_json(
+            NAME,
+            self.http
+                .get(format!(
+                    "{}/userProfile/v1/internal/users/{}/profiles",
+                    self.api, account.account_id
+                ))
+                .bearer_auth(&token),
+        )
+        .await?;
+        // The largest picture: the sidebar shows it small, but on screens of any density.
+        let rank = |size: &str| ["xl", "l", "m", "s"].iter().position(|s| *s == size);
+        let avatar_url = profile
+            .avatars
+            .into_iter()
+            .min_by_key(|avatar| rank(&avatar.size).unwrap_or(usize::MAX))
+            .map(|avatar| avatar.url);
+        Ok(Profile {
+            name: profile.online_id,
+            avatar_url,
+        })
     }
 }

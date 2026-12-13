@@ -18,9 +18,9 @@ use gamelog_server::{
     routes::{AppState, router},
 };
 use gamelog_shared::{
-    AccountList, AchievementReport, Artwork, Backup, FinishedEntry, Game, GameStatus, Library,
-    MatchReport, Platform, PlatformGame, SearchResult, StorePrice, SyncReport, TimeSource,
-    TimeToBeat, TrophyGrade,
+    AccountList, AccountProfile, AchievementReport, Artwork, Backup, FinishedEntry, Game,
+    GameStatus, Library, MatchReport, Platform, PlatformGame, SearchResult, StorePrice, SyncReport,
+    TimeSource, TimeToBeat, TrophyGrade,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -1404,4 +1404,59 @@ async fn rejects_a_broken_backup_and_keeps_the_catalogue() {
     let mut after: Backup = app.ok(Method::GET, "/api/backup", Value::Null).await;
     after.created_at = backup.created_at;
     assert_eq!(after, backup);
+}
+
+#[tokio::test]
+async fn account_profiles_come_from_steam_and_playstation() {
+    let app = TestApp::new().await;
+    app.mock_psn().await;
+    Mock::given(method("GET"))
+        .and(path("/steam_api/ISteamUser/GetPlayerSummaries/v2/"))
+        .and(query_param("key", "steam-key"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "response": {
+            "players": [{ "personaname": "marcus", "avatarfull": "https://avatars/steam.jpg" }]
+        } })),
+        )
+        .expect(1)
+        .mount(&app.providers)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/psn_account/v1/devices/accounts/me"))
+        .and(has_header("authorization", "Bearer jwt"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "accountId": "123456789" })))
+        .mount(&app.providers)
+        .await;
+    app.mock(
+        "GET",
+        "/psn_api/userProfile/v1/internal/users/123456789/profiles",
+        json!({ "onlineId": "marcus_psn", "avatars": [
+            { "size": "s", "url": "https://avatars/psn-s.png" },
+            { "size": "xl", "url": "https://avatars/psn-xl.png" }
+        ] }),
+    )
+    .await;
+
+    let profiles: Vec<AccountProfile> = app
+        .ok(Method::GET, "/api/accounts/profiles", Value::Null)
+        .await;
+    assert_eq!(
+        profiles,
+        [
+            AccountProfile {
+                platform: Platform::Steam,
+                name: "marcus".into(),
+                avatar_url: Some("https://avatars/steam.jpg".into()),
+            },
+            AccountProfile {
+                platform: Platform::Playstation,
+                name: "marcus_psn".into(),
+                avatar_url: Some("https://avatars/psn-xl.png".into()),
+            },
+        ]
+    );
+    // Kept for a while: Steam is asked once.
+    let _: Vec<AccountProfile> = app
+        .ok(Method::GET, "/api/accounts/profiles", Value::Null)
+        .await;
 }

@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::Mutex;
 
-use super::{AccountGames, fetch_json};
+use super::{AccountGames, Profile, fetch_json};
 use crate::{
     config::SteamCredentials,
     error::{Error, Result},
@@ -666,5 +666,47 @@ impl Steam {
                 }
             })
             .collect())
+    }
+}
+
+#[derive(Deserialize)]
+struct PlayerSummaries {
+    #[serde(default)]
+    players: Vec<PlayerSummary>,
+}
+
+#[derive(Deserialize)]
+struct PlayerSummary {
+    personaname: String,
+    avatarfull: Option<String>,
+}
+
+impl Steam {
+    /// The persona name and avatar of `STEAM_ID`.
+    pub async fn profile(&self) -> Result<Profile> {
+        let credentials = self
+            .credentials
+            .as_ref()
+            .ok_or(Error::NotConfigured(NAME))?;
+        let reply: Envelope<PlayerSummaries> = fetch_json(
+            NAME,
+            self.http
+                .get(format!("{}/ISteamUser/GetPlayerSummaries/v2/", self.api))
+                .query(&[
+                    ("key", credentials.api_key.as_str()),
+                    ("steamids", credentials.steam_id.as_str()),
+                ]),
+        )
+        .await?;
+        let player = reply
+            .response
+            .players
+            .into_iter()
+            .next()
+            .ok_or_else(|| Error::upstream(NAME, "no profile for STEAM_ID"))?;
+        Ok(Profile {
+            name: player.personaname,
+            avatar_url: player.avatarfull,
+        })
     }
 }
