@@ -1,7 +1,7 @@
 //! End-to-end tests of the HTTP API against mocked providers and a real PostgreSQL, whose
 //! address comes from `TEST_DATABASE_URL` (environment or `.env`).
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use axum::{
     Router,
@@ -1186,4 +1186,42 @@ async fn trophies_are_found_by_title_id_when_the_names_differ() {
     let trophy = &report.sets[0].achievements[0];
     assert_eq!(trophy.grade, Some(TrophyGrade::Gold));
     assert!(!trophy.unlocked);
+}
+
+#[tokio::test]
+async fn steam_images_follow_the_store_paths() {
+    let app = TestApp::new().await;
+    app.mock_steam(
+        json!([{ "appid": 10, "name": "PEAK" }, { "appid": 20, "name": "Old" }]),
+        json!({}),
+    )
+    .await;
+    app.mock(
+        "GET",
+        "/steam_api/IStoreBrowseService/GetItems/v1",
+        json!({ "response": { "store_items": [{ "appid": 10, "assets": {
+            "asset_url_format": "steam/apps/10/abc123/${FILENAME}?t=7",
+            "header": "header.jpg"
+        } }] } }),
+    )
+    .await;
+    let _: Value = app
+        .ok(Method::POST, "/api/platform-games/sync/steam", Value::Null)
+        .await;
+    let images: HashMap<String, Option<String>> = app
+        .library()
+        .await
+        .platform_games
+        .into_iter()
+        .map(|game| (game.external_id, game.image_url))
+        .collect();
+    let base = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps";
+    assert_eq!(
+        images["10"].as_deref(),
+        Some(format!("{base}/10/abc123/header.jpg?t=7").as_str())
+    );
+    assert_eq!(
+        images["20"].as_deref(),
+        Some(format!("{base}/20/header.jpg").as_str())
+    );
 }

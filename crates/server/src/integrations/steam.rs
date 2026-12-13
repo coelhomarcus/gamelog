@@ -249,6 +249,32 @@ impl Steam {
         Ok(app_ids.iter().filter_map(|id| by_id.remove(id)).collect())
     }
 
+    /// Newer games keep their art under a hashed path, so the plain address is a 404 for them.
+    /// The store says where each one is. A game the store does not answer for keeps the plain
+    /// address, which is right for most older games.
+    async fn use_store_headers(&self, games: &mut [PlatformGame]) {
+        let ids: Vec<i64> = games
+            .iter()
+            .filter(|game| game.list != AccountList::Wishlist)
+            .filter_map(|game| game.external_id.parse().ok())
+            .collect();
+        let mut headers: HashMap<String, String> = HashMap::new();
+        for chunk in ids.chunks(DETAILS_CHUNK) {
+            let Ok(items) = self.store_items(chunk).await else {
+                continue;
+            };
+            headers.extend(items.into_iter().filter_map(|item| {
+                let header = item.assets.as_ref().and_then(|a| a.header.as_ref());
+                Some((item.appid?.to_string(), item.asset(header)?))
+            }));
+        }
+        for game in games {
+            if let Some(url) = headers.remove(&game.external_id) {
+                game.image_url = Some(url);
+            }
+        }
+    }
+
     async fn store_items(&self, app_ids: &[i64]) -> Result<Vec<StoreItem>> {
         if app_ids.is_empty() {
             return Ok(vec![]);
@@ -349,6 +375,7 @@ impl Steam {
             }
             Err(error) => Some(error.to_string()),
         };
+        self.use_store_headers(&mut games).await;
         Ok(AccountGames {
             games,
             wishlist_error: None,
