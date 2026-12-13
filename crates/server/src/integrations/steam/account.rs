@@ -6,7 +6,7 @@ use chrono::DateTime;
 use gamelog_shared::{AccountList, Achievement, Platform, PlatformGame};
 use serde::Deserialize;
 
-use super::{ASSET_BASE, DETAILS_CHUNK, Envelope, NAME, Steam};
+use super::{ASSET_BASE, DETAILS_CHUNK, Envelope, NAME, Steam, store::StoreItem};
 use crate::{
     config::SteamCredentials,
     error::{Error, Result},
@@ -91,7 +91,7 @@ impl Steam {
                 .into_iter()
                 .filter(|game| !known.contains(&game.external_id)),
         );
-        self.use_store_headers(&mut games).await;
+        self.use_store(&mut games).await;
         Ok(AccountGames {
             games,
             unread_wishes,
@@ -125,8 +125,14 @@ impl Steam {
         for chunk in ids.chunks(DETAILS_CHUNK) {
             items.extend(self.store_items(chunk).await?);
         }
+        // Software can be wished for too. Known for what it is, it is read, not missing.
+        let software: HashSet<String> = (items.iter())
+            .filter(|item| !item.is_game())
+            .filter_map(|item| Some(item.appid?.to_string()))
+            .collect();
         let games: Vec<PlatformGame> = items
             .into_iter()
+            .filter(StoreItem::is_game)
             .filter_map(|item| {
                 let id = item.appid?;
                 let header = item.assets.as_ref().and_then(|a| a.header.as_ref());
@@ -147,7 +153,7 @@ impl Steam {
         let unread = ids
             .iter()
             .map(i64::to_string)
-            .filter(|id| !read.contains(id.as_str()))
+            .filter(|id| !read.contains(id.as_str()) && !software.contains(id))
             .collect();
         Ok((games, unread))
     }

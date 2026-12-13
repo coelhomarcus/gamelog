@@ -44,6 +44,9 @@ struct StoreItems {
 pub(super) struct StoreItem {
     pub(super) appid: Option<i64>,
     pub(super) name: Option<String>,
+    /// What the store sells it as: a game, a demo, software, a video, a soundtrack...
+    #[serde(rename = "type")]
+    kind: Option<u8>,
     basic_info: Option<BasicInfo>,
     pub(super) assets: Option<Assets>,
     release: Option<Release>,
@@ -204,27 +207,37 @@ impl Steam {
     /// Newer games keep their art under a hashed path, so the plain address is a 404 for them.
     /// The store says where each one is. A game the store does not answer for keeps the plain
     /// address, which is right for most older games.
-    pub(super) async fn use_store_headers(&self, games: &mut [PlatformGame]) {
+    ///
+    /// The store also says what each app is, and Steam lists software the user owns among the
+    /// games: what the store sells as something else is left out.
+    pub(super) async fn use_store(&self, games: &mut Vec<PlatformGame>) {
         let ids: Vec<i64> = games
             .iter()
             .filter(|game| game.list != AccountList::Wishlist)
             .filter_map(|game| game.external_id.parse().ok())
             .collect();
         let mut headers: HashMap<String, String> = HashMap::new();
+        let mut not_games: HashSet<String> = HashSet::new();
         for chunk in ids.chunks(DETAILS_CHUNK) {
             let Ok(items) = self.store_items(chunk).await else {
                 continue;
             };
+            not_games.extend(
+                (items.iter())
+                    .filter(|item| !item.is_game())
+                    .filter_map(|item| Some(item.appid?.to_string())),
+            );
             headers.extend(items.into_iter().filter_map(|item| {
                 let header = item.assets.as_ref().and_then(|a| a.header.as_ref());
                 Some((item.appid?.to_string(), item.asset(header)?))
             }));
         }
-        for game in games {
+        for game in games.iter_mut() {
             if let Some(url) = headers.remove(&game.external_id) {
                 game.image_url = Some(url);
             }
         }
+        games.retain(|game| !not_games.contains(&game.external_id));
     }
 
     pub(super) async fn store_items(&self, app_ids: &[i64]) -> Result<Vec<StoreItem>> {
@@ -377,6 +390,14 @@ impl Steam {
 }
 
 impl StoreItem {
+    /// A game, or what is played as one: a demo, a mod or a playtest. Without a type, as for an app
+    /// the store no longer lists, it is taken for a game, as Steam listed it with the games.
+    pub(super) fn is_game(&self) -> bool {
+        // Steam's `EStoreAppType`: game, demo, mod, and beta (a playtest).
+        const PLAYED: [u8; 4] = [0, 1, 2, 12];
+        self.kind.is_none_or(|kind| PLAYED.contains(&kind))
+    }
+
     pub(super) fn asset(&self, file: Option<&String>) -> Option<String> {
         let format = self.assets.as_ref()?.asset_url_format.as_ref()?;
         Some(format!(

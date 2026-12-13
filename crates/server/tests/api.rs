@@ -1702,6 +1702,43 @@ async fn steam_images_follow_the_store_paths() {
     );
 }
 
+/// Steam lists the software the user owns among the games. What the store sells as something
+/// else is left out; what it no longer lists is kept, as most of it is old games.
+#[tokio::test]
+async fn steam_sync_leaves_software_out() {
+    let app = TestApp::new().await;
+    app.mock_steam(
+        json!([
+            { "appid": 10, "name": "PEAK" },
+            { "appid": 431960, "name": "Wallpaper Engine" },
+            { "appid": 20, "name": "Delisted" }
+        ]),
+        json!({}),
+    )
+    .await;
+    app.mock(
+        "GET",
+        "/steam_api/IStoreBrowseService/GetItems/v1",
+        json!({ "response": { "store_items": [
+            { "appid": 10, "type": 0 },
+            { "appid": 431960, "type": 6 }
+        ] } }),
+    )
+    .await;
+    let _: Value = app
+        .ok(Method::POST, "/api/platform-games/sync/steam", Value::Null)
+        .await;
+    let mut names: Vec<String> = app
+        .library()
+        .await
+        .platform_games
+        .into_iter()
+        .map(|game| game.name)
+        .collect();
+    names.sort();
+    assert_eq!(names, ["Delisted", "PEAK"]);
+}
+
 #[tokio::test]
 async fn steam_sync_asks_for_free_licences_and_unvetted_apps() {
     let app = TestApp::new().await;
