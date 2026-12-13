@@ -7,7 +7,7 @@ use gpui_kit::{prelude::*, *};
 
 use crate::{
     format,
-    state::{AppState, add_to_catalogue, change, set_hidden},
+    state::{AppState, add_to_catalogue, change, install_on_steam, play_on_steam, set_hidden},
 };
 
 /// What a tile stands for, by id. The menu reads the rest from the state when it opens, so that
@@ -71,6 +71,35 @@ impl TileMenu {
         });
 
         let mut menu = menu.min_w(px(200.));
+        // The Steam app the tile stands for, through the catalogue or straight from the account.
+        let steam = game
+            .as_ref()
+            .and_then(|game| Some((state.steam_app_of(game.id)?, game.data.title.clone())))
+            .or_else(|| {
+                let account = account.as_ref().filter(|a| a.platform == Platform::Steam)?;
+                Some((account.external_id.parse().ok()?, account.name.clone()))
+            });
+        if let Some((app_id, name)) = steam {
+            if state.installed.contains_key(&app_id) {
+                menu = menu
+                    .item(
+                        PopupMenuItem::new("Jogar").icon(IconName::Play).on_click(
+                            move |_, window, cx| play_on_steam(app_id, &name, window, cx),
+                        ),
+                    )
+                    .separator();
+            } else if state.can_install(app_id) {
+                menu = menu
+                    .item(
+                        PopupMenuItem::new("Instalar na Steam")
+                            .icon(IconName::Download)
+                            .on_click(move |_, window, cx| {
+                                install_on_steam(app_id, &name, window, cx);
+                            }),
+                    )
+                    .separator();
+            }
+        }
         if let Some(game) = game {
             let current = game.data.status;
             menu = menu.submenu_with_icon(

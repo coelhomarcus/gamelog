@@ -7,6 +7,7 @@ mod config;
 mod edit;
 mod format;
 mod images;
+mod launcher;
 mod shell;
 mod state;
 mod systems;

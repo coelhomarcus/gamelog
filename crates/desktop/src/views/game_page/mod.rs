@@ -17,7 +17,7 @@ use crate::{
     edit::Edit,
     format,
     shell::page_width,
-    state::{AppState, Loaded, Presentation, change},
+    state::{AppState, Loaded, Presentation, change, install_on_steam, play_on_steam},
     theme::{self, TypeScale as _, color},
     views::{
         artwork_picker::ArtworkPicker, finished_form::FinishedForm, friends, game_form::GameForm,
@@ -278,6 +278,7 @@ fn side(game: &Game, finished: &[FinishedEntry], cx: &mut App) -> impl IntoEleme
         .w(SIDE_WIDTH)
         .gap_3()
         .child(image)
+        .children(launch(game, cx))
         .child(
             panel()
                 .p_3()
@@ -311,6 +312,47 @@ fn side(game: &Game, finished: &[FinishedEntry], cx: &mut App) -> impl IntoEleme
                 .child(status_picker(game)),
         )
         .child(tools(game))
+}
+
+/// "Jogar" when Steam has the game on this computer, "Instalar" when it could. Nothing for a game
+/// Steam does not have.
+fn launch(game: &Game, cx: &App) -> Option<AnyElement> {
+    let state = AppState::get(cx);
+    let name = game.data.title.clone();
+    if let Some(installed) = state.installed_of(game.id) {
+        let app_id = installed.app_id;
+        let mut details = vec![format!("Instalado · {}", format::bytes(installed.size))];
+        if installed.is_pending {
+            details.push("a Steam atualiza antes de abrir".to_owned());
+        }
+        let play = Button::new("play")
+            .primary()
+            .w_full()
+            .icon(IconName::Play)
+            .label("Jogar")
+            .on_click(move |_, window, cx| play_on_steam(app_id, &name, window, cx));
+        let details = div()
+            .text_xs()
+            .text_center()
+            .text_color(color(theme::MUTED))
+            .child(details.join(" · "));
+        return Some(
+            v_flex()
+                .gap_1p5()
+                .child(play)
+                .child(details)
+                .into_any_element(),
+        );
+    }
+    let app_id = state
+        .steam_app_of(game.id)
+        .filter(|id| state.can_install(*id))?;
+    let install = Button::new("install")
+        .w_full()
+        .icon(IconName::Download)
+        .label("Instalar na Steam")
+        .on_click(move |_, window, cx| install_on_steam(app_id, &name, window, cx));
+    Some(install.into_any_element())
 }
 
 /// Changes the status in one click. Clicking the current one clears it.

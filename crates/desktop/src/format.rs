@@ -164,6 +164,23 @@ pub fn hours(seconds: u32) -> String {
     }
 }
 
+/// A size on disk as Windows shows it, in powers of 1024 and with a decimal comma: "22,3 GB".
+pub fn bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut size = bytes as f64;
+    let mut unit = 0;
+    while size >= 1024.0 && unit < UNITS.len() - 1 {
+        size /= 1024.0;
+        unit += 1;
+    }
+    let shown = if unit == 0 || size >= 100.0 {
+        format!("{size:.0}")
+    } else {
+        format!("{size:.1}").replace('.', ",")
+    };
+    format!("{shown} {}", UNITS[unit])
+}
+
 pub fn count(count: usize, singular: &str, plural: &str) -> String {
     format!("{count} {}", if count == 1 { singular } else { plural })
 }
@@ -256,6 +273,13 @@ pub fn looks_english(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shows_sizes_on_disk() {
+        assert_eq!(bytes(512), "512 B");
+        assert_eq!(bytes(23_972_777_816), "22,3 GB");
+        assert_eq!(bytes(150 * 1024 * 1024), "150 MB");
+    }
 
     #[test]
     fn tells_english_from_portuguese() {

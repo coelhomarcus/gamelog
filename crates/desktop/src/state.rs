@@ -14,14 +14,18 @@ use gamelog_shared::{
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task, Window};
 
 use crate::{
-    api::{Api, ApiError, ApiResult, Subject},
+    api::{Api, ApiError, ApiResult, Subject, runtime},
     config::{self, Config},
     edit::{self, Edit, IntoEdits},
-    format, toast,
+    format,
+    launcher::{self, Installed, InstalledGames},
+    toast,
 };
 
 /// The server keeps its answer for a little less.
 const FRIENDS_INTERVAL: Duration = Duration::from_secs(60);
+/// How often the Steam libraries are read again, to see games installed or removed meanwhile.
+const INSTALLED_INTERVAL: Duration = Duration::from_secs(30);
 /// What the friends played lately is asked again after this, at the next reload. The server keeps
 /// it for as long.
 const TRENDING_LIFETIME: Duration = Duration::from_secs(60 * 60);
@@ -162,6 +166,9 @@ pub struct AppState {
     pub owners: HashMap<i64, Loaded<Vec<FriendOwner>>>,
     /// What the Steam friends played lately, and when it was asked. Only in memory.
     pub trending: Option<(Instant, Loaded<Vec<TrendingGame>>)>,
+    /// The Steam games on this computer, by app id. Empty until the first reading, and on a
+    /// computer without Steam.
+    pub installed: InstalledGames,
     /// Grows whenever the library or the prices change, so that what is worked out from them
     /// can be kept until then.
     pub revision: u64,
@@ -208,12 +215,14 @@ impl AppState {
             recommendations: None,
             owners: HashMap::new(),
             trending: None,
+            installed: InstalledGames::new(),
             revision: 0,
             api,
         });
         state.update(cx, |state, cx| {
             state.reload(cx);
             state.watch_friends(cx);
+            state.watch_installed(cx);
         });
         cx.set_global(GlobalState(state));
     }
@@ -243,6 +252,7 @@ impl AppState {
             recommendations: None,
             owners: HashMap::new(),
             trending: None,
+            installed: InstalledGames::new(),
             revision: 0,
             api: None,
         }
@@ -677,6 +687,30 @@ impl AppState {
     }
 
     /// Keeps the friends up to date for as long as the app runs.
+    /// Reads what Steam has installed now and then. Reading takes a few small files, and Steam
+    /// tells nobody when it installs a game.
+    fn watch_installed(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(installed) = runtime().spawn_blocking(launcher::scan).await else {
+                    return;
+                };
+                let updated = this.update(cx, |this, cx| {
+                    if this.installed != installed {
+                        this.installed = installed;
+                        this.revision += 1;
+                        cx.notify();
+                    }
+                });
+                if updated.is_err() {
+                    return;
+                }
+                cx.background_executor().timer(INSTALLED_INTERVAL).await;
+            }
+        })
+        .detach();
+    }
+
     fn watch_friends(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
@@ -872,6 +906,21 @@ impl AppState {
             .filter(move |entry| entry.data.game_id == game_id)
     }
 
+    /// The copy of a catalogue game Steam has on this computer.
+    pub fn installed_of(&self, game_id: i64) -> Option<&Installed> {
+        self.installed.get(&self.steam_app_of(game_id)?)
+    }
+
+    /// Steam would install `app_id`: the account owns it, or the Steam family lends it.
+    pub fn can_install(&self, app_id: i64) -> bool {
+        let id = app_id.to_string();
+        self.library.platform_games.iter().any(|game| {
+            game.platform == Platform::Steam
+                && game.external_id == id
+                && game.list != AccountList::Wishlist
+        })
+    }
+
     pub fn platform_games_of(&self, game_id: i64) -> impl Iterator<Item = &PlatformGame> {
         self.library
             .platform_games
@@ -1055,6 +1104,18 @@ pub fn set_hidden(game: &PlatformGame, hidden: bool, window: &mut Window, cx: &m
         let undo = move |window: &mut Window, cx: &mut App| set_hidden(&shown, false, window, cx);
         toast::success_with_undo(message, undo, window, cx);
     });
+}
+
+/// Starts a game through Steam, which first updates it if it has to.
+pub fn play_on_steam(app_id: i64, name: &str, window: &mut Window, cx: &mut App) {
+    cx.open_url(&launcher::play_url(app_id));
+    toast::success(format!("Abrindo {name} na Steam"), window, cx);
+}
+
+/// Asks Steam to install a game. Steam asks where, and shows the download.
+pub fn install_on_steam(app_id: i64, name: &str, window: &mut Window, cx: &mut App) {
+    cx.open_url(&launcher::install_url(app_id));
+    toast::success(format!("A Steam vai instalar {name}"), window, cx);
 }
 
 pub fn notify_error(message: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
