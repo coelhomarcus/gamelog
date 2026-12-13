@@ -2,7 +2,7 @@
 
 use std::cmp::Reverse;
 
-use gamelog_shared::{Game, GameInput, GameStatus};
+use gamelog_shared::{Game, GameStatus};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -14,7 +14,7 @@ use crate::{
     format,
     state::{AppState, Shelf},
     views::{
-        game_form::GameForm,
+        add_game::AddGame,
         tiles::{self, PAGE_PADDING, Tile},
     },
     widgets::{chip, empty_state, layout_toggle, page_header, scroll_area, sort_menu, toolbar},
@@ -195,13 +195,9 @@ impl Render for ShelfView {
                         Button::new("add-game")
                             .primary()
                             .icon(IconName::Plus)
-                            .label("Adicionar manualmente")
+                            .label("Adicionar jogo")
                             .on_click(move |_, window, cx| {
-                                let game = GameInput {
-                                    status: Some(shelf.status_of_new()),
-                                    ..Default::default()
-                                };
-                                GameForm::open_new(game, window, cx);
+                                AddGame::open(shelf.status_of_new(), window, cx);
                             }),
                     ),
             )

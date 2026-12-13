@@ -1,3 +1,4 @@
+pub mod add_game;
 pub mod artwork_picker;
 pub mod banner;
 pub mod finished_form;
@@ -7,9 +8,11 @@ pub mod home;
 pub mod library;
 pub mod link;
 pub mod platforms;
+pub mod playthrough_fields;
 pub mod search;
 pub mod search_panel;
 pub mod settings;
 pub mod shelf;
 pub mod stats;
+pub mod system_select;
 pub mod tiles;

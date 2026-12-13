@@ -5,7 +5,7 @@ use std::{rc::Rc, time::Duration};
 use gamelog_shared::{Provider, SearchResult};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon,
+    Icon, WindowExt as _,
     button::Button,
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -191,7 +191,13 @@ impl SearchPanel {
         let action = match known {
             Some(id) => Button::new(("open", index))
                 .label("Já está no catálogo")
-                .on_click(move |_, _, cx| AppState::navigate(Route::Game(id), cx)),
+                .on_click(move |_, window, cx| {
+                    // The search may be in a dialog, which would stay over the page.
+                    if window.has_active_dialog(cx) {
+                        window.close_dialog(cx);
+                    }
+                    AppState::navigate(Route::Game(id), cx);
+                }),
             None => {
                 let on_pick = self.on_pick.clone();
                 let result = result.clone();

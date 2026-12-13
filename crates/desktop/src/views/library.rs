@@ -7,7 +7,7 @@ use std::{
 };
 
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
-use gamelog_shared::{FinishedEntry, Game, GameInput, GameStatus};
+use gamelog_shared::{FinishedEntry, Game, GameStatus};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -20,8 +20,7 @@ use crate::{
     state::AppState,
     theme::{self, color},
     views::{
-        finished_form::FinishedForm,
-        game_form::GameForm,
+        add_game::AddGame,
         tiles::{self, PAGE_PADDING, Tile},
     },
     widgets::{
@@ -273,7 +272,7 @@ impl Render for LibraryView {
             let (title, text) = if total == 0 {
                 (
                     "Nenhum jogo ainda",
-                    "Use a busca no topo para achar um jogo, ou registre o primeiro que você zerou.",
+                    "Use a busca no topo para achar um jogo ou clique em Adicionar jogo.",
                 )
             } else {
                 ("Nada encontrado", "Nenhum jogo combina com esses filtros.")
@@ -315,27 +314,13 @@ impl Render for LibraryView {
                 )
                 .px(PAGE_PADDING)
                 .child(
-                    h_flex()
-                        .gap_2()
-                        .child(
-                            Button::new("add-game")
-                                .icon(IconName::Plus)
-                                .label("Adicionar jogo")
-                                .on_click(|_, window, cx| {
-                                    let game = GameInput {
-                                        status: Some(GameStatus::Backlog),
-                                        ..Default::default()
-                                    };
-                                    GameForm::open_new(game, window, cx);
-                                }),
-                        )
-                        .child(
-                            Button::new("add-finished")
-                                .primary()
-                                .icon(IconName::Trophy)
-                                .label("Registrar zerado")
-                                .on_click(|_, window, cx| FinishedForm::open_new(None, window, cx)),
-                        ),
+                    Button::new("add-game")
+                        .primary()
+                        .icon(IconName::Plus)
+                        .label("Adicionar jogo")
+                        .on_click(|_, window, cx| {
+                            AddGame::open(GameStatus::Backlog, window, cx);
+                        }),
                 ),
             )
             .child(

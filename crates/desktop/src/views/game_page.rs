@@ -269,7 +269,7 @@ fn side(game: &Game, finished: &[FinishedEntry], cx: &mut App) -> impl IntoEleme
                             "Zerei de novo"
                         })
                         .on_click(move |_, window, cx| {
-                            FinishedForm::open_new(Some(id), window, cx);
+                            FinishedForm::open_new(id, window, cx);
                         }),
                 )
                 .child(
@@ -657,6 +657,8 @@ fn open_metadata_search(game: Game, window: &mut Window, cx: &mut App) {
             .title("Buscar informações")
             .w(px(860.))
             .centered()
+            // Enter searches, so it must not close the dialog as it does by default.
+            .on_ok(|_, _, _| false)
             .child(div().h(px(540.)).child(panel.clone()))
     });
 }

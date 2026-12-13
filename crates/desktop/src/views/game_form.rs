@@ -1,9 +1,12 @@
-//! Dialog to add or edit a game, plus the form fields other dialogs reuse.
+//! The form to add or edit a game, plus the form fields other dialogs reuse.
 
-use chrono::NaiveDate;
-use gamelog_shared::{GameInput, GameStatus};
+use std::rc::Rc;
+
+use chrono::{Datelike, Local, NaiveDate};
+use gamelog_shared::{FinishedInput, GameInput, GameStatus};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, WindowExt as _,
+    Disableable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
@@ -13,22 +16,39 @@ use gpui_kit::{prelude::*, *};
 
 use crate::{
     format,
-    state::{AppState, notify_error, submit},
-    systems::{self, SYSTEMS},
+    state::{AppState, Route, notify_error, submit},
+    theme::{self, color},
     toast,
-    widgets::{chip, cover, field, system_chip},
+    views::{
+        playthrough_fields::{RatingPicker, playthrough_dates},
+        system_select::{SystemSelect, chosen_system, system_field, system_select},
+    },
+    widgets::{chip, cover, field},
 };
 
+/// Width of the dialogs that show this form.
+pub const FORM_WIDTH: Pixels = px(760.);
+
+type OnBack = Rc<dyn Fn(&mut App)>;
+
 pub struct GameForm {
+    /// `None` until the game is on the server.
     id: Option<i64>,
     /// Fields without a control keep their value from here.
     game: GameInput,
+    /// Title and cover are typed. A game found in a search already has them.
+    is_typed: bool,
+    /// The game being added is already finished, so saving also records the playthrough.
+    is_finished: bool,
     title: Entity<InputState>,
-    /// Short code of the system, as `systems::SYSTEMS` has it.
-    system: Option<SharedString>,
+    system: Entity<SystemSelect>,
     started_on: Entity<InputState>,
+    finished_on: Entity<InputState>,
+    rating: Entity<RatingPicker>,
     cover_url: Entity<InputState>,
     notes: Entity<TextareaState>,
+    /// Offered beside the other buttons when there is somewhere to go back to.
+    on_back: Option<OnBack>,
     saving: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -49,12 +69,12 @@ impl GameForm {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let form = cx.new(|cx| Self::new(id, game, window, cx));
+        let form = cx.new(|cx| Self::new(id, game, None, window, cx));
         window.open_dialog(cx, move |dialog, _, _| {
             let on_enter = form.clone();
             dialog
                 .title(heading)
-                .w(px(620.))
+                .w(FORM_WIDTH)
                 .centered()
                 .overlay_closable(false)
                 .on_ok(move |_, window, cx| {
@@ -65,29 +85,47 @@ impl GameForm {
         });
     }
 
-    fn new(id: Option<i64>, game: GameInput, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        id: Option<i64>,
+        game: GameInput,
+        on_back: Option<OnBack>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let title = text_input(&game.title, "Título", window, cx);
-        let system = game.platform.clone().map(SharedString::from);
         let cover_url = text_input(
             game.cover_url.as_deref().unwrap_or_default(),
             "https://...",
             window,
             cx,
         );
-        let subscriptions: Vec<Subscription> =
-            vec![cx.subscribe(&cover_url, |this, input, event, cx| {
+        let subscriptions: Vec<Subscription> = vec![
+            cx.subscribe(&title, |_, _, event, cx| {
+                // The warning about a game with the same title follows the typing.
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
+            cx.subscribe(&cover_url, |this, input, event, cx| {
                 // Wait until the address is complete before loading the preview.
                 if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
                     let url = input.read(cx).value().trim().to_owned();
                     this.set_cover(url);
                     cx.notify();
                 }
-            })];
+            }),
+        ];
+        let was_found =
+            game.igdb_id.is_some() || game.vndb_id.is_some() || game.steam_app_id.is_some();
         Self {
             id,
+            is_typed: id.is_some() || !was_found,
+            is_finished: false,
             title,
-            system,
+            system: system_select(game.platform.as_deref(), window, cx),
             started_on: date_input(game.started_on, window, cx),
+            finished_on: date_input(Some(Local::now().date_naive()), window, cx),
+            rating: cx.new(|_| RatingPicker::new(None)),
             cover_url,
             notes: cx.new(|cx| {
                 TextareaState::new(window, cx)
@@ -95,6 +133,7 @@ impl GameForm {
                     .default_value(game.notes.clone())
             }),
             game,
+            on_back,
             saving: false,
             _subscriptions: subscriptions,
         }
@@ -109,32 +148,67 @@ impl GameForm {
         }
     }
 
-    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The game and, when it is already finished, its playthrough. Fails with what to tell the user.
+    fn input(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Result<(GameInput, Option<FinishedInput>), &'static str> {
+        let title = self.title.read(cx).value().trim().to_owned();
+        if title.is_empty() {
+            return Err("O jogo precisa de um título.");
+        }
+        let parse = |date: &Entity<InputState>| {
+            format::parse_date(&date.read(cx).value())
+                .map_err(|()| "Use datas no formato dd/mm/aaaa.")
+        };
+        let started_on = parse(&self.started_on)?;
+        let finished_on = match self.is_finished {
+            true => parse(&self.finished_on)?,
+            false => None,
+        };
+        if let (Some(start), Some(finish)) = (started_on, finished_on)
+            && finish < start
+        {
+            return Err("O término está antes do início.");
+        }
+        let cover_url = self.cover_url.read(cx).value().trim().to_owned();
+        if !cover_url.is_empty() && !cover_url.starts_with("https://") {
+            return Err("O endereço da capa precisa começar com https://");
+        }
+        self.set_cover(cover_url);
+        let platform = chosen_system(&self.system, cx);
+        let notes = self.notes.read(cx).value().trim().to_owned();
+        let mut game = GameInput {
+            title,
+            platform: platform.clone(),
+            started_on,
+            notes,
+            ..self.game.clone()
+        };
+        if !self.is_finished {
+            return Ok((game, None));
+        }
+        // What was typed is about the playthrough, and a finished game has no status.
+        game.status = None;
+        game.started_on = None;
+        let playthrough = FinishedInput {
+            started_on,
+            finished_on,
+            platform,
+            notes: std::mem::take(&mut game.notes),
+            rating: self.rating.read(cx).rating,
+            ..Default::default()
+        };
+        Ok((game, Some(playthrough)))
+    }
+
+    pub fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.saving {
             return;
         }
-        let title = self.title.read(cx).value().trim().to_owned();
-        if title.is_empty() {
-            return notify_error("O jogo precisa de um título.", window, cx);
-        }
-        let Ok(started_on) = format::parse_date(&self.started_on.read(cx).value()) else {
-            return notify_error("Use a data no formato dd/mm/aaaa.", window, cx);
-        };
-        let cover_url = self.cover_url.read(cx).value().trim().to_owned();
-        if !cover_url.is_empty() && !cover_url.starts_with("https://") {
-            return notify_error(
-                "O endereço da capa precisa começar com https://",
-                window,
-                cx,
-            );
-        }
-        self.set_cover(cover_url);
-        let input = GameInput {
-            title,
-            platform: self.system.as_ref().map(|system| system.to_string()),
-            started_on,
-            notes: self.notes.read(cx).value().trim().to_owned(),
-            ..self.game.clone()
+        let (game, playthrough) = match self.input(cx) {
+            Ok(input) => input,
+            Err(problem) => return notify_error(problem, window, cx),
         };
         let id = self.id;
         self.saving = true;
@@ -145,34 +219,136 @@ impl GameForm {
             window,
             cx,
             move |api| async move {
-                match id {
-                    Some(id) => api.update_game(id, input).await,
-                    None => api.create_game(input).await,
-                }
+                let game = match id {
+                    Some(id) => api.update_game(id, game).await?,
+                    None => api.create_game(game).await?,
+                };
+                let Some(mut playthrough) = playthrough else {
+                    return Ok((game, Ok(())));
+                };
+                playthrough.game_id = game.id;
+                let recorded = api.create_finished(playthrough).await.map(|_| ());
+                Ok((game, recorded))
             },
             move |result, window, cx| {
                 form.update(cx, |form, cx| {
                     form.saving = false;
+                    if let Ok((game, _)) = &result {
+                        // If only the playthrough failed, trying again must not add a second game.
+                        form.id = Some(game.id);
+                    }
                     cx.notify();
                 })
                 .ok();
-                if let Ok(game) = result {
-                    window.close_dialog(cx);
-                    let message = format!("{} salvo", game.data.title);
-                    toast::success(message, window, cx);
-                    AppState::global(cx).update(cx, |state, cx| state.reload(cx));
+                let Ok((game, recorded)) = result else { return };
+                AppState::global(cx).update(cx, |state, cx| state.reload(cx));
+                match recorded {
+                    Ok(()) => {
+                        window.close_dialog(cx);
+                        toast::success(format!("{} salvo", game.data.title), window, cx);
+                    }
+                    Err(error) => notify_error(error.to_string(), window, cx),
                 }
             },
         );
+    }
+
+    /// A game of the catalogue with the title of the one being added.
+    fn namesake(&self, cx: &App) -> Option<i64> {
+        if self.id.is_some() {
+            return None;
+        }
+        let title = format::fold(self.title.read(cx).value().trim());
+        AppState::get(cx)
+            .library
+            .games
+            .iter()
+            .find(|game| format::fold(&game.data.title) == title)
+            .map(|game| game.id)
+    }
+
+    fn heading(&self) -> Div {
+        if self.is_typed {
+            return field("Título", Input::new(&self.title));
+        }
+        let details: Vec<String> = self
+            .game
+            .release_date
+            .map(|date| date.year().to_string())
+            .into_iter()
+            .chain(self.game.developer.clone())
+            .collect();
+        v_flex()
+            .gap_1()
+            .child(
+                div()
+                    .text_size(px(20.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(color(theme::STRONG))
+                    .child(self.game.title.clone()),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(color(theme::MUTED))
+                    .child(details.join(", ")),
+            )
+    }
+
+    /// "Zerado" is no status: it records a playthrough. An existing game does that on its page.
+    fn standing(&self, is_new: bool, cx: &mut Context<Self>) -> Div {
+        let statuses = GameStatus::ALL
+            .into_iter()
+            .map(|status| (Some(status), format::status(status)))
+            .chain([(None, "Nenhum")]);
+        let statuses: Vec<_> = statuses
+            .enumerate()
+            .map(|(index, (status, label))| {
+                let selected = !self.is_finished && self.game.status == status;
+                chip(("status", index), label, selected).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.game.status = status;
+                        this.is_finished = false;
+                        cx.notify();
+                    },
+                ))
+            })
+            .collect();
+        let finished = is_new.then(|| {
+            chip("finished", "Zerado", self.is_finished).on_click(cx.listener(|this, _, _, cx| {
+                this.is_finished = true;
+                cx.notify();
+            }))
+        });
+        field(
+            "Situação",
+            h_flex()
+                .flex_wrap()
+                .gap_1p5()
+                .children(finished)
+                .children(statuses),
+        )
     }
 }
 
 impl Render for GameForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let statuses = GameStatus::ALL
-            .into_iter()
-            .map(|status| (Some(status), format::status(status)))
-            .chain([(None, "Nenhum")]);
+        // `id` is also set when only the playthrough could not be saved.
+        let is_new = self.id.is_none() || self.is_finished;
+        let namesake = self.namesake(cx).map(|id| {
+            h_flex()
+                .gap_3()
+                .text_sm()
+                .text_color(color(theme::GOLD))
+                .child("Já existe um jogo com esse título no catálogo.")
+                .child(Button::new("namesake").small().label("Ver jogo").on_click(
+                    move |_, window, cx| {
+                        window.close_dialog(cx);
+                        AppState::navigate(Route::Game(id), cx);
+                    },
+                ))
+        });
+        let back = self.on_back.clone().filter(|_| self.id.is_none());
         v_flex()
             .pt_2()
             .gap_4()
@@ -186,55 +362,49 @@ impl Render for GameForm {
                             .flex_1()
                             .min_w_0()
                             .gap_4()
-                            .child(field("Título", Input::new(&self.title)))
-                            .child(field(
-                                "Situação",
-                                h_flex()
-                                    .flex_wrap()
-                                    .gap_1p5()
-                                    .children(statuses.enumerate().map(
-                                        |(index, (status, label))| {
-                                            chip(
-                                                ("status", index),
-                                                label,
-                                                self.game.status == status,
-                                            )
-                                            .on_click(
-                                                cx.listener(move |this, _, _, cx| {
-                                                    this.game.status = status;
-                                                    cx.notify();
-                                                }),
-                                            )
-                                        },
-                                    )),
-                            )),
+                            .child(self.heading())
+                            .children(namesake)
+                            .child(self.standing(is_new, cx)),
                     ),
             )
-            .child(system_picker(self.system.as_deref(), cx, {
-                let form = cx.entity().downgrade();
-                move |system, cx| {
-                    form.update(cx, |form, cx| {
-                        form.system = system;
-                        cx.notify();
-                    })
-                    .ok();
-                }
-            }))
+            .when(self.is_finished, |this| {
+                this.child(self.rating.clone())
+                    .child(playthrough_dates(&self.started_on, &self.finished_on))
+            })
             .child(
                 h_flex()
                     .gap_4()
-                    .child(field("Começou em", Input::new(&self.started_on)).w(px(150.)))
-                    .child(
-                        field("Endereço da capa", Input::new(&self.cover_url))
-                            .flex_1()
-                            .min_w_0(),
-                    ),
+                    .child(system_field(&self.system).flex_1().min_w_0())
+                    .when(!self.is_finished, |this| {
+                        this.child(field("Começou em", Input::new(&self.started_on)).w(px(150.)))
+                    }),
             )
-            .child(field("Observação", Textarea::new(&self.notes)))
+            .when(self.is_typed, |this| {
+                this.child(field(
+                    "Endereço da capa (opcional)",
+                    Input::new(&self.cover_url),
+                ))
+            })
+            .child(field(
+                if self.is_finished {
+                    "Avaliação"
+                } else {
+                    "Observação"
+                },
+                Textarea::new(&self.notes),
+            ))
             .child(
                 h_flex()
-                    .justify_end()
                     .gap_2()
+                    .children(back.map(|back| {
+                        Button::new("back")
+                            .ghost()
+                            .icon(IconName::ArrowLeft)
+                            .label("Voltar à busca")
+                            .disabled(self.saving)
+                            .on_click(move |_, _, cx| back(cx))
+                    }))
+                    .child(div().flex_1())
                     .child(
                         Button::new("cancel")
                             .ghost()
@@ -278,43 +448,4 @@ pub fn date_input(
             .placeholder("dd/mm/aaaa")
             .default_value(date.map(format::date).unwrap_or_default())
     })
-}
-
-/// One button per system, with its full name. The one picked is stored by its short code, which
-/// badges show. A system typed in older versions and not on the list keeps a button of its own.
-pub fn system_picker(
-    current: Option<&str>,
-    cx: &App,
-    on_pick: impl Fn(Option<SharedString>, &mut App) + Clone + 'static,
-) -> Div {
-    let mut offered: Vec<(SharedString, SharedString)> = SYSTEMS
-        .iter()
-        .map(|system| (system.code.into(), system.name.into()))
-        .collect();
-    for known in AppState::get(cx).known_systems() {
-        if systems::find(&known).is_none() {
-            offered.push((known.clone(), known));
-        }
-    }
-    let picked = |code: &str| current.is_some_and(|current| current.eq_ignore_ascii_case(code));
-    field(
-        "Plataforma",
-        h_flex()
-            .flex_wrap()
-            .gap_1p5()
-            .children(offered.into_iter().map(|(code, name)| {
-                let selected = picked(&code);
-                let on_pick = on_pick.clone();
-                system_chip(
-                    SharedString::from(format!("pick-{code}")),
-                    &code,
-                    name,
-                    selected,
-                )
-                .on_click(move |_, _, cx| {
-                    // A second click on the one picked leaves the game without a system.
-                    on_pick((!selected).then(|| code.clone()), cx);
-                })
-            })),
-    )
 }

@@ -1,7 +1,9 @@
 //! Results of the search bar: games already in the catalogue first, then new ones to add.
 
-use gamelog_shared::{GameInput, GameStatus, Provider};
+use gamelog_shared::{GameInput, GameStatus};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
+    button::Button,
     h_flex,
     input::{InputEvent, InputState},
     v_flex,
@@ -12,7 +14,12 @@ use crate::{
     format,
     state::{AppState, Route},
     theme::{self, color},
-    views::{game_form::GameForm, search_panel::SearchPanel, tiles::PAGE_PADDING},
+    views::{
+        add_game::{found_game, typed_game},
+        game_form::GameForm,
+        search_panel::SearchPanel,
+        tiles::PAGE_PADDING,
+    },
     widgets::{cover, section_title, tag},
 };
 
@@ -33,13 +40,7 @@ impl SearchView {
                 "Adicionar",
                 true,
                 |result, window, cx| {
-                    let mut game = GameInput {
-                        title: result.title.clone(),
-                        status: Some(GameStatus::Backlog),
-                        platform: (result.provider == Provider::Steam).then(|| "PC".to_owned()),
-                        ..Default::default()
-                    };
-                    result.apply_to(&mut game);
+                    let game = found_game(result, GameStatus::Backlog);
                     GameForm::open_new(game, window, cx);
                 },
                 cx,
@@ -102,6 +103,13 @@ impl SearchView {
 
 impl Render for SearchView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let type_it = Button::new("type-it")
+            .icon(IconName::Pencil)
+            .label("Adicionar manualmente")
+            .on_click(cx.listener(|this, _, window, cx| {
+                let title = this.input.read(cx).value();
+                GameForm::open_new(typed_game(&title, GameStatus::Backlog), window, cx);
+            }));
         v_flex()
             .size_full()
             .pt_6()
@@ -113,7 +121,13 @@ impl Render for SearchView {
                     .flex_1()
                     .min_h_0()
                     .gap_3()
-                    .child(section_title("Adicionar um jogo novo").flex_none())
+                    .child(
+                        h_flex()
+                            .flex_none()
+                            .justify_between()
+                            .child(section_title("Adicionar um jogo novo"))
+                            .child(type_it),
+                    )
                     .child(div().flex_1().min_h_0().child(self.panel.clone())),
             )
     }
