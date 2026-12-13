@@ -16,8 +16,9 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     format,
     images::{self, ImageSize, Picture},
-    state::{AppState, Phase, Route},
+    state::{AppState, Phase, Route, notify_error},
     theme::{self, color},
+    toast,
     views::{
         finished::FinishedView,
         game_form::text_input,
@@ -29,7 +30,7 @@ use crate::{
         stats::StatsView,
         tiles,
     },
-    widgets::{ICON_BUTTON, cover, empty_state, icon_only, placeholder},
+    widgets::{ICON_BUTTON, REFRESH_TURN, cover, empty_state, placeholder, refresh_button},
 };
 
 pub const SIDEBAR_WIDTH: Pixels = px(228.);
@@ -60,6 +61,8 @@ pub struct Shell {
     last_route: Route,
     /// The account whose avatar the pointer is on, named beside the group.
     hovered_account: Option<Platform>,
+    /// The user asked to reload the catalogue and the answer has not arrived.
+    reloading: bool,
     _state_changed: Subscription,
     _shortcuts: Subscription,
 }
@@ -95,6 +98,7 @@ impl Shell {
             ),
             last_route: AppState::get(cx).route,
             hovered_account: None,
+            reloading: false,
             _shortcuts: shortcuts,
             search_input,
         }
@@ -116,7 +120,7 @@ impl Shell {
         }
     }
 
-    fn title_bar(&self, window: &Window, cx: &App) -> impl IntoElement + use<> {
+    fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         // The search is centred in the window, not in what the logo and the window buttons leave.
         let side = ((window.viewport_size().width - SEARCH_WIDTH) / 2.).max(px(0.));
         let is_empty = self.search_input.read(cx).value().is_empty();
@@ -162,16 +166,42 @@ impl Shell {
             .child(
                 h_flex().flex_1().justify_end().pr_2().child(
                     div().occlude().child(
-                        icon_only(
-                            Button::new("reload").ghost().small(),
-                            IconName::RefreshCw,
-                            ICON_BUTTON,
-                        )
-                        .tooltip("Atualizar")
-                        .on_click(|_, _, cx| reload(cx)),
+                        refresh_button(Button::new("reload").small(), self.reloading, ICON_BUTTON)
+                            .tooltip("Recarregar o catálogo do servidor")
+                            .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx))),
                     ),
                 ),
             )
+    }
+
+    /// Reads the catalogue again because the user asked, and says how it went.
+    fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if AppState::get(cx).api().is_none() {
+            notify_error("Configure o servidor primeiro.", window, cx);
+            return;
+        }
+        if std::mem::replace(&mut self.reloading, true) {
+            return;
+        }
+        cx.notify();
+        images::forget_failures(cx);
+        let request = AppState::global(cx).update(cx, |state, cx| state.fetch(cx));
+        // The answer may take less than a blink, so the icon always completes a turn.
+        let turn = cx.background_executor().timer(REFRESH_TURN);
+        cx.spawn_in(window, async move |this, cx| {
+            let result = request.await;
+            turn.await;
+            this.update_in(cx, |this, window, cx| {
+                this.reloading = false;
+                cx.notify();
+                match result {
+                    Ok(()) => toast::success("Catálogo atualizado", window, cx),
+                    Err(error) => notify_error(error.to_string(), window, cx),
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -289,7 +319,8 @@ impl Shell {
                         Button::new("retry")
                             .primary()
                             .label("Tentar de novo")
-                            .on_click(|_, _, cx| reload(cx)),
+                            .loading(self.reloading)
+                            .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx))),
                     )
                     .into_any_element()
             }
@@ -335,11 +366,6 @@ impl Render for Shell {
                     ),
             )
     }
-}
-
-fn reload(cx: &mut App) {
-    images::forget_failures(cx);
-    AppState::global(cx).update(cx, |state, cx| state.reload(cx));
 }
 
 fn nav_heading(label: &'static str) -> Div {

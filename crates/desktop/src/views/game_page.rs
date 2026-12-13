@@ -6,7 +6,7 @@ use gamelog_shared::{
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Icon, Sizable as _, WindowExt as _,
+    Icon, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     scroll::ScrollableElement as _,
@@ -34,7 +34,7 @@ use crate::{
     widgets::{
         Backdrop, ICON_BUTTON, ICON_BUTTON_XS, Shape, artwork, aspect_ratio, backdrop,
         confirm_removal, cover, discount_badge, empty_state, icon_only, no_art, panel, placeholder,
-        section_title, sized_icon_button, stars, tag,
+        refresh_button, section_title, stars, tag,
     },
 };
 
@@ -1278,16 +1278,6 @@ fn achievement_tile(
             })
             .build(window, cx)
         })
-}
-
-/// The ↻ of a section: the icon while idle, the spinner in its place while reading.
-fn refresh_button(button: Button, pending: bool, side: f32) -> Button {
-    let button = button.ghost().loading(pending).disabled(pending);
-    if pending {
-        sized_icon_button(button, side)
-    } else {
-        icon_only(button, IconName::RefreshCw, side)
-    }
 }
 
 #[cfg(test)]

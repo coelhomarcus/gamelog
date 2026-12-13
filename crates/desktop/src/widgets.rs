@@ -1,12 +1,12 @@
 //! Small pieces shared by several screens.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use gamelog_shared::{GameInput, GameStatus, Platform};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon, WindowExt as _,
-    button::{Button, ButtonVariant},
+    Disableable as _, Icon, WindowExt as _,
+    button::{Button, ButtonVariant, ButtonVariants as _},
     dialog::DialogButtonProps,
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -576,6 +576,9 @@ pub const ICON_BUTTON: f32 = 21.;
 /// Side of the extra-small icon-only buttons.
 pub const ICON_BUTTON_XS: f32 = 19.;
 
+/// One turn of the icon of [`refresh_button`].
+pub const REFRESH_TURN: Duration = Duration::from_millis(800);
+
 /// Makes `button` a square holding only `icon`. gpui-component sizes these in rems, and at our
 /// 14px rem the icon lands on a fraction of a pixel and is drawn off centre. Here the sizes are
 /// whole and leave a whole margin on every side, and the icon is odd-sized so the 1px strokes of
@@ -584,7 +587,22 @@ pub fn icon_only(button: Button, icon: IconName, side: f32) -> Button {
     sized_icon_button(button, side).child(Icon::new(icon).size(px(side - 8.)))
 }
 
-/// The square of [`icon_only`] without the icon, for a button showing its spinner instead.
-pub fn sized_icon_button(button: Button, side: f32) -> Button {
+/// The ↻ of something that can be read again. It turns, and takes no clicks, while `pending`.
+pub fn refresh_button(button: Button, pending: bool, side: f32) -> Button {
+    let button = button.ghost();
+    if !pending {
+        return icon_only(button, IconName::RefreshCw, side);
+    }
+    let icon = Icon::new(IconName::RefreshCw)
+        .size(px(side - 8.))
+        .with_animation(
+            "turning",
+            Animation::new(REFRESH_TURN).repeat(),
+            |icon, delta| icon.transform(Transformation::rotate(percentage(delta))),
+        );
+    sized_icon_button(button.disabled(true), side).child(icon)
+}
+
+fn sized_icon_button(button: Button, side: f32) -> Button {
     button.size(px(side)).p_0()
 }

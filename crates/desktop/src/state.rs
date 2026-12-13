@@ -6,7 +6,7 @@ use gamelog_shared::{
     AccountList, AccountProfile, AchievementReport, FinishedEntry, Game, GameStatus,
     HidePlatformGame, IntegrationStatus, Library, Platform, PlatformGame, StorePrice,
 };
-use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Window};
+use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task, Window};
 
 use crate::{
     api::{Api, ApiError, ApiResult},
@@ -241,12 +241,20 @@ impl AppState {
 
     /// Fetches the library again. The current one stays on screen meanwhile.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else { return };
+        self.fetch(cx).detach();
+    }
+
+    /// [`Self::reload`] for a caller that wants to know how it went.
+    pub fn fetch(&mut self, cx: &mut Context<Self>) -> Task<ApiResult<()>> {
+        let Some(api) = self.api.clone() else {
+            return Task::ready(Ok(()));
+        };
         let library = api.spawn(Api::library);
         let integrations = api.spawn(Api::integrations);
         cx.spawn(async move |this, cx| {
             let library = flatten(library.await);
             let integrations = flatten(integrations.await);
+            let outcome = library.as_ref().map(|_| ()).map_err(ApiError::clone);
             this.update(cx, |this, cx| {
                 match library {
                     Ok(library) => {
@@ -263,12 +271,10 @@ impl AppState {
                 cx.notify();
             })
             .ok();
+            outcome
         })
-        .detach();
     }
 
-    /// Asks for the Steam prices of the catalogue. Prices are a bonus, so a failure leaves the
-    /// ones already known and says nothing.
     /// A bonus: without it the sidebar just has no avatars.
     fn load_profiles(&mut self, cx: &mut Context<Self>) {
         let Some(api) = self.api.clone() else { return };
@@ -286,6 +292,8 @@ impl AppState {
         .detach();
     }
 
+    /// Asks for the Steam prices of the catalogue. Prices are a bonus, so a failure leaves the
+    /// ones already known and says nothing.
     fn load_prices(&mut self, cx: &mut Context<Self>) {
         let Some(api) = self.api.clone() else { return };
         let app_ids: Vec<i64> = self
