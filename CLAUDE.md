@@ -93,6 +93,8 @@ A missing credential disables that provider with a clear error; it never stops t
 
 ## Commits
 
+Work only on `main`: commit and push straight to it. No feature branches and no pull requests.
+
 Always in English, following [Conventional Commits](https://www.conventionalcommits.org):
 
 ```
