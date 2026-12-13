@@ -28,6 +28,7 @@ crates/
     src/db.rs            The only module that contains SQL.
     src/routes.rs        HTTP handlers. Thin: validate, call db/integrations, reply.
     src/matching.rs      Title normalisation and conservative auto-matching.
+    src/showcase.rs      Screenshots and description of a game, read from the stores when it is opened.
     src/sync.rs          Account syncs: on request and, for every configured account, every 2 hours.
     src/integrations/    One module per provider, each with an overridable base URL.
   desktop/   GPUI application.
@@ -84,9 +85,9 @@ provider; it only talks to our backend. Provider credentials live only on the se
 
 | Provider     | Used for                       | Credentials (server env)                     |
 | ------------ | ------------------------------ | -------------------------------------------- |
-| IGDB         | Metadata, covers, time to beat | `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET`       |
-| VNDB         | Metadata, covers, user's list  | `VNDB_USER`, `VNDB_TOKEN` (list only)        |
-| Steam        | Store search, prices, games, family, wishlist, achievements | `STEAM_API_KEY`, `STEAM_ID` (sync only) |
+| IGDB         | Metadata, covers, screenshots, time to beat | `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET`       |
+| VNDB         | Metadata, covers, screenshots, user's list | `VNDB_USER`, `VNDB_TOKEN` (list only)        |
+| Steam        | Store search, prices, screenshots, reviews, games, family, wishlist, achievements | `STEAM_API_KEY`, `STEAM_ID` (sync only) |
 | PlayStation  | Games, trophies, wishlist      | `PSN_NPSSO` (unofficial API, expires ~60 d)  |
 | SteamGridDB  | Alternative covers and heroes  | `STEAMGRIDDB_API_KEY`                        |
 | iiDB         | Alternative covers and heroes  | `IIDB_API_KEY`                               |

@@ -21,7 +21,7 @@ use gamelog_server::{
 use gamelog_shared::{
     AccountList, AccountProfile, AchievementReport, Artwork, ArtworkGame, Backup, FinishedEntry,
     Game, GameStatus, IntegrationStatus, Library, MatchReport, Platform, PlatformGame,
-    SearchResult, StorePrice, SyncReport, TimeSource, TimeToBeat, TrophyGrade,
+    SearchResult, Showcase, StorePrice, SyncReport, TimeSource, TimeToBeat, TrophyGrade,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -1707,4 +1707,176 @@ async fn games_taken_off_a_wishlist_stop_being_wished_for() {
     let _: Value = app.ok(Method::POST, sync, Value::Null).await;
     assert_eq!(wishes().await, (vec![None, None, backlog], vec![]));
     assert_eq!(app.library().await.games.len(), 3, "kept in the catalogue");
+}
+
+#[tokio::test]
+async fn shows_a_steam_game_with_screenshots_and_reviews() {
+    let app = TestApp::new().await;
+    app.mock(
+        "GET",
+        "/steam_api/IStoreBrowseService/GetItems/v1",
+        json!({ "response": { "store_items": [{
+            "appid": 20, "name": "Wanted",
+            "basic_info": { "short_description": "Um jogo.",
+                "developers": [{ "name": "Studio" }], "publishers": [{ "name": "House" }] },
+            "release": { "steam_release_date": 1733443200 },
+            "reviews": { "summary_filtered": { "review_count": 431299, "percent_positive": 74,
+                "review_score_label": "Bem positivas" } },
+            "tags": [{ "tagid": 19, "weight": 5 }, { "tagid": 7, "weight": 2 }],
+            "screenshots": {
+                "all_ages_screenshots": [
+                    { "filename": "steam/apps/20/a/ss_a.jpg?t=1", "ordinal": 1 },
+                    { "filename": "steam/apps/20/c/ss_c.jpg?t=1", "ordinal": 3 }
+                ],
+                "mature_content_screenshots": [
+                    { "filename": "steam/apps/20/b/ss_b.jpg?t=1", "ordinal": 2 }
+                ]
+            }
+        }]}}),
+    )
+    .await;
+    app.mock(
+        "GET",
+        "/steam_api/IStoreService/GetTagList/v1/",
+        json!({ "response": { "tags": [{ "tagid": 19, "name": "Ação" }] } }),
+    )
+    .await;
+    let game: Game = app
+        .ok(
+            Method::POST,
+            "/api/games",
+            json!({ "title": "Wanted", "steam_app_id": 20 }),
+        )
+        .await;
+    let uri = format!("/api/games/{}/showcase", game.id);
+    let showcase: Showcase = app.ok(Method::GET, &uri, Value::Null).await;
+    assert_eq!(showcase.summary.as_deref(), Some("Um jogo."));
+    assert_eq!(showcase.developers, ["Studio"]);
+    assert_eq!(showcase.publishers, ["House"]);
+    assert_eq!(showcase.tags, ["Ação"]);
+    assert_eq!(showcase.release_date.unwrap().to_string(), "2024-12-06");
+    let reviews = showcase.reviews.unwrap();
+    assert_eq!(
+        (
+            reviews.label.as_str(),
+            reviews.percent_positive,
+            reviews.count
+        ),
+        ("Bem positivas", 74, 431_299)
+    );
+    let shots: Vec<(&str, bool)> = showcase
+        .screenshots
+        .iter()
+        .map(|shot| (shot.url.rsplit('/').next().unwrap(), shot.explicit))
+        .collect();
+    assert_eq!(
+        shots,
+        [
+            ("ss_a.jpg?t=1", false),
+            ("ss_b.jpg?t=1", true),
+            ("ss_c.jpg?t=1", false)
+        ]
+    );
+    assert!(
+        showcase.screenshots[0]
+            .thumb_url
+            .ends_with("/ss_a.600x338.jpg?t=1")
+    );
+}
+
+#[tokio::test]
+async fn a_playstation_wish_gets_its_description_from_igdb() {
+    let app = TestApp::new().await;
+    app.mock_psn().await;
+    for (operation, body) in [
+        (
+            "wcaRetrieveWishlist",
+            json!({ "data": { "storeWishlist": [{ "id": "UP1-PPSA2_00-WANTED" }] } }),
+        ),
+        (
+            "productRetrieveForMedia",
+            json!({ "data": { "productRetrieve": { "name": "Wanted", "media": [
+                { "type": "IMAGE", "role": "MASTER", "url": "https://image.example/m.png" },
+                { "type": "IMAGE", "role": "SCREENSHOT", "url": "https://image.example/s.png" }
+            ]}}}),
+        ),
+    ] {
+        Mock::given(method("GET"))
+            .and(path("/psn_store/op"))
+            .and(query_param("operationName", operation))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&app.providers)
+            .await;
+    }
+    let sync = "/api/platform-games/sync/playstation";
+    let _: Value = app.ok(Method::POST, sync, Value::Null).await;
+    app.mock(
+        "POST",
+        "/twitch/token",
+        json!({ "access_token": "token", "expires_in": 3600 }),
+    )
+    .await;
+    app.mock(
+        "POST",
+        "/igdb/games",
+        json!([{ "id": 5, "name": "Wanted", "summary": "About",
+                 "platforms": [{ "name": "PlayStation 5", "abbreviation": "PS5" }],
+                 "involved_companies": [
+                     { "company": { "name": "Studio" }, "developer": true },
+                     { "company": { "name": "House" }, "publisher": true }
+                 ],
+                 "screenshots": [{ "image_id": "other" }] }]),
+    )
+    .await;
+    let uri = "/api/platform-games/showcase?platform=playstation&external_id=UP1-PPSA2_00-WANTED";
+    let showcase: Showcase = app.ok(Method::GET, uri, Value::Null).await;
+    assert_eq!(showcase.summary.as_deref(), Some("About"));
+    assert_eq!(showcase.developers, ["Studio"]);
+    assert_eq!(showcase.publishers, ["House"]);
+    let urls: Vec<&str> = showcase
+        .screenshots
+        .iter()
+        .map(|shot| shot.url.as_str())
+        .collect();
+    assert_eq!(
+        urls,
+        ["https://image.example/s.png"],
+        "the store comes first"
+    );
+
+    let unknown = "/api/platform-games/showcase?platform=steam&external_id=1";
+    let (status, _) = app.send(Method::GET, unknown, Body::empty()).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_visual_novel_flags_its_explicit_screenshots() {
+    let app = TestApp::new().await;
+    app.mock(
+        "POST",
+        "/vndb/vn",
+        json!({ "results": [{
+            "id": "v97", "title": "Saya no Uta", "description": "[b]Text[/b]",
+            "screenshots": [
+                { "url": "https://t.vndb.org/sf/1.jpg", "sexual": 0, "violence": 0.2,
+                  "thumbnail": "https://t.vndb.org/sf.t/1.jpg" },
+                { "url": "https://t.vndb.org/sf/2.jpg", "sexual": 2, "violence": 0,
+                  "thumbnail": "https://t.vndb.org/sf.t/2.jpg" }
+            ]
+        }]}),
+    )
+    .await;
+    let game: Game = app
+        .ok(
+            Method::POST,
+            "/api/games",
+            json!({ "title": "Saya no Uta", "vndb_id": "v97" }),
+        )
+        .await;
+    let uri = format!("/api/games/{}/showcase", game.id);
+    let showcase: Showcase = app.ok(Method::GET, &uri, Value::Null).await;
+    assert_eq!(showcase.summary.as_deref(), Some("Text"));
+    let shots = &showcase.screenshots;
+    assert_eq!(shots[0].thumb_url, "https://t.vndb.org/sf.t/1.jpg");
+    assert!(!shots[0].explicit && shots[1].explicit);
 }

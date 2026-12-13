@@ -10,7 +10,9 @@ use std::{
 
 use chrono::{DateTime, Utc};
 use futures_util::future::join_all;
-use gamelog_shared::{AccountList, Achievement, Platform, PlatformGame, TrophyGrade};
+use gamelog_shared::{
+    AccountList, Achievement, Platform, PlatformGame, Screenshot, Showcase, TrophyGrade,
+};
 use reqwest::{Client, Url, header};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -211,6 +213,22 @@ struct Media {
 }
 
 impl StoreItem {
+    fn into_showcase(self) -> Showcase {
+        let media = self.media.unwrap_or_default().into_iter();
+        Showcase {
+            screenshots: media
+                .filter(|media| media.role.as_deref() == Some("SCREENSHOT"))
+                .filter_map(|media| media.url)
+                .map(|url| Screenshot {
+                    thumb_url: url.clone(),
+                    url,
+                    explicit: false,
+                })
+                .collect(),
+            ..Showcase::default()
+        }
+    }
+
     fn into_game(self, id: String) -> PlatformGame {
         let mut images: Vec<Media> = self
             .media
@@ -281,6 +299,19 @@ impl PlayStation {
             wishlist_error,
             family_error: None,
         })
+    }
+
+    /// The pictures the store has of a wished game. It says nothing else about it.
+    pub async fn showcase(&self, store_id: &str) -> Result<Showcase> {
+        let credentials = self
+            .credentials
+            .as_ref()
+            .ok_or(Error::NotConfigured(NAME))?;
+        let token = self.sign_in(&credentials.npsso).await?;
+        let item = self
+            .store_item(store_id, &token, &credentials.locale)
+            .await?;
+        Ok(item.into_showcase())
     }
 
     /// The games of the wishlist, and the ids of the ones the store did not describe.

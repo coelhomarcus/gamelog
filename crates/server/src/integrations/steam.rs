@@ -3,13 +3,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use chrono::DateTime;
+use chrono::{DateTime, NaiveDate};
 use gamelog_shared::{
-    AccountList, Achievement, Platform, PlatformGame, Provider, SearchResult, StorePrice,
+    AccountList, Achievement, Platform, PlatformGame, Provider, Reviews, Screenshot, SearchResult,
+    Showcase, StorePrice,
 };
 use reqwest::Client;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
 use super::{AccountGames, Profile, fetch_json};
@@ -19,6 +20,9 @@ use crate::{
 };
 
 const NAME: &str = "Steam";
+/// What the user reads is in Portuguese, as Steam calls it.
+const STORE_LANGUAGE: &str = "brazilian";
+const SHOWN_TAGS: usize = 8;
 /// How errors of the family library are signed, apart from the rest of Steam.
 const FAMILY: &str = "Steam family";
 const ASSET_BASE: &str = "https://shared.akamai.steamstatic.com/store_item_assets";
@@ -39,6 +43,8 @@ pub struct Steam {
     country: String,
     /// When each app was asked, and its price then.
     prices: Mutex<HashMap<i64, (Instant, Option<StorePrice>)>>,
+    /// Names of the tags players give to games. Empty until the first one is needed.
+    tags: Mutex<HashMap<i64, String>>,
 }
 
 #[derive(Deserialize)]
@@ -70,6 +76,57 @@ struct StoreItem {
     basic_info: Option<BasicInfo>,
     assets: Option<Assets>,
     release: Option<Release>,
+    screenshots: Option<Screenshots>,
+    reviews: Option<ReviewSummaries>,
+    #[serde(default)]
+    tags: Vec<TagWeight>,
+}
+
+#[derive(Deserialize)]
+struct Screenshots {
+    #[serde(default)]
+    all_ages_screenshots: Vec<StoreScreenshot>,
+    #[serde(default)]
+    mature_content_screenshots: Vec<StoreScreenshot>,
+}
+
+#[derive(Deserialize)]
+struct StoreScreenshot {
+    filename: String,
+    /// Its place among all of them, mature ones included.
+    #[serde(default)]
+    ordinal: i64,
+}
+
+#[derive(Deserialize)]
+struct ReviewSummaries {
+    summary_filtered: Option<ReviewSummary>,
+}
+
+#[derive(Deserialize)]
+struct ReviewSummary {
+    #[serde(default)]
+    review_count: u32,
+    #[serde(default)]
+    percent_positive: u8,
+    review_score_label: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct TagWeight {
+    tagid: i64,
+}
+
+#[derive(Deserialize)]
+struct TagList {
+    #[serde(default)]
+    tags: Vec<Tag>,
+}
+
+#[derive(Deserialize)]
+struct Tag {
+    tagid: i64,
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -77,6 +134,8 @@ struct BasicInfo {
     short_description: Option<String>,
     #[serde(default)]
     developers: Vec<Company>,
+    #[serde(default)]
+    publishers: Vec<Company>,
 }
 
 #[derive(Deserialize)]
@@ -106,7 +165,7 @@ struct AppDetails {
     success: bool,
     /// An object, or an empty array when the filtered fields are all missing.
     #[serde(default)]
-    data: serde_json::Value,
+    data: Value,
 }
 
 #[derive(Deserialize)]
@@ -187,6 +246,7 @@ impl Steam {
             credentials,
             country,
             prices: Mutex::new(HashMap::new()),
+            tags: Mutex::new(HashMap::new()),
         }
     }
 
@@ -246,7 +306,7 @@ impl Steam {
         if app_ids.is_empty() {
             return Ok(vec![]);
         }
-        let input = json!({
+        self.browse(json!({
             "ids": app_ids.iter().map(|id| json!({ "appid": id })).collect::<Vec<_>>(),
             "context": { "language": "english", "country_code": "US" },
             "data_request": {
@@ -254,7 +314,11 @@ impl Steam {
                 "include_release": true,
                 "include_basic_info": true,
             },
-        });
+        }))
+        .await
+    }
+
+    async fn browse(&self, input: Value) -> Result<Vec<StoreItem>> {
         let reply: Envelope<StoreItems> = fetch_json(
             NAME,
             self.http
@@ -263,6 +327,57 @@ impl Steam {
         )
         .await?;
         Ok(reply.response.store_items)
+    }
+
+    /// The page of an app, in Portuguese where the store has it. `None` when it is not listed.
+    pub async fn showcase(&self, app_id: i64) -> Result<Option<Showcase>> {
+        let items = self
+            .browse(json!({
+                "ids": [{ "appid": app_id }],
+                "context": {
+                    "language": STORE_LANGUAGE,
+                    "country_code": self.country.to_uppercase(),
+                },
+                "data_request": {
+                    "include_release": true,
+                    "include_basic_info": true,
+                    "include_screenshots": true,
+                    "include_reviews": true,
+                    "include_tag_count": SHOWN_TAGS,
+                },
+            }))
+            .await?;
+        let Some(item) = items.into_iter().find(|item| item.name.is_some()) else {
+            return Ok(None);
+        };
+        let tags = self.tag_names(&item.tags).await;
+        Ok(Some(item.into_showcase(tags)))
+    }
+
+    /// A page without tags is better than no page, so a failure only leaves them out.
+    async fn tag_names(&self, tags: &[TagWeight]) -> Vec<String> {
+        if tags.is_empty() {
+            return vec![];
+        }
+        let mut names = self.tags.lock().await;
+        if names.is_empty() {
+            let reply: Result<Envelope<TagList>> = fetch_json(
+                NAME,
+                self.http
+                    .get(format!("{}/IStoreService/GetTagList/v1/", self.api))
+                    .query(&[("language", STORE_LANGUAGE)]),
+            )
+            .await;
+            match reply {
+                Ok(reply) => {
+                    let tags = reply.response.tags.into_iter();
+                    names.extend(tags.map(|tag| (tag.tagid, tag.name)));
+                }
+                Err(error) => tracing::warn!(%error, "could not read the names of the Steam tags"),
+            }
+        }
+        let known = tags.iter().filter_map(|tag| names.get(&tag.tagid));
+        known.cloned().collect()
     }
 
     /// Current prices in the store of `STEAM_COUNTRY`. Free games, and games the store does not
@@ -463,18 +578,73 @@ impl StoreItem {
         ))
     }
 
+    fn release_date(&self) -> Option<NaiveDate> {
+        let release = self.release.as_ref()?;
+        let seconds = release
+            .original_release_date
+            .filter(|seconds| *seconds > 0)
+            .or(release.steam_release_date)?;
+        DateTime::from_timestamp(seconds, 0).map(|date| date.date_naive())
+    }
+
+    fn into_showcase(self, tags: Vec<String>) -> Showcase {
+        let release_date = self.release_date();
+        let names = |companies: Vec<Company>| companies.into_iter().map(|c| c.name).collect();
+        let (summary, developers, publishers) = match self.basic_info {
+            Some(info) => (
+                info.short_description.filter(|text| !text.is_empty()),
+                names(info.developers),
+                names(info.publishers),
+            ),
+            None => Default::default(),
+        };
+        let mut screenshots: Vec<(i64, Screenshot)> = Vec::new();
+        if let Some(found) = self.screenshots {
+            for (explicit, list) in [
+                (false, found.all_ages_screenshots),
+                (true, found.mature_content_screenshots),
+            ] {
+                screenshots.extend(list.into_iter().map(|shot| {
+                    let url = format!("{ASSET_BASE}/{}", shot.filename);
+                    let thumb_url = url.replacen(".jpg", ".600x338.jpg", 1);
+                    let shown = Screenshot {
+                        url,
+                        thumb_url,
+                        explicit,
+                    };
+                    (shot.ordinal, shown)
+                }));
+            }
+        }
+        screenshots.sort_by_key(|(ordinal, _)| *ordinal);
+        Showcase {
+            summary,
+            release_date,
+            developers,
+            publishers,
+            tags,
+            reviews: self
+                .reviews
+                .and_then(|reviews| reviews.summary_filtered)
+                .filter(|summary| summary.review_count > 0)
+                .and_then(|summary| {
+                    Some(Reviews {
+                        label: summary.review_score_label?,
+                        percent_positive: summary.percent_positive,
+                        count: summary.review_count,
+                    })
+                }),
+            screenshots: screenshots.into_iter().map(|(_, shot)| shot).collect(),
+        }
+    }
+
     fn into_result(self) -> Option<SearchResult> {
         let cover = self
             .assets
             .as_ref()
             .and_then(|a| a.library_capsule_2x.as_ref().or(a.library_capsule.as_ref()));
         let hero = self.assets.as_ref().and_then(|a| a.library_hero.as_ref());
-        let release_date = self.release.as_ref().and_then(|release| {
-            release
-                .original_release_date
-                .filter(|seconds| *seconds > 0)
-                .or(release.steam_release_date)
-        });
+        let release_date = self.release_date();
         Some(SearchResult {
             provider: Provider::Steam,
             external_id: self.appid?.to_string(),
@@ -482,9 +652,7 @@ impl StoreItem {
             cover_url: self.asset(cover),
             cover_explicit: false,
             hero_url: self.asset(hero),
-            release_date: release_date
-                .and_then(|seconds| DateTime::from_timestamp(seconds, 0))
-                .map(|date| date.date_naive()),
+            release_date,
             title: self.name.clone()?,
             summary: self
                 .basic_info

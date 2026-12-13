@@ -464,6 +464,37 @@ pub struct StorePrice {
     pub current_formatted: String,
 }
 
+/// A picture of a game being played.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Screenshot {
+    pub url: String,
+    pub thumb_url: String,
+    /// Flagged as sexual or violent by its source.
+    pub explicit: bool,
+}
+
+/// What Steam players think of a game.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reviews {
+    /// In the words of the store, such as "Muito positivas".
+    pub label: String,
+    pub percent_positive: u8,
+    pub count: u32,
+}
+
+/// How a store presents a game. Read when the user looks at it and never stored.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Showcase {
+    pub summary: Option<String>,
+    pub release_date: Option<NaiveDate>,
+    pub developers: Vec<String>,
+    pub publishers: Vec<String>,
+    /// Genres, or the tags players gave it.
+    pub tags: Vec<String>,
+    pub reviews: Option<Reviews>,
+    pub screenshots: Vec<Screenshot>,
+}
+
 /// Which integrations have credentials on the server.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IntegrationStatus {

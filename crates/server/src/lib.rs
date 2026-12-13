@@ -6,4 +6,5 @@ pub mod error;
 pub mod integrations;
 pub mod matching;
 pub mod routes;
+pub mod showcase;
 pub mod sync;

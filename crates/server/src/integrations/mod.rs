@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use gamelog_shared::{
     AccountList, AccountProfile, AchievementReport, AchievementSet, Artwork, ArtworkGame,
     ArtworkKind, ArtworkSource, IntegrationStatus, Platform, PlatformGame, Provider, SearchResult,
-    StorePrice, TimeToBeat,
+    Showcase, StorePrice, TimeToBeat,
 };
 use reqwest::{Client, RequestBuilder, StatusCode, redirect};
 use serde::de::DeserializeOwned;
@@ -120,6 +120,15 @@ impl From<Vec<PlatformGame>> for AccountGames {
             family_error: None,
         }
     }
+}
+
+/// A page about a game, by its id at the provider.
+pub enum ShowcaseSource {
+    Steam(i64),
+    Vndb(String),
+    Igdb(i64),
+    /// By store id, as the wishlist gives it.
+    Playstation(String),
 }
 
 pub struct Integrations {
@@ -344,6 +353,16 @@ impl Integrations {
     /// What Steam charges now for each app it sells.
     pub async fn steam_prices(&self, app_ids: &[i64]) -> Result<Vec<StorePrice>> {
         self.steam.prices(app_ids).await
+    }
+
+    /// How a source presents a game, or `None` when it does not list it.
+    pub async fn showcase(&self, source: &ShowcaseSource) -> Result<Option<Showcase>> {
+        match source {
+            ShowcaseSource::Steam(id) => self.steam.showcase(*id).await,
+            ShowcaseSource::Vndb(id) => self.vndb.showcase(id).await,
+            ShowcaseSource::Igdb(id) => self.igdb.showcase(*id).await,
+            ShowcaseSource::Playstation(id) => self.playstation.showcase(id).await.map(Some),
+        }
     }
 
     /// Metadata for a known visual novel.

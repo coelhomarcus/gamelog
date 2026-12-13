@@ -15,7 +15,7 @@ use gamelog_shared::{
     AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame, ArtworkKind,
     ArtworkSource, BACKUP_VERSION, Backup, FinishedEntry, FinishedInput, Game, GameInput,
     GameStatus, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport,
-    Platform, PlatformGame, Provider, SearchResult, StorePrice, SyncReport,
+    Platform, PlatformGame, Provider, SearchResult, Showcase, StorePrice, SyncReport,
 };
 use serde::Deserialize;
 use subtle::ConstantTimeEq;
@@ -25,7 +25,7 @@ use crate::{
     db::Db,
     error::{Error, Result},
     integrations::Integrations,
-    matching, sync,
+    matching, showcase, sync,
 };
 
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
@@ -47,6 +47,7 @@ pub fn router(state: AppState) -> Router {
         .route("/games/{id}/match", post(match_game))
         .route("/games/{id}/time-to-beat", post(find_time_to_beat))
         .route("/games/{id}/achievements", get(achievements))
+        .route("/games/{id}/showcase", get(game_showcase))
         .route("/finished", post(create_finished))
         .route("/finished/{id}", put(update_finished))
         .route("/finished/{id}", delete(delete_finished))
@@ -59,6 +60,7 @@ pub fn router(state: AppState) -> Router {
         .route("/platform-games/sync/{platform}", post(sync_platform))
         .route("/platform-games/add", post(add_platform_game))
         .route("/platform-games/link", put(link_platform_game))
+        .route("/platform-games/showcase", get(platform_game_showcase))
         .route("/platform-games/hidden", put(hide_platform_game))
         .route("/backup", get(backup))
         .route(
@@ -139,6 +141,34 @@ async fn achievements(
     state.db.game(id).await?;
     let linked = state.db.platform_games_of(id).await?;
     Ok(Json(state.integrations.achievements(&linked).await))
+}
+
+async fn game_showcase(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Showcase>> {
+    let game = state.db.game(id).await?;
+    let linked = state.db.platform_games_of(id).await?;
+    let found = showcase::of_game(&state.integrations, &game.data, &linked).await?;
+    Ok(Json(found))
+}
+
+#[derive(Deserialize)]
+struct PlatformGameParams {
+    platform: Platform,
+    external_id: String,
+}
+
+async fn platform_game_showcase(
+    State(state): State<AppState>,
+    Query(params): Query<PlatformGameParams>,
+) -> Result<Json<Showcase>> {
+    let game = state
+        .db
+        .platform_game(params.platform, &params.external_id)
+        .await?;
+    let found = showcase::of_account_game(&state.integrations, &game).await?;
+    Ok(Json(found))
 }
 
 /// Looks the times up again. When nothing is found, the times already known stay.

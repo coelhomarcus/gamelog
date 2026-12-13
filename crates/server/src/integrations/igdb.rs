@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Utc};
-use gamelog_shared::{Provider, SearchResult, TimeSource, TimeToBeat};
+use chrono::{DateTime, NaiveDate, Utc};
+use gamelog_shared::{Provider, Screenshot, SearchResult, Showcase, TimeSource, TimeToBeat};
 use reqwest::Client;
 use serde::Deserialize;
 use tokio::sync::Mutex;
@@ -100,6 +100,8 @@ struct InvolvedCompany {
     company: Option<Named>,
     #[serde(default)]
     developer: bool,
+    #[serde(default)]
+    publisher: bool,
 }
 
 #[derive(Deserialize)]
@@ -129,11 +131,6 @@ impl Igdb {
     }
 
     pub async fn search(&self, query: &str) -> Result<Vec<SearchResult>> {
-        let credentials = self
-            .credentials
-            .as_ref()
-            .ok_or(Error::NotConfigured(NAME))?;
-        let token = self.token(credentials).await?;
         // Quotes and backslashes would end the string literal of the query language.
         let query = query.replace(['"', '\\'], " ");
         let body = format!(
@@ -143,7 +140,32 @@ impl Igdb {
              genres.name, platforms.name, platforms.abbreviation, alternative_names.name; \
              limit 25;"
         );
-        let games: Vec<IgdbGame> = fetch_json(
+        let games = self.games(body).await?;
+        Ok(games.into_iter().map(SearchResult::from).collect())
+    }
+
+    /// What IGDB shows of a game. `None` when it has no such game.
+    pub async fn showcase(&self, game_id: i64) -> Result<Option<Showcase>> {
+        let body = format!(
+            "fields name, summary, first_release_date, screenshots.image_id, genres.name, \
+             involved_companies.company.name, involved_companies.developer, \
+             involved_companies.publisher; where id = {game_id};"
+        );
+        Ok(self
+            .games(body)
+            .await?
+            .into_iter()
+            .next()
+            .map(Showcase::from))
+    }
+
+    async fn games(&self, body: String) -> Result<Vec<IgdbGame>> {
+        let credentials = self
+            .credentials
+            .as_ref()
+            .ok_or(Error::NotConfigured(NAME))?;
+        let token = self.token(credentials).await?;
+        fetch_json(
             NAME,
             self.http
                 .post(format!("{}/games", self.api))
@@ -151,8 +173,7 @@ impl Igdb {
                 .bearer_auth(token)
                 .body(body),
         )
-        .await?;
-        Ok(games.into_iter().map(SearchResult::from).collect())
+        .await
     }
 
     /// What players report for a game, or `None` when nobody did.
@@ -212,10 +233,48 @@ impl Igdb {
     }
 }
 
+fn image(image: &Image, size: &str) -> String {
+    format!("{IMAGE_BASE}/{size}/{}.jpg", image.image_id)
+}
+
+impl IgdbGame {
+    fn release_date(&self) -> Option<NaiveDate> {
+        let date = DateTime::from_timestamp(self.first_release_date?, 0)?;
+        Some(date.date_naive())
+    }
+}
+
+impl From<IgdbGame> for Showcase {
+    fn from(game: IgdbGame) -> Self {
+        let companies = |wanted: fn(&InvolvedCompany) -> bool| {
+            let involved = game.involved_companies.iter().filter(|c| wanted(c));
+            involved
+                .filter_map(|c| Some(c.company.as_ref()?.name.clone()))
+                .collect()
+        };
+        Self {
+            release_date: game.release_date(),
+            developers: companies(|c| c.developer),
+            publishers: companies(|c| c.publisher),
+            summary: game.summary,
+            tags: game.genres.into_iter().map(|genre| genre.name).collect(),
+            reviews: None,
+            screenshots: game
+                .screenshots
+                .iter()
+                .map(|shot| Screenshot {
+                    url: image(shot, "t_1080p"),
+                    thumb_url: image(shot, "t_screenshot_med"),
+                    explicit: false,
+                })
+                .collect(),
+        }
+    }
+}
+
 impl From<IgdbGame> for SearchResult {
     fn from(game: IgdbGame) -> Self {
-        let image =
-            |image: &Image, size: &str| format!("{IMAGE_BASE}/{size}/{}.jpg", image.image_id);
+        let release_date = game.release_date();
         Self {
             provider: Provider::Igdb,
             external_id: game.id.to_string(),
@@ -231,11 +290,8 @@ impl From<IgdbGame> for SearchResult {
                 .map(|artwork| &artwork.image)
                 .or(game.screenshots.first())
                 .map(|a| image(a, "t_1080p")),
+            release_date,
             summary: game.summary,
-            release_date: game
-                .first_release_date
-                .and_then(|seconds| DateTime::from_timestamp(seconds, 0))
-                .map(|date| date.date_naive()),
             developer: game
                 .involved_companies
                 .into_iter()

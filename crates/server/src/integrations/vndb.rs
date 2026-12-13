@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, NaiveDate};
-use gamelog_shared::{AccountList, Platform, PlatformGame, Provider, SearchResult};
+use gamelog_shared::{
+    AccountList, Platform, PlatformGame, Provider, Screenshot, SearchResult, Showcase,
+};
 use reqwest::{Client, RequestBuilder, header};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -97,6 +99,8 @@ struct VisualNovel {
     developers: Vec<Developer>,
     #[serde(default)]
     platforms: Vec<String>,
+    #[serde(default)]
+    screenshots: Vec<Image>,
 }
 
 #[derive(Deserialize)]
@@ -108,6 +112,8 @@ struct Title {
 #[derive(Deserialize)]
 struct Image {
     url: String,
+    /// Only screenshots have one.
+    thumbnail: Option<String>,
     sexual: f32,
     violence: f32,
 }
@@ -141,6 +147,18 @@ impl Vndb {
     pub async fn details(&self, id: &str) -> Result<Option<SearchResult>> {
         let found = self.novels(json!(["id", "=", id]), "id").await?;
         Ok(found.into_iter().next())
+    }
+
+    /// What VNDB shows of a novel. `None` when it has no such novel.
+    pub async fn showcase(&self, id: &str) -> Result<Option<Showcase>> {
+        let body = json!({
+            "filters": ["id", "=", id],
+            "fields": "title, released, description, developers.name, screenshots.url, \
+                       screenshots.thumbnail, screenshots.sexual, screenshots.violence",
+        });
+        let response: Response<VisualNovel> =
+            fetch_json(NAME, self.http.post(format!("{}/vn", self.api)).json(&body)).await?;
+        Ok(response.results.into_iter().next().map(Showcase::from))
     }
 
     async fn novels(&self, filters: Value, sort: &str) -> Result<Vec<SearchResult>> {
@@ -260,6 +278,27 @@ fn account_list(labels: &[Label]) -> Option<AccountList> {
         None => Some(AccountList::Library),
     }
 }
+
+impl From<VisualNovel> for Showcase {
+    fn from(vn: VisualNovel) -> Self {
+        Self {
+            summary: vn.description.as_deref().map(strip_markup),
+            release_date: vn.released.as_deref().and_then(parse_release),
+            developers: vn.developers.into_iter().map(|d| d.name).collect(),
+            screenshots: vn
+                .screenshots
+                .into_iter()
+                .map(|shot| Screenshot {
+                    explicit: shot.is_explicit(),
+                    thumb_url: shot.thumbnail.unwrap_or_else(|| shot.url.clone()),
+                    url: shot.url,
+                })
+                .collect(),
+            ..Self::default()
+        }
+    }
+}
+
 impl From<VisualNovel> for SearchResult {
     fn from(vn: VisualNovel) -> Self {
         Self {
