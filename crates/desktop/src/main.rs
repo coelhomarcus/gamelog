@@ -9,6 +9,7 @@ mod images;
 mod shell;
 mod state;
 mod theme;
+mod toast;
 mod views;
 mod widgets;
 
@@ -24,6 +25,7 @@ fn main() {
         .run(|cx| {
             gpui_kit::init(cx);
             theme::init(cx);
+            toast::init(cx);
             images::init(cx);
             AppState::init(cx);
             let options = WindowOptions {

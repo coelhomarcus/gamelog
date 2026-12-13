@@ -7,7 +7,6 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
-    notification::Notification,
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
@@ -15,6 +14,7 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     format,
     state::{AppState, notify_error, submit},
+    toast,
     widgets::{chip, cover, field},
 };
 
@@ -171,7 +171,7 @@ impl GameForm {
                 if let Ok(game) = result {
                     window.close_dialog(cx);
                     let message = format!("{} salvo", game.data.title);
-                    window.push_notification(Notification::success(message), cx);
+                    toast::success(message, window, cx);
                     AppState::global(cx).update(cx, |state, cx| state.reload(cx));
                 }
             },

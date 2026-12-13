@@ -11,7 +11,6 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
-    notification::Notification,
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
@@ -20,6 +19,7 @@ use crate::{
     format,
     state::{AppState, notify_error, submit},
     theme::{self, color},
+    toast,
     views::game_form::{date_input, system_picker, text_input},
     widgets::{Shape, cover, cover_image, field, star, tag},
 };
@@ -276,8 +276,7 @@ impl FinishedForm {
                 .ok();
                 if result.is_ok() {
                     window.close_dialog(cx);
-                    window
-                        .push_notification(Notification::success("Jogos zerados atualizados"), cx);
+                    toast::success("Jogos zerados atualizados", window, cx);
                 }
                 // A failure may come after the game was created, so refresh either way.
                 AppState::global(cx).update(cx, |state, cx| state.reload(cx));

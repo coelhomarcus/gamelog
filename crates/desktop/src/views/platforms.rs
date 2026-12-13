@@ -6,11 +6,10 @@ use std::rc::Rc;
 use gamelog_shared::{AccountList, AddPlatformGame, GameStatus, Platform, PlatformGame};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Icon, Sizable as _, WindowExt as _,
+    Disableable as _, Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
-    notification::Notification,
     scroll::ScrollableElement as _,
     v_flex,
 };
@@ -21,12 +20,16 @@ use crate::{
     format,
     state::{AppState, Route, change, set_hidden, submit},
     theme::{self, color},
+    toast,
     views::{
         finished_form::FinishedForm,
         link::LinkDialog,
         tiles::{GRID_GAP, PAGE_PADDING, columns},
     },
-    widgets::{Shape, artwork, chip, empty_state, layout_toggle, page_header, tag, toolbar},
+    widgets::{
+        ICON_BUTTON, Shape, artwork, chip, empty_state, icon_only, layout_toggle, page_header, tag,
+        toolbar,
+    },
 };
 
 const ROW_HEIGHT: Pixels = px(64.);
@@ -108,15 +111,15 @@ impl PlatformView {
                         format::platform(platform),
                         format::count(report.total, "jogo encontrado", "jogos encontrados")
                     );
-                    window.push_notification(Notification::success(message), cx);
+                    toast::success(message, window, cx);
                     if let Some(error) = report.wishlist_error {
                         let message = format!("A wishlist não foi atualizada. {error}");
-                        window.push_notification(Notification::warning(message), cx);
+                        toast::warning(message, window, cx);
                     }
                     if let Some(error) = report.family_error {
                         let message =
                             format!("Os jogos da Família Steam não foram atualizados. {error}");
-                        window.push_notification(Notification::warning(message), cx);
+                        toast::warning(message, window, cx);
                     }
                     AppState::global(cx).update(cx, |state, cx| state.reload(cx));
                 }
@@ -494,10 +497,13 @@ pub fn account_details(game: &PlatformGame) -> Vec<String> {
 fn row_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
     let game = row.game.clone();
     let hide = Button::new(("hide", index))
-        .icon(IconName::EyeOff)
         .tooltip("Ocultar desta conta")
         .on_click(move |_, window, cx| set_hidden(&game, true, window, cx));
-    let hide = if on_card { hide.small() } else { hide.ghost() };
+    let hide = if on_card {
+        icon_only(hide.small(), IconName::EyeOff, ICON_BUTTON)
+    } else {
+        hide.ghost().icon(IconName::EyeOff)
+    };
     let mut actions = catalogue_actions(index, row, on_card);
     if on_card {
         actions.push(hide);
@@ -512,7 +518,7 @@ fn row_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
 fn catalogue_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
     let secondary = |button: Button, icon: IconName, label: &'static str| {
         if on_card {
-            button.small().icon(icon).tooltip(label)
+            icon_only(button.small(), icon, ICON_BUTTON).tooltip(label)
         } else {
             button.ghost().label(label)
         }
@@ -531,13 +537,11 @@ fn catalogue_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
         button.on_click(move |_, window, cx| LinkDialog::open(item.clone(), window, cx))
     };
     let link_icon = |tooltip: &'static str| {
-        let button = Button::new(("link", index))
-            .icon(IconName::Link)
-            .tooltip(tooltip);
+        let button = Button::new(("link", index)).tooltip(tooltip);
         open_link(if on_card {
-            button.small()
+            icon_only(button.small(), IconName::Link, ICON_BUTTON)
         } else {
-            button.ghost()
+            button.ghost().icon(IconName::Link)
         })
     };
 

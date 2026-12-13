@@ -16,7 +16,6 @@ use gpui_kit::component::{
     h_flex,
     input::{Input, InputEvent, InputState},
     link::Link,
-    notification::Notification,
     scroll::ScrollableElement as _,
     switch::Switch,
     v_flex,
@@ -28,6 +27,7 @@ use crate::{
     autostart, config, format,
     state::{AppState, Phase, Route, notify_error, set_hidden, submit},
     theme::{self, color},
+    toast,
     views::{game_form::text_input, tiles::PAGE_PADDING},
     widgets::{field, page_header, panel, section_title, tag},
 };
@@ -118,7 +118,7 @@ impl SettingsView {
                 this.token
                     .update(cx, |input, cx| input.set_value("", window, cx));
                 state.update(cx, |state, cx| state.connect(api, cx));
-                window.push_notification(Notification::success("Conectado ao servidor"), cx);
+                toast::success("Conectado ao servidor", window, cx);
             })
             .ok();
         })
@@ -155,10 +155,9 @@ impl SettingsView {
                 this.backing_up = false;
                 cx.notify();
                 match saved {
-                    Ok(()) => window.push_notification(
-                        Notification::success(format!("Backup salvo em {}", path.display())),
-                        cx,
-                    ),
+                    Ok(()) => {
+                        toast::success(format!("Backup salvo em {}", path.display()), window, cx)
+                    }
                     Err(message) => notify_error(message, window, cx),
                 }
             })
@@ -649,7 +648,7 @@ fn restore(view: WeakEntity<SettingsView>, content: String, window: &mut Window,
             .ok();
             if result.is_ok() {
                 AppState::global(cx).update(cx, |state, cx| state.reload(cx));
-                window.push_notification(Notification::success("Backup restaurado"), cx);
+                toast::success("Backup restaurado", window, cx);
             }
         },
     );

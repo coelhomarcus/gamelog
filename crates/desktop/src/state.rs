@@ -6,12 +6,12 @@ use gamelog_shared::{
     AccountList, AccountProfile, AchievementReport, FinishedEntry, Game, GameStatus,
     HidePlatformGame, IntegrationStatus, Library, Platform, PlatformGame, StorePrice,
 };
-use gpui_kit::component::{WindowExt as _, notification::Notification};
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Window};
 
 use crate::{
     api::{Api, ApiError, ApiResult},
     config::{self, Config},
+    toast,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -481,7 +481,7 @@ pub fn change<T, F>(
     let message = message.into();
     submit(window, cx, request, move |result, window, cx| {
         if result.is_ok() {
-            window.push_notification(Notification::success(message), cx);
+            toast::success(message, window, cx);
             AppState::global(cx).update(cx, |state, cx| state.reload(cx));
         }
     });
@@ -505,7 +505,7 @@ pub fn set_hidden(game: &PlatformGame, hidden: bool, window: &mut Window, cx: &m
 }
 
 pub fn notify_error(message: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
-    window.push_notification(Notification::error(message), cx);
+    toast::error(message, window, cx);
 }
 
 pub fn flatten<T>(result: Result<ApiResult<T>, tokio::task::JoinError>) -> ApiResult<T> {

@@ -29,7 +29,7 @@ use crate::{
         stats::StatsView,
         tiles,
     },
-    widgets::{cover, empty_state, placeholder},
+    widgets::{ICON_BUTTON, cover, empty_state, icon_only, placeholder},
 };
 
 pub const SIDEBAR_WIDTH: Pixels = px(228.);
@@ -160,12 +160,13 @@ impl Shell {
             .child(
                 h_flex().flex_1().justify_end().pr_2().child(
                     div().occlude().child(
-                        Button::new("reload")
-                            .ghost()
-                            .small()
-                            .icon(Icon::new(IconName::RefreshCw).size_4())
-                            .tooltip("Atualizar")
-                            .on_click(|_, _, cx| reload(cx)),
+                        icon_only(
+                            Button::new("reload").ghost().small(),
+                            IconName::RefreshCw,
+                            ICON_BUTTON,
+                        )
+                        .tooltip("Atualizar")
+                        .on_click(|_, _, cx| reload(cx)),
                     ),
                 ),
             )

@@ -32,8 +32,9 @@ use crate::{
         tiles::PAGE_PADDING,
     },
     widgets::{
-        Backdrop, Shape, artwork, aspect_ratio, backdrop, confirm_removal, cover, discount_badge,
-        empty_state, no_art, panel, placeholder, section_title, stars, tag,
+        Backdrop, ICON_BUTTON, ICON_BUTTON_XS, Shape, artwork, aspect_ratio, backdrop,
+        confirm_removal, cover, discount_badge, empty_state, icon_only, no_art, panel, placeholder,
+        section_title, sized_icon_button, stars, tag,
     },
 };
 
@@ -560,12 +561,13 @@ fn time_to_beat(game: &Game, lookup: Option<Lookup>) -> impl IntoElement + use<>
                         .gap_1()
                         .child(note(origin.into()))
                         .children(page.map(|url| {
-                            Button::new("time-source")
-                                .ghost()
-                                .xsmall()
-                                .icon(IconName::ExternalLink)
-                                .tooltip("Abrir no HowLongToBeat")
-                                .on_click(move |_, _, cx| cx.open_url(&url))
+                            icon_only(
+                                Button::new("time-source").ghost().xsmall(),
+                                IconName::ExternalLink,
+                                ICON_BUTTON_XS,
+                            )
+                            .tooltip("Abrir no HowLongToBeat")
+                            .on_click(move |_, _, cx| cx.open_url(&url))
                         })),
                 )
                 .into_any_element()
@@ -603,17 +605,16 @@ fn time_to_beat(game: &Game, lookup: Option<Lookup>) -> impl IntoElement + use<>
                         .child("Tempo para zerar"),
                 )
                 .child(
-                    Button::new("time-refresh")
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::RefreshCw)
-                        .tooltip("Buscar de novo")
-                        .loading(pending)
-                        .disabled(pending)
-                        .on_click(move |_, _, cx| {
-                            AppState::global(cx)
-                                .update(cx, |state, cx| state.look_up_time_to_beat(id, true, cx));
-                        }),
+                    refresh_button(
+                        Button::new("time-refresh").xsmall(),
+                        pending,
+                        ICON_BUTTON_XS,
+                    )
+                    .tooltip("Buscar de novo")
+                    .on_click(move |_, _, cx| {
+                        AppState::global(cx)
+                            .update(cx, |state, cx| state.look_up_time_to_beat(id, true, cx));
+                    }),
                 ),
         )
         .child(body)
@@ -1045,17 +1046,16 @@ fn achievements_section(
                 .justify_between()
                 .child(section_title("Conquistas"))
                 .child(
-                    Button::new("achievements-refresh")
-                        .ghost()
-                        .small()
-                        .icon(IconName::RefreshCw)
-                        .tooltip("Ler de novo")
-                        .loading(pending)
-                        .disabled(pending)
-                        .on_click(move |_, _, cx| {
-                            AppState::global(cx)
-                                .update(cx, |state, cx| state.load_achievements(id, true, cx));
-                        }),
+                    refresh_button(
+                        Button::new("achievements-refresh").small(),
+                        pending,
+                        ICON_BUTTON,
+                    )
+                    .tooltip("Ler de novo")
+                    .on_click(move |_, _, cx| {
+                        AppState::global(cx)
+                            .update(cx, |state, cx| state.load_achievements(id, true, cx));
+                    }),
                 ),
         )
         .child(body)
@@ -1278,6 +1278,16 @@ fn achievement_tile(
             })
             .build(window, cx)
         })
+}
+
+/// The ↻ of a section: the icon while idle, the spinner in its place while reading.
+fn refresh_button(button: Button, pending: bool, side: f32) -> Button {
+    let button = button.ghost().loading(pending).disabled(pending);
+    if pending {
+        sized_icon_button(button, side)
+    } else {
+        icon_only(button, IconName::RefreshCw, side)
+    }
 }
 
 #[cfg(test)]

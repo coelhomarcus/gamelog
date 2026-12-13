@@ -570,3 +570,21 @@ pub fn confirm_removal(
             })
     });
 }
+
+/// Side of the small icon-only buttons, the height of a small button.
+pub const ICON_BUTTON: f32 = 21.;
+/// Side of the extra-small icon-only buttons.
+pub const ICON_BUTTON_XS: f32 = 19.;
+
+/// Makes `button` a square holding only `icon`. gpui-component sizes these in rems, and at our
+/// 14px rem the icon lands on a fraction of a pixel and is drawn off centre. Here the sizes are
+/// whole and leave a whole margin on every side, and the icon is odd-sized so the 1px strokes of
+/// "+" and "x" fall on one pixel column instead of blurring over two.
+pub fn icon_only(button: Button, icon: IconName, side: f32) -> Button {
+    sized_icon_button(button, side).child(Icon::new(icon).size(px(side - 8.)))
+}
+
+/// The square of [`icon_only`] without the icon, for a button showing its spinner instead.
+pub fn sized_icon_button(button: Button, side: f32) -> Button {
+    button.size(px(side)).p_0()
+}
