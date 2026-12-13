@@ -1,4 +1,7 @@
-use std::sync::Arc;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use axum::{
     Json, Router,
@@ -9,9 +12,10 @@ use axum::{
     routing::{delete, get, post, put},
 };
 use gamelog_shared::{
-    AchievementReport, AddPlatformGame, Artwork, ArtworkKind, FinishedEntry, FinishedInput, Game,
-    GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
-    MatchReport, Platform, PlatformGame, Provider, SearchResult, StorePrice, SyncReport,
+    AchievementReport, AddPlatformGame, Artwork, ArtworkKind, BACKUP_VERSION, Backup,
+    FinishedEntry, FinishedInput, Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus,
+    Library, LinkPlatformGame, MatchReport, Platform, PlatformGame, Provider, SearchResult,
+    StorePrice, SyncReport,
 };
 use serde::Deserialize;
 use subtle::ConstantTimeEq;
@@ -25,6 +29,8 @@ use crate::{
 };
 
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+/// A backup carries every account game, which outgrows the usual limit.
+const MAX_BACKUP_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -52,6 +58,11 @@ pub fn router(state: AppState) -> Router {
         .route("/platform-games/add", post(add_platform_game))
         .route("/platform-games/link", put(link_platform_game))
         .route("/platform-games/hidden", put(hide_platform_game))
+        .route("/backup", get(backup))
+        .route(
+            "/restore",
+            post(restore).layer(DefaultBodyLimit::max(MAX_BACKUP_BYTES)),
+        )
         .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
     Router::new()
         .route("/health", get(|| async { "ok" }))
@@ -354,4 +365,81 @@ fn clean_text(value: Option<String>) -> Option<String> {
     value
         .map(|text| text.trim().to_owned())
         .filter(|text| !text.is_empty())
+}
+
+async fn backup(State(state): State<AppState>) -> Result<Json<Backup>> {
+    Ok(Json(state.db.backup().await?))
+}
+
+/// Replaces the whole catalogue. Only the user asks for it, so it may write the finished
+/// games like any other edit of theirs.
+async fn restore(State(state): State<AppState>, Json(backup): Json<Backup>) -> Result<StatusCode> {
+    check_backup(&backup)?;
+    state.db.restore(&backup).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Rejects a backup the database would refuse, with a reason instead of a database error.
+fn check_backup(backup: &Backup) -> Result<()> {
+    let invalid = |message: String| Err(Error::Invalid(message));
+    if backup.version > BACKUP_VERSION {
+        return invalid(format!(
+            "the backup is version {}, this server reads up to {BACKUP_VERSION}",
+            backup.version
+        ));
+    }
+    let valid_rating = |rating: Option<u8>| rating.is_none_or(|r| (1..=10).contains(&r));
+
+    let mut games = HashSet::new();
+    for game in &backup.games {
+        if !games.insert(game.id) {
+            return invalid(format!("game {} appears twice", game.id));
+        }
+        if game.data.title.trim().is_empty() {
+            return invalid(format!("game {} has no title", game.id));
+        }
+    }
+    let mut finished = HashMap::new();
+    for entry in &backup.finished {
+        if finished.insert(entry.id, entry.data.game_id).is_some() {
+            return invalid(format!("finished entry {} appears twice", entry.id));
+        }
+        if !games.contains(&entry.data.game_id) {
+            return invalid(format!("finished entry {} has no game", entry.id));
+        }
+        if !valid_rating(entry.data.rating) {
+            return invalid(format!("finished entry {} has an invalid rating", entry.id));
+        }
+    }
+    let mut accounts = HashSet::new();
+    for game in &backup.platform_games {
+        let key = (game.platform, game.external_id.as_str());
+        let name = format!("{} game {}", game.platform.as_str(), game.external_id);
+        if !accounts.insert(key) {
+            return invalid(format!("{name} appears twice"));
+        }
+        if game.game_id.is_some_and(|id| !games.contains(&id)) {
+            return invalid(format!("{name} is linked to a missing game"));
+        }
+        if game
+            .finished_id
+            .is_some_and(|id| finished.get(&id) != game.game_id.as_ref())
+        {
+            return invalid(format!("{name} is linked to a playthrough of another game"));
+        }
+        if !valid_rating(game.rating) {
+            return invalid(format!("{name} has an invalid rating"));
+        }
+    }
+    let mut hidden = HashSet::new();
+    for game in &backup.hidden_platform_games {
+        if !hidden.insert((game.platform, game.external_id.as_str())) {
+            return invalid(format!(
+                "hidden {} game {} appears twice",
+                game.platform.as_str(),
+                game.external_id
+            ));
+        }
+    }
+    Ok(())
 }

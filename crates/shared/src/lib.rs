@@ -466,7 +466,33 @@ pub struct MatchReport {
     pub game: Option<Game>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Version of [`Backup`] this build writes. Raise it when a change would make an older
+/// server read a backup wrongly; a server refuses backups newer than it knows.
+pub const BACKUP_VERSION: u32 = 1;
+
+/// Everything the database holds, as `GET /api/backup` returns it and `POST /api/restore`
+/// takes it back. Ids are kept, so the links between games, playthroughs and account games
+/// survive a restore.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Backup {
+    pub version: u32,
+    pub created_at: DateTime<Utc>,
+    pub games: Vec<Game>,
+    pub finished: Vec<FinishedEntry>,
+    /// Their `hidden` flag is ignored on restore: `hidden_platform_games` is what counts.
+    pub platform_games: Vec<PlatformGame>,
+    pub hidden_platform_games: Vec<HiddenPlatformGame>,
+}
+
+/// An account game the user hid. It may name a game that is no longer in the account.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HiddenPlatformGame {
+    pub platform: Platform,
+    pub external_id: String,
+    pub hidden_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ErrorBody {
     pub error: String,
 }

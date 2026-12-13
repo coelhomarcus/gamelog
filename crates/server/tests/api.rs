@@ -18,8 +18,9 @@ use gamelog_server::{
     routes::{AppState, router},
 };
 use gamelog_shared::{
-    AccountList, AchievementReport, Artwork, FinishedEntry, Game, GameStatus, Library, MatchReport,
-    Platform, PlatformGame, SearchResult, StorePrice, SyncReport, TimeSource, TrophyGrade,
+    AccountList, AchievementReport, Artwork, Backup, FinishedEntry, Game, GameStatus, Library,
+    MatchReport, Platform, PlatformGame, SearchResult, StorePrice, SyncReport, TimeSource,
+    TimeToBeat, TrophyGrade,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -1268,4 +1269,139 @@ async fn steam_sync_asks_for_free_licences_and_unvetted_apps() {
         .map(|game| game.name)
         .collect();
     assert!(names.contains(&"Katawa Shoujo".to_owned()));
+}
+
+/// Exported, restored into another database and exported again, a catalogue comes back the
+/// same: ids, links, playthroughs, hidden account games and times included.
+#[tokio::test]
+async fn backup_round_trips_through_restore() {
+    let app = TestApp::new().await;
+    app.seed().await;
+    app.mock_psn().await;
+    let sync = "/api/platform-games/sync/playstation";
+    let _: SyncReport = app.ok(Method::POST, sync, Value::Null).await;
+    let library = app.library().await;
+    let echoes = library
+        .games
+        .iter()
+        .find(|game| game.data.title == "Echoes of Dust")
+        .unwrap()
+        .id;
+    let playthrough = library
+        .finished
+        .iter()
+        .find(|entry| entry.data.game_id == echoes)
+        .unwrap()
+        .id;
+    let account_game = |name: &str| {
+        let found = library.platform_games.iter().find(|game| game.name == name);
+        found.unwrap().external_id.clone()
+    };
+    let (astro, old) = (account_game("ASTRO BOT"), account_game("Old Game"));
+    let _: PlatformGame = app
+        .ok(
+            Method::PUT,
+            "/api/platform-games/link",
+            json!({ "platform": "playstation", "external_id": astro, "game_id": echoes,
+                    "finished_id": playthrough }),
+        )
+        .await;
+    let _: PlatformGame = app
+        .ok(
+            Method::PUT,
+            "/api/platform-games/hidden",
+            json!({ "platform": "playstation", "external_id": old, "hidden": true }),
+        )
+        .await;
+
+    let mut backup: Backup = app.ok(Method::GET, "/api/backup", Value::Null).await;
+    assert_eq!((backup.games.len(), backup.finished.len()), (5, 5));
+    assert_eq!(backup.hidden_platform_games.len(), 1);
+    // What the API cannot set without more mocks.
+    backup.games[0].time_to_beat = Some(TimeToBeat {
+        source: TimeSource::Igdb,
+        external_id: "7".into(),
+        main: Some(36_000),
+        extra: None,
+        complete: Some(90_000),
+        submissions: Some(12),
+        fetched_at: "2026-05-01T12:00:00Z".parse().unwrap(),
+    });
+    let old_game = backup
+        .platform_games
+        .iter_mut()
+        .find(|game| game.external_id == old)
+        .unwrap();
+    old_game.shared = true;
+    old_game.unlinked = true;
+
+    let other = TestApp::new().await;
+    let leftover = other
+        .create_game(json!({ "title": "Leftover", "status": "backlog" }))
+        .await;
+    let body = serde_json::to_string(&backup).unwrap();
+    let (status, _) = other.send(Method::POST, "/api/restore", body.into()).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let mut restored: Backup = other.ok(Method::GET, "/api/backup", Value::Null).await;
+    restored.created_at = backup.created_at;
+    assert_eq!(restored, backup);
+    assert!(
+        restored
+            .games
+            .iter()
+            .all(|g| g.data.title != leftover.data.title)
+    );
+
+    // New rows get ids after the restored ones.
+    let max_game = backup.games.iter().map(|game| game.id).max().unwrap();
+    let max_entry = backup.finished.iter().map(|entry| entry.id).max().unwrap();
+    let game = other.create_game(json!({ "title": "After" })).await;
+    assert!(game.id > max_game);
+    let entry: FinishedEntry = other
+        .ok(Method::POST, "/api/finished", json!({ "game_id": game.id }))
+        .await;
+    assert!(entry.id > max_entry);
+}
+
+#[tokio::test]
+async fn rejects_a_broken_backup_and_keeps_the_catalogue() {
+    let app = TestApp::new().await;
+    app.seed().await;
+    let backup: Backup = app.ok(Method::GET, "/api/backup", Value::Null).await;
+
+    let mut newer = backup.clone();
+    newer.version += 1;
+    let mut orphan = backup.clone();
+    orphan.finished[0].data.game_id = 999_999;
+    let mut wrong_playthrough = backup.clone();
+    let mut account = PlatformGame::new(Platform::Steam, "10".into(), "Control".into());
+    account.game_id = Some(backup.games[0].id);
+    account.finished_id = backup
+        .finished
+        .iter()
+        .find(|entry| entry.data.game_id != backup.games[0].id)
+        .map(|entry| entry.id);
+    wrong_playthrough.platform_games.push(account);
+    let mut empty_title = backup.clone();
+    empty_title.games[0].data.title = " ".into();
+
+    for broken in [newer, orphan, wrong_playthrough, empty_title] {
+        let body = serde_json::to_string(&broken).unwrap();
+        let (status, bytes) = app.send(Method::POST, "/api/restore", body.into()).await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{}",
+            String::from_utf8_lossy(&bytes)
+        );
+    }
+    let (status, _) = app
+        .send(Method::POST, "/api/restore", "{\"games\": []}".into())
+        .await;
+    assert!(status.is_client_error());
+
+    let mut after: Backup = app.ok(Method::GET, "/api/backup", Value::Null).await;
+    after.created_at = backup.created_at;
+    assert_eq!(after, backup);
 }

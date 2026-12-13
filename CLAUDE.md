@@ -48,8 +48,9 @@ provider; it only talks to our backend. Provider credentials live only on the se
 
 1. **"Jogos Zerados" (finished games) is curated by hand.** Rows in `finished_entries` are
    created, edited and deleted only by an explicit user action. Syncs, metadata matching
-   and any future automation must never write to that table. `GameStatus` has no `Finished`
-   variant on purpose: do not add one. `tests/api.rs` guards this rule.
+   and any future automation must never write to that table. Restoring a backup
+   (`POST /api/restore`) is such an action: it replaces every table in one transaction.
+   `GameStatus` has no `Finished` variant on purpose: do not add one. `tests/api.rs` guards this rule.
 2. A game may be finished many times (replays, other platforms): one `Game`, many
    `FinishedEntry`.
 3. Account syncs (Steam, PlayStation, VNDB) write only to `platform_games`. A synced game

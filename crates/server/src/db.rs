@@ -5,8 +5,9 @@ use std::collections::HashMap;
 use anyhow::Context as _;
 use chrono::{DateTime, NaiveDate, Utc};
 use gamelog_shared::{
-    AccountList, FinishedEntry, FinishedInput, Game, GameInput, GameStatus, HidePlatformGame,
-    Library, LinkPlatformGame, Platform, PlatformGame, TimeToBeat,
+    AccountList, BACKUP_VERSION, Backup, FinishedEntry, FinishedInput, Game, GameInput, GameStatus,
+    HiddenPlatformGame, HidePlatformGame, Library, LinkPlatformGame, Platform, PlatformGame,
+    TimeToBeat,
 };
 use sqlx::{
     FromRow, PgConnection, PgPool, QueryBuilder,
@@ -533,6 +534,179 @@ impl Db {
         .bind(links.iter().map(|l| l.finished_id).collect::<Vec<_>>())
         .execute(&self.pool)
         .await?;
+        Ok(())
+    }
+
+    /// Every table, ordered by key so that two backups of the same data are equal.
+    pub async fn backup(&self) -> Result<Backup> {
+        let mut transaction = self.pool.begin().await?;
+        // One snapshot for every table, so that a sync running meanwhile cannot leave a
+        // link to a row the backup does not have.
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .execute(&mut *transaction)
+            .await?;
+        let games: Vec<GameRow> = sqlx::query_as("SELECT * FROM games ORDER BY id")
+            .fetch_all(&mut *transaction)
+            .await?;
+        let finished: Vec<FinishedRow> =
+            sqlx::query_as("SELECT * FROM finished_entries ORDER BY id")
+                .fetch_all(&mut *transaction)
+                .await?;
+        let platform_games: Vec<PlatformGameRow> = sqlx::query_as(concat!(
+            "SELECT * FROM ",
+            platform_games!(),
+            " ORDER BY platform, external_id"
+        ))
+        .fetch_all(&mut *transaction)
+        .await?;
+        let hidden: Vec<(String, String, DateTime<Utc>)> = sqlx::query_as(
+            "SELECT platform, external_id, hidden_at FROM hidden_platform_games
+             ORDER BY platform, external_id",
+        )
+        .fetch_all(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(Backup {
+            version: BACKUP_VERSION,
+            created_at: Utc::now(),
+            games: games.into_iter().map(Game::from).collect(),
+            finished: finished.into_iter().map(FinishedEntry::from).collect(),
+            platform_games: platform_games
+                .into_iter()
+                .filter_map(PlatformGameRow::into_domain)
+                .collect(),
+            hidden_platform_games: hidden
+                .into_iter()
+                .filter_map(|(platform, external_id, hidden_at)| {
+                    Some(HiddenPlatformGame {
+                        platform: Platform::parse(&platform)?,
+                        external_id,
+                        hidden_at,
+                    })
+                })
+                .collect(),
+        })
+    }
+
+    /// Replaces everything with `backup`, ids included, in one transaction: a failure leaves
+    /// the catalogue as it was. The caller checks that the links of the backup hold.
+    pub async fn restore(&self, backup: &Backup) -> Result<()> {
+        let mut transaction = self.pool.begin().await?;
+        for delete in [
+            "DELETE FROM hidden_platform_games",
+            "DELETE FROM platform_games",
+            "DELETE FROM finished_entries",
+            "DELETE FROM games",
+        ] {
+            sqlx::query(delete).execute(&mut *transaction).await?;
+        }
+
+        for chunk in backup.games.chunks(INSERT_CHUNK) {
+            let mut insert = QueryBuilder::new(
+                "INSERT INTO games (id, title, status, platform, started_on, notes, cover_url,
+                     cover_explicit, hero_url, summary, release_date, developer, genres, igdb_id,
+                     vndb_id, steam_app_id, time_to_beat, created_at, updated_at)
+                 OVERRIDING SYSTEM VALUE ",
+            );
+            insert.push_values(chunk, |mut row, game| {
+                let data = &game.data;
+                row.push_bind(game.id)
+                    .push_bind(&data.title)
+                    .push_bind(data.status.map(GameStatus::as_str))
+                    .push_bind(&data.platform)
+                    .push_bind(data.started_on)
+                    .push_bind(&data.notes)
+                    .push_bind(&data.cover_url)
+                    .push_bind(data.cover_explicit)
+                    .push_bind(&data.hero_url)
+                    .push_bind(&data.summary)
+                    .push_bind(data.release_date)
+                    .push_bind(&data.developer)
+                    .push_bind(Json(&data.genres))
+                    .push_bind(data.igdb_id)
+                    .push_bind(&data.vndb_id)
+                    .push_bind(data.steam_app_id)
+                    .push_bind(game.time_to_beat.as_ref().map(Json))
+                    .push_bind(game.created_at)
+                    .push_bind(game.updated_at);
+            });
+            insert.build().execute(&mut *transaction).await?;
+        }
+
+        for chunk in backup.finished.chunks(INSERT_CHUNK) {
+            let mut insert = QueryBuilder::new(
+                "INSERT INTO finished_entries (id, game_id, started_on, finished_on, platform,
+                     notes, rating)
+                 OVERRIDING SYSTEM VALUE ",
+            );
+            insert.push_values(chunk, |mut row, entry| {
+                let data = &entry.data;
+                row.push_bind(entry.id)
+                    .push_bind(data.game_id)
+                    .push_bind(data.started_on)
+                    .push_bind(data.finished_on)
+                    .push_bind(&data.platform)
+                    .push_bind(&data.notes)
+                    .push_bind(data.rating.map(i16::from));
+            });
+            insert.build().execute(&mut *transaction).await?;
+        }
+
+        for chunk in backup.platform_games.chunks(INSERT_CHUNK) {
+            let mut insert = QueryBuilder::new(
+                "INSERT INTO platform_games (platform, external_id, name, list, image_url,
+                     image_explicit, playtime_minutes, last_played_at, trophy_progress, system,
+                     added_at, started_on, finished_on, rating, alternative_titles, game_id,
+                     finished_id, unlinked, shared, trophy_id) ",
+            );
+            insert.push_values(chunk, |mut row, game| {
+                row.push_bind(game.platform.as_str())
+                    .push_bind(&game.external_id)
+                    .push_bind(&game.name)
+                    .push_bind(game.list.as_str())
+                    .push_bind(&game.image_url)
+                    .push_bind(game.image_explicit)
+                    .push_bind(game.playtime_minutes)
+                    .push_bind(game.last_played_at)
+                    .push_bind(game.trophy_progress.map(i16::from))
+                    .push_bind(&game.system)
+                    .push_bind(game.added_at)
+                    .push_bind(game.started_on)
+                    .push_bind(game.finished_on)
+                    .push_bind(game.rating.map(i16::from))
+                    .push_bind(Json(&game.alternative_titles))
+                    .push_bind(game.game_id)
+                    .push_bind(game.finished_id)
+                    .push_bind(game.unlinked)
+                    .push_bind(game.shared)
+                    .push_bind(&game.trophy_id);
+            });
+            insert.build().execute(&mut *transaction).await?;
+        }
+
+        for chunk in backup.hidden_platform_games.chunks(INSERT_CHUNK) {
+            let mut insert = QueryBuilder::new(
+                "INSERT INTO hidden_platform_games (platform, external_id, hidden_at) ",
+            );
+            insert.push_values(chunk, |mut row, hidden| {
+                row.push_bind(hidden.platform.as_str())
+                    .push_bind(&hidden.external_id)
+                    .push_bind(hidden.hidden_at);
+            });
+            insert.build().execute(&mut *transaction).await?;
+        }
+
+        // The ids were given, so the identities must move past them for new rows.
+        for reset in [
+            "SELECT setval(pg_get_serial_sequence('games', 'id'), COALESCE(MAX(id), 0) + 1, false)
+             FROM games",
+            "SELECT setval(pg_get_serial_sequence('finished_entries', 'id'),
+                 COALESCE(MAX(id), 0) + 1, false)
+             FROM finished_entries",
+        ] {
+            sqlx::query(reset).execute(&mut *transaction).await?;
+        }
+        transaction.commit().await?;
         Ok(())
     }
 }
