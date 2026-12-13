@@ -39,7 +39,7 @@ use crate::{
 };
 
 const SIDEBAR_WIDTH: Pixels = px(228.);
-const TITLE_BAR_HEIGHT: Pixels = px(56.);
+const TITLE_BAR_HEIGHT: Pixels = px(44.);
 const SEARCH_WIDTH: Pixels = px(520.);
 /// The others are in the carousel of the home page.
 const MAX_PLAYING: usize = 5;
