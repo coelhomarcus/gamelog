@@ -344,11 +344,15 @@ impl ArtworkPicker {
             )
             .into_any_element();
         }
-        let (width, height) = match self.kind {
-            ArtworkKind::Cover => (px(136.), px(204.)),
-            ArtworkKind::Hero => (px(370.), px(120.)),
-            ArtworkKind::Icon => (px(96.), px(96.)),
+        // Columns and proportions of each kind; the width follows from the dialog, so a row fills it.
+        let (columns, ratio) = match self.kind {
+            ArtworkKind::Cover => (5., 1.5),
+            ArtworkKind::Hero => (2., 120. / 370.),
+            ArtworkKind::Icon => (8., 1.),
         };
+        let room = theme::DIALOG_LG - theme::DIALOG_FRAME - SCROLLBAR_ROOM;
+        let width = ((room - GAP * (columns - 1.)) / columns).floor();
+        let height = (width * ratio).floor();
         let tiles: Vec<_> = images
             .into_iter()
             .enumerate()
@@ -378,7 +382,7 @@ impl ArtworkPicker {
             .flex_1()
             .min_h_0()
             .overflow_y_scrollbar()
-            .child(h_flex().flex_none().flex_wrap().gap_3().children(tiles))
+            .child(h_flex().flex_none().flex_wrap().gap(GAP).children(tiles))
             .into_any_element()
     }
 }
@@ -395,6 +399,10 @@ impl Render for ArtworkPicker {
             .child(self.gallery(cx))
     }
 }
+
+const GAP: Pixels = px(12.);
+/// Kept free on the right, where the scrollbar of the gallery shows.
+const SCROLLBAR_ROOM: Pixels = px(8.);
 
 fn source_name(source: ArtworkSource) -> &'static str {
     match source {
