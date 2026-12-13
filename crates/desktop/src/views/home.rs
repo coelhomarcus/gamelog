@@ -19,7 +19,7 @@ use crate::{
         banner::Banner,
         library,
         tiles::{self, PAGE_PADDING, Tile},
-        wishlist::wishes,
+        wishlist::{Wish, wishes},
     },
     widgets::{Shape, empty_state, scroll_area, section_title},
 };
@@ -53,16 +53,22 @@ impl Render for HomeView {
             .map(|game| Tile::to_play(game, state))
             .collect();
 
-        let mut on_sale = wishes(state);
-        on_sale.retain(|wish| wish.discount(state).is_some());
-        on_sale.sort_by_key(|wish| Reverse(wish.discount(state)));
         // Nearly all come from the Steam wishlist, whose art is wide.
         let (wide_count, _) = tiles::columns(Shape::Wide, window, cx);
+        let (on_sale, sale_count) = deals(state, wide_count);
         let on_sale: Vec<Tile> = on_sale
             .iter()
-            .take(wide_count)
             .map(|wish| Tile::wished(wish, state).shaped(Shape::Wide))
             .collect();
+        // Too few deals for a line: the cheapest wishes complete it, and the title says so.
+        let (sale_title, sale_subtitle) = if sale_count < on_sale.len() {
+            (
+                "Desejados",
+                Some("Em promoção primeiro, depois os mais baratos"),
+            )
+        } else {
+            ("Desejados em promoção", None)
+        };
 
         let trending: Vec<Tile> = match &state.trending {
             Some((_, Loaded::Ready(games))) => games
@@ -112,8 +118,8 @@ impl Render for HomeView {
             },
             Section {
                 id: "home-on-sale",
-                title: "Desejados em promoção",
-                subtitle: None,
+                title: sale_title,
+                subtitle: sale_subtitle,
                 link: Some(("Ver desejados", Route::Wishlist)),
                 tiles: on_sale,
             },
@@ -158,6 +164,25 @@ impl Render for HomeView {
             .size_full()
             .child(scroll_area("home-scroll", &self.scroll, content))
     }
+}
+
+/// A line of wishes: those on sale, the biggest discount first, then, when they do not fill it, the
+/// cheapest of the others. Answers how many of them are on sale; none on sale is no line.
+fn deals(state: &AppState, count: usize) -> (Vec<Wish<'_>>, usize) {
+    let mut wishes = wishes(state);
+    let (mut on_sale, mut others): (Vec<Wish>, Vec<Wish>) = wishes
+        .drain(..)
+        .partition(|wish| wish.discount(state).is_some());
+    if on_sale.is_empty() {
+        return (vec![], 0);
+    }
+    on_sale.sort_by_key(|wish| Reverse(wish.discount(state)));
+    on_sale.truncate(count);
+    let sale_count = on_sale.len();
+    others.retain(|wish| wish.price(state).is_some_and(|price| price.current > 0));
+    others.sort_by_key(|wish| wish.price(state).map(|price| price.current));
+    on_sale.extend(others.into_iter().take(count - sale_count));
+    (on_sale, sale_count)
 }
 
 struct Section {
