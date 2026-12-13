@@ -19,7 +19,7 @@ use gamelog_server::{
 };
 use gamelog_shared::{
     AccountList, Artwork, FinishedEntry, Game, GameStatus, ImportReport, Library, MatchReport,
-    SearchResult, SyncReport, TimeSource,
+    PlatformGame, SearchResult, SyncReport, TimeSource,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -895,4 +895,48 @@ async fn time_to_beat_stays_empty_when_in_doubt() {
     )
     .await;
     assert_eq!(app.find_time_to_beat(game.id).await.time_to_beat, None);
+}
+
+#[tokio::test]
+async fn hidden_account_games_stay_hidden_across_syncs() {
+    let app = TestApp::new().await;
+    app.mock_steam(
+        json!([{ "appid": 10, "name": "Control" }, { "appid": 20, "name": "Demo" }]),
+        json!({}),
+    )
+    .await;
+    let sync = "/api/platform-games/sync/steam";
+    let _: Value = app.ok(Method::POST, sync, Value::Null).await;
+
+    let hide = |external_id: &str, hidden: bool| json!({ "platform": "steam", "external_id": external_id, "hidden": hidden });
+    let hidden: PlatformGame = app
+        .ok(Method::PUT, "/api/platform-games/hidden", hide("20", true))
+        .await;
+    assert!(hidden.hidden);
+
+    let _: Value = app.ok(Method::POST, sync, Value::Null).await;
+    let hidden_now = |library: Library| -> Vec<String> {
+        library
+            .platform_games
+            .into_iter()
+            .filter(|game| game.hidden)
+            .map(|game| game.external_id)
+            .collect()
+    };
+    assert_eq!(hidden_now(app.library().await), ["20"]);
+
+    let shown: PlatformGame = app
+        .ok(Method::PUT, "/api/platform-games/hidden", hide("20", false))
+        .await;
+    assert!(!shown.hidden);
+    assert!(hidden_now(app.library().await).is_empty());
+
+    let (status, _) = app
+        .send(
+            Method::PUT,
+            "/api/platform-games/hidden",
+            Body::from(hide("99", true).to_string()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

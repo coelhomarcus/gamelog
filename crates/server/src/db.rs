@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use anyhow::Context as _;
 use chrono::{DateTime, NaiveDate, Utc};
 use gamelog_shared::{
-    AccountList, FinishedEntry, FinishedInput, Game, GameInput, GameStatus, Library,
-    LinkPlatformGame, Platform, PlatformGame, TimeToBeat,
+    AccountList, FinishedEntry, FinishedInput, Game, GameInput, GameStatus, HidePlatformGame,
+    Library, LinkPlatformGame, Platform, PlatformGame, TimeToBeat,
 };
 use sqlx::{
     FromRow, PgConnection, PgPool, QueryBuilder,
@@ -18,6 +18,17 @@ use crate::error::{Error, Result};
 
 /// Rows per INSERT, well under the limit of 65535 parameters.
 const INSERT_CHUNK: usize = 500;
+
+/// `platform_games` with whether the user hid each one. A macro, so that `concat!` can build
+/// static queries with it.
+macro_rules! platform_games {
+    () => {
+        "(SELECT p.*, EXISTS (
+        SELECT 1 FROM hidden_platform_games h
+        WHERE h.platform = p.platform AND h.external_id = p.external_id
+    ) AS hidden FROM platform_games p) AS platform_games"
+    };
+}
 
 #[derive(Clone)]
 pub struct Db {
@@ -122,6 +133,7 @@ struct PlatformGameRow {
     game_id: Option<i64>,
     finished_id: Option<i64>,
     unlinked: bool,
+    hidden: bool,
 }
 
 impl PlatformGameRow {
@@ -145,6 +157,7 @@ impl PlatformGameRow {
             game_id: self.game_id,
             finished_id: self.finished_id,
             unlinked: self.unlinked,
+            hidden: self.hidden,
         })
     }
 }
@@ -190,11 +203,12 @@ impl Db {
         )
         .fetch_all(&self.pool)
         .await?;
-        let platform_games: Vec<PlatformGameRow> = sqlx::query_as(
-            "SELECT * FROM platform_games
-             ORDER BY last_played_at DESC NULLS LAST, finished_on DESC NULLS LAST,
-                 added_at DESC NULLS LAST, name",
-        )
+        let platform_games: Vec<PlatformGameRow> = sqlx::query_as(concat!(
+            "SELECT * FROM ",
+            platform_games!(),
+            " ORDER BY last_played_at DESC NULLS LAST, finished_on DESC NULLS LAST,
+                 added_at DESC NULLS LAST, name"
+        ))
         .fetch_all(&self.pool)
         .await?;
         Ok(Library {
@@ -452,12 +466,15 @@ impl Db {
         platform: Platform,
         external_id: &str,
     ) -> Result<PlatformGame> {
-        let row: Option<PlatformGameRow> =
-            sqlx::query_as("SELECT * FROM platform_games WHERE platform = $1 AND external_id = $2")
-                .bind(platform.as_str())
-                .bind(external_id)
-                .fetch_optional(&self.pool)
-                .await?;
+        let row: Option<PlatformGameRow> = sqlx::query_as(concat!(
+            "SELECT * FROM ",
+            platform_games!(),
+            " WHERE platform = $1 AND external_id = $2"
+        ))
+        .bind(platform.as_str())
+        .bind(external_id)
+        .fetch_optional(&self.pool)
+        .await?;
         row.and_then(PlatformGameRow::into_domain)
             .ok_or(Error::NotFound("platform game"))
     }
@@ -492,6 +509,25 @@ impl Db {
         .await?;
         found(result.rows_affected(), "platform game")?;
         self.platform_game(link.platform, &link.external_id).await
+    }
+
+    pub async fn hide_platform_game(&self, request: &HidePlatformGame) -> Result<PlatformGame> {
+        // Checked first, so that a typo does not leave a hidden row for no game.
+        self.platform_game(request.platform, &request.external_id)
+            .await?;
+        let query = if request.hidden {
+            "INSERT INTO hidden_platform_games (platform, external_id) VALUES ($1, $2)
+             ON CONFLICT DO NOTHING"
+        } else {
+            "DELETE FROM hidden_platform_games WHERE platform = $1 AND external_id = $2"
+        };
+        sqlx::query(query)
+            .bind(request.platform.as_str())
+            .bind(&request.external_id)
+            .execute(&self.pool)
+            .await?;
+        self.platform_game(request.platform, &request.external_id)
+            .await
     }
 
     /// Links account games recognised by a sync. One the user has linked meanwhile is kept.

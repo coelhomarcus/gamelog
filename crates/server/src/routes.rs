@@ -10,8 +10,8 @@ use axum::{
 };
 use gamelog_shared::{
     AddPlatformGame, Artwork, ArtworkKind, FinishedEntry, FinishedInput, Game, GameInput,
-    GameStatus, ImportReport, IntegrationStatus, Library, LinkPlatformGame, MatchReport, Platform,
-    PlatformGame, Provider, SearchResult, SyncReport,
+    GameStatus, HidePlatformGame, ImportReport, IntegrationStatus, Library, LinkPlatformGame,
+    MatchReport, Platform, PlatformGame, Provider, SearchResult, SyncReport,
 };
 use serde::Deserialize;
 use subtle::ConstantTimeEq;
@@ -51,6 +51,7 @@ pub fn router(state: AppState) -> Router {
         .route("/platform-games/sync/{platform}", post(sync_platform))
         .route("/platform-games/add", post(add_platform_game))
         .route("/platform-games/link", put(link_platform_game))
+        .route("/platform-games/hidden", put(hide_platform_game))
         .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
     Router::new()
         .route("/health", get(|| async { "ok" }))
@@ -279,6 +280,13 @@ async fn link_platform_game(
     Json(link): Json<LinkPlatformGame>,
 ) -> Result<Json<PlatformGame>> {
     Ok(Json(state.db.link_platform_game(&link).await?))
+}
+
+async fn hide_platform_game(
+    State(state): State<AppState>,
+    Json(request): Json<HidePlatformGame>,
+) -> Result<Json<PlatformGame>> {
+    Ok(Json(state.db.hide_platform_game(&request).await?))
 }
 
 fn clean_game(mut input: GameInput) -> Result<GameInput> {

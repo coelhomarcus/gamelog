@@ -225,6 +225,9 @@ pub struct PlatformGame {
     /// The user undid the link, so syncs leave it alone.
     #[serde(default)]
     pub unlinked: bool,
+    /// The user does not want to see it in the account.
+    #[serde(default)]
+    pub hidden: bool,
 }
 
 impl PlatformGame {
@@ -248,8 +251,17 @@ impl PlatformGame {
             game_id: None,
             finished_id: None,
             unlinked: false,
+            hidden: false,
         }
     }
+}
+
+/// Hides an account game from its account, or shows it again.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HidePlatformGame {
+    pub platform: Platform,
+    pub external_id: String,
+    pub hidden: bool,
 }
 
 /// Adds a platform game to the catalogue, or links it to a game that is already there.
