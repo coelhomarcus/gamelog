@@ -86,6 +86,16 @@ pub fn playtime(minutes: i64) -> String {
     }
 }
 
+/// A time to beat, to the nearest half hour, as players read it: "12,5 h".
+pub fn hours(seconds: u32) -> String {
+    let halves = (seconds + 900) / 1800;
+    match halves {
+        0 => format!("{} min", (seconds + 30) / 60),
+        _ if halves.is_multiple_of(2) => format!("{} h", halves / 2),
+        _ => format!("{},5 h", halves / 2),
+    }
+}
+
 pub fn count(count: usize, singular: &str, plural: &str) -> String {
     format!("{count} {}", if count == 1 { singular } else { plural })
 }
@@ -149,6 +159,15 @@ mod tests {
         assert_eq!(days_between(day(1), day(1)), Some(1));
         assert_eq!(days_between(day(1), day(7)), Some(7));
         assert_eq!(days_between(day(7), day(1)), None);
+    }
+
+    #[test]
+    fn rounds_times_to_beat_to_half_hours() {
+        assert_eq!(hours(600), "10 min");
+        assert_eq!(hours(36000), "10 h");
+        assert_eq!(hours(37800), "10,5 h");
+        assert_eq!(hours(38600), "10,5 h");
+        assert_eq!(hours(39000), "11 h");
     }
 
     #[test]

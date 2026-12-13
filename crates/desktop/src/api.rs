@@ -112,6 +112,11 @@ impl Api {
         self.post(&format!("games/{id}/match")).await
     }
 
+    /// The game with the times the server found. Without them when nothing was found.
+    pub async fn find_time_to_beat(&self, id: i64) -> ApiResult<Game> {
+        self.post(&format!("games/{id}/time-to-beat")).await
+    }
+
     pub async fn create_finished(&self, input: FinishedInput) -> ApiResult<FinishedEntry> {
         self.with_body(Method::POST, "finished", &input).await
     }

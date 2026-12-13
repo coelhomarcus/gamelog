@@ -42,6 +42,15 @@ pub struct MatchProgress {
     pub matched: usize,
 }
 
+/// Where a request for the time to beat of a game stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Lookup {
+    Pending,
+    Done,
+    /// Why, as the server put it.
+    Failed(SharedString),
+}
+
 pub struct AppState {
     pub config: Config,
     pub phase: Phase,
@@ -50,6 +59,8 @@ pub struct AppState {
     pub library: Library,
     pub integrations: IntegrationStatus,
     pub matching: Option<MatchProgress>,
+    /// Games whose time to beat was looked up since the app started.
+    pub time_lookups: HashMap<i64, Lookup>,
     api: Option<Api>,
 }
 
@@ -79,6 +90,7 @@ impl AppState {
             library: Library::default(),
             integrations: IntegrationStatus::default(),
             matching: None,
+            time_lookups: HashMap::new(),
             api,
         });
         state.update(cx, |state, cx| state.reload(cx));
@@ -100,7 +112,44 @@ impl AppState {
                 state.route = route;
                 cx.notify();
             }
+            if let Route::Game(id) = route {
+                state.look_up_time_to_beat(id, false, cx);
+            }
         });
+    }
+
+    /// Asks the server for the time to beat of a game. Unless `again`, only once per run and
+    /// only for a game without one, so that opening a page does not cost a lookup every time.
+    pub fn look_up_time_to_beat(&mut self, id: i64, again: bool, cx: &mut Context<Self>) {
+        let asked = self.time_lookups.get(&id);
+        let known = self
+            .game(id)
+            .is_some_and(|game| game.time_to_beat.is_some());
+        if asked == Some(&Lookup::Pending) || (!again && (asked.is_some() || known)) {
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        self.time_lookups.insert(id, Lookup::Pending);
+        cx.notify();
+        let request = api.spawn(move |api| async move { api.find_time_to_beat(id).await });
+        cx.spawn(async move |this, cx| {
+            let result = flatten(request.await);
+            this.update(cx, |this, cx| {
+                let outcome = match result {
+                    Ok(found) => {
+                        if let Some(game) = this.library.games.iter_mut().find(|g| g.id == id) {
+                            game.time_to_beat = found.time_to_beat;
+                        }
+                        Lookup::Done
+                    }
+                    Err(error) => Lookup::Failed(error.to_string().into()),
+                };
+                this.time_lookups.insert(id, outcome);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub fn back(cx: &mut App) {

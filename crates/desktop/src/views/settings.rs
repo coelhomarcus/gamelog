@@ -364,6 +364,13 @@ fn integrations(cx: &App) -> impl IntoElement {
             )),
             active: status.steamgriddb,
         },
+        Integration {
+            name: "HowLongToBeat",
+            purpose: "Tempo para zerar quando o IGDB não tem. Não usa chave, mas depende do site, que muda sem aviso",
+            setup: "",
+            link: None,
+            active: true,
+        },
     ];
     section("Integrações")
         .child(
