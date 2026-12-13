@@ -26,6 +26,7 @@ use crate::{
         game_form::text_input,
         game_page,
         home::HomeView,
+        installed::{self, InstalledView},
         library::LibraryView,
         platforms::{PlatformView, overview},
         search::SearchView,
@@ -69,6 +70,8 @@ struct Counts {
     playing: Vec<(i64, GameInput)>,
     total: usize,
     backlog: usize,
+    /// What this computer can start.
+    installed: usize,
     wished: usize,
     on_sale: usize,
     coming: usize,
@@ -90,6 +93,7 @@ impl Counts {
                 .collect(),
             total: state.library.games.len(),
             backlog: state.count_with_status(GameStatus::Backlog),
+            installed: installed::catalogued(state).len() + installed::outside(state).len(),
             wished: wishes.len(),
             on_sale: wishes
                 .iter()
@@ -118,6 +122,7 @@ pub struct Shell {
     home: Entity<HomeView>,
     library: Entity<LibraryView>,
     backlog: Entity<BacklogView>,
+    installed: Entity<InstalledView>,
     wishlist: Entity<WishlistView>,
     upcoming: Entity<UpcomingView>,
     search: Entity<SearchView>,
@@ -151,6 +156,7 @@ impl Shell {
             focus_handle: cx.focus_handle(),
             home: cx.new(HomeView::new),
             backlog: cx.new(|_| BacklogView::new()),
+            installed: cx.new(|_| InstalledView::new()),
             wishlist: cx.new(|_| WishlistView::new()),
             upcoming: cx.new(|_| UpcomingView::new()),
             library: cx.new(LibraryView::new),
@@ -298,6 +304,7 @@ impl Shell {
         let Counts {
             total,
             backlog,
+            installed,
             wished,
             on_sale,
             coming,
@@ -345,6 +352,13 @@ impl Shell {
                 IconName::Layers,
                 "Backlog",
                 (backlog > 0).then_some(backlog),
+                route,
+            ),
+            nav_item(
+                Route::Installed,
+                IconName::Gamepad2,
+                "Instalados",
+                (installed > 0).then_some(installed),
                 route,
             ),
             // The sales take the place of the count: they are what makes one open the page.
@@ -481,6 +495,7 @@ impl Shell {
                 Route::Home => self.home.clone().into_any_element(),
                 Route::Library => self.library.clone().into_any_element(),
                 Route::Backlog => self.backlog.clone().into_any_element(),
+                Route::Installed => self.installed.clone().into_any_element(),
                 Route::Wishlist => self.wishlist.clone().into_any_element(),
                 Route::Upcoming => self.upcoming.clone().into_any_element(),
                 Route::Search => self.search.clone().into_any_element(),

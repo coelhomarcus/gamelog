@@ -42,6 +42,8 @@ pub enum Route {
     /// The whole catalogue.
     Library,
     Backlog,
+    /// What this computer can start.
+    Installed,
     /// What is wished for, in the accounts and in the catalogue.
     Wishlist,
     /// The wished games not out yet.

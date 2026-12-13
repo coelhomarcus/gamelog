@@ -2,22 +2,28 @@
 
 use std::rc::Rc;
 
-use chrono::NaiveDate;
+use chrono::{DateTime, Local, NaiveDate, Utc};
 use gamelog_shared::{
     FinishedEntry, Game, GameStatus, Platform, PlatformGame, Recommendation, Release, SearchResult,
     TrendingGame,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon, h_flex, menu::ContextMenuExt as _, scroll::ScrollableElement as _, v_flex,
+    Icon, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    menu::ContextMenuExt as _,
+    scroll::ScrollableElement as _,
+    v_flex,
 };
 use gpui_kit::{prelude::*, *};
 
 use crate::{
     config::Layout,
     format,
+    launcher::Installed,
     shell::page_width,
-    state::{AppState, Route},
+    state::{AppState, Route, play, play_on_steam},
     theme::{self, color},
     views::{
         add_game::found_game, game_form::GameForm, tile_menu::TileMenu, wish_dialog, wishlist::Wish,
@@ -46,6 +52,23 @@ pub enum Opens {
     Found(Box<SearchResult>),
     /// A Steam game in none of the accounts.
     Store(Box<wish_dialog::StoreGame>),
+}
+
+/// What the button "Jogar" of a tile starts.
+#[derive(Clone)]
+pub enum Play {
+    Game(i64),
+    /// An app Steam has installed that is not in the catalogue.
+    Steam(i64, String),
+}
+
+impl Play {
+    fn start(&self, window: &mut Window, cx: &mut App) {
+        match self {
+            Self::Game(id) => play(*id, window, cx),
+            Self::Steam(app, name) => play_on_steam(*app, name, window, cx),
+        }
+    }
 }
 
 impl Opens {
@@ -78,6 +101,8 @@ pub struct Tile {
     details: Details,
     /// What a right click offers.
     menu: TileMenu,
+    /// A button to start it, where starting it is what the screen is for.
+    play: Option<Play>,
 }
 
 #[derive(Clone)]
@@ -102,6 +127,11 @@ enum Details {
     Trending { players: usize, minutes: i64 },
     /// A game the user may like, and why.
     Recommended { because: Option<String> },
+    /// A game this computer can start: its size, where Steam says it, and when it was last played.
+    Installed {
+        size: Option<u64>,
+        last_played: Option<DateTime<Utc>>,
+    },
     /// A wished game not out yet.
     Upcoming {
         /// As precise as the store says.
@@ -132,6 +162,7 @@ impl Tile {
             discount: None,
             details,
             menu: TileMenu::game(game.id),
+            play: None,
         }
     }
 
@@ -196,6 +227,7 @@ impl Tile {
                 discount: None,
                 details,
                 menu: TileMenu::account(game.platform, game.external_id.clone(), game.game_id),
+                play: None,
             },
         };
         Self {
@@ -238,6 +270,7 @@ impl Tile {
             discount: None,
             details: Details::Recommended { because },
             menu: TileMenu::default(),
+            play: None,
         }
     }
 
@@ -283,6 +316,45 @@ impl Tile {
                 minutes: game.minutes(),
             },
             menu: catalogued.map(TileMenu::game).unwrap_or_default(),
+            play: None,
+        }
+    }
+
+    /// A game of the catalogue this computer can start.
+    pub fn installed(game: &Game, state: &AppState) -> Self {
+        let details = Details::Installed {
+            size: state.installed_of(game.id).map(|installed| installed.size),
+            last_played: state.last_played(game.id),
+        };
+        Self {
+            play: Some(Play::Game(game.id)),
+            ..Self::new(
+                ("game", game.id as u64).into(),
+                game,
+                game.data.platform.clone(),
+                details,
+            )
+        }
+    }
+
+    /// A game Steam has installed that the account has and the catalogue has not.
+    pub fn installed_app(game: &PlatformGame, installed: &Installed) -> Self {
+        Self {
+            key: SharedString::from(format!("app-{}", installed.app_id)).into(),
+            opens: Opens::Wish(Box::new(game.clone())),
+            shape: Shape::of(game.platform),
+            title: game.name.clone(),
+            developer: None,
+            cover_url: game.image_url.clone(),
+            cover_explicit: game.image_explicit,
+            system: None,
+            discount: None,
+            details: Details::Installed {
+                size: Some(installed.size),
+                last_played: installed.last_played.or(game.last_played_at),
+            },
+            menu: TileMenu::account(game.platform, game.external_id.clone(), game.game_id),
+            play: Some(Play::Steam(installed.app_id, game.name.clone())),
         }
     }
 
@@ -438,7 +510,9 @@ pub fn line(tiles: Vec<Tile>, window: &Window, cx: &mut App) -> Div {
 
 fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
     let menu = tile.menu.clone();
-    let installed = is_installed(&tile, cx);
+    let play = tile.play.clone();
+    // The button says it already.
+    let installed = is_installed(&tile, cx) && play.is_none();
     let image = artwork(
         &tile.title,
         tile.cover_url.as_deref(),
@@ -453,6 +527,7 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
         Details::Catalogued { .. }
         | Details::Wished { .. }
         | Details::Upcoming { .. }
+        | Details::Installed { .. }
         | Details::Recommended { .. }
         | Details::Trending { .. } => tile.discount.map(discount_badge),
     };
@@ -502,6 +577,10 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
             )
             .child(div().flex_1())
             .child(format::playtime(minutes)),
+        Details::Installed { size, last_played } => details
+            .children(size.map(format::bytes))
+            .child(div().flex_1())
+            .children(last_played.map(|date| format::short_date(local_day(date)))),
     };
     v_flex()
         .id(tile.key)
@@ -518,6 +597,13 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
                 .children(
                     installed.then(|| installed_badge("installed").absolute().top_2().right_2()),
                 )
+                .children(play.map(|play| {
+                    div()
+                        .absolute()
+                        .bottom_2()
+                        .right_2()
+                        .child(play_button(play))
+                }))
                 // Drawn over the image, so it does not change size when the outline shows up.
                 .child(
                     div()
@@ -544,6 +630,19 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
                 .child(details),
         )
         .map(|tile| with_menu(tile, menu))
+}
+
+fn play_button(play: Play) -> Button {
+    Button::new("play")
+        .primary()
+        .small()
+        .icon(IconName::Play)
+        .label("Jogar")
+        .on_click(move |_, window, cx| play.start(window, cx))
+}
+
+fn local_day(moment: DateTime<Utc>) -> NaiveDate {
+    moment.with_timezone(&Local).date_naive()
 }
 
 /// Only a game of the catalogue: the others have no page that offers to play them.
@@ -582,6 +681,8 @@ fn list_heading(details: &Details) -> impl IntoElement + use<> {
         Details::Upcoming { .. } => ["Plataforma", "Lançamento", "Preço", ""],
         Details::Recommended { .. } => ["Plataforma", "Por quê", "", ""],
         Details::Trending { .. } => ["Plataforma", "Amigos", "Em duas semanas", ""],
+        // The last, a space, keeps the column of the button.
+        Details::Installed { .. } => ["Plataforma", "Tamanho", "Jogado em", " "],
     };
     h_flex()
         .px_3()
@@ -602,7 +703,8 @@ fn list_heading(details: &Details) -> impl IntoElement + use<> {
 
 fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
     let menu = tile.menu.clone();
-    let installed = is_installed(&tile, cx);
+    let play = tile.play.clone();
+    let installed = is_installed(&tile, cx) && play.is_none();
     let cell = || {
         h_flex()
             .flex_none()
@@ -668,6 +770,7 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
                     Details::Catalogued { .. }
                     | Details::Wished { .. }
                     | Details::Upcoming { .. }
+                    | Details::Installed { .. }
                     | Details::Recommended { .. }
                     | Details::Trending { .. } => None,
                 }),
@@ -691,6 +794,10 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
             Details::Trending { players, minutes } => this
                 .child(cell().child(format::count(players, "amigo", "amigos")))
                 .child(cell().child(format::playtime(minutes))),
+            Details::Installed { size, last_played } => this
+                .child(cell().children(size.map(format::bytes)))
+                .child(cell().children(last_played.map(|date| format::date(local_day(date)))))
+                .child(cell().children(play.map(play_button))),
             Details::Recommended { because } => this.child(
                 cell().children(because.map(|because| div().min_w_0().truncate().child(because))),
             ),

@@ -10,6 +10,7 @@ pub mod gallery;
 pub mod game_form;
 pub mod game_page;
 pub mod home;
+pub mod installed;
 pub mod library;
 pub mod link;
 pub mod platforms;
