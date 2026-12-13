@@ -105,7 +105,6 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
             window,
             cx,
         ))
-        .children(presentation.and_then(|entry| screenshots(id, entry, text_width, cx)))
         .child(playthroughs(&game, finished.clone(), &accounts))
         .children(sessions(id, cx))
         .children(
@@ -121,7 +120,9 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
             cx,
         ))
         .child(activity(id, accounts, cx))
-        .children(similar_section(similar, cx));
+        .children(similar_section(similar, cx))
+        // Last: the pictures are to look at once the rest is read.
+        .children(presentation.and_then(|entry| screenshots(id, entry, text_width, cx)));
     let facts = facts(&game)
         .children(price.map(steam_price))
         .when(price_pending, |this| this.child(price_placeholder()))
