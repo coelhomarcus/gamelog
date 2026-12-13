@@ -1041,13 +1041,19 @@ pub fn set_hidden(game: &PlatformGame, hidden: bool, window: &mut Window, cx: &m
         external_id: game.external_id.clone(),
         hidden,
     };
-    let message = if hidden {
-        format!("{} foi ocultado. Ele fica em Configurações.", game.name)
-    } else {
-        format!("{} voltou a aparecer.", game.name)
-    };
-    change(window, cx, message, move |api| async move {
-        api.hide_platform_game(request).await
+    let game = game.clone();
+    let request = move |api: Api| async move { api.hide_platform_game(request).await };
+    submit(window, cx, request, move |result, window, cx| {
+        let Ok(changed) = result else { return };
+        AppState::global(cx).update(cx, |state, cx| state.apply(changed.into_edits(), cx));
+        if !hidden {
+            return toast::success(format!("{} voltou a aparecer.", game.name), window, cx);
+        }
+        let message = format!("{} foi ocultado. Ele fica em Configurações.", game.name);
+        // A hidden game leaves the list, so undoing is the quick way to get it back.
+        let shown = game.clone();
+        let undo = move |window: &mut Window, cx: &mut App| set_hidden(&shown, false, window, cx);
+        toast::success_with_undo(message, undo, window, cx);
     });
 }
 

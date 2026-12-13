@@ -2,7 +2,7 @@
 //! of its toasts, so on a one-line toast the X sat above the text instead of beside it. This layer
 //! lines up the icon, the text and the X on one centre line.
 
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Root, RootPlugin};
@@ -35,10 +35,14 @@ pub enum Kind {
     Error,
 }
 
+/// A button in a toast, such as "Desfazer". Clicking it also dismisses the toast.
+type Action = (SharedString, Rc<dyn Fn(&mut Window, &mut App)>);
+
 struct Toast {
     id: u64,
     kind: Kind,
     message: SharedString,
+    action: Option<Action>,
 }
 
 pub struct Toasts {
@@ -57,32 +61,60 @@ pub fn init(cx: &mut App) {
 }
 
 pub fn success(message: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
-    show(Kind::Success, message.into(), window, cx);
+    show(Kind::Success, message.into(), None, window, cx);
+}
+
+/// A success that can be taken back, as long as the toast is there.
+pub fn success_with_undo(
+    message: impl Into<SharedString>,
+    undo: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let action: Action = ("Desfazer".into(), Rc::new(undo));
+    show(Kind::Success, message.into(), Some(action), window, cx);
 }
 
 pub fn warning(message: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
-    show(Kind::Warning, message.into(), window, cx);
+    show(Kind::Warning, message.into(), None, window, cx);
 }
 
 pub fn error(message: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
-    show(Kind::Error, message.into(), window, cx);
+    show(Kind::Error, message.into(), None, window, cx);
 }
 
-fn show(kind: Kind, message: SharedString, window: &mut Window, cx: &mut App) {
+fn show(
+    kind: Kind,
+    message: SharedString,
+    action: Option<Action>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let toasts = window
         .root::<Root>()
         .flatten()
         .and_then(|root| root.read(cx).plugin::<Toasts>());
     if let Some(toasts) = toasts {
-        toasts.update(cx, |toasts, cx| toasts.push(kind, message, cx));
+        toasts.update(cx, |toasts, cx| toasts.push(kind, message, action, cx));
     }
 }
 
 impl Toasts {
-    fn push(&mut self, kind: Kind, message: SharedString, cx: &mut Context<Self>) {
+    fn push(
+        &mut self,
+        kind: Kind,
+        message: SharedString,
+        action: Option<Action>,
+        cx: &mut Context<Self>,
+    ) {
         let id = self.next_id;
         self.next_id += 1;
-        self.items.push(Toast { id, kind, message });
+        self.items.push(Toast {
+            id,
+            kind,
+            message,
+            action,
+        });
         if self.items.len() > MAX_TOASTS {
             self.items.remove(0);
         }
@@ -158,6 +190,17 @@ impl Toasts {
                     .text_color(color(theme::TEXT))
                     .child(toast.message.clone()),
             )
+            .children(toast.action.clone().map(|(label, run)| {
+                Button::new(("toast-action", id))
+                    .ghost()
+                    .small()
+                    .flex_none()
+                    .label(label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.dismiss(id, cx);
+                        run(window, cx);
+                    }))
+            }))
             .child(
                 div()
                     .flex_none()
