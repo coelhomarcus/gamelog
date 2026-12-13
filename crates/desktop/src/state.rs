@@ -5,7 +5,7 @@ use std::{collections::HashMap, time::Duration};
 use gamelog_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, FinishedEntry, Game,
     GameStatus, HidePlatformGame, IntegrationStatus, Library, Platform, PlatformGame, Showcase,
-    StorePrice,
+    SimilarGame, StorePrice,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task, Window};
 
@@ -83,6 +83,14 @@ pub enum Presentation {
     Failed(SharedString),
 }
 
+/// Something read from the server on demand, as far as it has been read.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Loaded<T> {
+    Pending,
+    Ready(T),
+    Failed(SharedString),
+}
+
 /// The friends on the connected accounts, as last read.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Friends {
@@ -124,6 +132,8 @@ pub struct AppState {
     pub achievements: HashMap<i64, Achievements>,
     /// Presentations of the games opened since the app started.
     pub presentations: HashMap<Subject, Presentation>,
+    /// Games of the catalogue like each game opened since the app started.
+    pub similar: HashMap<i64, Loaded<Vec<SimilarGame>>>,
     api: Option<Api>,
 }
 
@@ -162,6 +172,7 @@ impl AppState {
             friends_over: false,
             achievements: HashMap::new(),
             presentations: HashMap::new(),
+            similar: HashMap::new(),
             api,
         });
         state.update(cx, |state, cx| {
@@ -191,6 +202,7 @@ impl AppState {
             friends_over: false,
             achievements: HashMap::new(),
             presentations: HashMap::new(),
+            similar: HashMap::new(),
             api: None,
         }
     }
@@ -214,8 +226,33 @@ impl AppState {
                 state.look_up_time_to_beat(id, false, cx);
                 state.load_achievements(id, false, cx);
                 state.load_presentation(Subject::Game(id), cx);
+                state.load_similar(id, cx);
             }
         });
+    }
+
+    /// Reads the games of the catalogue like this one. Once per run, unless it failed.
+    pub fn load_similar(&mut self, id: i64, cx: &mut Context<Self>) {
+        if let Some(Loaded::Pending | Loaded::Ready(_)) = self.similar.get(&id) {
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        self.similar.insert(id, Loaded::Pending);
+        cx.notify();
+        let request = api.spawn(move |api| api.similar_games(id));
+        cx.spawn(async move |this, cx| {
+            let result = flatten(request.await);
+            this.update(cx, |this, cx| {
+                let entry = match result {
+                    Ok(found) => Loaded::Ready(found),
+                    Err(error) => Loaded::Failed(error.to_string().into()),
+                };
+                this.similar.insert(id, entry);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub fn open_settings(tab: SettingsTab, cx: &mut App) {

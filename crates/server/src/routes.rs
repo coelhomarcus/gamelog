@@ -15,7 +15,8 @@ use gamelog_shared::{
     AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame,
     ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, FinishedEntry, FinishedInput, Game,
     GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
-    MatchReport, Platform, PlatformGame, Provider, SearchResult, Showcase, StorePrice, SyncReport,
+    MatchReport, Platform, PlatformGame, Provider, SearchResult, Showcase, SimilarGame, StorePrice,
+    SyncReport,
 };
 use serde::Deserialize;
 use subtle::ConstantTimeEq;
@@ -25,7 +26,7 @@ use crate::{
     db::Db,
     error::{Error, Result},
     integrations::Integrations,
-    matching, showcase, sync,
+    kinship, matching, showcase, sync,
 };
 
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
@@ -48,6 +49,7 @@ pub fn router(state: AppState) -> Router {
         .route("/games/{id}/time-to-beat", post(find_time_to_beat))
         .route("/games/{id}/achievements", get(achievements))
         .route("/games/{id}/showcase", get(game_showcase))
+        .route("/games/{id}/similar", get(similar_games))
         .route("/finished", post(create_finished))
         .route("/finished/{id}", put(update_finished))
         .route("/finished/{id}", delete(delete_finished))
@@ -152,6 +154,18 @@ async fn game_showcase(
     let linked = state.db.platform_games_of(id).await?;
     let found = showcase::of_game(&state.integrations, &game.data, &linked).await?;
     Ok(Json(found))
+}
+
+/// Games of the catalogue like this one, by what IGDB says of both.
+async fn similar_games(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Vec<SimilarGame>>> {
+    state.db.game(id).await?;
+    let games = state.db.games().await?;
+    Ok(Json(
+        kinship::similar(&state.integrations, &games, id).await?,
+    ))
 }
 
 #[derive(Deserialize)]

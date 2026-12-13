@@ -14,7 +14,7 @@ use gamelog_shared::{
     AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame,
     ArtworkKind, ArtworkSource, ErrorBody, FinishedEntry, FinishedInput, Game, GameInput,
     HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport, Platform,
-    PlatformGame, Provider, SearchResult, Showcase, StorePrice, SyncReport,
+    PlatformGame, Provider, SearchResult, Showcase, SimilarGame, StorePrice, SyncReport,
 };
 use reqwest::{Client, Method, RequestBuilder, StatusCode, Url};
 use serde::{Serialize, de::DeserializeOwned};
@@ -233,6 +233,11 @@ impl Api {
                 decode(request).await
             }
         }
+    }
+
+    /// Games of the catalogue like this one, by what IGDB says.
+    pub async fn similar_games(self, game_id: i64) -> ApiResult<Vec<SimilarGame>> {
+        self.get(&format!("games/{game_id}/similar")).await
     }
 
     /// Name and avatar of the connected accounts that have them.

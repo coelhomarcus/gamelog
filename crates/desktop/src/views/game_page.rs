@@ -1,8 +1,8 @@
 //! Everything about one game.
 
 use gamelog_shared::{
-    Achievement, AchievementSet, FinishedEntry, Game, GameStatus, Platform, PlatformGame, Reviews,
-    StorePrice, TimeSource, TrophyGrade,
+    Achievement, AchievementSet, FinishedEntry, Game, GameStatus, Kinship, Platform, PlatformGame,
+    Reviews, StorePrice, TimeSource, TrophyGrade,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -20,7 +20,7 @@ use crate::{
     format,
     images::{self, ImageSize, Picture},
     shell::page_width,
-    state::{Achievements, AppState, Lookup, Presentation, change},
+    state::{Achievements, AppState, Loaded, Lookup, Presentation, Route, change},
     theme::{self, color},
     views::{
         artwork_picker::ArtworkPicker,
@@ -69,6 +69,13 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
     let price_pending = price.is_none() && state.prices_pending && game.data.steam_app_id.is_some();
     let achievements = state.achievements.get(&id).cloned();
     let presentation = state.presentations.get(&Subject::Game(id)).cloned();
+    let similar: Vec<(Game, Kinship)> = match state.similar.get(&id) {
+        Some(Loaded::Ready(found)) => found
+            .iter()
+            .filter_map(|similar| Some((state.game(similar.game_id)?.clone(), similar.kinship)))
+            .collect(),
+        _ => vec![],
+    };
     let reviews = match &presentation {
         Some(Presentation::Ready(showcase)) => showcase.reviews.clone(),
         _ => None,
@@ -103,7 +110,8 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
             window,
             cx,
         ))
-        .child(activity(id, accounts, cx));
+        .child(activity(id, accounts, cx))
+        .children(similar_section(similar, cx));
     let facts = facts(&game)
         .children(price.map(steam_price))
         .when(price_pending, |this| this.child(price_placeholder()))
@@ -1374,6 +1382,58 @@ fn achievement_tile(
             })
             .build(window, cx)
         })
+}
+
+/// Width of a cover among the similar games.
+const SIMILAR_COVER: Pixels = px(112.);
+
+/// Other games of the catalogue like this one. Nothing while they are read or when IGDB cannot say:
+/// the page is complete without them.
+fn similar_section(games: Vec<(Game, Kinship)>, cx: &mut App) -> Option<impl IntoElement + use<>> {
+    if games.is_empty() {
+        return None;
+    }
+    let cards: Vec<_> = games
+        .into_iter()
+        .map(|(game, kinship)| {
+            let id = game.id;
+            v_flex()
+                .id(("similar", id as u64))
+                .group("similar")
+                .flex_none()
+                .w(SIMILAR_COVER)
+                .gap_1p5()
+                .cursor_pointer()
+                .on_click(move |_, _, cx| AppState::navigate(Route::Game(id), cx))
+                .child(cover(&game.data, SIMILAR_COVER, cx))
+                .child(
+                    v_flex()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(color(theme::STRONG))
+                                .group_hover("similar", |this| {
+                                    this.text_color(color(theme::ACCENT))
+                                })
+                                .truncate()
+                                .child(game.data.title),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(color(theme::MUTED))
+                                .child(format::kinship(kinship)),
+                        ),
+                )
+        })
+        .collect();
+    Some(
+        v_flex()
+            .gap_3()
+            .child(section_title("Parecidos que você já tem"))
+            .child(h_flex().flex_wrap().items_start().gap_4().children(cards)),
+    )
 }
 
 #[cfg(test)]

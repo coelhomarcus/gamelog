@@ -238,6 +238,14 @@ impl Db {
         })
     }
 
+    /// Every game of the catalogue, without the playthroughs and the accounts.
+    pub async fn games(&self) -> Result<Vec<Game>> {
+        let games: Vec<GameRow> = sqlx::query_as("SELECT * FROM games ORDER BY lower(title), id")
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(games.into_iter().map(Game::from).collect())
+    }
+
     pub async fn game(&self, id: i64) -> Result<Game> {
         let mut connection = self.pool.acquire().await?;
         fetch_game(&mut connection, id).await

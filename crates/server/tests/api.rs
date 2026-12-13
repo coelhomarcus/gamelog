@@ -20,9 +20,9 @@ use gamelog_server::{
 };
 use gamelog_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, Artwork, ArtworkGame, Backup,
-    DatePrecision, FinishedEntry, FriendsProblem, Game, GameStatus, IntegrationStatus, Library,
-    MatchReport, Platform, PlatformGame, Presence, SearchResult, Showcase, StorePrice, SyncReport,
-    TimeSource, TimeToBeat, TrophyGrade,
+    DatePrecision, FinishedEntry, FriendsProblem, Game, GameStatus, IntegrationStatus, Kinship,
+    Library, MatchReport, Platform, PlatformGame, Presence, SearchResult, Showcase, SimilarGame,
+    StorePrice, SyncReport, TimeSource, TimeToBeat, TrophyGrade,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -1062,6 +1062,78 @@ impl TestApp {
             .mount(&self.providers)
             .await;
     }
+}
+
+#[tokio::test]
+async fn similar_games_come_from_the_catalogue_through_igdb() {
+    let app = TestApp::new().await;
+    let mut ids = HashMap::new();
+    for (title, extra) in [
+        ("Echoes of Dust", json!({ "igdb_id": 100 })),
+        ("Echoes of Dust II", json!({ "igdb_id": 101 })),
+        ("Night Courier", json!({ "steam_app_id": 555 })),
+        ("Garden Story", json!({ "igdb_id": 103 })),
+        ("Spreadsheet Sim", json!({ "igdb_id": 104 })),
+        (
+            "Echoes Wished",
+            json!({ "igdb_id": 105, "status": "wishlist" }),
+        ),
+        ("Unknown to IGDB", json!({})),
+    ] {
+        let mut input = extra;
+        input["title"] = json!(title);
+        ids.insert(title, app.create_game(input).await.id);
+    }
+    app.mock(
+        "POST",
+        "/twitch/token",
+        json!({ "access_token": "t", "expires_in": 3600 }),
+    )
+    .await;
+    Mock::given(method("POST"))
+        .and(path("/igdb/external_games"))
+        .and(body_string_contains("external_game_source = 1"))
+        .and(body_string_contains("uid = (\"555\")"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([{ "game": 102, "uid": "555" }])),
+        )
+        .expect(1)
+        .mount(&app.providers)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/igdb/games"))
+        .and(body_string_contains("similar_games"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            { "id": 100, "similar_games": [102], "collections": [9], "genres": [1, 2, 3, 4] },
+            { "id": 101, "collections": [9] },
+            { "id": 102, "genres": [7] },
+            { "id": 103, "genres": [3, 2, 1] },
+            { "id": 104, "genres": [1, 2], "themes": [3] },
+            { "id": 105, "collections": [9] }
+        ])))
+        // The second look is answered from memory.
+        .expect(1)
+        .mount(&app.providers)
+        .await;
+
+    let uri = format!("/api/games/{}/similar", ids["Echoes of Dust"]);
+    let found: Vec<SimilarGame> = app.ok(Method::GET, &uri, Value::Null).await;
+    let again: Vec<SimilarGame> = app.ok(Method::GET, &uri, Value::Null).await;
+    assert_eq!(found, again);
+    let found: Vec<(i64, Kinship)> = found.iter().map(|s| (s.game_id, s.kinship)).collect();
+    assert_eq!(
+        found,
+        [
+            (ids["Echoes of Dust II"], Kinship::Series),
+            (ids["Night Courier"], Kinship::Similar),
+            (ids["Garden Story"], Kinship::Kinds),
+        ],
+        "genres 1 and 2 with theme 3 are not genres 1, 2 and 3"
+    );
+
+    let uri = format!("/api/games/{}/similar", ids["Unknown to IGDB"]);
+    let none: Vec<SimilarGame> = app.ok(Method::GET, &uri, Value::Null).await;
+    assert!(none.is_empty());
 }
 
 fn hltb_game(id: i64, name: &str, year: i64) -> Value {

@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use gamelog_shared::{
-    AccountList, DatePrecision, FinishedInput, GameStatus, Platform, Provider, Release,
+    AccountList, DatePrecision, FinishedInput, GameStatus, Kinship, Platform, Provider, Release,
 };
 
 pub const MONTHS: [&str; 12] = [
@@ -23,6 +23,15 @@ const FULL_MONTHS: [&str; 12] = [
     "novembro",
     "dezembro",
 ];
+
+/// Why two games are alike.
+pub fn kinship(kinship: Kinship) -> &'static str {
+    match kinship {
+        Kinship::Series => "Da mesma série",
+        Kinship::Similar => "Parecido, segundo o IGDB",
+        Kinship::Kinds => "Mesmos gêneros",
+    }
+}
 
 /// When a game comes out, saying no more than the store does.
 pub fn release(release: Release) -> String {
