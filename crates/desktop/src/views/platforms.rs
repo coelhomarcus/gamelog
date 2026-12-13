@@ -19,7 +19,7 @@ use crate::{
     api::ApiError,
     config::Layout,
     format,
-    state::{AppState, Route, change, set_hidden, submit},
+    state::{AppState, Route, SettingsTab, change, set_hidden, submit},
     theme::{self, color},
     toast,
     views::{
@@ -313,7 +313,7 @@ impl Render for PlatformView {
             .child(
                 Button::new("open-settings")
                     .label("Abrir configurações")
-                    .on_click(|_, _, cx| AppState::navigate(Route::Settings, cx)),
+                    .on_click(|_, _, cx| AppState::open_settings(SettingsTab::Integrations, cx)),
             )
             .into_any_element()
         } else if rows.is_empty() {

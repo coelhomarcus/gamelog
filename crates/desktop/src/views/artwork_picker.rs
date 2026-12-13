@@ -252,7 +252,7 @@ impl ArtworkPicker {
                 .flex_none()
                 .max_h(px(104.))
                 .overflow_y_scroll()
-                .child(choices(games)),
+                .child(v_flex().child(choices(games))),
         )
     }
 

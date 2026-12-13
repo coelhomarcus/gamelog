@@ -1,4 +1,4 @@
-//! Server connection, catalogue, backups, integrations and preferences.
+//! Server connection, integrations, backups and preferences, one tab each.
 
 use std::{
     path::{Path, PathBuf},
@@ -25,11 +25,11 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     api::Api,
     autostart, config, format,
-    state::{AppState, Phase, Route, notify_error, set_hidden, submit},
+    state::{AppState, Phase, Route, SettingsTab, notify_error, set_hidden, submit},
     theme::{self, color},
     toast,
     views::{game_form::text_input, platforms::NPSSO_PAGE, tiles::PAGE_PADDING},
-    widgets::{field, page_header, panel, section_title, tag},
+    widgets::{choice, choices, field, page_header, panel, section_title, tag},
 };
 
 pub struct SettingsView {
@@ -241,7 +241,7 @@ impl SettingsView {
         });
     }
 
-    fn connection(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn connection(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (icon, tint, text): (IconName, u32, SharedString) = match &AppState::get(cx).phase {
             Phase::Setup => (
                 IconName::CircleDashed,
@@ -276,7 +276,7 @@ impl SettingsView {
             )
     }
 
-    fn data(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn covers(&self, cx: &App) -> impl IntoElement + use<> {
         let state = AppState::get(cx);
         let ready = state.phase == Phase::Ready;
         let matching = state.matching;
@@ -313,12 +313,33 @@ impl SettingsView {
                     }),
             ),
         };
+        section("Capas").child(covers).child(setting_row(
+            "Mostrar capas explícitas",
+            "Capas marcadas como sexuais ou violentas pela fonte aparecem só com o título quando desligado. Vale também para as screenshots.",
+            Switch::new("explicit")
+                .checked(state.config.show_explicit_covers)
+                .on_click(|checked, window, cx| {
+                    let checked = *checked;
+                    let saved = AppState::global(cx).update(cx, |state, cx| {
+                        state.config.show_explicit_covers = checked;
+                        cx.notify();
+                        state.config.save()
+                    });
+                    if let Err(error) = saved {
+                        notify_error(format!("Não foi possível salvar: {error}"), window, cx);
+                    }
+                }),
+        ))
+    }
+
+    fn backup(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let state = AppState::get(cx);
+        let matching = state.matching;
         let connected = state.api().is_some();
-        section("Catálogo")
-            .child(covers)
+        section("Backup")
             .child(setting_row(
-                "Backup",
-                "Salva num arquivo tudo o que o servidor guarda: jogos, zerados, jogos das contas, vínculos e ocultos.",
+                "Salvar uma cópia",
+                "Copia para um arquivo tudo o que o servidor guarda: jogos, zerados, jogos das contas, vínculos e ocultos.",
                 Button::new("backup")
                     .icon(IconName::ArrowDown)
                     .label("Salvar backup")
@@ -327,7 +348,7 @@ impl SettingsView {
                     .on_click(cx.listener(|this, _, window, cx| this.save_backup(window, cx))),
             ))
             .child(setting_row(
-                "Restaurar backup",
+                "Restaurar uma cópia",
                 "Troca todo o catálogo do servidor pelo de um arquivo de backup. Pede confirmação antes.",
                 Button::new("restore")
                     .label("Escolher arquivo")
@@ -347,7 +368,7 @@ impl SettingsView {
     }
 
     /// Account games kept out of the account pages, and a search to hide more.
-    fn hidden_games(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn hidden_games(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         const MAX_MATCHES: usize = 6;
         let state = AppState::get(cx);
         let query = self.hide_search.read(cx).value();
@@ -432,73 +453,107 @@ impl SettingsView {
             )
     }
 
-    fn preferences(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        section("Preferências")
-            .child(setting_row(
-                "Iniciar com o Windows",
-                "Abre o GameLog quando você entra no Windows.",
-                Switch::new("autostart")
-                    .checked(self.autostart)
-                    .on_click(cx.listener(|this, checked: &bool, window, cx| {
-                        this.set_autostart(*checked, window, cx);
-                    })),
-            ))
-            .child(setting_row(
-            "Mostrar capas explícitas",
-            "Capas marcadas como sexuais ou violentas pela fonte aparecem só com o título quando desligado.",
-            Switch::new("explicit")
-                .checked(AppState::get(cx).config.show_explicit_covers)
-                .on_click(|checked, window, cx| {
-                    let checked = *checked;
-                    let saved = AppState::global(cx).update(cx, |state, cx| {
-                        state.config.show_explicit_covers = checked;
-                        cx.notify();
-                        state.config.save()
-                    });
-                    if let Err(error) = saved {
-                        notify_error(format!("Não foi possível salvar: {error}"), window, cx);
-                    }
-                }),
+    fn application(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        section("Aplicativo").child(setting_row(
+            "Iniciar com o Windows",
+            "Abre o GameLog quando você entra no Windows.",
+            Switch::new("autostart")
+                .checked(self.autostart)
+                .on_click(cx.listener(|this, checked: &bool, window, cx| {
+                    this.set_autostart(*checked, window, cx);
+                })),
         ))
+    }
+
+    fn tabs(&self, cx: &App) -> impl IntoElement + use<> {
+        let state = AppState::get(cx);
+        let hidden = state.library.platform_games.iter();
+        let hidden = hidden.filter(|game| game.hidden).count();
+        let tabs = [
+            (SettingsTab::General, "Geral".to_owned(), false),
+            (
+                SettingsTab::Server,
+                "Servidor".to_owned(),
+                matches!(state.phase, Phase::Setup | Phase::Failed(_)),
+            ),
+            (
+                SettingsTab::Integrations,
+                "Integrações".to_owned(),
+                state.integrations.playstation_expired,
+            ),
+            (
+                SettingsTab::Hidden,
+                match hidden {
+                    0 => "Jogos ocultos".to_owned(),
+                    count => format!("Jogos ocultos {count}"),
+                },
+                false,
+            ),
+            (SettingsTab::Backup, "Backup".to_owned(), false),
+        ];
+        let current = state.settings_tab;
+        choices(tabs.into_iter().map(|(tab, label, needs_attention)| {
+            choice(("settings-tab", tab as usize), label, tab == current)
+                .gap_1p5()
+                .when(needs_attention, |this| {
+                    this.child(
+                        Icon::new(IconName::TriangleAlert)
+                            .size_3p5()
+                            .text_color(color(theme::GOLD)),
+                    )
+                })
+                .on_click(move |_, _, cx| AppState::open_settings(tab, cx))
+        }))
     }
 }
 
 impl Render for SettingsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let connected = AppState::get(cx).phase == Phase::Ready;
+        let state = AppState::get(cx);
+        let connected = state.phase == Phase::Ready;
+        let tab = state.settings_tab;
+        let parts: Vec<AnyElement> = match tab {
+            SettingsTab::General => vec![
+                self.application(cx).into_any_element(),
+                self.covers(cx).into_any_element(),
+            ],
+            SettingsTab::Server => vec![self.connection(cx).into_any_element()],
+            SettingsTab::Integrations => vec![integrations(cx).into_any_element()],
+            SettingsTab::Hidden => vec![self.hidden_games(cx).into_any_element()],
+            SettingsTab::Backup => vec![self.backup(cx).into_any_element()],
+        };
         v_flex()
             .size_full()
             .pt_6()
             .gap_5()
-            .child(
-                page_header("Configurações", "Conexão, catálogo, backup e integrações")
-                    .px(PAGE_PADDING)
-                    .when(connected, |this| {
-                        this.child(
-                            Button::new("to-home")
-                                .label("Ir para o início")
-                                .on_click(|_, _, cx| AppState::navigate(Route::Home, cx)),
-                        )
-                    }),
-            )
+            .child(centered(
+                v_flex()
+                    .gap_5()
+                    .child(
+                        page_header("Configurações", "O aplicativo, o servidor e as suas contas")
+                            .when(connected, |this| {
+                                this.child(
+                                    Button::new("to-home")
+                                        .label("Ir para o início")
+                                        .on_click(|_, _, cx| AppState::navigate(Route::Home, cx)),
+                                )
+                            }),
+                    )
+                    .child(self.tabs(cx)),
+            ))
             .child(
                 v_flex()
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scrollbar()
-                    .px(PAGE_PADDING)
-                    .gap_4()
-                    .pb_8()
-                    .child(self.connection(cx))
-                    .child(self.data(cx))
-                    .child(self.preferences(cx))
-                    .child(self.hidden_games(cx))
-                    .child(integrations(cx)),
+                    // Each tab starts at its top, wherever the last one was left.
+                    .id(("settings", tab as usize))
+                    .child(centered(v_flex().gap_4().pb_8().children(parts))),
             )
     }
 }
 
-fn integrations(cx: &App) -> impl IntoElement {
+fn integrations(cx: &App) -> impl IntoElement + use<> {
     let status = AppState::get(cx).integrations;
     let items = [
         Integration {
@@ -519,15 +574,15 @@ fn integrations(cx: &App) -> impl IntoElement {
         },
         Integration {
             name: "Steam",
-            purpose: "Seus jogos, os da Família Steam, horas, conquistas e wishlist. A busca na loja e os preços em reais funcionam sem chave",
-            setup: "Defina STEAM_API_KEY e STEAM_ID, e deixe os detalhes de jogos públicos no perfil. A wishlist também precisa estar pública.",
+            purpose: "Seus jogos, os da Família Steam, horas, conquistas, wishlist e amigos. A busca na loja e os preços em reais funcionam sem chave",
+            setup: "Defina STEAM_API_KEY e STEAM_ID, e deixe os detalhes de jogos públicos no perfil. A wishlist e a lista de amigos também precisam estar públicas.",
             link: Some(("Chave da Steam", "https://steamcommunity.com/dev/apikey")),
             active: status.steam,
             expired: false,
         },
         Integration {
             name: "PlayStation",
-            purpose: "Seus jogos, horas, troféus e wishlist",
+            purpose: "Seus jogos, horas, troféus, wishlist e amigos",
             setup: "Entre em playstation.com, abra o link, copie o valor npsso e defina PSN_NPSSO. Ele expira depois de uns dois meses e vale como uma senha. Se a sua loja não for a do Brasil, defina também PSN_LOCALE, como en-US.",
             link: Some(("Página do npsso", NPSSO_PAGE)),
             active: status.playstation && !status.playstation_expired,
@@ -567,9 +622,12 @@ fn integrations(cx: &App) -> impl IntoElement {
                 .text_color(color(theme::MUTED))
                 .child("As chaves ficam só no servidor, como variáveis de ambiente no Dokploy."),
         )
-        .children(items.into_iter().map(|item| {
+        .children(items.into_iter().enumerate().map(|(index, item)| {
             h_flex()
                 .items_start()
+                .when(index > 0, |this| {
+                    this.pt_4().border_t_1().border_color(color(theme::BORDER))
+                })
                 .gap_3()
                 .child(
                     Icon::new(if item.active {
@@ -616,10 +674,19 @@ fn integrations(cx: &App) -> impl IntoElement {
         }))
 }
 
+/// A column in the middle of the page, which would be too wide for lines of text.
+fn centered(content: Div) -> Div {
+    h_flex()
+        .flex_none()
+        .w_full()
+        .justify_center()
+        .px(PAGE_PADDING)
+        .child(content.flex_1().min_w_0().max_w(px(820.)))
+}
+
 fn section(title: &'static str) -> Div {
     panel()
         .flex_none()
-        .max_w(px(820.))
         .child(section_title(title).text_size(px(17.)))
 }
 

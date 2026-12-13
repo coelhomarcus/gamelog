@@ -16,7 +16,7 @@ use gpui_kit::{prelude::*, *};
 
 use crate::{
     format, images,
-    state::{AppState, Phase, Route, notify_error},
+    state::{AppState, Phase, Route, SettingsTab, notify_error},
     theme::{self, color},
     toast,
     views::{
@@ -378,7 +378,7 @@ impl Shell {
                 Button::new("open-settings")
                     .primary()
                     .label("Abrir configurações")
-                    .on_click(|_, _, cx| AppState::navigate(Route::Settings, cx)),
+                    .on_click(|_, _, cx| AppState::open_settings(SettingsTab::Server, cx)),
             )
             .into_any_element(),
             Phase::Loading => tiles::skeleton(window, cx).into_any_element(),

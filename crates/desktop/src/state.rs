@@ -34,6 +34,16 @@ pub enum Route {
     Game(i64),
 }
 
+/// The parts of the settings, one on screen at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsTab {
+    General,
+    Server,
+    Integrations,
+    Hidden,
+    Backup,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Phase {
     /// No server address or token yet.
@@ -93,6 +103,7 @@ pub struct AppState {
     pub phase: Phase,
     pub route: Route,
     previous_route: Route,
+    pub settings_tab: SettingsTab,
     pub library: Library,
     pub integrations: IntegrationStatus,
     pub matching: Option<MatchProgress>,
@@ -125,16 +136,17 @@ impl AppState {
         } else {
             Phase::Setup
         };
-        let route = if api.is_some() {
-            Route::Home
+        let (route, settings_tab) = if api.is_some() {
+            (Route::Home, SettingsTab::General)
         } else {
-            Route::Settings
+            (Route::Settings, SettingsTab::Server)
         };
         let state = cx.new(|_| Self {
             config,
             phase,
             route,
             previous_route: Route::Home,
+            settings_tab,
             library: Library::default(),
             integrations: IntegrationStatus::default(),
             matching: None,
@@ -175,6 +187,14 @@ impl AppState {
                 state.load_presentation(Subject::Game(id), cx);
             }
         });
+    }
+
+    pub fn open_settings(tab: SettingsTab, cx: &mut App) {
+        Self::global(cx).update(cx, |state, cx| {
+            state.settings_tab = tab;
+            cx.notify();
+        });
+        Self::navigate(Route::Settings, cx);
     }
 
     /// Reads the achievements of a game from its linked accounts. Once per run unless `again`,
