@@ -62,6 +62,16 @@ fn viewer_width(window: &Window) -> Pixels {
         .floor()
 }
 
+/// How tall a gallery `width` wide is: the screenshot and the strip under it.
+pub fn height(width: Pixels) -> Pixels {
+    (width / RATIO).floor() + GAP + STRIP_HEIGHT
+}
+
+/// The widest a gallery can be to stand within `height`.
+pub fn width_within(height: Pixels) -> Pixels {
+    ((height - GAP - STRIP_HEIGHT) * RATIO).floor()
+}
+
 pub struct Gallery {
     subject: Subject,
     selected: usize,

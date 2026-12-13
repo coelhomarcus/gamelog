@@ -10,7 +10,9 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     WindowExt as _,
     button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
+    h_flex,
+    scroll::ScrollableElement as _,
+    v_flex,
 };
 use gpui_kit::{prelude::*, *};
 
@@ -23,7 +25,7 @@ use crate::{
         add_game::{found_game, typed_game},
         finished_form::FinishedForm,
         friends,
-        gallery::Gallery,
+        gallery::{self, Gallery},
         game_form::GameForm,
         link::LinkDialog,
         platforms::account_details,
@@ -36,8 +38,10 @@ use crate::{
 const MAX_WIDTH: Pixels = px(1140.);
 const SIDE_WIDTH: Pixels = px(310.);
 const GAP: Pixels = px(22.);
-/// The description has no page of its own to go on, but it cannot push the facts away.
-const SUMMARY_LINES: usize = 9;
+/// What the price and the buttons under the screenshots take, with their gaps.
+const BELOW: Pixels = px(150.);
+/// Kept free on the right of the side column, where its scrollbar shows.
+const SCROLL_ROOM: Pixels = px(10.);
 
 /// A Steam game in none of the accounts, such as one the friends are playing.
 #[derive(Debug, Clone)]
@@ -143,7 +147,15 @@ struct WishDialog {
 
 impl WishDialog {
     /// What the game is, beside the screenshots.
-    fn side(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// As tall as the screenshots: what does not fit scrolls, so the dialog keeps its size
+    /// however much the store and the friends have to say.
+    fn side(
+        &self,
+        height: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let column = SIDE_WIDTH - SCROLL_ROOM;
         let presentation = AppState::get(cx).presentations.get(&self.subject).cloned();
         let pending = matches!(presentation, None | Some(Presentation::Pending));
         let showcase = match presentation {
@@ -161,7 +173,7 @@ impl WishDialog {
             Shown::Store(game) => (Shape::Wide, game.image_url.as_deref(), false, None),
         };
         let width = match shape {
-            Shape::Wide => SIDE_WIDTH,
+            Shape::Wide => column,
             Shape::Square | Shape::Portrait => px(150.),
         };
         let image = artwork(self.shown.name(), image_url, explicit, shape, width, cx);
@@ -213,7 +225,6 @@ impl WishDialog {
                     div()
                         .text_sm()
                         .line_height(relative(1.5))
-                        .line_clamp(SUMMARY_LINES)
                         .child(readable.text),
                 )
                 .children(readable.note)
@@ -221,12 +232,15 @@ impl WishDialog {
         v_flex()
             .flex_none()
             .w(SIDE_WIDTH)
+            .h(height)
+            .pr(SCROLL_ROOM)
+            .overflow_y_scrollbar()
             .gap_4()
             .child(image)
             .children(summary)
             .when(pending, |this| {
                 this.child(v_flex().gap_2().children(
-                    [1., 0.95, 1., 0.6].map(|share| placeholder().w(SIDE_WIDTH * share).h(px(14.))),
+                    [1., 0.95, 1., 0.6].map(|share| placeholder().w(column * share).h(px(14.))),
                 ))
             })
             .child(v_flex().gap_1p5().children(facts))
@@ -447,7 +461,10 @@ fn fill(id: &'static str, game: &StoreGame, status: GameStatus) -> Button {
 
 impl Render for WishDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let width = content_width(window) - SIDE_WIDTH - GAP;
+        // The screenshots take the width left, or less on a short window, so that it all fits.
+        let room = window.viewport_size().height - theme::DIALOG_CHROME - BELOW;
+        let width = (content_width(window) - SIDE_WIDTH - GAP).min(gallery::width_within(room));
+        let height = gallery::height(width);
         self.gallery
             .update(cx, |gallery, cx| gallery.set_width(width, cx));
         v_flex()
@@ -456,9 +473,10 @@ impl Render for WishDialog {
             .child(
                 h_flex()
                     .items_start()
+                    .justify_between()
                     .gap(GAP)
-                    .child(self.gallery.clone())
-                    .child(self.side(window, cx)),
+                    .child(div().w(width).h(height).child(self.gallery.clone()))
+                    .child(self.side(height, window, cx)),
             )
             .child(self.offer(cx))
             .child(self.footer())
