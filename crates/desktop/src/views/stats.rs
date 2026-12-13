@@ -1,0 +1,322 @@
+//! Numbers about the finished games.
+
+use std::collections::{BTreeMap, HashMap};
+
+use chrono::Datelike;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{h_flex, scroll::ScrollableElement as _, tooltip::Tooltip, v_flex};
+use gpui_kit::{prelude::*, *};
+
+use crate::{
+    format,
+    state::AppState,
+    theme::{self, color},
+    widgets::{chip, empty_state, page_header, section_title},
+};
+
+const CHART_HEIGHT: f32 = 150.;
+
+#[derive(Default)]
+pub struct StatsView {
+    /// Year of the monthly chart. `None` means the latest one.
+    year: Option<i32>,
+}
+
+struct Stats {
+    total: usize,
+    distinct_games: usize,
+    average_rating: Option<f64>,
+    median_days: Option<i64>,
+    /// Every year from the first to the last, including empty ones.
+    years: Vec<(i32, usize)>,
+    months: HashMap<(i32, u32), usize>,
+    systems: Vec<(String, usize)>,
+    longest: Vec<(String, i64)>,
+}
+
+impl Stats {
+    fn new(state: &AppState) -> Self {
+        let games = state.games_by_id();
+        let finished = &state.library.finished;
+        let mut years: BTreeMap<i32, usize> = BTreeMap::new();
+        let mut months: HashMap<(i32, u32), usize> = HashMap::new();
+        let mut systems: HashMap<String, usize> = HashMap::new();
+        let mut durations: Vec<(String, i64)> = Vec::new();
+        for entry in finished.iter().map(|entry| &entry.data) {
+            if let Some(date) = entry.finished_on {
+                *years.entry(date.year()).or_default() += 1;
+                *months.entry((date.year(), date.month0())).or_default() += 1;
+            }
+            if let Some(system) = &entry.platform {
+                *systems.entry(system.clone()).or_default() += 1;
+            }
+            let days = entry
+                .started_on
+                .zip(entry.finished_on)
+                .and_then(|(start, finish)| format::days_between(start, finish));
+            if let (Some(days), Some(game)) = (days, games.get(&entry.game_id)) {
+                durations.push((game.data.title.clone(), days));
+            }
+        }
+
+        let ratings: Vec<f64> = finished
+            .iter()
+            .filter_map(|entry| entry.data.rating.map(f64::from))
+            .collect();
+        let mut systems: Vec<_> = systems.into_iter().collect();
+        systems.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        durations.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+
+        let years = match (years.keys().next(), years.keys().next_back()) {
+            (Some(&first), Some(&last)) => (first..=last)
+                .map(|year| (year, years.get(&year).copied().unwrap_or(0)))
+                .collect(),
+            _ => vec![],
+        };
+        let distinct: std::collections::HashSet<i64> =
+            finished.iter().map(|entry| entry.data.game_id).collect();
+        Self {
+            total: finished.len(),
+            distinct_games: distinct.len(),
+            average_rating: (!ratings.is_empty())
+                .then(|| ratings.iter().sum::<f64>() / ratings.len() as f64),
+            median_days: durations.get(durations.len() / 2).map(|(_, days)| *days),
+            years,
+            months,
+            systems,
+            longest: durations.into_iter().take(8).collect(),
+        }
+    }
+}
+
+impl Render for StatsView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let stats = Stats::new(AppState::get(cx));
+        let page = v_flex()
+            .size_full()
+            .pt_4()
+            .px_8()
+            .gap_5()
+            .child(page_header(
+                "Estatísticas",
+                "Um resumo dos seus jogos zerados",
+            ));
+        let Some(&(latest, latest_count)) = stats.years.last() else {
+            return page.child(empty_state(
+                IconName::ChartColumn,
+                "Sem dados ainda",
+                "Os gráficos aparecem quando houver jogos zerados com data de término.",
+            ));
+        };
+        let year = self.year.unwrap_or(latest);
+
+        let tiles = h_flex()
+            .flex_wrap()
+            .gap_x_12()
+            .gap_y_4()
+            .child(tile(stats.total.to_string(), "jogos zerados"))
+            .child(tile(stats.distinct_games.to_string(), "jogos diferentes"))
+            .child(tile(latest_count.to_string(), format!("em {latest}")))
+            .children(
+                stats
+                    .median_days
+                    .map(|days| tile(format::count(days as usize, "dia", "dias"), "tempo típico")),
+            )
+            .children(
+                stats
+                    .average_rating
+                    .map(|average| tile(format!("{average:.1}").replace('.', ","), "nota média")),
+            );
+
+        let by_year = stats
+            .years
+            .iter()
+            .map(|&(year, count)| (year.to_string(), count))
+            .collect();
+        let by_month = format::MONTHS
+            .iter()
+            .enumerate()
+            .map(|(month, name)| {
+                let count = stats.months.get(&(year, month as u32)).copied();
+                ((*name).to_owned(), count.unwrap_or(0))
+            })
+            .collect();
+        let systems = stats
+            .systems
+            .iter()
+            .map(|(system, count)| (system.clone(), *count as i64, count.to_string()))
+            .collect();
+        let longest = stats
+            .longest
+            .iter()
+            .map(|(title, days)| {
+                let label = format::count(*days as usize, "dia", "dias");
+                (title.clone(), *days, label)
+            })
+            .collect();
+
+        page.child(
+            v_flex()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scrollbar()
+                .gap_10()
+                .pb_10()
+                .child(tiles.flex_none())
+                .child(
+                    v_flex()
+                        .flex_none()
+                        .gap_4()
+                        .child(section_title("Zerados por ano"))
+                        .child(column_chart("year", by_year)),
+                )
+                .child(
+                    v_flex()
+                        .flex_none()
+                        .gap_4()
+                        .child(section_title(format!("Mês a mês em {year}")))
+                        .child(
+                            h_flex().flex_wrap().gap_1p5().children(
+                                stats
+                                    .years
+                                    .iter()
+                                    .rev()
+                                    .filter(|(_, count)| *count > 0)
+                                    .map(|&(option, _)| {
+                                        chip(
+                                            ("year-option", option as usize),
+                                            option.to_string(),
+                                            option == year,
+                                        )
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.year = Some(option);
+                                                cx.notify();
+                                            }),
+                                        )
+                                    }),
+                            ),
+                        )
+                        .child(column_chart("month", by_month)),
+                )
+                .child(
+                    h_flex()
+                        .flex_none()
+                        .items_start()
+                        .gap_12()
+                        .child(bar_list("Por plataforma", systems).flex_1())
+                        .child(bar_list("Os que levaram mais dias", longest).flex_1()),
+                ),
+        )
+    }
+}
+
+fn tile(value: String, label: impl Into<SharedString>) -> impl IntoElement {
+    v_flex()
+        .child(
+            div()
+                .text_size(px(32.))
+                .line_height(px(38.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(value),
+        )
+        .child(div().text_color(color(theme::MUTED)).child(label.into()))
+}
+
+/// Vertical bars over a shared baseline. One series, so one colour and no legend.
+fn column_chart(id: &'static str, data: Vec<(String, usize)>) -> impl IntoElement {
+    let max = data
+        .iter()
+        .map(|(_, count)| *count)
+        .max()
+        .unwrap_or(0)
+        .max(1);
+    h_flex()
+        .items_end()
+        .gap_2()
+        .max_w(px(820.))
+        .children(data.into_iter().enumerate().map(|(index, (label, count))| {
+            let height = CHART_HEIGHT * count as f32 / max as f32;
+            let tooltip = format!("{label}: {}", format::count(count, "jogo", "jogos"));
+            v_flex()
+                .id((id, index))
+                .group("column")
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+                .child(
+                    v_flex()
+                        .h(px(CHART_HEIGHT + 24.))
+                        .w_full()
+                        .items_center()
+                        .justify_end()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(color(if count == 0 {
+                                    theme::MUTED
+                                } else {
+                                    theme::TEXT
+                                }))
+                                .child(count.to_string()),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .max_w(px(36.))
+                                .h(px(height))
+                                .rounded_t(px(4.))
+                                .bg(color(theme::AMBER))
+                                .group_hover("column", |this| this.bg(color(theme::AMBER_HOVER))),
+                        ),
+                )
+                .child(div().w_full().h(px(1.)).bg(color(theme::BORDER)))
+                .child(
+                    div()
+                        .pt_1p5()
+                        .text_xs()
+                        .text_color(color(theme::MUTED))
+                        .child(label),
+                )
+        }))
+}
+
+/// Labelled horizontal bars, for names too long to sit under a column.
+fn bar_list(title: &'static str, data: Vec<(String, i64, String)>) -> Div {
+    let max = data
+        .iter()
+        .map(|(_, value, _)| *value)
+        .max()
+        .unwrap_or(0)
+        .max(1);
+    v_flex()
+        .min_w_0()
+        .gap_3()
+        .child(section_title(title))
+        .children(data.into_iter().map(|(label, value, value_label)| {
+            v_flex()
+                .gap_1()
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .gap_4()
+                        .text_sm()
+                        .child(div().min_w_0().truncate().child(label))
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_color(color(theme::MUTED))
+                                .child(value_label),
+                        ),
+                )
+                .child(
+                    div()
+                        .w(relative(value as f32 / max as f32))
+                        .h(px(6.))
+                        .rounded_r(px(3.))
+                        .bg(color(theme::AMBER)),
+                )
+        }))
+}

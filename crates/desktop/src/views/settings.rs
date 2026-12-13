@@ -1,0 +1,467 @@
+//! Server connection, integrations, import and preferences.
+
+use std::path::Path;
+
+use anyhow::{Context as _, Result, bail};
+use gamelog_shared::ImportReport;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{
+    Disableable as _, Icon, WindowExt as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    input::{Input, InputState},
+    link::Link,
+    notification::Notification,
+    scroll::ScrollableElement as _,
+    switch::Switch,
+    v_flex,
+};
+use gpui_kit::{prelude::*, *};
+
+use crate::{
+    api::Api,
+    config, format,
+    state::{AppState, Phase, Route, notify_error, submit},
+    theme::{self, color},
+    views::game_form::text_input,
+    widgets::{field, page_header, section_title},
+};
+
+const MAX_CSV_BYTES: u64 = 2 * 1024 * 1024;
+
+pub struct SettingsView {
+    server_url: Entity<InputState>,
+    token: Entity<InputState>,
+    connecting: bool,
+    importing: bool,
+    /// Shown until the next import, because the warnings need attention.
+    report: Option<ImportReport>,
+}
+
+struct Integration {
+    name: &'static str,
+    purpose: &'static str,
+    setup: &'static str,
+    link: Option<(&'static str, &'static str)>,
+    active: bool,
+}
+
+impl SettingsView {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let url = AppState::get(cx).config.server_url.clone();
+        let has_token = AppState::get(cx).api().is_some();
+        Self {
+            server_url: text_input(&url, "https://gamelog.seudominio.com", window, cx),
+            token: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .masked(true)
+                    .placeholder(if has_token {
+                        "Salvo. Digite para trocar"
+                    } else {
+                        "O mesmo API_TOKEN do servidor"
+                    })
+            }),
+            connecting: false,
+            importing: false,
+            report: None,
+        }
+    }
+
+    /// Checks the address and token before saving them.
+    fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let url = self.server_url.read(cx).value().trim().to_owned();
+        let typed = self.token.read(cx).value().trim().to_owned();
+        let Some(token) = (!typed.is_empty())
+            .then_some(typed)
+            .or_else(config::load_token)
+        else {
+            return notify_error("Informe o token.", window, cx);
+        };
+        let api = match Api::new(&url, &token) {
+            Ok(api) => api,
+            Err(error) => return notify_error(error.to_string(), window, cx),
+        };
+        self.connecting = true;
+        cx.notify();
+        let request = api.spawn(Api::integrations);
+        cx.spawn_in(window, async move |this, cx| {
+            let result = crate::state::flatten(request.await);
+            this.update_in(cx, |this, window, cx| {
+                this.connecting = false;
+                cx.notify();
+                if let Err(error) = result {
+                    return notify_error(error.to_string(), window, cx);
+                }
+                let state = AppState::global(cx);
+                let saved = state.update(cx, |state, _| {
+                    state.config.server_url = url;
+                    state.config.save()
+                });
+                if let Err(error) = saved.and_then(|()| config::save_token(&token)) {
+                    notify_error(format!("Não foi possível salvar: {error}"), window, cx);
+                }
+                this.token
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                state.update(cx, |state, cx| state.connect(api, cx));
+                window.push_notification(Notification::success("Conectado ao servidor"), cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn choose_csv(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Importar".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let content = cx
+                .background_executor()
+                .spawn(async move { read_csv(&path) })
+                .await;
+            this.update_in(cx, |this, window, cx| match content {
+                Ok(content) => this.import(content, window, cx),
+                Err(error) => notify_error(error.to_string(), window, cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn import(&mut self, content: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.importing = true;
+        self.report = None;
+        cx.notify();
+        let view = cx.entity().downgrade();
+        submit(
+            window,
+            cx,
+            move |api| api.import_csv(content),
+            move |result, _, cx| {
+                view.update(cx, |view, cx| {
+                    view.importing = false;
+                    view.report = result.ok();
+                    cx.notify();
+                })
+                .ok();
+                AppState::global(cx).update(cx, |state, cx| state.reload(cx));
+            },
+        );
+    }
+
+    fn connection(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (icon, tint, text): (IconName, u32, SharedString) = match &AppState::get(cx).phase {
+            Phase::Setup => (
+                IconName::CircleDashed,
+                theme::MUTED,
+                "Ainda não conectado".into(),
+            ),
+            Phase::Loading => (IconName::CircleDashed, theme::MUTED, "Conectando...".into()),
+            Phase::Ready => (IconName::CircleCheck, 0x55c7b0, "Conectado".into()),
+            Phase::Failed(message) => (IconName::CircleX, theme::DANGER, message.clone()),
+        };
+        section("Servidor")
+            .child(field("Endereço", Input::new(&self.server_url)))
+            .child(field("Token", Input::new(&self.token).mask_toggle()))
+            .child(
+                h_flex()
+                    .gap_4()
+                    .child(
+                        Button::new("connect")
+                            .primary()
+                            .label("Salvar e conectar")
+                            .loading(self.connecting)
+                            .disabled(self.connecting)
+                            .on_click(cx.listener(|this, _, window, cx| this.connect(window, cx))),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .min_w_0()
+                            .child(Icon::new(icon).size_4().text_color(color(tint)))
+                            .child(text),
+                    ),
+            )
+    }
+
+    fn data(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = AppState::get(cx);
+        let ready = state.phase == Phase::Ready;
+        let matching = state.matching;
+        let without_cover = state
+            .library
+            .games
+            .iter()
+            .filter(|game| game.data.cover_url.is_none())
+            .count();
+        let covers = match matching {
+            Some(progress) => setting_row(
+                "Buscando capas",
+                format!(
+                    "{} de {} verificados, {} encontradas",
+                    progress.done, progress.total, progress.matched
+                ),
+                Button::new("stop-matching")
+                    .label("Parar")
+                    .on_click(|_, _, cx| {
+                        AppState::global(cx).update(cx, |state, cx| state.stop_matching(cx));
+                    }),
+            ),
+            None => setting_row(
+                "Buscar capas que faltam",
+                format!(
+                    "{} sem capa. Só preenche quando o título bate sem dúvida.",
+                    format::count(without_cover, "jogo", "jogos")
+                ),
+                Button::new("match-covers")
+                    .label("Buscar capas")
+                    .disabled(!ready || without_cover == 0)
+                    .on_click(|_, _, cx| {
+                        AppState::global(cx).update(cx, |state, cx| state.match_missing_covers(cx));
+                    }),
+            ),
+        };
+        section("Catálogo")
+            .child(setting_row(
+                "Importar CSV",
+                "Colunas: nome, início, término, versão e observação. Linhas repetidas são ignoradas.",
+                Button::new("import")
+                    .label("Escolher arquivo")
+                    .loading(self.importing)
+                    .disabled(self.importing || !ready)
+                    .on_click(cx.listener(|this, _, window, cx| this.choose_csv(window, cx))),
+            ))
+            .children(self.report.as_ref().map(render_report))
+            .child(covers)
+    }
+
+    fn preferences(&self, cx: &App) -> impl IntoElement {
+        section("Preferências").child(setting_row(
+            "Mostrar capas explícitas",
+            "Capas marcadas como sexuais ou violentas pela fonte aparecem só com o título quando desligado.",
+            Switch::new("explicit")
+                .checked(AppState::get(cx).config.show_explicit_covers)
+                .on_click(|checked, window, cx| {
+                    let checked = *checked;
+                    let saved = AppState::global(cx).update(cx, |state, cx| {
+                        state.config.show_explicit_covers = checked;
+                        cx.notify();
+                        state.config.save()
+                    });
+                    if let Err(error) = saved {
+                        notify_error(format!("Não foi possível salvar: {error}"), window, cx);
+                    }
+                }),
+        ))
+    }
+}
+
+impl Render for SettingsView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let connected = AppState::get(cx).phase == Phase::Ready;
+        v_flex()
+            .size_full()
+            .pt_4()
+            .px_8()
+            .gap_5()
+            .child(
+                page_header("Configurações", "Conexão, importação e integrações").when(
+                    connected,
+                    |this| {
+                        this.child(
+                            Button::new("to-finished")
+                                .label("Ver jogos zerados")
+                                .on_click(|_, _, cx| AppState::navigate(Route::Finished, cx)),
+                        )
+                    },
+                ),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scrollbar()
+                    .gap_10()
+                    .pb_10()
+                    .child(self.connection(cx))
+                    .child(self.data(cx))
+                    .child(self.preferences(cx))
+                    .child(integrations(cx)),
+            )
+    }
+}
+
+fn integrations(cx: &App) -> impl IntoElement {
+    let status = AppState::get(cx).integrations;
+    let items = [
+        Integration {
+            name: "IGDB",
+            purpose: "Capas e informações de quase todos os jogos",
+            setup: "Crie um aplicativo na Twitch e defina IGDB_CLIENT_ID e IGDB_CLIENT_SECRET.",
+            link: Some(("Console da Twitch", "https://dev.twitch.tv/console/apps")),
+            active: status.igdb,
+        },
+        Integration {
+            name: "VNDB",
+            purpose: "Visual novels",
+            setup: "Não precisa de chave.",
+            link: None,
+            active: status.vndb,
+        },
+        Integration {
+            name: "Steam",
+            purpose: "Seus jogos e horas. A busca na loja funciona sem chave",
+            setup: "Defina STEAM_API_KEY e STEAM_ID, e deixe os detalhes de jogos públicos no perfil.",
+            link: Some(("Chave da Steam", "https://steamcommunity.com/dev/apikey")),
+            active: status.steam,
+        },
+        Integration {
+            name: "PlayStation",
+            purpose: "Jogos, horas e troféus",
+            setup: "Entre em playstation.com, abra o link, copie o valor npsso e defina PSN_NPSSO. Ele expira depois de uns dois meses e vale como uma senha.",
+            link: Some((
+                "Página do npsso",
+                "https://ca.account.sony.com/api/v1/ssocookie",
+            )),
+            active: status.playstation,
+        },
+        Integration {
+            name: "SteamGridDB",
+            purpose: "Capas e banners alternativos",
+            setup: "Defina STEAMGRIDDB_API_KEY.",
+            link: Some((
+                "Chave do SteamGridDB",
+                "https://www.steamgriddb.com/profile/preferences/api",
+            )),
+            active: status.steamgriddb,
+        },
+    ];
+    section("Integrações")
+        .child(
+            div()
+                .text_color(color(theme::MUTED))
+                .child("As chaves ficam só no servidor, como variáveis de ambiente no Dokploy."),
+        )
+        .children(items.into_iter().map(|item| {
+            h_flex()
+                .items_start()
+                .gap_3()
+                .child(
+                    Icon::new(if item.active {
+                        IconName::CircleCheck
+                    } else {
+                        IconName::CircleDashed
+                    })
+                    .size_4()
+                    .mt_0p5()
+                    .text_color(color(if item.active {
+                        0x55c7b0
+                    } else {
+                        theme::MUTED
+                    })),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .child(div().font_weight(FontWeight::MEDIUM).child(item.name))
+                                .child(
+                                    div().text_color(color(theme::MUTED)).child(if item.active {
+                                        "Ativo"
+                                    } else {
+                                        "Sem chave"
+                                    }),
+                                ),
+                        )
+                        .child(div().text_color(color(theme::MUTED)).child(item.purpose))
+                        .when(!item.active, |this| {
+                            this.child(div().child(item.setup)).children(item.link.map(
+                                |(label, url)| {
+                                    div().child(Link::new(item.name).href(url).child(label))
+                                },
+                            ))
+                        }),
+                )
+        }))
+}
+
+fn section(title: &'static str) -> Div {
+    v_flex()
+        .flex_none()
+        .max_w(px(680.))
+        .gap_4()
+        .child(section_title(title).text_size(px(17.)))
+}
+
+fn setting_row(
+    title: &'static str,
+    description: impl Into<SharedString>,
+    control: impl IntoElement,
+) -> Div {
+    h_flex()
+        .justify_between()
+        .gap_6()
+        .child(
+            v_flex().flex_1().min_w_0().child(title).child(
+                div()
+                    .text_sm()
+                    .text_color(color(theme::MUTED))
+                    .child(description.into()),
+            ),
+        )
+        .child(div().flex_none().child(control))
+}
+
+fn render_report(report: &ImportReport) -> impl IntoElement {
+    v_flex()
+        .gap_1()
+        .p_3()
+        .rounded(px(8.))
+        .bg(color(theme::SURFACE))
+        .child(format!(
+            "Importado: {} e {}. {}.",
+            format::count(report.games_created, "jogo novo", "jogos novos"),
+            format::count(report.finished_created, "zerado novo", "zerados novos"),
+            format::count(
+                report.rows_skipped,
+                "linha já existia",
+                "linhas já existiam"
+            ),
+        ))
+        .when(!report.warnings.is_empty(), |this| {
+            this.child(
+                div()
+                    .text_color(color(theme::AMBER))
+                    .child("Confira as datas destes jogos, o término está antes do início:"),
+            )
+            .children(report.warnings.iter().map(|warning| {
+                // The server words it as "Title: finished on X but started on Y".
+                let title = warning.split(": finished on").next().unwrap_or(warning);
+                div().child(title.to_owned())
+            }))
+        })
+}
+
+fn read_csv(path: &Path) -> Result<String> {
+    let size = std::fs::metadata(path)
+        .context("Não foi possível abrir o arquivo.")?
+        .len();
+    if size > MAX_CSV_BYTES {
+        bail!("O arquivo passa de 2 MB.");
+    }
+    let bytes = std::fs::read(path).context("Não foi possível ler o arquivo.")?;
+    String::from_utf8(bytes).context("O arquivo precisa estar em UTF-8.")
+}

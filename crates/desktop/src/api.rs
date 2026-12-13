@@ -1,0 +1,287 @@
+//! Client for the GameLog server.
+//!
+//! reqwest needs Tokio while GPUI has its own executor, so requests run on a private runtime
+//! and GPUI tasks await their `JoinHandle`.
+
+use std::{
+    future::Future,
+    net::IpAddr,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
+
+use gamelog_shared::{
+    AddPlatformGame, Artwork, ArtworkKind, ErrorBody, FinishedEntry, FinishedInput, Game,
+    GameInput, ImportReport, IntegrationStatus, Library, MatchReport, Platform, Provider,
+    SearchResult, SyncReport,
+};
+use reqwest::{Client, Method, RequestBuilder, StatusCode, Url};
+use serde::{Serialize, de::DeserializeOwned};
+use tokio::{runtime::Runtime, task::JoinHandle};
+
+pub type ApiResult<T> = Result<T, ApiError>;
+
+/// Messages are shown to the user, hence the Portuguese.
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum ApiError {
+    #[error("O endereço do servidor é inválido. Exemplo: https://gamelog.seudominio.com")]
+    BadAddress,
+    #[error("Use https:// para um servidor fora da sua rede, senão o token viaja sem proteção.")]
+    Insecure,
+    #[error("Não foi possível conectar ao servidor.")]
+    Offline,
+    #[error("O servidor recusou o token. Confira o API_TOKEN.")]
+    Unauthorized,
+    #[error("Esse item não existe mais no servidor. Atualize a lista.")]
+    NotFound,
+    #[error("Integração sem credenciais no servidor: {0}")]
+    NotConfigured(String),
+    #[error("O serviço externo falhou: {0}")]
+    Upstream(String),
+    #[error("O servidor não aceitou os dados: {0}")]
+    Rejected(String),
+    #[error("Erro inesperado do servidor: {0}")]
+    Other(String),
+}
+
+pub fn runtime() -> &'static Runtime {
+    static RUNTIME: OnceLock<Runtime> = OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("the Tokio runtime must start")
+    })
+}
+
+#[derive(Clone)]
+pub struct Api {
+    http: Client,
+    base: Url,
+    token: Arc<str>,
+}
+
+impl Api {
+    pub fn new(server_url: &str, token: &str) -> ApiResult<Self> {
+        let base = parse_server_url(server_url)?;
+        let http = Client::builder()
+            // Platform syncs page through a slow third party.
+            .timeout(Duration::from_secs(90))
+            .connect_timeout(Duration::from_secs(10))
+            .build()
+            .map_err(|e| ApiError::Other(e.to_string()))?;
+        Ok(Self {
+            http,
+            base,
+            token: token.into(),
+        })
+    }
+
+    /// Runs `request` on the Tokio runtime.
+    pub fn spawn<T, F>(&self, request: impl FnOnce(Self) -> F) -> JoinHandle<ApiResult<T>>
+    where
+        T: Send + 'static,
+        F: Future<Output = ApiResult<T>> + Send + 'static,
+    {
+        runtime().spawn(request(self.clone()))
+    }
+
+    pub async fn library(self) -> ApiResult<Library> {
+        self.get("library").await
+    }
+
+    pub async fn integrations(self) -> ApiResult<IntegrationStatus> {
+        self.get("integrations").await
+    }
+
+    pub async fn create_game(&self, input: GameInput) -> ApiResult<Game> {
+        self.with_body(Method::POST, "games", &input).await
+    }
+
+    pub async fn update_game(&self, id: i64, input: GameInput) -> ApiResult<Game> {
+        self.with_body(Method::PUT, &format!("games/{id}"), &input)
+            .await
+    }
+
+    pub async fn delete_game(&self, id: i64) -> ApiResult<()> {
+        self.delete(&format!("games/{id}")).await
+    }
+
+    pub async fn match_game(&self, id: i64) -> ApiResult<MatchReport> {
+        self.post(&format!("games/{id}/match")).await
+    }
+
+    pub async fn create_finished(&self, input: FinishedInput) -> ApiResult<FinishedEntry> {
+        self.with_body(Method::POST, "finished", &input).await
+    }
+
+    pub async fn update_finished(&self, id: i64, input: FinishedInput) -> ApiResult<FinishedEntry> {
+        self.with_body(Method::PUT, &format!("finished/{id}"), &input)
+            .await
+    }
+
+    pub async fn delete_finished(&self, id: i64) -> ApiResult<()> {
+        self.delete(&format!("finished/{id}")).await
+    }
+
+    pub async fn import_csv(self, content: String) -> ApiResult<ImportReport> {
+        let request = self
+            .request(Method::POST, "import/csv")?
+            .header("Content-Type", "text/csv; charset=utf-8")
+            .body(content);
+        decode(request).await
+    }
+
+    pub async fn search(self, provider: Provider, query: String) -> ApiResult<Vec<SearchResult>> {
+        let request = self
+            .request(Method::GET, "search")?
+            .query(&[("provider", provider.as_str()), ("q", &query)]);
+        decode(request).await
+    }
+
+    pub async fn artwork(
+        self,
+        kind: ArtworkKind,
+        title: String,
+        steam_app_id: Option<i64>,
+    ) -> ApiResult<Vec<Artwork>> {
+        let kind = match kind {
+            ArtworkKind::Cover => "cover",
+            ArtworkKind::Hero => "hero",
+        };
+        let mut request = self
+            .request(Method::GET, "artwork")?
+            .query(&[("kind", kind), ("title", &title)]);
+        if let Some(id) = steam_app_id {
+            request = request.query(&[("steam_app_id", id)]);
+        }
+        decode(request).await
+    }
+
+    pub async fn sync_platform(self, platform: Platform) -> ApiResult<SyncReport> {
+        self.post(&format!("platform-games/sync/{}", platform.as_str()))
+            .await
+    }
+
+    pub async fn add_platform_game(self, request: AddPlatformGame) -> ApiResult<Game> {
+        self.with_body(Method::POST, "platform-games/add", &request)
+            .await
+    }
+
+    fn request(&self, method: Method, path: &str) -> ApiResult<RequestBuilder> {
+        let url = self
+            .base
+            .join(&format!("api/{path}"))
+            .map_err(|_| ApiError::BadAddress)?;
+        Ok(self.http.request(method, url).bearer_auth(&self.token))
+    }
+
+    async fn get<T: DeserializeOwned>(&self, path: &str) -> ApiResult<T> {
+        decode(self.request(Method::GET, path)?).await
+    }
+
+    async fn post<T: DeserializeOwned>(&self, path: &str) -> ApiResult<T> {
+        decode(self.request(Method::POST, path)?).await
+    }
+
+    async fn with_body<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: &impl Serialize,
+    ) -> ApiResult<T> {
+        decode(self.request(method, path)?.json(body)).await
+    }
+
+    async fn delete(&self, path: &str) -> ApiResult<()> {
+        send(self.request(Method::DELETE, path)?).await.map(drop)
+    }
+}
+
+async fn decode<T: DeserializeOwned>(request: RequestBuilder) -> ApiResult<T> {
+    send(request)
+        .await?
+        .json()
+        .await
+        .map_err(|e| ApiError::Other(e.without_url().to_string()))
+}
+
+async fn send(request: RequestBuilder) -> ApiResult<reqwest::Response> {
+    let response = request.send().await.map_err(|_| ApiError::Offline)?;
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let detail = response
+        .json::<ErrorBody>()
+        .await
+        .map_or_else(|_| status.to_string(), |body| body.error);
+    Err(match status {
+        StatusCode::UNAUTHORIZED => ApiError::Unauthorized,
+        StatusCode::NOT_FOUND => ApiError::NotFound,
+        StatusCode::CONFLICT => ApiError::NotConfigured(detail),
+        StatusCode::BAD_GATEWAY => ApiError::Upstream(detail),
+        StatusCode::UNPROCESSABLE_ENTITY => ApiError::Rejected(detail),
+        _ => ApiError::Other(detail),
+    })
+}
+
+fn parse_server_url(value: &str) -> ApiResult<Url> {
+    // The trailing slash makes `Url::join` keep a path prefix.
+    let mut url = Url::parse(&format!("{}/", value.trim().trim_end_matches('/')))
+        .map_err(|_| ApiError::BadAddress)?;
+    url.set_query(None);
+    url.set_fragment(None);
+    let host = url.host_str().ok_or(ApiError::BadAddress)?;
+    match url.scheme() {
+        "https" => Ok(url),
+        "http" if is_local(host) => Ok(url),
+        "http" => Err(ApiError::Insecure),
+        _ => Err(ApiError::BadAddress),
+    }
+}
+
+fn is_local(host: &str) -> bool {
+    host == "localhost"
+        || match host.trim_matches(['[', ']']).parse() {
+            Ok(IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private(),
+            Ok(IpAddr::V6(ip)) => ip.is_loopback(),
+            Err(_) => false,
+        }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_https_and_local_http() {
+        for url in [
+            "https://gamelog.example.com",
+            "https://example.com/gamelog/",
+            "http://localhost:8080",
+            "http://127.0.0.1:8080/",
+            "http://192.168.0.10",
+        ] {
+            assert!(parse_server_url(url).is_ok(), "{url}");
+        }
+        let nested = parse_server_url("https://example.com/gamelog").unwrap();
+        assert_eq!(
+            nested.join("api/library").unwrap().as_str(),
+            "https://example.com/gamelog/api/library"
+        );
+    }
+
+    #[test]
+    fn rejects_plain_http_on_the_internet() {
+        assert!(matches!(
+            parse_server_url("http://gamelog.example.com"),
+            Err(ApiError::Insecure)
+        ));
+        assert!(matches!(
+            parse_server_url("gamelog"),
+            Err(ApiError::BadAddress)
+        ));
+    }
+}

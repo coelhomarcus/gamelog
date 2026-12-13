@@ -1,0 +1,11 @@
+pub mod artwork_picker;
+pub mod finished;
+pub mod finished_form;
+pub mod game_form;
+pub mod game_page;
+pub mod library;
+pub mod platforms;
+pub mod search;
+pub mod search_panel;
+pub mod settings;
+pub mod stats;

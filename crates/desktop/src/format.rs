@@ -1,0 +1,137 @@
+//! Text shown to the user, in Brazilian Portuguese.
+
+use chrono::{Datelike, NaiveDate};
+use gamelog_shared::{GameStatus, Platform, Provider};
+
+pub const MONTHS: [&str; 12] = [
+    "jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez",
+];
+
+/// Label for one game.
+pub fn status(status: GameStatus) -> &'static str {
+    match status {
+        GameStatus::Playing => "Jogando",
+        GameStatus::Backlog => "Backlog",
+        GameStatus::Wishlist => "Desejado",
+        GameStatus::Paused => "Pausado",
+        GameStatus::Dropped => "Largado",
+    }
+}
+
+/// Label for a group of games.
+pub fn status_group(status: GameStatus) -> &'static str {
+    match status {
+        GameStatus::Playing => "Jogando",
+        GameStatus::Backlog => "Backlog",
+        GameStatus::Wishlist => "Desejados",
+        GameStatus::Paused => "Pausados",
+        GameStatus::Dropped => "Largados",
+    }
+}
+
+pub fn provider(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Igdb => "IGDB",
+        Provider::Vndb => "VNDB",
+        Provider::Steam => "Steam",
+    }
+}
+
+pub fn platform(platform: Platform) -> &'static str {
+    match platform {
+        Platform::Steam => "Steam",
+        Platform::Playstation => "PlayStation",
+    }
+}
+
+pub fn date(date: NaiveDate) -> String {
+    date.format("%d/%m/%Y").to_string()
+}
+
+pub fn short_date(date: NaiveDate) -> String {
+    format!("{:02} {}", date.day(), MONTHS[date.month0() as usize])
+}
+
+/// Empty input means "no date"; `Err` means the text is not a date.
+pub fn parse_date(text: &str) -> Result<Option<NaiveDate>, ()> {
+    if !text.contains(|c: char| c.is_ascii_digit()) {
+        return Ok(None);
+    }
+    NaiveDate::parse_from_str(text.trim(), "%d/%m/%Y")
+        .ok()
+        .filter(|date| date.year() >= 1970)
+        .map(Some)
+        .ok_or(())
+}
+
+pub fn playtime(minutes: i64) -> String {
+    match minutes {
+        ..=0 => "Nunca jogado".into(),
+        1..=59 => format!("{minutes} min"),
+        _ => format!("{} h", minutes / 60),
+    }
+}
+
+pub fn count(count: usize, singular: &str, plural: &str) -> String {
+    format!("{count} {}", if count == 1 { singular } else { plural })
+}
+
+/// Days spent on a playthrough, counting both ends. `None` when the dates are out of order.
+pub fn days_between(start: NaiveDate, finish: NaiveDate) -> Option<i64> {
+    let days = (finish - start).num_days() + 1;
+    (days > 0).then_some(days)
+}
+
+/// Case-insensitive search that ignores the accents of Portuguese and romanised titles.
+pub fn matches(title: &str, query: &str) -> bool {
+    let query = fold(query.trim());
+    query.is_empty() || fold(title).contains(&query)
+}
+
+pub fn fold(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ò' | 'ô' | 'õ' | 'ö' | 'ō' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' | 'ū' => 'u',
+            'ç' => 'c',
+            'ñ' => 'n',
+            other => other,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_dates() {
+        assert_eq!(parse_date(""), Ok(None));
+        assert_eq!(parse_date("__/__/____"), Ok(None));
+        assert_eq!(
+            parse_date("05/12/2026"),
+            Ok(NaiveDate::from_ymd_opt(2026, 12, 5))
+        );
+        assert_eq!(parse_date("31/02/2026"), Err(()));
+        assert_eq!(parse_date("05/12/20"), Err(()));
+    }
+
+    #[test]
+    fn counts_days_and_rejects_reversed_dates() {
+        let day = |d| NaiveDate::from_ymd_opt(2026, 1, d).unwrap();
+        assert_eq!(days_between(day(1), day(1)), Some(1));
+        assert_eq!(days_between(day(1), day(7)), Some(7));
+        assert_eq!(days_between(day(7), day(1)), None);
+    }
+
+    #[test]
+    fn search_ignores_case_and_accents() {
+        assert!(matches("ABZÛ", "abzu"));
+        assert!(matches("心霊物件 | Haunted Property", "心霊"));
+        assert!(!matches("Stray", "strays"));
+    }
+}

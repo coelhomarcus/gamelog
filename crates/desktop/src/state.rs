@@ -1,0 +1,317 @@
+//! The in-memory copy of the library and the actions shared by every screen.
+
+use std::collections::HashMap;
+
+use gamelog_shared::{
+    FinishedEntry, Game, GameStatus, IntegrationStatus, Library, Platform, PlatformGame,
+};
+use gpui_kit::component::{WindowExt as _, notification::Notification};
+use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Window};
+
+use crate::{
+    api::{Api, ApiError, ApiResult},
+    config::{self, Config},
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    Finished,
+    Library,
+    /// Results of the search bar.
+    Search,
+    Platform(Platform),
+    Stats,
+    Settings,
+    Game(i64),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Phase {
+    /// No server address or token yet.
+    Setup,
+    Loading,
+    Ready,
+    Failed(SharedString),
+}
+
+/// Progress of the "find covers" run.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MatchProgress {
+    pub done: usize,
+    pub total: usize,
+    pub matched: usize,
+}
+
+pub struct AppState {
+    pub config: Config,
+    pub phase: Phase,
+    pub route: Route,
+    previous_route: Route,
+    pub library: Library,
+    pub integrations: IntegrationStatus,
+    pub matching: Option<MatchProgress>,
+    api: Option<Api>,
+}
+
+struct GlobalState(Entity<AppState>);
+
+impl Global for GlobalState {}
+
+impl AppState {
+    pub fn init(cx: &mut App) {
+        let config = Config::load();
+        let api = config::load_token().and_then(|token| Api::new(&config.server_url, &token).ok());
+        let phase = if api.is_some() {
+            Phase::Loading
+        } else {
+            Phase::Setup
+        };
+        let route = if api.is_some() {
+            Route::Finished
+        } else {
+            Route::Settings
+        };
+        let state = cx.new(|_| Self {
+            config,
+            phase,
+            route,
+            previous_route: Route::Finished,
+            library: Library::default(),
+            integrations: IntegrationStatus::default(),
+            matching: None,
+            api,
+        });
+        state.update(cx, |state, cx| state.reload(cx));
+        cx.set_global(GlobalState(state));
+    }
+
+    pub fn global(cx: &App) -> Entity<Self> {
+        cx.global::<GlobalState>().0.clone()
+    }
+
+    pub fn get(cx: &App) -> &Self {
+        cx.global::<GlobalState>().0.read(cx)
+    }
+
+    pub fn navigate(route: Route, cx: &mut App) {
+        Self::global(cx).update(cx, |state, cx| {
+            if state.route != route {
+                state.previous_route = state.route;
+                state.route = route;
+                cx.notify();
+            }
+        });
+    }
+
+    pub fn back(cx: &mut App) {
+        let previous = match Self::get(cx).previous_route {
+            Route::Game(_) => Route::Finished,
+            route => route,
+        };
+        Self::navigate(previous, cx);
+    }
+
+    pub fn api(&self) -> Option<Api> {
+        self.api.clone()
+    }
+
+    pub fn connect(&mut self, api: Api, cx: &mut Context<Self>) {
+        self.api = Some(api);
+        self.phase = Phase::Loading;
+        self.reload(cx);
+    }
+
+    /// Fetches the library again. The current one stays on screen meanwhile.
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else { return };
+        let library = api.spawn(Api::library);
+        let integrations = api.spawn(Api::integrations);
+        cx.spawn(async move |this, cx| {
+            let library = flatten(library.await);
+            let integrations = flatten(integrations.await);
+            this.update(cx, |this, cx| {
+                match library {
+                    Ok(library) => {
+                        this.library = library;
+                        this.phase = Phase::Ready;
+                    }
+                    Err(error) => this.phase = Phase::Failed(error.to_string().into()),
+                }
+                if let Ok(integrations) = integrations {
+                    this.integrations = integrations;
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Looks up metadata for every game without a cover, one at a time to stay within the
+    /// providers' rate limits.
+    pub fn match_missing_covers(&mut self, cx: &mut Context<Self>) {
+        if self.matching.is_some() {
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        let ids: Vec<i64> = self
+            .library
+            .games
+            .iter()
+            .filter(|game| game.data.cover_url.is_none())
+            .map(|game| game.id)
+            .collect();
+        self.matching = Some(MatchProgress {
+            total: ids.len(),
+            ..Default::default()
+        });
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            for id in ids {
+                let request = api.spawn(move |api| async move { api.match_game(id).await });
+                let found = flatten(request.await).ok().and_then(|report| report.game);
+                let keep_going = this
+                    .update(cx, |this, cx| {
+                        let Some(progress) = this.matching.as_mut() else {
+                            return false;
+                        };
+                        progress.done += 1;
+                        if let Some(found) = found {
+                            progress.matched += 1;
+                            if let Some(game) = this.library.games.iter_mut().find(|g| g.id == id) {
+                                *game = found;
+                            }
+                        }
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    return;
+                }
+            }
+            this.update(cx, |this, cx| {
+                this.matching = None;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn stop_matching(&mut self, cx: &mut Context<Self>) {
+        self.matching = None;
+        cx.notify();
+    }
+
+    pub fn game(&self, id: i64) -> Option<&Game> {
+        self.library.games.iter().find(|game| game.id == id)
+    }
+
+    pub fn games_by_id(&self) -> HashMap<i64, &Game> {
+        self.library.games.iter().map(|g| (g.id, g)).collect()
+    }
+
+    pub fn finished_of(&self, game_id: i64) -> impl Iterator<Item = &FinishedEntry> {
+        self.library
+            .finished
+            .iter()
+            .filter(move |entry| entry.data.game_id == game_id)
+    }
+
+    pub fn platform_games_of(&self, game_id: i64) -> impl Iterator<Item = &PlatformGame> {
+        self.library
+            .platform_games
+            .iter()
+            .filter(move |game| game.game_id == Some(game_id))
+    }
+
+    pub fn count_with_status(&self, status: GameStatus) -> usize {
+        self.library
+            .games
+            .iter()
+            .filter(|game| game.data.status == Some(status))
+            .count()
+    }
+
+    /// Systems already used in the catalogue, most used first.
+    pub fn known_systems(&self) -> Vec<SharedString> {
+        let mut counts: HashMap<&str, usize> = HashMap::new();
+        let systems = self
+            .library
+            .finished
+            .iter()
+            .filter_map(|entry| entry.data.platform.as_deref())
+            .chain(
+                self.library
+                    .games
+                    .iter()
+                    .filter_map(|game| game.data.platform.as_deref()),
+            );
+        for system in systems {
+            *counts.entry(system).or_default() += 1;
+        }
+        let mut counts: Vec<_> = counts.into_iter().collect();
+        counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        counts
+            .into_iter()
+            .map(|(system, _)| system.to_owned().into())
+            .collect()
+    }
+}
+
+/// Sends a request, then runs `done` in the window. Failures become a notification.
+pub fn submit<T, F>(
+    window: &mut Window,
+    cx: &mut App,
+    request: impl FnOnce(Api) -> F,
+    done: impl FnOnce(ApiResult<T>, &mut Window, &mut App) + 'static,
+) where
+    T: Send + 'static,
+    F: Future<Output = ApiResult<T>> + Send + 'static,
+{
+    let Some(api) = AppState::get(cx).api() else {
+        notify_error("Configure o servidor primeiro.", window, cx);
+        return;
+    };
+    let request = api.spawn(request);
+    window
+        .spawn(cx, async move |cx| {
+            let result = flatten(request.await);
+            cx.update(|window, cx| {
+                if let Err(error) = &result {
+                    notify_error(error.to_string(), window, cx);
+                }
+                done(result, window, cx);
+            })
+            .ok();
+        })
+        .detach();
+}
+
+/// [`submit`] for changes to the library: reloads it and shows `message` on success.
+pub fn change<T, F>(
+    window: &mut Window,
+    cx: &mut App,
+    message: impl Into<SharedString>,
+    request: impl FnOnce(Api) -> F,
+) where
+    T: Send + 'static,
+    F: Future<Output = ApiResult<T>> + Send + 'static,
+{
+    let message = message.into();
+    submit(window, cx, request, move |result, window, cx| {
+        if result.is_ok() {
+            window.push_notification(Notification::success(message), cx);
+            AppState::global(cx).update(cx, |state, cx| state.reload(cx));
+        }
+    });
+}
+
+pub fn notify_error(message: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
+    window.push_notification(Notification::error(message), cx);
+}
+
+pub fn flatten<T>(result: Result<ApiResult<T>, tokio::task::JoinError>) -> ApiResult<T> {
+    result.unwrap_or_else(|error| Err(ApiError::Other(error.to_string())))
+}
