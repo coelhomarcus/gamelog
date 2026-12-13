@@ -14,7 +14,7 @@ use gamelog_shared::{
     AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame, ArtworkKind,
     ArtworkSource, ErrorBody, FinishedEntry, FinishedInput, Game, GameInput, HidePlatformGame,
     IntegrationStatus, Library, LinkPlatformGame, MatchReport, Platform, PlatformGame, Provider,
-    SearchResult, StorePrice, SyncReport,
+    SearchResult, Showcase, StorePrice, SyncReport,
 };
 use reqwest::{Client, Method, RequestBuilder, StatusCode, Url};
 use serde::{Serialize, de::DeserializeOwned};
@@ -54,6 +54,13 @@ pub fn runtime() -> &'static Runtime {
             .build()
             .expect("the Tokio runtime must start")
     })
+}
+
+/// A game to present: of the catalogue, or of an account by its id there.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Subject {
+    Game(i64),
+    Account(Platform, String),
 }
 
 #[derive(Clone)]
@@ -210,6 +217,22 @@ impl Api {
 
     pub async fn achievements(&self, game_id: i64) -> ApiResult<AchievementReport> {
         self.get(&format!("games/{game_id}/achievements")).await
+    }
+
+    /// Screenshots and description of a game, from the stores that know it.
+    pub async fn showcase(self, subject: Subject) -> ApiResult<Showcase> {
+        match subject {
+            Subject::Game(id) => self.get(&format!("games/{id}/showcase")).await,
+            Subject::Account(platform, external_id) => {
+                let request = self
+                    .request(Method::GET, "platform-games/showcase")?
+                    .query(&[
+                        ("platform", platform.as_str()),
+                        ("external_id", &external_id),
+                    ]);
+                decode(request).await
+            }
+        }
     }
 
     /// Name and avatar of the connected accounts that have them.

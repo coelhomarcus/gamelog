@@ -1,0 +1,387 @@
+//! The screenshots of a game: one large, and all of them in a strip to choose from.
+
+use gamelog_shared::Screenshot;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Icon, WindowExt as _, h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::{prelude::*, *};
+
+use crate::{
+    api::Subject,
+    images::{self, ImageSize, Picture},
+    state::{AppState, Presentation},
+    theme::{self, color},
+    widgets::placeholder,
+};
+
+const RATIO: f32 = 16. / 9.;
+const THUMB_WIDTH: Pixels = px(116.);
+const STRIP_HEIGHT: Pixels = px(66.);
+const GAP: Pixels = px(8.);
+/// What a dialog takes around its content: padding and border.
+pub const DIALOG_FRAME: Pixels = px(34.);
+
+/// The screenshots the user wants to see, and how many were left out for being explicit.
+pub fn shown(screenshots: &[Screenshot], cx: &App) -> (Vec<Screenshot>, usize) {
+    let show_explicit = AppState::get(cx).config.show_explicit_covers;
+    let shown: Vec<Screenshot> = screenshots
+        .iter()
+        .filter(|shot| show_explicit || !shot.explicit)
+        .cloned()
+        .collect();
+    let hidden = screenshots.len() - shown.len();
+    (shown, hidden)
+}
+
+/// Opens the screenshots as large as the window allows, starting at `index`.
+pub fn open_viewer(
+    title: impl Into<SharedString>,
+    subject: Subject,
+    index: usize,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let title = title.into();
+    let gallery = cx.new(|cx| Gallery::new(subject, index, true, cx));
+    let focus = gallery.read(cx).focus_handle.clone();
+    window.open_dialog(cx, move |dialog, window, _| {
+        dialog
+            .title(title.clone())
+            .w(viewer_width(window) + DIALOG_FRAME)
+            .centered()
+            .child(gallery.clone())
+    });
+    // The dialog takes the focus when it opens, and the arrow keys need it here.
+    window.defer(cx, move |window, cx| window.focus(&focus, cx));
+}
+
+/// The widest the large image can be with the title and the strip still on the screen.
+fn viewer_width(window: &Window) -> Pixels {
+    let size = window.viewport_size();
+    let height = size.height - px(120.) - STRIP_HEIGHT - GAP;
+    (height * RATIO)
+        .min(size.width - px(80.))
+        .max(px(480.))
+        .floor()
+}
+
+pub struct Gallery {
+    subject: Subject,
+    selected: usize,
+    /// Fills the window, instead of a part of a dialog.
+    is_viewer: bool,
+    /// Set by the owner. The viewer decides its own.
+    width: Pixels,
+    strip: ScrollHandle,
+    focus_handle: FocusHandle,
+    _state_changed: Subscription,
+}
+
+impl Gallery {
+    pub fn new(subject: Subject, selected: usize, is_viewer: bool, cx: &mut Context<Self>) -> Self {
+        let strip = ScrollHandle::new();
+        strip.scroll_to_item(selected);
+        Self {
+            subject,
+            selected,
+            is_viewer,
+            width: px(640.),
+            strip,
+            focus_handle: cx.focus_handle(),
+            _state_changed: cx.observe(&AppState::global(cx), |_, _, cx| cx.notify()),
+        }
+    }
+
+    pub fn focus_handle(&self) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+
+    pub fn set_width(&mut self, width: Pixels, cx: &mut Context<Self>) {
+        if self.width != width {
+            self.width = width;
+            cx.notify();
+        }
+    }
+
+    fn select(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.selected = index;
+        self.strip.scroll_to_item(index);
+        cx.notify();
+    }
+
+    /// Goes `step` screenshots ahead, around the end.
+    fn advance(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let Some(Presentation::Ready(showcase)) =
+            AppState::get(cx).presentations.get(&self.subject)
+        else {
+            return;
+        };
+        let count = shown(&showcase.screenshots, cx).0.len();
+        if count > 0 {
+            let step = if forward { 1 } else { count - 1 };
+            self.select((self.selected + step) % count, cx);
+        }
+    }
+
+    fn arrow(&self, forward: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (id, icon) = if forward {
+            ("next-shot", IconName::ChevronRight)
+        } else {
+            ("previous-shot", IconName::ChevronLeft)
+        };
+        h_flex()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .map(|this| {
+                if forward {
+                    this.right_3()
+                } else {
+                    this.left_3()
+                }
+            })
+            .child(
+                h_flex()
+                    .id(id)
+                    .size_10()
+                    .justify_center()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .bg(color(theme::BACKGROUND).opacity(0.6))
+                    .text_color(color(theme::STRONG))
+                    .hover(|this| this.bg(color(theme::PRIMARY)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.advance(forward, cx);
+                    }))
+                    .child(Icon::new(icon).size_5()),
+            )
+    }
+
+    fn stage(
+        &self,
+        shots: &[Screenshot],
+        width: Pixels,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let count = shots.len();
+        let shot = &shots[self.selected];
+        let size = if self.is_viewer {
+            ImageSize::Hero
+        } else {
+            ImageSize::Large
+        };
+        let picture = images::picture(&shot.url, size, cx);
+        // Starts the download of the one the arrow shows next.
+        images::load(&shots[(self.selected + 1) % count].url, size, cx);
+        let (image, missing) = match picture {
+            Picture::Ready(image) => (Some(image), false),
+            // The thumbnail stands in, so something is there at once.
+            Picture::Loading => (images::load(&shot.thumb_url, ImageSize::Cover, cx), false),
+            Picture::Missing => (None, true),
+        };
+        let loading = image.is_none() && !missing;
+        let label = format!("{} / {count}", self.selected + 1);
+        let view = cx.entity();
+        div()
+            .id("stage")
+            .relative()
+            .flex_none()
+            .w(width)
+            .h((width / RATIO).floor())
+            .rounded(px(8.))
+            .overflow_hidden()
+            .bg(color(theme::RAISED))
+            .when(loading, |this| {
+                this.child(placeholder().absolute().inset_0().size_full())
+            })
+            .when(missing, |this| {
+                this.flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(color(theme::MUTED))
+                    .child(Icon::new(IconName::ImageOff).size_8())
+            })
+            .children(image.map(|image| {
+                img(image)
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .rounded(px(8.))
+                    // Older games are not 16:9, and cropping would cut off what they show.
+                    .object_fit(ObjectFit::Contain)
+            }))
+            .when(!self.is_viewer, |this| {
+                this.cursor_pointer().on_click(move |_, window, cx| {
+                    let gallery = view.read(cx);
+                    let (subject, index) = (gallery.subject.clone(), gallery.selected);
+                    open_viewer("Screenshots", subject, index, window, cx);
+                })
+            })
+            .when(count > 1, |this| {
+                this.child(self.arrow(false, cx))
+                    .child(self.arrow(true, cx))
+            })
+            .child(
+                div()
+                    .absolute()
+                    .right_3()
+                    .bottom_3()
+                    .px_2()
+                    .py_0p5()
+                    .rounded_full()
+                    .text_xs()
+                    .text_color(color(theme::STRONG))
+                    .bg(color(theme::BACKGROUND).opacity(0.7))
+                    .child(label),
+            )
+    }
+
+    fn strip(
+        &self,
+        shots: &[Screenshot],
+        width: Pixels,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let thumbs: Vec<_> = shots
+            .iter()
+            .enumerate()
+            .map(|(index, shot)| {
+                let selected = index == self.selected;
+                thumb(("shot", index), shot, THUMB_WIDTH, STRIP_HEIGHT, cx)
+                    .border_2()
+                    .border_color(if selected {
+                        color(theme::ACCENT)
+                    } else {
+                        transparent_black()
+                    })
+                    .opacity(if selected { 1. } else { 0.6 })
+                    .hover(|this| this.opacity(1.))
+                    .on_click(cx.listener(move |this, _, _, cx| this.select(index, cx)))
+            })
+            .collect();
+        h_flex()
+            .id("strip")
+            .flex_none()
+            .w(width)
+            .gap(GAP)
+            .overflow_x_scroll()
+            .track_scroll(&self.strip)
+            .children(thumbs)
+    }
+}
+
+/// A screenshot to click on.
+pub fn thumb(
+    id: impl Into<ElementId>,
+    shot: &Screenshot,
+    width: Pixels,
+    height: Pixels,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let picture = images::picture(&shot.thumb_url, ImageSize::Cover, cx);
+    div()
+        .id(id)
+        .relative()
+        .flex_none()
+        .w(width)
+        .h(height)
+        .rounded(px(6.))
+        .overflow_hidden()
+        .bg(color(theme::RAISED))
+        .cursor_pointer()
+        .map(|this| match picture {
+            Picture::Ready(image) => this.child(
+                img(image)
+                    .size_full()
+                    .rounded(px(6.))
+                    .object_fit(ObjectFit::Cover),
+            ),
+            Picture::Loading => this.child(placeholder().size_full()),
+            Picture::Missing => this,
+        })
+}
+
+impl Render for Gallery {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = if self.is_viewer {
+            viewer_width(window)
+        } else {
+            self.width
+        };
+        let entry = AppState::get(cx).presentations.get(&self.subject);
+        let (shots, hidden, problem) = match entry {
+            Some(Presentation::Ready(showcase)) => {
+                let (shots, hidden) = shown(&showcase.screenshots, cx);
+                (
+                    shots,
+                    hidden,
+                    Some(("Sem screenshots para esse jogo.", None)),
+                )
+            }
+            Some(Presentation::Failed(error)) => (
+                vec![],
+                0,
+                Some((
+                    "Não foi possível buscar as screenshots.",
+                    Some(error.clone()),
+                )),
+            ),
+            Some(Presentation::Pending) | None => (vec![], 0, None),
+        };
+        let frame = v_flex()
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                match event.keystroke.key.as_str() {
+                    "left" => this.advance(false, cx),
+                    "right" => this.advance(true, cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
+            .flex_none()
+            .w(width)
+            .gap(GAP);
+        let note = |text: String| div().text_sm().text_color(color(theme::MUTED)).child(text);
+        let hidden_note = (hidden > 0).then(|| {
+            note(format!(
+                "{hidden} com conteúdo explícito. Dá para mostrar em Configurações."
+            ))
+        });
+        if shots.is_empty() {
+            let height = (width / RATIO).floor();
+            return match problem {
+                Some((text, reason)) => frame
+                    .child(
+                        v_flex()
+                            .id("no-shots")
+                            .when_some(reason, |this, reason| {
+                                this.tooltip(move |window, cx| {
+                                    Tooltip::new(reason.clone()).build(window, cx)
+                                })
+                            })
+                            .w(width)
+                            .h(height)
+                            .items_center()
+                            .justify_center()
+                            .gap_2()
+                            .rounded(px(8.))
+                            .bg(color(theme::RAISED))
+                            .text_color(color(theme::MUTED))
+                            .child(Icon::new(IconName::ImageOff).size_8())
+                            .child(text),
+                    )
+                    .children(hidden_note),
+                None => frame
+                    .child(placeholder().w(width).h(height).rounded(px(8.)))
+                    .child(placeholder().w(width).h(STRIP_HEIGHT)),
+            };
+        }
+        // The setting that hides explicit ones may have changed meanwhile.
+        self.selected = self.selected.min(shots.len() - 1);
+        frame
+            .child(self.stage(&shots, width, cx))
+            .when(shots.len() > 1, |this| {
+                this.child(self.strip(&shots, width, cx))
+            })
+            .children(hidden_note)
+    }
+}

@@ -14,7 +14,7 @@ use crate::{
     shell::SIDEBAR_WIDTH,
     state::{AppState, Route},
     theme::{self, color},
-    views::wishlist::{self, Wish},
+    views::{wish_dialog, wishlist::Wish},
     widgets::{
         Shape, artwork, discount_badge, placeholder, rating_badge, stars, status_badge, system_tag,
         tag,
@@ -41,7 +41,7 @@ impl Opens {
     fn open(&self, window: &mut Window, cx: &mut App) {
         match self {
             Self::Game(id) => AppState::navigate(Route::Game(*id), cx),
-            Self::Wish(game) => wishlist::open_wish((**game).clone(), window, cx),
+            Self::Wish(game) => wish_dialog::open((**game).clone(), window, cx),
         }
     }
 }

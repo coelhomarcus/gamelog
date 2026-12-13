@@ -100,6 +100,19 @@ pub fn count(count: usize, singular: &str, plural: &str) -> String {
     format!("{count} {}", if count == 1 { singular } else { plural })
 }
 
+/// "431.299".
+pub fn thousands(number: u32) -> String {
+    let digits = number.to_string();
+    let mut text = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            text.push('.');
+        }
+        text.push(digit);
+    }
+    text
+}
+
 /// Days spent on a playthrough, counting both ends. `None` when the dates are out of order.
 pub fn days_between(start: NaiveDate, finish: NaiveDate) -> Option<i64> {
     let days = (finish - start).num_days() + 1;
@@ -140,6 +153,14 @@ pub fn fold(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn separates_thousands() {
+        assert_eq!(thousands(7), "7");
+        assert_eq!(thousands(431), "431");
+        assert_eq!(thousands(12_345), "12.345");
+        assert_eq!(thousands(1_431_299), "1.431.299");
+    }
 
     #[test]
     fn parses_dates() {

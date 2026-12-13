@@ -28,6 +28,8 @@ pub enum ImageSize {
     Blur = 64,
     Thumb = 120,
     Cover = 420,
+    /// A screenshot inside a dialog.
+    Large = 1280,
     Hero = 1920,
 }
 

@@ -4,12 +4,12 @@ use std::collections::HashMap;
 
 use gamelog_shared::{
     AccountList, AccountProfile, AchievementReport, FinishedEntry, Game, GameStatus,
-    HidePlatformGame, IntegrationStatus, Library, Platform, PlatformGame, StorePrice,
+    HidePlatformGame, IntegrationStatus, Library, Platform, PlatformGame, Showcase, StorePrice,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task, Window};
 
 use crate::{
-    api::{Api, ApiError, ApiResult},
+    api::{Api, ApiError, ApiResult, Subject},
     config::{self, Config},
     toast,
 };
@@ -59,6 +59,14 @@ pub enum Achievements {
     Failed(SharedString),
 }
 
+/// The presentation of a game, as far as it has been read.
+#[derive(Debug, Clone)]
+pub enum Presentation {
+    Pending,
+    Ready(Showcase),
+    Failed(SharedString),
+}
+
 /// Where a request for the time to beat of a game stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Lookup {
@@ -86,6 +94,8 @@ pub struct AppState {
     pub profiles: Vec<AccountProfile>,
     /// Achievements of the games opened since the app started.
     pub achievements: HashMap<i64, Achievements>,
+    /// Presentations of the games opened since the app started.
+    pub presentations: HashMap<Subject, Presentation>,
     api: Option<Api>,
 }
 
@@ -120,6 +130,7 @@ impl AppState {
             prices_pending: false,
             profiles: Vec::new(),
             achievements: HashMap::new(),
+            presentations: HashMap::new(),
             api,
         });
         state.update(cx, |state, cx| state.reload(cx));
@@ -144,6 +155,7 @@ impl AppState {
             if let Route::Game(id) = route {
                 state.look_up_time_to_beat(id, false, cx);
                 state.load_achievements(id, false, cx);
+                state.load_presentation(Subject::Game(id), cx);
             }
         });
     }
@@ -182,6 +194,51 @@ impl AppState {
             .ok();
         })
         .detach();
+    }
+
+    /// Reads the screenshots and the description of a game. Once per run, unless it failed.
+    pub fn load_presentation(&mut self, subject: Subject, cx: &mut Context<Self>) {
+        if let Some(Presentation::Pending | Presentation::Ready(_)) =
+            self.presentations.get(&subject)
+        {
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        self.presentations
+            .insert(subject.clone(), Presentation::Pending);
+        cx.notify();
+        let asked = subject.clone();
+        let request = api.spawn(move |api| api.showcase(asked));
+        cx.spawn(async move |this, cx| {
+            let result = flatten(request.await);
+            this.update(cx, |this, cx| {
+                let entry = match result {
+                    Ok(showcase) => Presentation::Ready(showcase),
+                    Err(error) => Presentation::Failed(error.to_string().into()),
+                };
+                this.presentations.insert(subject, entry);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Forgets the presentations of games that now point to another page of a store.
+    fn forget_old_presentations(&mut self, before: &Library, cx: &mut Context<Self>) {
+        let pages = |library: &Library, id: i64| {
+            let game = library.games.iter().find(|game| game.id == id)?;
+            let data = &game.data;
+            Some((data.steam_app_id, data.igdb_id, data.vndb_id.clone()))
+        };
+        let library = &self.library;
+        self.presentations.retain(|subject, _| match subject {
+            Subject::Game(id) => pages(before, *id) == pages(library, *id),
+            Subject::Account(..) => true,
+        });
+        if let Route::Game(id) = self.route {
+            self.load_presentation(Subject::Game(id), cx);
+        }
     }
 
     pub fn toggle_achievements(&mut self, id: i64, cx: &mut Context<Self>) {
@@ -262,7 +319,8 @@ impl AppState {
             this.update(cx, |this, cx| {
                 match library {
                     Ok(library) => {
-                        this.library = library;
+                        let before = std::mem::replace(&mut this.library, library);
+                        this.forget_old_presentations(&before, cx);
                         this.phase = Phase::Ready;
                         this.load_prices(cx);
                         this.load_profiles(cx);

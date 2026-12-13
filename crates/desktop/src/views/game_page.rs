@@ -1,7 +1,7 @@
 //! Everything about one game.
 
 use gamelog_shared::{
-    Achievement, AchievementSet, FinishedEntry, Game, GameStatus, Platform, PlatformGame,
+    Achievement, AchievementSet, FinishedEntry, Game, GameStatus, Platform, PlatformGame, Reviews,
     StorePrice, TimeSource, TrophyGrade,
 };
 use gpui_kit::assets::IconName;
@@ -16,20 +16,23 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::*, *};
 
 use crate::{
+    api::Subject,
     format,
     images::{self, ImageSize, Picture},
     shell::SIDEBAR_WIDTH,
-    state::{Achievements, AppState, Lookup, change},
+    state::{Achievements, AppState, Lookup, Presentation, change},
     theme::{self, color},
     views::{
         artwork_picker::ArtworkPicker,
         finished_form::FinishedForm,
+        gallery::{self, open_viewer},
         game_form::GameForm,
         game_form::text_input,
         link::{AccountPicker, LinkDialog},
         platforms::account_details,
         search_panel::SearchPanel,
         tiles::PAGE_PADDING,
+        wish_dialog,
     },
     widgets::{
         Backdrop, ICON_BUTTON, ICON_BUTTON_XS, Shape, artwork, aspect_ratio, backdrop,
@@ -65,6 +68,11 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
     // A game Steam sells gets a placeholder until the prices arrive.
     let price_pending = price.is_none() && state.prices_pending && game.data.steam_app_id.is_some();
     let achievements = state.achievements.get(&id).cloned();
+    let presentation = state.presentations.get(&Subject::Game(id)).cloned();
+    let reviews = match &presentation {
+        Some(Presentation::Ready(showcase)) => showcase.reviews.clone(),
+        _ => None,
+    };
     let is_wide = window.viewport_size().width >= WIDE_WINDOW;
     let text_width = text_column_width(window.viewport_size().width, is_wide);
     let achievement_columns = achievement_columns(text_width);
@@ -81,6 +89,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
             window,
             cx,
         ))
+        .children(presentation.and_then(|entry| screenshots(id, entry, text_width, cx)))
         .child(playthroughs(&game, finished.clone(), &accounts))
         .children(
             achievements.map(|entry| achievements_section(id, entry, achievement_columns, cx)),
@@ -97,6 +106,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
     let facts = facts(&game)
         .children(price.map(steam_price))
         .when(price_pending, |this| this.child(price_placeholder()))
+        .children(reviews.map(steam_reviews))
         .child(time_to_beat(&game, lookup));
 
     v_flex()
@@ -523,6 +533,18 @@ fn steam_price(price: StorePrice) -> impl IntoElement {
                     .child(price.initial_formatted),
             )
         })
+}
+
+fn steam_reviews(reviews: Reviews) -> impl IntoElement {
+    v_flex()
+        .gap_1()
+        .child(
+            div()
+                .text_sm()
+                .text_color(color(theme::MUTED))
+                .child("Avaliações na Steam"),
+        )
+        .child(wish_dialog::reviews(reviews))
 }
 
 /// What players report, with where it comes from and a way to ask again.
@@ -990,6 +1012,70 @@ fn achievement_columns(text_width: Pixels) -> (usize, Pixels) {
 /// Columns of equal width that take the whole row.
 fn achievement_grid(columns: usize) -> Div {
     div().grid().grid_cols(columns as u16).gap(ACHIEVEMENT_GAP)
+}
+
+/// The first screenshots, each opening the viewer. Nothing when no store has any: there is nothing
+/// the user could do about it here.
+fn screenshots(
+    id: i64,
+    entry: Presentation,
+    text_width: Pixels,
+    cx: &mut App,
+) -> Option<impl IntoElement + use<>> {
+    const COLUMNS: usize = 3;
+    const ROWS: usize = 2;
+    const SPACE: Pixels = px(10.);
+    let first = COLUMNS * ROWS;
+    let width = ((text_width - SPACE * (COLUMNS - 1) as f32) / COLUMNS as f32).floor();
+    let height = (width * 9. / 16.).floor();
+    let grid = || h_flex().flex_wrap().gap(SPACE);
+    let (count, body) = match entry {
+        Presentation::Failed(_) => return None,
+        Presentation::Pending => (
+            0,
+            grid().children((0..COLUMNS).map(|_| placeholder().w(width).h(height))),
+        ),
+        Presentation::Ready(showcase) => {
+            let (shots, _) = gallery::shown(&showcase.screenshots, cx);
+            if shots.is_empty() {
+                return None;
+            }
+            let thumbs: Vec<_> = shots
+                .iter()
+                .take(first)
+                .enumerate()
+                .map(|(index, shot)| {
+                    gallery::thumb(("screenshot", index), shot, width, height, cx)
+                        .hover(|this| this.opacity(0.85))
+                        .on_click(move |_, window, cx| {
+                            open_viewer("Screenshots", Subject::Game(id), index, window, cx);
+                        })
+                })
+                .collect();
+            (shots.len(), grid().children(thumbs))
+        }
+    };
+    Some(
+        v_flex()
+            .gap_3()
+            .child(
+                h_flex()
+                    .justify_between()
+                    .child(section_title("Screenshots"))
+                    .when(count > first, |this| {
+                        this.child(
+                            Button::new("all-screenshots")
+                                .ghost()
+                                .small()
+                                .label(format!("Ver todas ({count})"))
+                                .on_click(move |_, window, cx| {
+                                    open_viewer("Screenshots", Subject::Game(id), 0, window, cx);
+                                }),
+                        )
+                    }),
+            )
+            .child(body),
+    )
 }
 
 /// Steam achievements and PlayStation trophies of the accounts linked to the game.

@@ -4,12 +4,10 @@
 use std::{cmp::Reverse, collections::HashSet};
 
 use chrono::NaiveDate;
-use gamelog_shared::{
-    AccountList, AddPlatformGame, Game, GameStatus, Library, Platform, PlatformGame, StorePrice,
-};
+use gamelog_shared::{AccountList, Game, GameStatus, Library, Platform, PlatformGame, StorePrice};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Sizable as _, WindowExt as _,
+    Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
@@ -17,17 +15,14 @@ use gpui_kit::{prelude::*, *};
 
 use crate::{
     format,
-    state::{AppState, change, set_hidden},
-    theme::{self, color},
+    state::AppState,
     views::{
         add_game::AddGame,
-        link::LinkDialog,
-        platforms::account_details,
         tiles::{self, PAGE_PADDING, Tile},
     },
     widgets::{
-        Shape, artwork, chip, discount_badge, empty_state, group_heading, layout_toggle,
-        page_header, scroll_area, sort_menu, toolbar,
+        Shape, chip, empty_state, group_heading, layout_toggle, page_header, scroll_area,
+        sort_menu, toolbar,
     },
 };
 
@@ -122,7 +117,7 @@ impl Wish<'_> {
     }
 }
 
-fn account_price<'s>(game: &PlatformGame, state: &'s AppState) -> Option<&'s StorePrice> {
+pub fn account_price<'s>(game: &PlatformGame, state: &'s AppState) -> Option<&'s StorePrice> {
     if game.platform != Platform::Steam {
         return None;
     }
@@ -353,140 +348,6 @@ impl Render for WishlistView {
             )
             .child(body)
     }
-}
-
-/// What can be done with a wished game that has no page, because it is not in the catalogue.
-pub fn open_wish(game: PlatformGame, window: &mut Window, cx: &mut App) {
-    window.open_dialog(cx, move |dialog, _, cx| {
-        dialog
-            .title(game.name.clone())
-            .w(px(560.))
-            .centered()
-            .child(wish_details(&game, cx))
-    });
-}
-
-fn wish_details(game: &PlatformGame, cx: &mut App) -> impl IntoElement + use<> {
-    let state = AppState::get(cx);
-    let price = account_price(game, state).cloned();
-    let title = format::fold(&game.name);
-    let same_title = state
-        .library
-        .games
-        .iter()
-        .any(|known| format::fold(&known.data.title) == title);
-    let page = match game.platform {
-        Platform::Steam => Some((
-            "Abrir na Steam",
-            format!("https://store.steampowered.com/app/{}", game.external_id),
-        )),
-        Platform::Vndb => Some((
-            "Abrir no VNDB",
-            format!("https://vndb.org/{}", game.external_id),
-        )),
-        // The wishlist mixes two kinds of id, each with an address of its own.
-        Platform::Playstation => None,
-    };
-    let add = |id: &'static str, label: &'static str, status| {
-        let request = AddPlatformGame {
-            platform: game.platform,
-            external_id: game.external_id.clone(),
-            game_id: None,
-            status: Some(status),
-        };
-        Button::new(id).label(label).on_click(move |_, window, cx| {
-            let request = request.clone();
-            window.close_dialog(cx);
-            change(window, cx, "Catálogo atualizado", move |api| {
-                api.add_platform_game(request)
-            });
-        })
-    };
-    let link = {
-        let game = game.clone();
-        Button::new("link").on_click(move |_, window, cx| {
-            window.close_dialog(cx);
-            LinkDialog::open(game.clone(), window, cx);
-        })
-    };
-    let actions = if same_title {
-        // Adding it would make a second copy of that game.
-        vec![link.primary().label("Vincular ao catálogo")]
-    } else {
-        vec![
-            add("backlog", "Pôr no backlog", GameStatus::Backlog).primary(),
-            add("keep", "Guardar no catálogo", GameStatus::Wishlist),
-            link.ghost().label("Já está no catálogo"),
-        ]
-    };
-    let hide = game.clone();
-    let shape = Shape::of(game.platform);
-    let width = match shape {
-        Shape::Wide => px(220.),
-        Shape::Square | Shape::Portrait => px(140.),
-    };
-    v_flex()
-        .pt_2()
-        .gap_5()
-        .child(
-            h_flex()
-                .items_start()
-                .gap_5()
-                .child(artwork(
-                    &game.name,
-                    game.image_url.as_deref(),
-                    game.image_explicit,
-                    shape,
-                    width,
-                    cx,
-                ))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_2()
-                        .child(format::platform(game.platform))
-                        .children(account_details(game).into_iter().map(|text| {
-                            div().text_sm().text_color(color(theme::MUTED)).child(text)
-                        }))
-                        .children(price.map(|price| {
-                            h_flex()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .text_size(px(18.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(color(theme::STRONG))
-                                        .child(price.current_formatted),
-                                )
-                                .when(price.discount_percent > 0, |this| {
-                                    this.child(discount_badge(price.discount_percent))
-                                })
-                        })),
-                ),
-        )
-        .child(h_flex().flex_wrap().gap_2().children(actions))
-        .child(
-            h_flex()
-                .gap_2()
-                .children(page.map(|(label, url)| {
-                    Button::new("page")
-                        .ghost()
-                        .icon(IconName::ExternalLink)
-                        .label(label)
-                        .on_click(move |_, _, cx| cx.open_url(&url))
-                }))
-                .child(
-                    Button::new("hide")
-                        .ghost()
-                        .icon(IconName::EyeOff)
-                        .label("Ocultar")
-                        .on_click(move |_, window, cx| {
-                            window.close_dialog(cx);
-                            set_hidden(&hide, true, window, cx);
-                        }),
-                ),
-        )
 }
 
 #[cfg(test)]

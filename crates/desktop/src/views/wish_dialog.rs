@@ -1,0 +1,340 @@
+//! A wished game of an account that is not in the catalogue, so it has no page. Laid out like the
+//! page of a store: the screenshots, what the game is, and what to do about it.
+
+use gamelog_shared::{AddPlatformGame, GameStatus, Platform, PlatformGame, Reviews, StorePrice};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{
+    WindowExt as _,
+    button::{Button, ButtonVariants as _},
+    h_flex, v_flex,
+};
+use gpui_kit::{prelude::*, *};
+
+use crate::{
+    api::Subject,
+    format,
+    state::{AppState, Presentation, change, set_hidden},
+    theme::{self, color},
+    views::{
+        gallery::{DIALOG_FRAME, Gallery},
+        link::LinkDialog,
+        wishlist::account_price,
+    },
+    widgets::{Shape, artwork, discount_badge, placeholder, tag},
+};
+
+const MAX_WIDTH: Pixels = px(1140.);
+const SIDE_WIDTH: Pixels = px(310.);
+const GAP: Pixels = px(22.);
+/// The description has no page of its own to go on, but it cannot push the facts away.
+const SUMMARY_LINES: usize = 9;
+
+pub fn open(game: PlatformGame, window: &mut Window, cx: &mut App) {
+    let subject = Subject::Account(game.platform, game.external_id.clone());
+    AppState::global(cx).update(cx, |state, cx| state.load_presentation(subject.clone(), cx));
+    let title = game.name.clone();
+    let view = cx.new(|cx| WishDialog {
+        gallery: cx.new(|cx| Gallery::new(subject.clone(), 0, false, cx)),
+        _state_changed: cx.observe(&AppState::global(cx), |_, _, cx| cx.notify()),
+        subject,
+        game,
+    });
+    let focus = view.read(cx).gallery.read(cx).focus_handle();
+    window.open_dialog(cx, move |dialog, window, _| {
+        dialog
+            .title(title.clone())
+            .w(content_width(window) + DIALOG_FRAME)
+            .centered()
+            // Enter would close it, as if something had been confirmed.
+            .on_ok(|_, _, _| false)
+            .child(view.clone())
+    });
+    // The dialog takes the focus when it opens, and the arrow keys need it on the screenshots.
+    window.defer(cx, move |window, cx| window.focus(&focus, cx));
+}
+
+fn content_width(window: &Window) -> Pixels {
+    (window.viewport_size().width - px(80.))
+        .min(MAX_WIDTH)
+        .floor()
+        - DIALOG_FRAME
+}
+
+struct WishDialog {
+    subject: Subject,
+    game: PlatformGame,
+    gallery: Entity<Gallery>,
+    _state_changed: Subscription,
+}
+
+impl WishDialog {
+    /// What the game is, beside the screenshots.
+    fn side(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let game = &self.game;
+        let presentation = AppState::get(cx).presentations.get(&self.subject).cloned();
+        let pending = matches!(presentation, None | Some(Presentation::Pending));
+        let showcase = match presentation {
+            Some(Presentation::Ready(showcase)) => showcase,
+            _ => Default::default(),
+        };
+        let shape = Shape::of(game.platform);
+        let width = match shape {
+            Shape::Wide => SIDE_WIDTH,
+            Shape::Square | Shape::Portrait => px(150.),
+        };
+        let image = artwork(
+            &game.name,
+            game.image_url.as_deref(),
+            game.image_explicit,
+            shape,
+            width,
+            cx,
+        );
+        let text = |value: String| div().child(value).into_any_element();
+        let names = |names: Vec<String>| (!names.is_empty()).then(|| text(names.join(", ")));
+        let facts = [
+            ("Avaliações", showcase.reviews.map(reviews)),
+            (
+                "Lançamento",
+                showcase.release_date.map(|date| text(format::date(date))),
+            ),
+            ("Desenvolvedora", names(showcase.developers)),
+            ("Distribuidora", names(showcase.publishers)),
+            (
+                "Desejado desde",
+                game.added_at
+                    .map(|date| text(format::date(date.date_naive()))),
+            ),
+        ];
+        let facts = facts.into_iter().filter_map(|(label, value)| {
+            Some(
+                h_flex()
+                    .items_start()
+                    .gap_3()
+                    .text_sm()
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(112.))
+                            .text_color(color(theme::MUTED))
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_color(color(theme::STRONG))
+                            .child(value?),
+                    ),
+            )
+        });
+        let facts: Vec<_> = facts.collect();
+        v_flex()
+            .flex_none()
+            .w(SIDE_WIDTH)
+            .gap_4()
+            .child(image)
+            .children(showcase.summary.map(|summary| {
+                div()
+                    .text_sm()
+                    .line_height(relative(1.5))
+                    .line_clamp(SUMMARY_LINES)
+                    .child(summary)
+            }))
+            .when(pending, |this| {
+                this.child(v_flex().gap_2().children(
+                    [1., 0.95, 1., 0.6].map(|share| placeholder().w(SIDE_WIDTH * share).h(px(14.))),
+                ))
+            })
+            .child(v_flex().gap_1p5().children(facts))
+            .when(!showcase.tags.is_empty(), |this| {
+                this.child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap_1p5()
+                        .children(showcase.tags.into_iter().map(tag)),
+                )
+            })
+    }
+
+    /// The price and the ways into the catalogue.
+    fn offer(&self, cx: &App) -> impl IntoElement + use<> {
+        let game = &self.game;
+        let state = AppState::get(cx);
+        let price = account_price(game, state).cloned();
+        let title = format::fold(&game.name);
+        let same_title = state
+            .library
+            .games
+            .iter()
+            .any(|known| format::fold(&known.data.title) == title);
+        let link = {
+            let game = game.clone();
+            Button::new("link").on_click(move |_, window, cx| {
+                window.close_dialog(cx);
+                LinkDialog::open(game.clone(), window, cx);
+            })
+        };
+        let actions = if same_title {
+            // Adding it would make a second copy of that game.
+            vec![link.primary().label("Vincular ao catálogo")]
+        } else {
+            vec![
+                link.ghost().label("Já está no catálogo"),
+                add("keep", game, GameStatus::Wishlist).label("Guardar no catálogo"),
+                add("backlog", game, GameStatus::Backlog)
+                    .primary()
+                    .icon(IconName::Layers)
+                    .label("Pôr no backlog"),
+            ]
+        };
+        h_flex()
+            .flex_wrap()
+            .justify_between()
+            .gap_4()
+            .p_4()
+            .rounded(px(10.))
+            .bg(color(theme::RAISED))
+            .child(match price {
+                Some(price) => price_tag(price).into_any_element(),
+                None => div()
+                    .text_color(color(theme::MUTED))
+                    .child(match game.platform {
+                        Platform::Steam => "Sem preço na Steam agora",
+                        Platform::Playstation => "Na sua wishlist da PlayStation",
+                        Platform::Vndb => "Na sua wishlist do VNDB",
+                    })
+                    .into_any_element(),
+            })
+            .child(h_flex().flex_wrap().gap_2().children(actions))
+    }
+
+    fn footer(&self) -> impl IntoElement + use<> {
+        let game = &self.game;
+        let page = match game.platform {
+            Platform::Steam => Some((
+                "Abrir na Steam",
+                format!("https://store.steampowered.com/app/{}", game.external_id),
+            )),
+            Platform::Vndb => Some((
+                "Abrir no VNDB",
+                format!("https://vndb.org/{}", game.external_id),
+            )),
+            // The wishlist mixes two kinds of id, each with an address of its own.
+            Platform::Playstation => None,
+        };
+        let hide = game.clone();
+        h_flex()
+            .gap_2()
+            .children(page.map(|(label, url)| {
+                Button::new("page")
+                    .ghost()
+                    .icon(IconName::ExternalLink)
+                    .label(label)
+                    .on_click(move |_, _, cx| cx.open_url(&url))
+            }))
+            .child(
+                Button::new("hide")
+                    .ghost()
+                    .icon(IconName::EyeOff)
+                    .label("Ocultar")
+                    .on_click(move |_, window, cx| {
+                        window.close_dialog(cx);
+                        set_hidden(&hide, true, window, cx);
+                    }),
+            )
+    }
+}
+
+impl Render for WishDialog {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = content_width(window) - SIDE_WIDTH - GAP;
+        self.gallery
+            .update(cx, |gallery, cx| gallery.set_width(width, cx));
+        v_flex()
+            .pt_2()
+            .gap_5()
+            .child(
+                h_flex()
+                    .items_start()
+                    .gap(GAP)
+                    .child(self.gallery.clone())
+                    .child(self.side(cx)),
+            )
+            .child(self.offer(cx))
+            .child(self.footer())
+    }
+}
+
+fn add(id: &'static str, game: &PlatformGame, status: GameStatus) -> Button {
+    let request = AddPlatformGame {
+        platform: game.platform,
+        external_id: game.external_id.clone(),
+        game_id: None,
+        status: Some(status),
+    };
+    Button::new(id).on_click(move |_, window, cx| {
+        let request = request.clone();
+        window.close_dialog(cx);
+        change(window, cx, "Catálogo atualizado", move |api| {
+            api.add_platform_game(request)
+        });
+    })
+}
+
+/// The discount, the usual price crossed out and what it costs now.
+fn price_tag(price: StorePrice) -> impl IntoElement {
+    let on_sale = price.discount_percent > 0;
+    h_flex()
+        .gap_3()
+        .when(on_sale, |this| {
+            this.child(discount_badge(price.discount_percent).text_lg())
+        })
+        .child(
+            v_flex()
+                .when(on_sale, |this| {
+                    this.child(
+                        div()
+                            .text_xs()
+                            .text_color(color(theme::MUTED))
+                            .line_through()
+                            .child(price.initial_formatted),
+                    )
+                })
+                .child(
+                    div()
+                        .text_size(px(20.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(color(theme::STRONG))
+                        .child(price.current_formatted),
+                ),
+        )
+}
+
+/// "Muito positivas", in a colour that says the same, and how many said so.
+pub fn reviews(reviews: Reviews) -> AnyElement {
+    // Where Steam itself changes from "positive" to "mixed" to "negative".
+    let tint = match reviews.percent_positive {
+        70.. => theme::SUCCESS,
+        40..70 => theme::GOLD,
+        _ => theme::DANGER,
+    };
+    v_flex()
+        .child(
+            div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color(tint))
+                .child(reviews.label),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(color(theme::MUTED))
+                .child(format!(
+                    "{}% de {}",
+                    reviews.percent_positive,
+                    format::thousands(reviews.count)
+                )),
+        )
+        .into_any_element()
+}
