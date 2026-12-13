@@ -1,5 +1,7 @@
 //! Dialog to choose a cover or a banner from the sources that offer them.
 
+use std::rc::Rc;
+
 use gamelog_shared::{Artwork, ArtworkGame, ArtworkKind, ArtworkSource, GameInput};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -75,23 +77,55 @@ pub struct ArtworkPicker {
     /// `None` while loading.
     images: Option<ApiResult<Vec<Artwork>>>,
     request: Option<Task<()>>,
+    /// Choosing an icon for a shortcut: what is done with the address of the one chosen.
+    on_icon: Option<OnIcon>,
     _typing: Subscription,
 }
 
+type OnIcon = Rc<dyn Fn(String, &mut Window, &mut App)>;
+
 impl ArtworkPicker {
     pub fn open(game_id: i64, game: GameInput, window: &mut Window, cx: &mut App) {
+        Self::open_with(game_id, game, None, window, cx);
+    }
+
+    /// The icons of SteamGridDB, for the shortcut of a game: the one chosen goes to `on_icon`.
+    pub fn open_icons(
+        game_id: i64,
+        game: GameInput,
+        on_icon: impl Fn(String, &mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        Self::open_with(game_id, game, Some(Rc::new(on_icon)), window, cx);
+    }
+
+    fn open_with(
+        game_id: i64,
+        game: GameInput,
+        on_icon: Option<OnIcon>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let for_icon = on_icon.is_some();
         let title = text_input(&game.title, "Nome do jogo", window, cx);
         let status = AppState::get(cx).integrations;
         let picker = cx.new(|cx| {
             let mut picker = Self {
                 game_id,
                 game,
-                source: if status.iidb && !status.steamgriddb {
+                // Only SteamGridDB has icons.
+                source: if status.iidb && !status.steamgriddb && !for_icon {
                     ArtworkSource::Iidb
                 } else {
                     ArtworkSource::Steamgriddb
                 },
-                kind: ArtworkKind::Cover,
+                kind: if for_icon {
+                    ArtworkKind::Icon
+                } else {
+                    ArtworkKind::Cover
+                },
+                on_icon,
                 _typing: cx.subscribe_in(
                     &title,
                     window,
@@ -113,7 +147,11 @@ impl ArtworkPicker {
         });
         crate::widgets::open_dialog(window, cx, move |dialog, _, _| {
             dialog
-                .title("Trocar imagens")
+                .title(if for_icon {
+                    "Escolher ícone"
+                } else {
+                    "Trocar imagens"
+                })
                 .w(theme::DIALOG_LG)
                 .centered()
                 // Enter searches, so it must not close the dialog as it does by default.
@@ -228,8 +266,14 @@ impl ArtworkPicker {
                 game.cover_explicit = artwork.explicit;
             }
             ArtworkKind::Hero => game.hero_url = Some(artwork.url.clone()),
-            // Never offered here: an icon is for a shortcut, not kept with the game.
-            ArtworkKind::Icon => return,
+            // Kept on this computer with the shortcut, not with the game.
+            ArtworkKind::Icon => {
+                if let Some(on_icon) = self.on_icon.clone() {
+                    window.close_dialog(cx);
+                    on_icon(artwork.url.clone(), window, cx);
+                }
+                return;
+            }
         }
         let id = self.game_id;
         window.close_dialog(cx);
@@ -389,11 +433,13 @@ impl ArtworkPicker {
 
 impl Render for ArtworkPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Icons come from one source, and are of one kind.
+        let options = self.on_icon.is_none().then(|| self.options(cx));
         v_flex()
             .h(dialog_body_height(px(580.), false, window))
             .pt_2()
             .gap_4()
-            .child(self.options(cx))
+            .children(options)
             .child(self.search_field(cx))
             .children(self.game_field())
             .child(self.gallery(cx))

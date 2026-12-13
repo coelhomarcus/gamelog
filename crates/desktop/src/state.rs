@@ -20,10 +20,10 @@ use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task
 
 use crate::{
     api::{Api, ApiError, ApiResult, Subject, runtime},
-    config::{self, Config, Emulator},
+    config::{self, Config, Emulator, IconSource, Launch},
     edit::{self, Edit, IntoEdits},
     format, images, instance,
-    launcher::{self, Installed, InstalledGames, Start},
+    launcher::{self, Installed, InstalledGames, Run, Start},
     sessions::{self, Found, Journal, Watch},
     shortcut, toast,
 };
@@ -771,7 +771,7 @@ impl AppState {
             ..Watch::default()
         };
         for game in &self.library.games {
-            match self.config.launches.get(&game.id) {
+            match self.launch_path(game.id) {
                 Some(path) if launcher::is_program(path) && !launcher::is_shortcut(path) => {
                     watch.program(game.id, path);
                 }
@@ -1078,9 +1078,14 @@ impl AppState {
         self.installed.get(&self.steam_app_of(game_id)?)
     }
 
+    /// The program, shortcut or file the user chose to open a game with.
+    pub fn launch_path(&self, game_id: i64) -> Option<&PathBuf> {
+        self.config.launches.get(&game_id)?.path.as_ref()
+    }
+
     /// How this computer starts a game: what the user set for it first, then Steam.
     pub fn start_of(&self, game_id: i64) -> Option<Start> {
-        let Some(path) = self.config.launches.get(&game_id) else {
+        let Some(path) = self.launch_path(game_id) else {
             return self.installed_of(game_id).cloned().map(Start::Steam);
         };
         if launcher::is_program(path) {
@@ -1112,7 +1117,7 @@ impl AppState {
 
     /// [`Self::start_of`] without building the answer, for filters that ask it of every game.
     pub fn can_play(&self, game_id: i64) -> bool {
-        match self.config.launches.get(&game_id) {
+        match self.launch_path(game_id) {
             Some(path) => launcher::is_program(path) || self.emulator_of(game_id).is_some(),
             None => self.installed_of(game_id).is_some(),
         }
@@ -1327,35 +1332,55 @@ pub fn play_on_steam(app_id: i64, name: &str, window: &mut Window, cx: &mut App)
     toast::success(format!("Abrindo {name} na Steam"), window, cx);
 }
 
-/// Starts a game of the catalogue the way [`AppState::start_of`] says.
+/// Starts a game of the catalogue the way [`AppState::start_of`] says, with what the user set.
 pub fn play(game_id: i64, window: &mut Window, cx: &mut App) {
     let state = AppState::get(cx);
     let Some(game) = state.game(game_id) else {
         return;
     };
     let name = game.data.title.clone();
-    let (program, arguments) = match state.start_of(game_id) {
+    let launch = (state.config.launches.get(&game_id))
+        .cloned()
+        .unwrap_or_default();
+    let extra = Some(launch.arguments.trim().to_owned()).filter(|extra| !extra.is_empty());
+    let run = match state.start_of(game_id) {
         None => {
-            let problem = match state.config.launches.contains_key(&game_id) {
+            let problem = match launch.path.is_some() {
                 true => format!("Defina em Configurações o emulador que abre {name}."),
                 false => format!("{name} não tem como abrir neste computador."),
             };
             return notify_error(problem, window, cx);
         }
-        Some(Start::Steam(installed)) => return play_on_steam(installed.app_id, &name, window, cx),
-        Some(Start::Program(path)) if launcher::is_shortcut(&path) => (path, None),
-        Some(Start::Program(path)) => (path, Some(None)),
+        Some(Start::Steam(installed)) => {
+            play_on_steam(installed.app_id, &name, window, cx);
+            return leave_screen(&launch, window);
+        }
+        // Only the shell opens it, and it says nothing back when that fails.
+        Some(Start::Program(path)) if launcher::is_shortcut(&path) => {
+            cx.open_with_system(&path);
+            toast::success(format!("Abrindo {name}"), window, cx);
+            return leave_screen(&launch, window);
+        }
+        Some(Start::Program(path)) => Run {
+            program: path,
+            arguments: extra,
+            folder: launch.folder.clone(),
+            as_admin: launch.as_admin,
+        },
         Some(Start::Emulated { emulator, file }) => {
-            let arguments = launcher::arguments(&emulator.arguments, &file);
-            (emulator.program, Some(Some(arguments)))
+            let own = launcher::arguments(&emulator.arguments, &file);
+            Run {
+                program: emulator.program,
+                arguments: Some(match extra {
+                    Some(extra) => format!("{own} {extra}"),
+                    None => own,
+                }),
+                folder: launch.folder.clone(),
+                as_admin: launch.as_admin,
+            }
         }
     };
-    // `None`: a shortcut, which only the shell opens; it says nothing back when that fails.
-    let Some(arguments) = arguments else {
-        cx.open_with_system(&program);
-        return toast::success(format!("Abrindo {name}"), window, cx);
-    };
-    let started = runtime().spawn_blocking(move || launcher::run(&program, arguments));
+    let started = runtime().spawn_blocking(move || launcher::run(&run));
     window
         .spawn(cx, async move |cx| {
             let started = started
@@ -1364,8 +1389,12 @@ pub fn play(game_id: i64, window: &mut Window, cx: &mut App) {
                 .and_then(|run| run);
             cx.update(|window, cx| match started {
                 Ok(pid) => {
-                    AppState::global(cx).update(cx, |state, _| state.launched(game_id, pid));
+                    // No process to follow: the shell handed the program over to another one.
+                    if pid != 0 {
+                        AppState::global(cx).update(cx, |state, _| state.launched(game_id, pid));
+                    }
                     toast::success(format!("Abrindo {name}"), window, cx);
+                    leave_screen(&launch, window);
                 }
                 Err(error) => notify_error(
                     format!("Não foi possível abrir {name}: {error}"),
@@ -1378,8 +1407,16 @@ pub fn play(game_id: i64, window: &mut Window, cx: &mut App) {
         .detach();
 }
 
+/// The game takes the screen, when the user asked GameLog to step aside for it.
+fn leave_screen(launch: &Launch, window: &mut Window) {
+    if launch.minimize {
+        window.minimize_window();
+    }
+}
+
 /// Puts on the desktop a shortcut that starts the game through GameLog, so that its sessions are
-/// measured. Its icon comes from SteamGridDB, or from the cover when SteamGridDB has none.
+/// measured. Its icon is the one the user chose or, without one, the first of SteamGridDB or the
+/// cover.
 pub fn put_on_desktop(game_id: i64, window: &mut Window, cx: &mut App) {
     let state = AppState::get(cx);
     let Some(game) = state.game(game_id) else {
@@ -1389,10 +1426,12 @@ pub fn put_on_desktop(game_id: i64, window: &mut Window, cx: &mut App) {
     let cover = game.data.cover_url.clone();
     let steam_app_id = state.steam_app_of(game_id);
     let api = state.api();
+    let source = (state.config.launches.get(&game_id)).and_then(|launch| launch.icon.clone());
     let made = runtime().spawn({
         let title = title.clone();
         async move {
-            let icon = make_icon(game_id, title.clone(), cover, steam_app_id, api).await;
+            let made = (game_id, title.clone(), cover, steam_app_id);
+            let icon = make_icon(made, source, api).await;
             runtime()
                 .spawn_blocking(move || {
                     let desktop = shortcut::desktop().context("cannot find the desktop")?;
@@ -1429,15 +1468,41 @@ pub fn put_on_desktop(game_id: i64, window: &mut Window, cx: &mut App) {
         .detach();
 }
 
-/// The icon file of a game, made once. `None` leaves the shortcut with the icon of GameLog.
+/// The icon file of a game's shortcut. `None` leaves it with the icon of GameLog.
 async fn make_icon(
-    game_id: i64,
+    (game_id, title, cover, steam_app_id): (i64, String, Option<String>, Option<i64>),
+    source: Option<IconSource>,
+    api: Option<Api>,
+) -> Option<PathBuf> {
+    let image = match source {
+        // What a shortcut can show as it is.
+        Some(IconSource::File(path)) if launcher::is_icon(&path) => return Some(path),
+        Some(IconSource::File(path)) => runtime()
+            .spawn_blocking(move || image::open(path))
+            .await
+            .ok()?
+            .ok()?,
+        Some(IconSource::Url(url)) => images::download(url).await.ok()?,
+        None => first_icon(title, cover, steam_app_id, api).await?,
+    };
+    // Named after what it shows: Windows keeps the icons it read by their path.
+    let path = config::icon_dir()?.join(format!("{game_id}-{}.ico", image_tag(&image)));
+    let written = path.clone();
+    runtime()
+        .spawn_blocking(move || shortcut::write_icon(&image, &written))
+        .await
+        .ok()?
+        .ok()?;
+    Some(path)
+}
+
+/// The first icon SteamGridDB has for the game, or its cover.
+async fn first_icon(
     title: String,
     cover: Option<String>,
     steam_app_id: Option<i64>,
     api: Option<Api>,
-) -> Option<PathBuf> {
-    let path = config::icon_dir()?.join(format!("{game_id}.ico"));
+) -> Option<image::DynamicImage> {
     let icon = match api {
         Some(api) => (api
             .artwork(
@@ -1453,22 +1518,21 @@ async fn make_icon(
             .map(|icon| icon.url),
         None => None,
     };
-    let image = match icon {
+    if let Some(image) = match icon {
         Some(url) => images::download(url).await.ok(),
         None => None,
-    };
-    let image = match (image, cover) {
-        (Some(image), _) => image,
-        (None, Some(cover)) => images::download(cover).await.ok()?,
-        (None, None) => return None,
-    };
-    let written = path.clone();
-    runtime()
-        .spawn_blocking(move || shortcut::write_icon(&image, &written))
-        .await
-        .ok()?
-        .ok()?;
-    Some(path)
+    } {
+        return Some(image);
+    }
+    images::download(cover?).await.ok()
+}
+
+/// Tells two pictures apart, to name their files.
+fn image_tag(image: &image::DynamicImage) -> String {
+    use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+    let mut hasher = DefaultHasher::new();
+    image.as_bytes().hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
 }
 
 /// A game started: offers to move it to "Jogando", and to note the day it began.

@@ -67,6 +67,11 @@ pub fn is_shortcut(path: &Path) -> bool {
     has_extension(path, &SHORTCUTS)
 }
 
+/// A file Windows draws as an icon by itself: an icon, or a program with one inside.
+pub fn is_icon(path: &Path) -> bool {
+    has_extension(path, &["ico", "exe"])
+}
+
 fn has_extension(path: &Path, extensions: &[&str]) -> bool {
     let extension = path.extension().and_then(|extension| extension.to_str());
     extension.is_some_and(|extension| {
@@ -78,22 +83,92 @@ fn has_extension(path: &Path, extensions: &[&str]) -> bool {
 
 /// Starts a program or an emulator, from its own folder as its shortcuts would. Answers the id of
 /// the process. Blocks: run it off the main thread. Steam and shortcuts are opened by the shell.
-pub fn run(program: &Path, arguments: Option<String>) -> io::Result<u32> {
-    if !program.is_file() {
+/// A program to start: what it is given, where it starts, and with which rights.
+#[derive(Debug, Clone, Default)]
+pub struct Run {
+    pub program: PathBuf,
+    /// Passed as typed: the user wrote them for the program's own parser, quotes included.
+    pub arguments: Option<String>,
+    /// `None`: the folder of the program, where most games look for their files.
+    pub folder: Option<PathBuf>,
+    pub as_admin: bool,
+}
+
+/// Starts a program and answers the id of its process.
+pub fn run(run: &Run) -> io::Result<u32> {
+    if !run.program.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
-            format!("{} não existe mais", program.display()),
+            format!("{} não existe mais", run.program.display()),
         ));
     }
-    let mut command = Command::new(program);
-    if let Some(dir) = program.parent() {
-        command.current_dir(dir);
+    let folder = (run.folder.clone()).or_else(|| run.program.parent().map(Path::to_path_buf));
+    if let Some(folder) = folder.as_ref().filter(|folder| !folder.is_dir()) {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("a pasta {} não existe", folder.display()),
+        ));
     }
-    // Passed as typed: the user wrote them for the emulator's own parser, quotes included.
-    if let Some(arguments) = arguments {
+    if run.as_admin {
+        return run_as_admin(&run.program, run.arguments.as_deref(), folder.as_deref());
+    }
+    let mut command = Command::new(&run.program);
+    if let Some(folder) = folder {
+        command.current_dir(folder);
+    }
+    if let Some(arguments) = &run.arguments {
         command.raw_arg(arguments);
     }
     Ok(command.spawn()?.id())
+}
+
+/// Only the shell starts a program with more rights, after Windows asks the user.
+fn run_as_admin(program: &Path, arguments: Option<&str>, folder: Option<&Path>) -> io::Result<u32> {
+    use windows::{
+        Win32::{
+            Foundation::CloseHandle,
+            System::Threading::GetProcessId,
+            UI::{
+                Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW},
+                WindowsAndMessaging::SW_SHOWNORMAL,
+            },
+        },
+        core::{HRESULT, HSTRING, PCWSTR, w},
+    };
+    /// What Windows answers when the user says no.
+    const CANCELLED: HRESULT = HRESULT(0x8007_04C7_u32 as i32);
+    let pointer =
+        |text: &Option<HSTRING>| text.as_ref().map_or(PCWSTR::null(), |t| PCWSTR(t.as_ptr()));
+    let file = HSTRING::from(program.as_os_str());
+    let parameters = arguments.map(HSTRING::from);
+    let directory = folder.map(|folder| HSTRING::from(folder.as_os_str()));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: pointer(&parameters),
+        lpDirectory: pointer(&directory),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: the strings outlive the call, and the handle of the process it gives back is closed
+    // once its id is read.
+    unsafe {
+        ShellExecuteExW(&mut info).map_err(|error| match error.code() {
+            CANCELLED => io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "o Windows não recebeu permissão para abrir como administrador",
+            ),
+            _ => io::Error::other(error),
+        })?;
+        if info.hProcess.is_invalid() {
+            return Ok(0);
+        }
+        let pid = GetProcessId(info.hProcess);
+        let _ = CloseHandle(info.hProcess);
+        Ok(pid)
+    }
 }
 
 /// What the emulator is given to open `file`.

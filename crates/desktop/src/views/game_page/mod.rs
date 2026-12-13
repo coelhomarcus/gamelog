@@ -20,12 +20,12 @@ use crate::{
     format,
     launcher::Start,
     shell::page_width,
-    state::{AppState, Loaded, Presentation, change, install_on_steam, play, put_on_desktop},
+    state::{AppState, Loaded, Presentation, change, install_on_steam, play},
     theme::{self, TypeScale as _, color},
     views::{
         artwork_picker::ArtworkPicker, finished_form::FinishedForm, friends, game_form::GameForm,
-        game_form::text_input, library::show_genre, search_panel::SearchPanel, tiles::PAGE_PADDING,
-        wish_dialog,
+        game_form::text_input, launch_dialog::LaunchDialog, library::show_genre,
+        search_panel::SearchPanel, tiles::PAGE_PADDING, wish_dialog,
     },
     widgets::{
         Backdrop, aspect_ratio, backdrop, confirm_removal, cover, dialog_body_height,
@@ -318,7 +318,7 @@ fn side(game: &Game, finished: &[FinishedEntry], cx: &mut App) -> impl IntoEleme
                 .child(div().h(theme::HAIRLINE).bg(color(theme::BORDER)))
                 .child(status_picker(game)),
         )
-        .child(tools(game, cx))
+        .child(tools(game))
 }
 
 /// "Jogar" when this computer can start the game, "Instalar" when Steam could install it.
@@ -361,7 +361,7 @@ fn launch(game: &Game, cx: &App) -> Option<AnyElement> {
                 .into_any_element(),
         );
     }
-    if state.config.launches.contains_key(&id) {
+    if state.launch_path(id).is_some() {
         let system = game.data.platform.clone().unwrap_or_default();
         return Some(
             div()
@@ -394,7 +394,7 @@ pub fn file_name(path: &Path) -> String {
 }
 
 /// "pcsx2-qt", for the program of an emulator.
-fn program_name(path: &Path) -> String {
+pub fn program_name(path: &Path) -> String {
     path.file_stem().map_or_else(
         || file_name(path),
         |name| name.to_string_lossy().into_owned(),
@@ -459,9 +459,8 @@ fn status_icon(status: GameStatus) -> IconName {
     }
 }
 
-fn tools(game: &Game, cx: &App) -> impl IntoElement + use<> {
+fn tools(game: &Game) -> impl IntoElement + use<> {
     let id = game.id;
-    let can_play = AppState::get(cx).can_play(id);
     let (edit, artwork, metadata) = (game.data.clone(), game.data.clone(), game.clone());
     let title = game.data.title.clone();
     v_flex()
@@ -489,16 +488,14 @@ fn tools(game: &Game, cx: &App) -> impl IntoElement + use<> {
                 .label("Buscar informações")
                 .on_click(move |_, window, cx| open_metadata_search(metadata.clone(), window, cx)),
         )
-        .when(can_play, |this| {
-            this.child(
-                Button::new("desktop-shortcut")
-                    .w_full()
-                    .icon(IconName::MonitorDown)
-                    .label("Atalho na área de trabalho")
-                    .tooltip("Abre o jogo pelo GameLog, que mede o tempo jogado")
-                    .on_click(move |_, window, cx| put_on_desktop(id, window, cx)),
-            )
-        })
+        .child(
+            Button::new("launch-settings")
+                .w_full()
+                .icon(IconName::Settings)
+                .label("Como abrir")
+                .tooltip("Programa, emulador, inicialização e atalho na área de trabalho")
+                .on_click(move |_, window, cx| LaunchDialog::open(id, window, cx)),
+        )
         .child(
             Button::new("delete")
                 .ghost()

@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, env, fs, path::PathBuf};
 
 use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 const APP_DIR: &str = "GameLog";
 const CONFIG_DIR_VAR: &str = "GAMELOG_CONFIG_DIR";
@@ -27,6 +27,41 @@ pub struct Emulator {
     pub arguments: String,
 }
 
+/// How this computer opens one game, as the user set it. Paths of this computer, so they stay out
+/// of the server.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Launch {
+    /// A program, a shortcut, or the file an emulator reads. `None`: Steam starts it.
+    pub path: Option<PathBuf>,
+    /// Given to the program, or to the emulator after its own.
+    pub arguments: String,
+    /// Where it starts. `None`: the folder of the program.
+    pub folder: Option<PathBuf>,
+    /// Windows asks before it starts, every time.
+    pub as_admin: bool,
+    /// GameLog leaves the screen to the game.
+    pub minimize: bool,
+    /// What the shortcut on the desktop shows. `None`: the first icon of SteamGridDB, or the cover.
+    pub icon: Option<IconSource>,
+}
+
+impl Launch {
+    /// Says nothing Steam would not do by itself.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IconSource {
+    /// An image, an icon or a program of this computer.
+    File(PathBuf),
+    /// An image on SteamGridDB.
+    Url(String),
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -38,9 +73,9 @@ pub struct Config {
     pub show_explicit_covers: bool,
     /// Closing the window quits instead of leaving the app in the notification area.
     pub quit_on_close: bool,
-    /// How each game Steam does not start opens here, by its id: a program, a shortcut, or the file
-    /// an emulator reads. Paths of this computer, so they stay out of the server.
-    pub launches: BTreeMap<i64, PathBuf>,
+    /// How each game opens here, by its id.
+    #[serde(deserialize_with = "launches")]
+    pub launches: BTreeMap<i64, Launch>,
     /// By the code of the system.
     pub emulators: BTreeMap<String, Emulator>,
 }
@@ -61,6 +96,30 @@ impl Config {
         fs::write(dir.join("config.json"), serde_json::to_string_pretty(self)?)?;
         Ok(())
     }
+}
+
+/// A launch was once only its path; those files still read.
+fn launches<'de, D: Deserializer<'de>>(deserializer: D) -> Result<BTreeMap<i64, Launch>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Path(PathBuf),
+        Launch(Launch),
+    }
+    let stored = BTreeMap::<i64, Stored>::deserialize(deserializer)?;
+    Ok(stored
+        .into_iter()
+        .map(|(id, stored)| {
+            let launch = match stored {
+                Stored::Path(path) => Launch {
+                    path: Some(path),
+                    ..Launch::default()
+                },
+                Stored::Launch(launch) => launch,
+            };
+            (id, launch)
+        })
+        .collect())
 }
 
 pub fn load_token() -> Option<String> {
@@ -113,4 +172,35 @@ fn config_dir() -> Result<PathBuf> {
     }
     let base = env::var_os("APPDATA").context("APPDATA is not set")?;
     Ok(PathBuf::from(base).join(APP_DIR))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_launches_saved_as_paths_and_as_settings() {
+        let config: Config = serde_json::from_str(
+            r#"{ "launches": {
+                "7": "C:\\Jogos\\GTA\\gta.exe",
+                "8": { "path": "D:\\Roms\\okami.iso", "arguments": "-fullscreen", "minimize": true },
+                "9": { "icon": { "url": "https://cdn.example/icon.png" } }
+            } }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            config.launches[&7].path.as_deref(),
+            Some(std::path::Path::new(r"C:\Jogos\GTA\gta.exe"))
+        );
+        assert_eq!(config.launches[&8].arguments, "-fullscreen");
+        assert!(config.launches[&8].minimize && !config.launches[&8].as_admin);
+        assert_eq!(config.launches[&9].path, None);
+        assert_eq!(
+            config.launches[&9].icon,
+            Some(IconSource::Url("https://cdn.example/icon.png".into()))
+        );
+        // What is saved now reads back the same.
+        let again: Config = serde_json::from_str(&serde_json::to_string(&config).unwrap()).unwrap();
+        assert_eq!(again.launches, config.launches);
+    }
 }
