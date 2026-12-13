@@ -174,9 +174,9 @@ impl AppState {
         .detach();
     }
 
-    pub fn expand_achievements(&mut self, id: i64, cx: &mut Context<Self>) {
+    pub fn toggle_achievements(&mut self, id: i64, cx: &mut Context<Self>) {
         if let Some(Achievements::Ready { expanded, .. }) = self.achievements.get_mut(&id) {
-            *expanded = true;
+            *expanded = !*expanded;
             cx.notify();
         }
     }

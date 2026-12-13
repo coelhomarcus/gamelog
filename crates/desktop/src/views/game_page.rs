@@ -62,6 +62,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
     let price = state.price_of(&game).cloned();
     let achievements = state.achievements.get(&id).cloned();
     let is_wide = window.viewport_size().width >= WIDE_WINDOW;
+    let first_achievements = achievements_per_row(window.viewport_size().width, is_wide) * 2;
 
     let text = v_flex()
         .flex_1()
@@ -69,7 +70,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         .gap_8()
         .children(text_section("Sobre", game.data.summary.as_ref()))
         .child(playthroughs(&game, finished.clone(), &accounts))
-        .children(achievements.map(|entry| achievements_section(id, entry, cx)))
+        .children(achievements.map(|entry| achievements_section(id, entry, first_achievements, cx)))
         .children(text_section("Anotações", Some(&game.data.notes)))
         .child(activity(id, accounts, cx));
     let facts = facts(&game)
@@ -844,13 +845,37 @@ fn text_section(title: &'static str, text: Option<&String>) -> Option<impl IntoE
     )
 }
 
-/// Achievements shown before the user asks for all of them.
-const FIRST_ACHIEVEMENTS: usize = 36;
+/// Space between achievements in the grid.
+const ACHIEVEMENT_GAP: Pixels = px(8.);
 /// Side of one achievement in the grid.
 const ACHIEVEMENT_SIZE: Pixels = px(56.);
 
+/// How many achievements fit in one row of the grid. The page lays its columns out from the
+/// window width, so the grid width follows from it. It errs on the small side: a row one short
+/// looks fine, a third row peeking out does not.
+fn achievements_per_row(window_width: Pixels, is_wide: bool) -> usize {
+    let facts = if is_wide { px(210. + 40.) } else { px(0.) };
+    // Page padding, cover column and its gap, panel padding and border, and a margin for the
+    // scrollbar.
+    let grid = window_width
+        - SIDEBAR_WIDTH
+        - PAGE_PADDING * 2.
+        - SIDE_WIDTH
+        - px(32.)
+        - facts
+        - px(42.)
+        - px(16.);
+    let per_row = (grid + ACHIEVEMENT_GAP) / (ACHIEVEMENT_SIZE + ACHIEVEMENT_GAP);
+    (per_row.floor() as usize).max(1)
+}
+
 /// Steam achievements and PlayStation trophies of the accounts linked to the game.
-fn achievements_section(id: i64, entry: Achievements, cx: &mut App) -> impl IntoElement + use<> {
+fn achievements_section(
+    id: i64,
+    entry: Achievements,
+    first: usize,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
     let pending = matches!(entry, Achievements::Pending);
     let note = |text: &'static str| div().text_color(color(theme::MUTED)).child(text);
     let body = match entry {
@@ -866,7 +891,7 @@ fn achievements_section(id: i64, entry: Achievements, cx: &mut App) -> impl Into
                 .sets
                 .into_iter()
                 .enumerate()
-                .map(|(index, set)| achievement_set(id, index, set, expanded, cx))
+                .map(|(index, set)| achievement_set(id, index, set, expanded, first, cx))
                 .collect();
             v_flex()
                 .gap_4()
@@ -911,6 +936,7 @@ fn achievement_set(
     index: usize,
     set: AchievementSet,
     expanded: bool,
+    first: usize,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
     let total = set.achievements.len();
@@ -931,14 +957,10 @@ fn achievement_set(
             }
         })
     });
-    let hidden = if expanded {
-        0
-    } else {
-        total.saturating_sub(FIRST_ACHIEVEMENTS)
-    };
+    let overflow = total.saturating_sub(first);
     let tiles: Vec<_> = achievements
         .into_iter()
-        .take(if expanded { total } else { FIRST_ACHIEVEMENTS })
+        .take(if expanded { total } else { first })
         .enumerate()
         .map(|(n, achievement)| achievement_tile(index, n, achievement, cx))
         .collect();
@@ -995,15 +1017,19 @@ fn achievement_set(
                         .bg(color(theme::ACCENT)),
                 ),
         )
-        .child(h_flex().flex_wrap().gap_2().children(tiles))
-        .when(hidden > 0, |this| {
+        .child(h_flex().flex_wrap().gap(ACHIEVEMENT_GAP).children(tiles))
+        .when(overflow > 0, |this| {
             this.child(
-                Button::new(("achievements-all", index))
+                Button::new(("achievements-more", index))
                     .ghost()
-                    .label(format!("Mostrar todas as {total}"))
+                    .label(if expanded {
+                        "Mostrar menos".to_owned()
+                    } else {
+                        format!("Mostrar mais ({overflow})")
+                    })
                     .on_click(move |_, _, cx| {
                         AppState::global(cx)
-                            .update(cx, |state, cx| state.expand_achievements(id, cx));
+                            .update(cx, |state, cx| state.toggle_achievements(id, cx));
                     }),
             )
         })
