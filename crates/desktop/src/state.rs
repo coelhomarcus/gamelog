@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 
 use gamelog_shared::{
-    FinishedEntry, Game, GameStatus, IntegrationStatus, Library, Platform, PlatformGame,
+    FinishedEntry, Game, GameStatus, HidePlatformGame, IntegrationStatus, Library, Platform,
+    PlatformGame,
 };
 use gpui_kit::component::{WindowExt as _, notification::Notification};
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Window};
@@ -354,6 +355,23 @@ pub fn change<T, F>(
             window.push_notification(Notification::success(message), cx);
             AppState::global(cx).update(cx, |state, cx| state.reload(cx));
         }
+    });
+}
+
+/// Hides an account game from its account, or brings it back.
+pub fn set_hidden(game: &PlatformGame, hidden: bool, window: &mut Window, cx: &mut App) {
+    let request = HidePlatformGame {
+        platform: game.platform,
+        external_id: game.external_id.clone(),
+        hidden,
+    };
+    let message = if hidden {
+        format!("{} foi ocultado. Ele fica em Configurações.", game.name)
+    } else {
+        format!("{} voltou a aparecer.", game.name)
+    };
+    change(window, cx, message, move |api| async move {
+        api.hide_platform_game(request).await
     });
 }
 

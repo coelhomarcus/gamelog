@@ -19,7 +19,7 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     config::Layout,
     format,
-    state::{AppState, Route, change, submit},
+    state::{AppState, Route, change, set_hidden, submit},
     theme::{self, color},
     views::{
         finished_form::FinishedForm,
@@ -54,7 +54,7 @@ fn in_overview(list: AccountList) -> bool {
 pub fn overview(platform: Platform, state: &AppState) -> usize {
     let games = state.library.platform_games.iter();
     games
-        .filter(|game| game.platform == platform && in_overview(game.list))
+        .filter(|game| game.platform == platform && !game.hidden && in_overview(game.list))
         .count()
 }
 
@@ -132,7 +132,7 @@ impl PlatformView {
             .library
             .platform_games
             .iter()
-            .filter(|game| game.platform == self.platform)
+            .filter(|game| game.platform == self.platform && !game.hidden)
             .filter(|game| match self.list {
                 Some(list) => game.list == list,
                 None => in_overview(game.list),
@@ -162,7 +162,9 @@ impl PlatformView {
             .map(|list| {
                 let count = games
                     .iter()
-                    .filter(|game| game.platform == self.platform && game.list == list)
+                    .filter(|game| {
+                        game.platform == self.platform && !game.hidden && game.list == list
+                    })
                     .count();
                 (list, count)
             })
@@ -477,9 +479,26 @@ pub fn account_details(game: &PlatformGame) -> Vec<String> {
     details
 }
 
-/// The buttons of a game. On a card there is room for one label, so the main action comes first
-/// and the others are only icons.
+/// The buttons of a game, with the one that hides it at the far end from the main action.
 fn row_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
+    let game = row.game.clone();
+    let hide = Button::new(("hide", index))
+        .icon(IconName::EyeOff)
+        .tooltip("Ocultar desta conta")
+        .on_click(move |_, window, cx| set_hidden(&game, true, window, cx));
+    let hide = if on_card { hide.small() } else { hide.ghost() };
+    let mut actions = catalogue_actions(index, row, on_card);
+    if on_card {
+        actions.push(hide);
+    } else {
+        actions.insert(0, hide);
+    }
+    actions
+}
+
+/// The buttons that bring a game into the catalogue. On a card there is room for one label, so
+/// the main action comes first and the others are only icons.
+fn catalogue_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
     let secondary = |button: Button, icon: IconName, label: &'static str| {
         if on_card {
             button.small().icon(icon).tooltip(label)

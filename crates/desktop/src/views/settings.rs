@@ -3,13 +3,13 @@
 use std::path::Path;
 
 use anyhow::{Context as _, Result, bail};
-use gamelog_shared::ImportReport;
+use gamelog_shared::{ImportReport, PlatformGame};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Icon, WindowExt as _,
+    Disableable as _, Icon, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
-    input::{Input, InputState},
+    input::{Input, InputEvent, InputState},
     link::Link,
     notification::Notification,
     scroll::ScrollableElement as _,
@@ -21,10 +21,10 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     api::Api,
     autostart, config, format,
-    state::{AppState, Phase, Route, notify_error, submit},
+    state::{AppState, Phase, Route, notify_error, set_hidden, submit},
     theme::{self, color},
     views::{game_form::text_input, tiles::PAGE_PADDING},
-    widgets::{field, page_header, panel, section_title},
+    widgets::{field, page_header, panel, section_title, tag},
 };
 
 const MAX_CSV_BYTES: u64 = 2 * 1024 * 1024;
@@ -36,6 +36,9 @@ pub struct SettingsView {
     importing: bool,
     /// Read from the registry when the screen is built, since Windows settings can change it too.
     autostart: bool,
+    /// Finds account games to hide.
+    hide_search: Entity<InputState>,
+    _hide_search_changed: Subscription,
     /// Shown until the next import, because the warnings need attention.
     report: Option<ImportReport>,
 }
@@ -52,6 +55,7 @@ impl SettingsView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let url = AppState::get(cx).config.server_url.clone();
         let has_token = AppState::get(cx).api().is_some();
+        let hide_search = text_input("", "Buscar um jogo das contas para ocultar", window, cx);
         Self {
             server_url: text_input(&url, "https://gamelog.seudominio.com", window, cx),
             token: cx.new(|cx| {
@@ -66,6 +70,12 @@ impl SettingsView {
             connecting: false,
             importing: false,
             autostart: autostart::is_enabled(),
+            _hide_search_changed: cx.subscribe(&hide_search, |_, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
+            hide_search,
             report: None,
         }
     }
@@ -255,6 +265,92 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// Account games kept out of the account pages, and a search to hide more.
+    fn hidden_games(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        const MAX_MATCHES: usize = 6;
+        let state = AppState::get(cx);
+        let query = self.hide_search.read(cx).value();
+        let mut hidden: Vec<PlatformGame> = state
+            .library
+            .platform_games
+            .iter()
+            .filter(|game| game.hidden)
+            .cloned()
+            .collect();
+        hidden.sort_by_key(|game| format::fold(&game.name));
+        let matches: Vec<PlatformGame> = if query.trim().is_empty() {
+            vec![]
+        } else {
+            state
+                .library
+                .platform_games
+                .iter()
+                .filter(|game| !game.hidden && format::matches(&game.name, &query))
+                .take(MAX_MATCHES)
+                .cloned()
+                .collect()
+        };
+        let row = |id: (&'static str, usize), game: PlatformGame, hide: bool| {
+            let label = if hide { "Ocultar" } else { "Mostrar" };
+            h_flex()
+                .gap_3()
+                .child(div().flex_1().min_w_0().truncate().child(game.name.clone()))
+                .child(tag(format::platform(game.platform)))
+                .child(
+                    Button::new(id)
+                        .small()
+                        .icon(if hide {
+                            IconName::EyeOff
+                        } else {
+                            IconName::Eye
+                        })
+                        .label(label)
+                        .on_click(move |_, window, cx| set_hidden(&game, hide, window, cx)),
+                )
+        };
+        let has_matches = !matches.is_empty();
+        let searching = !query.trim().is_empty();
+        section("Jogos ocultos")
+            .child(div().text_color(color(theme::MUTED)).child(
+                "Não aparecem nas páginas das contas nem nas contagens, mas continuam sincronizados e vinculados.",
+            ))
+            .child(
+                Input::new(&self.hide_search)
+                    .prefix(Icon::new(IconName::Search).size_4())
+                    .cleanable(true),
+            )
+            .children(
+                matches
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, game)| row(("hide-match", index), game, true)),
+            )
+            .when(searching && !has_matches, |this| {
+                this.child(
+                    div()
+                        .text_sm()
+                        .text_color(color(theme::MUTED))
+                        .child("Nenhum jogo visível das contas tem esse nome."),
+                )
+            })
+            .when(has_matches || searching, |this| {
+                this.child(div().h(px(1.)).bg(color(theme::BORDER)))
+            })
+            .when(hidden.is_empty(), |this| {
+                this.child(
+                    div()
+                        .text_color(color(theme::MUTED))
+                        .child("Nenhum jogo oculto."),
+                )
+            })
+            .children(
+                hidden
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, game)| row(("show-hidden", index), game, false)),
+            )
+    }
+
     fn preferences(&self, cx: &mut Context<Self>) -> impl IntoElement {
         section("Preferências")
             .child(setting_row(
@@ -315,6 +411,7 @@ impl Render for SettingsView {
                     .child(self.connection(cx))
                     .child(self.data(cx))
                     .child(self.preferences(cx))
+                    .child(self.hidden_games(cx))
                     .child(integrations(cx)),
             )
     }

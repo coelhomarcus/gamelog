@@ -12,8 +12,8 @@ use std::{
 
 use gamelog_shared::{
     AddPlatformGame, Artwork, ArtworkKind, ErrorBody, FinishedEntry, FinishedInput, Game,
-    GameInput, ImportReport, IntegrationStatus, Library, LinkPlatformGame, MatchReport, Platform,
-    PlatformGame, Provider, SearchResult, SyncReport,
+    GameInput, HidePlatformGame, ImportReport, IntegrationStatus, Library, LinkPlatformGame,
+    MatchReport, Platform, PlatformGame, Provider, SearchResult, SyncReport,
 };
 use reqwest::{Client, Method, RequestBuilder, StatusCode, Url};
 use serde::{Serialize, de::DeserializeOwned};
@@ -176,6 +176,11 @@ impl Api {
 
     pub async fn link_platform_game(&self, link: LinkPlatformGame) -> ApiResult<PlatformGame> {
         self.with_body(Method::PUT, "platform-games/link", &link)
+            .await
+    }
+
+    pub async fn hide_platform_game(&self, request: HidePlatformGame) -> ApiResult<PlatformGame> {
+        self.with_body(Method::PUT, "platform-games/hidden", &request)
             .await
     }
 
