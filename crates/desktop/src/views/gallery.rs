@@ -17,8 +17,6 @@ const RATIO: f32 = 16. / 9.;
 const THUMB_WIDTH: Pixels = px(116.);
 const STRIP_HEIGHT: Pixels = px(66.);
 const GAP: Pixels = px(8.);
-/// What a dialog takes around its content: padding and border.
-pub const DIALOG_FRAME: Pixels = px(34.);
 
 /// The screenshots the user wants to see, and how many were left out for being explicit.
 pub fn shown(screenshots: &[Screenshot], cx: &App) -> (Vec<Screenshot>, usize) {
@@ -46,7 +44,7 @@ pub fn open_viewer(
     crate::widgets::open_dialog(window, cx, move |dialog, window, _| {
         dialog
             .title(title.clone())
-            .w(viewer_width(window) + DIALOG_FRAME)
+            .w(viewer_width(window) + theme::DIALOG_FRAME)
             .centered()
             .child(gallery.clone())
     });

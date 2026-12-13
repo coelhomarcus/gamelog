@@ -21,7 +21,7 @@ use crate::{
     views::{
         add_game::{found_game, typed_game},
         friends,
-        gallery::{DIALOG_FRAME, Gallery},
+        gallery::Gallery,
         game_form::GameForm,
         link::LinkDialog,
         translation,
@@ -104,7 +104,7 @@ fn show(shown: Shown, window: &mut Window, cx: &mut App) {
     crate::widgets::open_dialog(window, cx, move |dialog, window, _| {
         dialog
             .title(title.clone())
-            .w(content_width(window) + DIALOG_FRAME)
+            .w(content_width(window) + theme::DIALOG_FRAME)
             .centered()
             // Enter would close it, as if something had been confirmed.
             .on_ok(|_, _, _| false)
@@ -126,7 +126,7 @@ fn content_width(window: &Window) -> Pixels {
     (window.viewport_size().width - px(80.))
         .min(MAX_WIDTH)
         .floor()
-        - DIALOG_FRAME
+        - theme::DIALOG_FRAME
 }
 
 struct WishDialog {

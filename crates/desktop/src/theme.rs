@@ -51,6 +51,14 @@ pub const CONTROL_HEIGHT_SM: Pixels = px(26.);
 /// Width of a divider line.
 pub const HAIRLINE: Pixels = px(1.);
 
+/// Widths of the dialogs: a short list to choose from, a form, and a grid of results or images.
+/// Galleries take what the window gives them instead.
+pub const DIALOG_SM: Pixels = px(600.);
+pub const DIALOG_MD: Pixels = px(760.);
+pub const DIALOG_LG: Pixels = px(860.);
+/// What a dialog takes around its content: padding and border.
+pub const DIALOG_FRAME: Pixels = px(34.);
+
 /// A step of the type scale. The small steps are GPUI's own (`text_xs` to `text_lg`); these are
 /// the ones above and below them.
 #[derive(Debug, Clone, Copy)]

@@ -27,9 +27,6 @@ use crate::{
     widgets::{choice, choices, cover, field, form_footer, open_form_dialog},
 };
 
-/// Width of the dialogs that show this form.
-pub const FORM_WIDTH: Pixels = px(760.);
-
 type OnBack = Rc<dyn Fn(&mut App)>;
 
 /// Everything the user can change in the form.
@@ -88,7 +85,7 @@ impl GameForm {
             let on_enter = form.clone();
             dialog
                 .title(heading)
-                .w(FORM_WIDTH)
+                .w(theme::DIALOG_MD)
                 .centered()
                 .footer(Self::footer(&form, cx))
                 .on_ok(move |_, window, cx| {

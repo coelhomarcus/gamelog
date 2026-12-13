@@ -117,7 +117,7 @@ impl FinishedForm {
             let on_enter = shown.clone();
             dialog
                 .title(heading)
-                .w(px(760.))
+                .w(theme::DIALOG_MD)
                 .centered()
                 .footer(Self::footer(&shown, cx))
                 .on_ok(move |_, window, cx| {

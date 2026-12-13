@@ -11,7 +11,7 @@ use crate::{
     systems,
     theme::{self, color},
     views::{
-        game_form::{FORM_WIDTH, GameForm, text_input},
+        game_form::{GameForm, text_input},
         search_panel::SearchPanel,
     },
     widgets::open_form_dialog,
@@ -62,7 +62,7 @@ impl AddGame {
             let on_enter = view.clone();
             dialog
                 .title("Adicionar jogo")
-                .w(FORM_WIDTH)
+                .w(theme::DIALOG_MD)
                 .centered()
                 .footer(Self::footer(&view, cx))
                 .on_ok(move |_, window, cx| {

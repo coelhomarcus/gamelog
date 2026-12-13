@@ -169,7 +169,7 @@ impl LinkDialog {
         crate::widgets::open_dialog(window, cx, move |dialog, _, cx| {
             dialog
                 .title("Vincular ao catálogo")
-                .w(px(600.))
+                .w(theme::DIALOG_SM)
                 .centered()
                 .footer(view.read(cx).footer())
                 .child(view.clone())
@@ -454,7 +454,7 @@ impl AccountPicker {
         crate::widgets::open_dialog(window, cx, move |dialog, _, _| {
             dialog
                 .title("Vincular a um jogo das contas")
-                .w(px(600.))
+                .w(theme::DIALOG_SM)
                 .centered()
                 .child(view.clone())
         });

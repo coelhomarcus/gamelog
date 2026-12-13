@@ -114,7 +114,7 @@ impl ArtworkPicker {
         crate::widgets::open_dialog(window, cx, move |dialog, _, _| {
             dialog
                 .title("Trocar imagens")
-                .w(px(820.))
+                .w(theme::DIALOG_LG)
                 .centered()
                 // Enter searches, so it must not close the dialog as it does by default.
                 .on_ok(|_, _, _| false)
