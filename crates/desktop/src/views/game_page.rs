@@ -17,6 +17,7 @@ use gpui_kit::{prelude::*, *};
 
 use crate::{
     api::Subject,
+    edit::Edit,
     format,
     images::{self, ImageSize, Picture},
     shell::page_width,
@@ -424,7 +425,7 @@ fn tools(game: &Game) -> impl IntoElement + use<> {
                         move |window, cx| {
                             AppState::back(cx);
                             change(window, cx, "Jogo removido", move |api| async move {
-                                api.delete_game(id).await
+                                api.delete_game(id).await.map(|()| Edit::GameRemoved(id))
                             });
                         },
                     );
@@ -819,7 +820,9 @@ fn playthrough(
                 cx,
                 move |window, cx| {
                     change(window, cx, "Registro removido", move |api| async move {
-                        api.delete_finished(id).await
+                        api.delete_finished(id)
+                            .await
+                            .map(|()| Edit::FinishedRemoved(id))
                     });
                 },
             );

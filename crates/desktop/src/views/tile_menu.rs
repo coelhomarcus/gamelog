@@ -7,7 +7,7 @@ use gpui_kit::{prelude::*, *};
 
 use crate::{
     format,
-    state::{AppState, change, set_hidden},
+    state::{AppState, add_to_catalogue, change, set_hidden},
 };
 
 /// What a tile stands for, by id. The menu reads the rest from the state when it opens, so that
@@ -117,10 +117,7 @@ impl TileMenu {
                         };
                         menu.item(PopupMenuItem::new(format::status(status)).on_click(
                             move |_, window, cx| {
-                                let request = request.clone();
-                                change(window, cx, "Catálogo atualizado", move |api| {
-                                    api.add_platform_game(request)
-                                });
+                                add_to_catalogue(request.clone(), window, cx);
                             },
                         ))
                     })

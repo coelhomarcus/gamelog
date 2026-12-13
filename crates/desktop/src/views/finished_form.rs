@@ -14,6 +14,7 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::*, *};
 
 use crate::{
+    edit::Edit,
     format,
     state::{AppState, notify_error, submit},
     theme::{self, color},
@@ -196,13 +197,26 @@ impl FinishedForm {
             window,
             cx,
             move |api| async move {
+                let mut edits = Vec::new();
                 if let Some(request) = to_add {
-                    input.game_id = api.clone().add_platform_game(request).await?.id;
+                    let platform = request.platform;
+                    let external_id = request.external_id.clone();
+                    let game = api.clone().add_platform_game(request).await?;
+                    input.game_id = game.id;
+                    let game_id = game.id;
+                    edits.push(Edit::Game(game));
+                    edits.push(Edit::Linked {
+                        platform,
+                        external_id,
+                        game_id,
+                    });
                 }
                 if let Some(id) = entry_id {
-                    return api.update_finished(id, input).await;
+                    edits.push(Edit::Finished(api.update_finished(id, input).await?));
+                    return Ok(edits);
                 }
                 let entry = api.create_finished(input).await?;
+                edits.push(Edit::FinishedCreated(entry.clone()));
                 if let Some((platform, external_id)) = source {
                     let link = LinkPlatformGame {
                         platform,
@@ -212,9 +226,11 @@ impl FinishedForm {
                     };
                     // The entry is already saved. Reporting this as a failure would invite
                     // the user to save it twice; the link can be made later.
-                    api.link_platform_game(link).await.ok();
+                    if let Ok(linked) = api.link_platform_game(link).await {
+                        edits.push(Edit::Account(linked));
+                    }
                 }
-                Ok(entry)
+                Ok(edits)
             },
             move |result, window, cx| {
                 form.update(cx, |form, cx| {
@@ -222,12 +238,16 @@ impl FinishedForm {
                     cx.notify();
                 })
                 .ok();
-                if result.is_ok() {
-                    window.close_dialog(cx);
-                    toast::success("Jogos zerados atualizados", window, cx);
+                let state = AppState::global(cx);
+                match result {
+                    Ok(edits) => {
+                        window.close_dialog(cx);
+                        toast::success("Jogos zerados atualizados", window, cx);
+                        state.update(cx, |state, cx| state.apply(edits, cx));
+                    }
+                    // A failure may come after the game was created.
+                    Err(_) => state.update(cx, |state, cx| state.reload(cx)),
                 }
-                // A failure may come after the game was created, so refresh either way.
-                AppState::global(cx).update(cx, |state, cx| state.reload(cx));
             },
         );
     }

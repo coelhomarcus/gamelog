@@ -18,7 +18,7 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     config::Layout,
     format,
-    state::{AppState, Route, SettingsTab, change, set_hidden, sync_account},
+    state::{AppState, Route, SettingsTab, add_to_catalogue, set_hidden, sync_account},
     theme::{self, color},
     views::{
         finished_form::FinishedForm,
@@ -625,10 +625,7 @@ fn catalogue_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
             status,
         };
         Button::new((id, index)).on_click(move |_, window, cx| {
-            let request = request.clone();
-            change(window, cx, "Catálogo atualizado", move |api| {
-                api.add_platform_game(request)
-            });
+            add_to_catalogue(request.clone(), window, cx);
         })
     };
     let with_status = |status, label: &'static str| add("add-to", Some(status)).label(label);

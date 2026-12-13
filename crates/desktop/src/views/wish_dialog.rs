@@ -16,7 +16,7 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     api::Subject,
     format,
-    state::{AppState, Presentation, Route, change, set_hidden, submit},
+    state::{AppState, Presentation, Route, add_to_catalogue, set_hidden, submit},
     theme::{self, color},
     views::{
         add_game::{found_game, typed_game},
@@ -433,11 +433,8 @@ fn add(id: &'static str, game: &PlatformGame, status: GameStatus) -> Button {
         status: Some(status),
     };
     Button::new(id).on_click(move |_, window, cx| {
-        let request = request.clone();
         window.close_dialog(cx);
-        change(window, cx, "Catálogo atualizado", move |api| {
-            api.add_platform_game(request)
-        });
+        add_to_catalogue(request.clone(), window, cx);
     })
 }
 

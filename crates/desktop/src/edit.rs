@@ -1,0 +1,310 @@
+//! Changes the server confirmed, applied to the copy of the library in memory. Reading the whole
+//! library again after each one would cost a round trip and every request that follows a reload.
+//!
+//! Each change mirrors what the server does with the same request, side effects included.
+
+use std::cmp::Reverse;
+
+use gamelog_shared::{FinishedEntry, Game, Library, Platform, PlatformGame};
+
+#[derive(Debug, Clone)]
+pub enum Edit {
+    /// A game created or updated.
+    Game(Game),
+    /// The playthroughs of the game go with it, and accounts stop pointing to it.
+    GameRemoved(i64),
+    Finished(FinishedEntry),
+    /// A new playthrough: the server also takes its game out of the backlog.
+    FinishedCreated(FinishedEntry),
+    FinishedRemoved(i64),
+    /// An account game as the server now has it.
+    Account(PlatformGame),
+    /// An account game that now stands for a game of the catalogue, as adding it does.
+    Linked {
+        platform: Platform,
+        external_id: String,
+        game_id: i64,
+    },
+}
+
+impl From<Game> for Edit {
+    fn from(game: Game) -> Self {
+        Self::Game(game)
+    }
+}
+
+impl From<FinishedEntry> for Edit {
+    fn from(entry: FinishedEntry) -> Self {
+        Self::Finished(entry)
+    }
+}
+
+impl From<PlatformGame> for Edit {
+    fn from(game: PlatformGame) -> Self {
+        Self::Account(game)
+    }
+}
+
+/// What a request changed: one edit or several.
+pub trait IntoEdits {
+    fn into_edits(self) -> Vec<Edit>;
+}
+
+impl<T: Into<Edit>> IntoEdits for T {
+    fn into_edits(self) -> Vec<Edit> {
+        vec![self.into()]
+    }
+}
+
+impl IntoEdits for Vec<Edit> {
+    fn into_edits(self) -> Vec<Edit> {
+        self
+    }
+}
+
+pub fn apply(library: &mut Library, edit: Edit) {
+    match edit {
+        Edit::Game(game) => put_game(library, game),
+        Edit::GameRemoved(id) => {
+            library.games.retain(|game| game.id != id);
+            let mut removed = Vec::new();
+            library.finished.retain(|entry| {
+                let keep = entry.data.game_id != id;
+                if !keep {
+                    removed.push(entry.id);
+                }
+                keep
+            });
+            for account in &mut library.platform_games {
+                if account.game_id == Some(id) {
+                    account.game_id = None;
+                }
+                if account
+                    .finished_id
+                    .is_some_and(|entry| removed.contains(&entry))
+                {
+                    account.finished_id = None;
+                }
+            }
+        }
+        Edit::Finished(entry) => put_finished(library, entry),
+        Edit::FinishedCreated(entry) => {
+            if let Some(game) = library
+                .games
+                .iter_mut()
+                .find(|game| game.id == entry.data.game_id)
+            {
+                game.data.status = None;
+                game.data.started_on = None;
+            }
+            put_finished(library, entry);
+        }
+        Edit::FinishedRemoved(id) => {
+            library.finished.retain(|entry| entry.id != id);
+            for account in &mut library.platform_games {
+                if account.finished_id == Some(id) {
+                    account.finished_id = None;
+                }
+            }
+        }
+        Edit::Account(game) => {
+            let same = |other: &PlatformGame| {
+                other.platform == game.platform && other.external_id == game.external_id
+            };
+            match library.platform_games.iter_mut().find(|other| same(other)) {
+                Some(slot) => *slot = game,
+                None => library.platform_games.push(game),
+            }
+        }
+        Edit::Linked {
+            platform,
+            external_id,
+            game_id,
+        } => {
+            if let Some(account) = library
+                .platform_games
+                .iter_mut()
+                .find(|game| game.platform == platform && game.external_id == external_id)
+            {
+                account.game_id = Some(game_id);
+                account.finished_id = None;
+                account.unlinked = false;
+            }
+        }
+    }
+}
+
+/// The server orders the games by title.
+fn put_game(library: &mut Library, game: Game) {
+    let games = &mut library.games;
+    if let Some(slot) = games.iter_mut().find(|other| other.id == game.id)
+        && slot.data.title == game.data.title
+    {
+        *slot = game;
+        return;
+    }
+    games.retain(|other| other.id != game.id);
+    let key = |game: &Game| (game.data.title.to_lowercase(), game.id);
+    let new = key(&game);
+    let at = games.partition_point(|other| key(other) < new);
+    games.insert(at, game);
+}
+
+/// The server orders the playthroughs by when they ended, the latest first.
+fn put_finished(library: &mut Library, entry: FinishedEntry) {
+    let finished = &mut library.finished;
+    finished.retain(|other| other.id != entry.id);
+    finished.push(entry);
+    finished.sort_by_key(|entry| {
+        (
+            Reverse(entry.data.finished_on),
+            Reverse(entry.data.started_on),
+            Reverse(entry.id),
+        )
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{DateTime, NaiveDate};
+    use gamelog_shared::{AccountList, FinishedInput, GameInput, GameStatus};
+
+    use super::*;
+
+    fn game(id: i64, title: &str) -> Game {
+        Game {
+            id,
+            data: GameInput {
+                title: title.into(),
+                status: Some(GameStatus::Backlog),
+                started_on: NaiveDate::from_ymd_opt(2026, 1, 1),
+                ..Default::default()
+            },
+            time_to_beat: None,
+            created_at: DateTime::UNIX_EPOCH,
+            updated_at: DateTime::UNIX_EPOCH,
+        }
+    }
+
+    fn entry(id: i64, game_id: i64, finished_on: Option<(i32, u32, u32)>) -> FinishedEntry {
+        FinishedEntry {
+            id,
+            data: FinishedInput {
+                game_id,
+                finished_on: finished_on.and_then(|(y, m, d)| NaiveDate::from_ymd_opt(y, m, d)),
+                ..Default::default()
+            },
+        }
+    }
+
+    fn account(external_id: &str, game_id: Option<i64>, finished_id: Option<i64>) -> PlatformGame {
+        PlatformGame {
+            platform: Platform::Steam,
+            external_id: external_id.into(),
+            name: external_id.into(),
+            list: AccountList::Library,
+            image_url: None,
+            image_explicit: false,
+            playtime_minutes: 0,
+            last_played_at: None,
+            trophy_progress: None,
+            system: None,
+            added_at: None,
+            started_on: None,
+            finished_on: None,
+            rating: None,
+            alternative_titles: vec![],
+            game_id,
+            finished_id,
+            unlinked: true,
+            hidden: false,
+            shared: false,
+            trophy_id: None,
+            release: None,
+        }
+    }
+
+    fn titles(library: &Library) -> Vec<&str> {
+        library
+            .games
+            .iter()
+            .map(|game| game.data.title.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn games_keep_the_order_of_the_server() {
+        let mut library = Library {
+            games: vec![game(1, "Celeste"), game(2, "Hades")],
+            ..Default::default()
+        };
+        apply(&mut library, Edit::Game(game(3, "dead cells")));
+        apply(&mut library, Edit::Game(game(1, "Zelda")));
+        assert_eq!(titles(&library), ["dead cells", "Hades", "Zelda"]);
+    }
+
+    #[test]
+    fn removing_a_game_takes_its_playthroughs_and_links() {
+        let mut library = Library {
+            games: vec![game(1, "Celeste"), game(2, "Hades")],
+            finished: vec![entry(10, 1, None), entry(20, 2, None)],
+            platform_games: vec![account("a", Some(1), Some(10)), account("b", Some(2), None)],
+        };
+        apply(&mut library, Edit::GameRemoved(1));
+        assert_eq!(titles(&library), ["Hades"]);
+        assert_eq!(library.finished.len(), 1);
+        assert_eq!(library.platform_games[0].game_id, None);
+        assert_eq!(library.platform_games[0].finished_id, None);
+        assert_eq!(library.platform_games[1].game_id, Some(2));
+    }
+
+    #[test]
+    fn a_new_playthrough_takes_the_game_out_of_the_backlog() {
+        let mut library = Library {
+            games: vec![game(1, "Celeste")],
+            ..Default::default()
+        };
+        apply(
+            &mut library,
+            Edit::FinishedCreated(entry(10, 1, Some((2026, 3, 1)))),
+        );
+        assert_eq!(library.games[0].data.status, None);
+        assert_eq!(library.games[0].data.started_on, None);
+        assert_eq!(library.finished.len(), 1);
+    }
+
+    #[test]
+    fn playthroughs_are_ordered_by_the_latest_finish() {
+        let mut library = Library {
+            games: vec![game(1, "Celeste")],
+            finished: vec![entry(10, 1, Some((2025, 1, 1))), entry(11, 1, None)],
+            ..Default::default()
+        };
+        apply(
+            &mut library,
+            Edit::Finished(entry(12, 1, Some((2026, 1, 1)))),
+        );
+        apply(&mut library, Edit::FinishedRemoved(10));
+        let ids: Vec<i64> = library.finished.iter().map(|entry| entry.id).collect();
+        assert_eq!(ids, [12, 11]);
+    }
+
+    #[test]
+    fn linking_an_account_game_points_it_to_the_game() {
+        let mut library = Library {
+            platform_games: vec![account("a", None, None)],
+            ..Default::default()
+        };
+        apply(
+            &mut library,
+            Edit::Linked {
+                platform: Platform::Steam,
+                external_id: "a".into(),
+                game_id: 7,
+            },
+        );
+        let linked = &library.platform_games[0];
+        assert_eq!(linked.game_id, Some(7));
+        assert!(!linked.unlinked);
+    }
+}

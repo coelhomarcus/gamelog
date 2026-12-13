@@ -15,6 +15,7 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::*, *};
 
 use crate::{
+    edit::Edit,
     format,
     state::{AppState, Route, notify_error, submit},
     theme::{self, color},
@@ -224,10 +225,10 @@ impl GameForm {
                     None => api.create_game(game).await?,
                 };
                 let Some(mut playthrough) = playthrough else {
-                    return Ok((game, Ok(())));
+                    return Ok((game, Ok(None)));
                 };
                 playthrough.game_id = game.id;
-                let recorded = api.create_finished(playthrough).await.map(|_| ());
+                let recorded = api.create_finished(playthrough).await.map(Some);
                 Ok((game, recorded))
             },
             move |result, window, cx| {
@@ -241,14 +242,17 @@ impl GameForm {
                 })
                 .ok();
                 let Ok((game, recorded)) = result else { return };
-                AppState::global(cx).update(cx, |state, cx| state.reload(cx));
+                let title = game.data.title.clone();
+                let mut edits = vec![Edit::Game(game)];
                 match recorded {
-                    Ok(()) => {
+                    Ok(entry) => {
+                        edits.extend(entry.map(Edit::FinishedCreated));
                         window.close_dialog(cx);
-                        toast::success(format!("{} salvo", game.data.title), window, cx);
+                        toast::success(format!("{title} salvo"), window, cx);
                     }
                     Err(error) => notify_error(error.to_string(), window, cx),
                 }
+                AppState::global(cx).update(cx, |state, cx| state.apply(edits, cx));
             },
         );
     }

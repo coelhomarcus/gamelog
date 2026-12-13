@@ -6,15 +6,17 @@ use std::{
 };
 
 use gamelog_shared::{
-    AccountFriends, AccountList, AccountProfile, AchievementReport, FinishedEntry, FriendOwner,
-    Game, GameStatus, HidePlatformGame, IntegrationStatus, Library, Platform, PlatformGame,
-    Recommendation, Showcase, SimilarGame, StorePrice, TranslationRequest, TrendingGame,
+    AccountFriends, AccountList, AccountProfile, AchievementReport, AddPlatformGame, FinishedEntry,
+    FriendOwner, Game, GameStatus, HidePlatformGame, IntegrationStatus, Library, Platform,
+    PlatformGame, Recommendation, Showcase, SimilarGame, StorePrice, TranslationRequest,
+    TrendingGame,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task, Window};
 
 use crate::{
     api::{Api, ApiError, ApiResult, Subject},
     config::{self, Config},
+    edit::{self, Edit, IntoEdits},
     format, toast,
 };
 
@@ -595,6 +597,21 @@ impl AppState {
     }
 
     /// Fetches the library again. The current one stays on screen meanwhile.
+    /// Applies changes the server confirmed, without reading the library again.
+    pub fn apply(&mut self, edits: Vec<Edit>, cx: &mut Context<Self>) {
+        let before = self.library.clone();
+        for edit in edits {
+            if let Edit::Game(game) = &edit
+                && let Some(app_id) = game.data.steam_app_id
+            {
+                self.load_price(app_id, cx);
+            }
+            edit::apply(&mut self.library, edit);
+        }
+        self.forget_old_presentations(&before, cx);
+        cx.notify();
+    }
+
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.fetch(cx).detach();
     }
@@ -918,22 +935,38 @@ pub fn submit<T, F>(
         .detach();
 }
 
-/// [`submit`] for changes to the library: reloads it and shows `message` on success.
+/// [`submit`] for changes to the library: applies what the server answered to the copy in memory
+/// and shows `message` on success.
 pub fn change<T, F>(
     window: &mut Window,
     cx: &mut App,
     message: impl Into<SharedString>,
     request: impl FnOnce(Api) -> F,
 ) where
-    T: Send + 'static,
+    T: IntoEdits + Send + 'static,
     F: Future<Output = ApiResult<T>> + Send + 'static,
 {
     let message = message.into();
     submit(window, cx, request, move |result, window, cx| {
-        if result.is_ok() {
+        if let Ok(changed) = result {
             toast::success(message, window, cx);
-            AppState::global(cx).update(cx, |state, cx| state.reload(cx));
+            AppState::global(cx).update(cx, |state, cx| state.apply(changed.into_edits(), cx));
         }
+    });
+}
+
+/// Adds an account game to the catalogue, as a new game linked to it.
+pub fn add_to_catalogue(request: AddPlatformGame, window: &mut Window, cx: &mut App) {
+    change(window, cx, "Catálogo atualizado", move |api| async move {
+        let platform = request.platform;
+        let external_id = request.external_id.clone();
+        let game = api.add_platform_game(request).await?;
+        let linked = Edit::Linked {
+            platform,
+            external_id,
+            game_id: game.id,
+        };
+        Ok(vec![Edit::Game(game), linked])
     });
 }
 
