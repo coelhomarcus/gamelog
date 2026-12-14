@@ -1,0 +1,164 @@
+# Checks every push to main. A tag `vX.Y.Z`, equal to the version in Cargo.toml, also publishes
+# the installer and the packages the installed apps update themselves from.
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  VPK_VERSION: 1.2.161
+  # The one of the Dockerfile. A newer clippy would fail code nobody touched.
+  RUSTUP_TOOLCHAIN: '1.100'
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Read the version and compare it with the tag
+        id: version
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          version=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "gamelog-desktop").version')
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::The tag $GITHUB_REF_NAME does not match the version $version in Cargo.toml."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  server:
+    name: Server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Only for the tests, and gone with the job.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Test the server and the shared types
+        run: cargo test --locked -p gamelog-shared -p gamelog-server
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+
+  desktop:
+    name: Desktop
+    needs: version
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component rustfmt --component clippy
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Check the formatting
+        run: cargo fmt --all --check
+      - name: Lint
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Test the app
+        run: cargo test --locked -p gamelog-desktop
+      - name: Install vpk
+        run: |
+          dotnet tool install -g vpk --version $env:VPK_VERSION
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:USERPROFILE '.dotnet/tools')
+      - name: Read the release notes from the tag
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p target/dist
+          ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq '.object | [.type, .sha] | @tsv')
+          read -r kind sha <<< "$ref"
+          # A tag without a message of its own has the one of its commit.
+          object=$([[ "$kind" == tag ]] && echo tags || echo commits)
+          gh api "repos/$GITHUB_REPOSITORY/git/$object/$sha" --jq .message > target/dist/notes.md
+      - name: Fetch the last release, to make a smaller update from it
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          vpk download github --repoUrl "https://github.com/$env:GITHUB_REPOSITORY" --token $env:GH_TOKEN --channel win --outputDir target/dist/velopack
+          if ($LASTEXITCODE -ne 0) { Write-Output 'There is no earlier release.' }
+          exit 0
+      - name: Build the app and its installer
+        run: |
+          $options = @{ Installer = $true }
+          if (Test-Path target/dist/notes.md) { $options.ReleaseNotes = 'target/dist/notes.md' }
+          ./packaging/package.ps1 @options
+      - name: Install and uninstall the app
+        run: ./packaging/test-installer.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: gamelog-${{ needs.version.outputs.version }}
+          path: |
+            target/dist/velopack/
+            target/dist/notes.md
+          if-no-files-found: error
+
+  release:
+    name: Release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [version, server, desktop]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: gamelog-${{ needs.version.outputs.version }}
+          path: dist
+      - name: Install vpk
+        run: |
+          dotnet tool install -g vpk --version "$VPK_VERSION"
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+      # A draft until everything is attached: the installed apps read the latest release, and half
+      # of one would break their update.
+      - name: Upload a draft of the release
+        run: |
+          vpk upload github --outputDir dist/velopack --channel win \
+            --repoUrl "https://github.com/$GITHUB_REPOSITORY" --token "$GH_TOKEN" \
+            --tag "$GITHUB_REF_NAME" --releaseName "GameLog $VERSION"
+      - name: Publish it with its notes and checksums
+        run: |
+          (cd dist/velopack && sha256sum -- *-Setup.exe *-Portable.zip *"-$VERSION-"*.nupkg) > SHA256SUMS
+          gh release upload "$GITHUB_REF_NAME" SHA256SUMS --repo "$GITHUB_REPOSITORY"
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --notes-file dist/notes.md --draft=false --latest
