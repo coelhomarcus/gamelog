@@ -130,11 +130,6 @@ pub enum Tab {
 impl Tab {
     pub const ALL: [Self; 4] = [Self::Store, Self::Library, Self::Diary, Self::Accounts];
 
-    /// Its place in [`Self::ALL`].
-    pub fn index(self) -> usize {
-        self as usize
-    }
-
     pub fn label(self) -> &'static str {
         match self {
             Self::Library => "Biblioteca",
@@ -144,39 +139,14 @@ impl Tab {
         }
     }
 
-    /// The pages its menu offers. The first one is where the tab starts.
-    pub fn pages(self) -> &'static [(&'static str, Route)] {
-        match self {
-            Self::Library => &[
-                ("Página inicial", Route::Home),
-                ("Instalados", Route::Installed),
-                ("Downloads", Route::Downloads),
-            ],
-            Self::Store => &[
-                ("Steam", Route::Shop(Store::Steam)),
-                ("JAST Store", Route::Shop(Store::Jast)),
-                ("Para você", Route::ForYou),
-                ("Desejados", Route::Wishlist),
-                ("Lançamentos", Route::Upcoming),
-            ],
-            Self::Diary => &[
-                ("Atividade", Route::Activity),
-                ("Todos os jogos", Route::Catalogue),
-                ("Backlog", Route::Shelf(Shelf::Backlog)),
-                ("Zerados", Route::Finished(Period::Every)),
-                ("Estatísticas", Route::Stats),
-            ],
-            Self::Accounts => &[
-                ("Steam", Route::Platform(Platform::Steam)),
-                ("PlayStation", Route::Platform(Platform::Playstation)),
-                ("VNDB", Route::Platform(Platform::Vndb)),
-                ("JAST Store", Route::Platform(Platform::Jast)),
-            ],
-        }
-    }
-
+    /// The page it opens at.
     pub fn start(self) -> Route {
-        self.pages()[0].1
+        match self {
+            Self::Library => Route::Home,
+            Self::Store => Route::Shop(Store::Steam),
+            Self::Diary => Route::Activity,
+            Self::Accounts => Route::Platform(Platform::Steam),
+        }
     }
 }
 
@@ -326,17 +296,9 @@ mod tests {
     }
 
     #[test]
-    fn every_page_of_a_menu_belongs_to_its_tab() {
+    fn a_tab_starts_at_a_page_of_its_own() {
         for tab in Tab::ALL {
-            assert!(tab.pages().iter().all(|(_, page)| page.tab() == Some(tab)));
-        }
-    }
-
-    #[test]
-    fn the_menu_of_the_store_tab_has_every_store() {
-        for store in Store::ALL {
-            let pages = Tab::Store.pages();
-            assert!(pages.iter().any(|(_, page)| *page == Route::Shop(store)));
+            assert_eq!(tab.start().tab(), Some(tab));
         }
     }
 }
