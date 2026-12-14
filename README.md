@@ -24,10 +24,10 @@ this computer: no account, no server, no cloud.
 
 The tab at the top decides what the sidebar lists:
 
-- **Loja**: the stores, each on a page of its own: the best sellers, deals, releases and free games
-  of Steam, and the highlights of JAST Store, without the games you already have. Beside them, your
-  wishlists of Steam, PlayStation and VNDB, what is on sale in them, what comes out soon and what
-  friends are playing.
+- **Loja**: the stores, each on a page of its own: the best sellers, releases, deals, most awaited
+  and free games of Steam, and the highlights of JAST Store, without the games you already have.
+  Beside them, your wishlists of Steam, PlayStation and VNDB, what is on sale in them, what comes
+  out soon and what friends are playing.
 - **Biblioteca**: what this computer plays: the games it starts, from Steam, JAST Store or any
   program or emulator you choose, and those your accounts can install.
 - **Diário**: your catalogue. Every game by shelf (playing, backlog, paused, dropped), what was
@@ -59,14 +59,14 @@ your catalogue and settings.
 | ------------------------ | ---------------------------------------------- |
 | The catalogue            | `%APPDATA%\Uroboros\uroboros.db` (SQLite)      |
 | Daily copies of it       | `%APPDATA%\Uroboros\backups` (the last 14)     |
-| How each game opens      | `%APPDATA%\Uroboros\config.json`               |
+| Theme, how games open    | `%APPDATA%\Uroboros\config.json`               |
 | Keys of the integrations | Windows Credential Manager                     |
 | Covers and icons         | `%LOCALAPPDATA%\Uroboros`                      |
 
 - **Configurações > Integrações** has one section per service, with where to get each key. Every
   integration is optional: one without its key is simply off.
 - **Configurações > Backup** saves the whole catalogue as JSON and restores it. The app also saves a
-  copy by itself once a day and before every restore.
+  copy by itself once a day, and before and after every restore.
 
 ### Coming from GameLog
 
