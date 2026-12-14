@@ -684,14 +684,13 @@ pub fn system_tag(system: impl Into<SharedString>) -> Div {
     }
 }
 
-/// The logo of a platform, in the colour of the text. Simple Icons has none for VNDB
-/// and JAST Store.
+/// The logo of a platform, in the colour of the text. VNDB has none.
 pub fn platform_icon(platform: Platform) -> Icon {
     let logo: &[u8] = match platform {
         Platform::Steam => include_bytes!("../assets/platforms/steam.svg"),
         Platform::Playstation => include_bytes!("../assets/platforms/playstation.svg"),
         Platform::Vndb => return Icon::new(IconName::BookOpen),
-        Platform::Jast => return Icon::new(IconName::ShoppingBag),
+        Platform::Jast => include_bytes!("../assets/platforms/jast.svg"),
     };
     Icon::empty().data(logo)
 }

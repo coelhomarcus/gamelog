@@ -63,7 +63,8 @@ crates/
     assets/              `logo.svg` and `logo_24.svg`, pixel art of 16 and 24 pixels, and the
                          `icon.ico` made from them by `examples/render_icon.rs`.
                          `systems/` has the icons we drew for the consoles, `platforms/` the logos of
-                         the accounts (from Simple Icons, CC0), `fonts/` Figtree and its licence.
+                         the accounts (from Simple Icons, CC0, and that of JAST Store from its site),
+                         `fonts/` Figtree and its licence.
 packaging/   `package.ps1` builds the app as it is distributed and packs its installer with Velopack;
              `test-installer.ps1` installs and uninstalls it, only in the CI.
 .github/     `workflows/build.yml`: checks every push to `main`, and publishes the tags `vX.Y.Z`. Lint
