@@ -100,6 +100,11 @@ impl Playing {
         })
     }
 
+    /// The games opening, running or closing.
+    pub fn open(&self) -> impl Iterator<Item = Played> {
+        self.stages.keys().copied()
+    }
+
     /// Takes in the games with a process `now`. Answers whether any changed.
     pub fn saw(&mut self, found: &HashSet<Played>, now: Instant) -> bool {
         let mut changed = false;
@@ -243,18 +248,18 @@ fn force(game: Played, window: &mut Window, cx: &mut App) {
 /// Ends the processes of a game with `how`, and calls `still_open` if any is left after `wait`.
 fn end(
     game: Played,
-    how: fn(&sessions::Watch),
+    how: fn(&sessions::Watch, Played),
     wait: Duration,
     still_open: impl FnOnce(String, &mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
     let state = AppState::get(cx);
-    let watch = state.watched().only(game);
+    let watch = state.watched();
     let name = state.name_of(game).unwrap_or_default();
     set(game, Stage::Closing, cx);
     let asked = AppState::get(cx).playing.stages.get(&game).copied();
-    let ended = runtime().spawn_blocking(move || how(&watch));
+    let ended = runtime().spawn_blocking(move || how(&watch, game));
     window
         .spawn(cx, async move |cx| {
             ended.await.ok();

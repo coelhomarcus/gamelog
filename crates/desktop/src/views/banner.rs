@@ -265,19 +265,10 @@ fn resume(state: &AppState) -> Option<Slide> {
         .filter(|game| state.can_play(game.id))
         .filter_map(|game| Some((game, state.last_played(game.id)?)))
         .max_by_key(|(_, last)| *last)?;
-    let measured: i64 = (state.sessions_of(game.id))
-        .map(|session| session.data.minutes())
-        .sum();
-    let minutes = match measured {
-        0 => (state.platform_games_of(game.id))
-            .map(|linked| linked.playtime_minutes)
-            .sum(),
-        measured => measured,
-    };
     Some(Slide {
         game: game.clone(),
         kind: SlideKind::Resume {
-            minutes,
+            minutes: state.minutes_played(game.id),
             last,
             running: state.playing_since(game.id),
         },
@@ -293,10 +284,7 @@ fn others(state: &AppState, resumed: Option<i64>) -> Vec<Slide> {
         .map(|game| Slide {
             game: game.clone(),
             kind: SlideKind::Ongoing {
-                minutes: state
-                    .platform_games_of(game.id)
-                    .map(|linked| linked.playtime_minutes)
-                    .sum(),
+                minutes: state.minutes_played(game.id),
             },
         })
         .collect();

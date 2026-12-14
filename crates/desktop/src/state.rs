@@ -1,7 +1,7 @@
 //! The in-memory copy of the library and the actions shared by every screen.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     env,
     path::PathBuf,
     time::{Duration, Instant},
@@ -198,6 +198,11 @@ impl AppState {
     pub fn init(cx: &mut App) {
         let config = Config::load();
         theme::apply(config.theme, cx);
+        let journal = Journal::load();
+        // A game still open from the last time is followed on.
+        let launched = (journal.launched.iter())
+            .map(|(game_id, launched)| (Played::Game(*game_id), *launched))
+            .collect();
         let state = cx.new(|_| Self {
             config,
             phase: Phase::Loading,
@@ -221,10 +226,10 @@ impl AppState {
             trending: None,
             shelves: HashMap::new(),
             installed: InstalledGames::new(),
-            journal: Journal::load(),
+            journal,
             downloads: Downloads::load(),
             playing: Playing::default(),
-            launched: Vec::new(),
+            launched,
             journal_kept: Instant::now(),
             sending_sessions: false,
             pending_play: None,
@@ -915,11 +920,15 @@ impl AppState {
 
     /// Where the processes of the games this computer can start come from.
     pub fn watched(&self) -> Watch {
+        // What the journal has running may have been open before the app was.
+        let ongoing = self.journal.running.keys().map(|id| Played::Game(*id));
         let mut watch = Watch {
             launched: self.launched.clone(),
+            open: self.playing.open().chain(ongoing).collect(),
             ..Watch::default()
         };
-        let mut catalogued = HashSet::new();
+        // Two games may know the same Steam app: it is of the one open, or of the first.
+        let mut catalogued: BTreeMap<i64, (Played, PathBuf)> = BTreeMap::new();
         for game in &self.library.games {
             let played = Played::Game(game.id);
             match self.launch_path(game.id) {
@@ -937,15 +946,19 @@ impl AppState {
                 Some(_) => {}
                 None => {
                     if let Some(installed) = self.installed_of(game.id) {
-                        catalogued.insert(installed.app_id);
-                        watch.dirs.push((played, installed.dir.clone()));
+                        let owner = || (played, installed.dir.clone());
+                        let known = catalogued.entry(installed.app_id).or_insert_with(owner);
+                        if watch.open.contains(&played) && !watch.open.contains(&known.0) {
+                            *known = owner();
+                        }
                     }
                 }
             }
         }
         // Out of the catalogue there is no session to measure, but there is a button to follow.
-        let apps = (self.installed.values()).filter(|app| !catalogued.contains(&app.app_id));
+        let apps = (self.installed.values()).filter(|app| !catalogued.contains_key(&app.app_id));
         (watch.dirs).extend(apps.map(|app| (Played::App(app.app_id), app.dir.clone())));
+        watch.dirs.extend(catalogued.into_values());
         for (item, program) in self.downloads.programs() {
             let played = self.played_download(item);
             if matches!(played, Played::Download(_)) {
@@ -968,8 +981,16 @@ impl AppState {
         });
         let before = self.journal.clone();
         let started = self.journal.saw(&games.collect(), Utc::now());
+        self.journal.launched = (self.launched.iter())
+            .filter_map(|(game, launched)| match game {
+                Played::Game(id) => Some((*id, *launched)),
+                Played::App(_) | Played::Download(_) => None,
+            })
+            .collect();
         let same_games = before.running.keys().eq(self.journal.running.keys());
-        let is_news = !same_games || before.unsent != self.journal.unsent;
+        let is_news = !same_games
+            || before.unsent != self.journal.unsent
+            || before.launched != self.journal.launched;
         // Every look moves the end of what runs, which is not worth a write and a redraw each time.
         if !is_news && (self.journal == before || self.journal_kept.elapsed() < sessions::KEEP) {
             return;
@@ -1055,6 +1076,7 @@ impl AppState {
         let launched = Launched {
             pid,
             started_at: None,
+            is_restored: false,
         };
         self.launched.push((game, launched));
     }
@@ -1308,6 +1330,18 @@ impl AppState {
 
     pub fn sessions_of(&self, game_id: i64) -> impl Iterator<Item = &PlaySession> {
         self.index.sessions_of(&self.library, game_id)
+    }
+
+    /// The minutes the user played a game, wherever they are counted. Steam also counts the sessions
+    /// measured here, so adding the two would count them twice.
+    pub fn minutes_played(&self, game_id: i64) -> i64 {
+        let here: i64 = (self.sessions_of(game_id))
+            .map(|session| session.data.minutes())
+            .sum();
+        let on_accounts: i64 = (self.platform_games_of(game_id))
+            .map(|game| game.playtime_minutes)
+            .sum();
+        here.max(on_accounts)
     }
 
     /// [`Self::start_of`] without building the answer, for filters that ask it of every game.

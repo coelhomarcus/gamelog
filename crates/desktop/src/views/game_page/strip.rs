@@ -29,12 +29,7 @@ pub(super) fn strip(
             None => format::date(date),
         }
     });
-    let here: i64 = (state.sessions_of(id))
-        .map(|session| session.data.minutes())
-        .sum();
-    // Steam also counts the sessions measured here, so adding both would count them twice.
-    let on_accounts: i64 = accounts.iter().map(|game| game.playtime_minutes).sum();
-    let played = here.max(on_accounts);
+    let played = state.minutes_played(id);
     let played = (played > 0).then(|| format::minutes(played));
     let achievements = match state.achievements.get(&id) {
         // Of the accounts with the game, the one where the user got further.
