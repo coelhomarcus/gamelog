@@ -21,9 +21,7 @@ use crate::{
         section::{Section, sections},
         tiles::{self, Display, GRID_GAP, PAGE_PADDING, Tile},
     },
-    widgets::{
-        ICON_BUTTON, Shape, empty_state, icon_only, page_header, placeholder, platform_icon,
-    },
+    widgets::{ICON_BUTTON, Shape, empty_state, icon_only, placeholder, platform_header},
 };
 
 const TRENDING: &str = "trending";
@@ -72,37 +70,20 @@ impl ShopView {
     fn header(&self) -> impl IntoElement + use<> {
         let store = self.store;
         let name = format::platform(store.platform());
-        h_flex()
-            .flex_none()
-            .px(PAGE_PADDING)
-            .py_4()
-            .gap_4()
-            .border_b_1()
-            .border_color(color(theme::BORDER))
-            .child(
-                h_flex()
-                    .flex_none()
-                    .size(px(48.))
-                    .justify_center()
-                    .rounded(theme::RADIUS_LG)
-                    .bg(color(theme::RAISED))
-                    .text_color(color(theme::STRONG))
-                    .child(platform_icon(store.platform()).size(px(28.))),
-            )
-            .child(
-                page_header(
-                    name,
-                    format!("O que a {name} vende, sem os jogos que você já tem"),
-                )
-                .flex_1()
-                .min_w_0(),
-            )
-            .child(
-                Button::new("site")
-                    .icon(IconName::ExternalLink)
-                    .label("Abrir no site")
-                    .on_click(move |_, _, cx| cx.open_url(site(store))),
-            )
+        platform_header(
+            store.platform(),
+            format!("O que a {name} vende, sem os jogos que você já tem"),
+        )
+        .px(PAGE_PADDING)
+        .py_4()
+        .border_b_1()
+        .border_color(color(theme::BORDER))
+        .child(
+            Button::new("site")
+                .icon(IconName::ExternalLink)
+                .label("Abrir no site")
+                .on_click(move |_, _, cx| cx.open_url(site(store))),
+        )
     }
 
     fn lines(&self, shelves: &[StoreShelf], state: &AppState) -> Vec<Line> {

@@ -695,7 +695,7 @@ pub fn platform_icon(platform: Platform) -> Icon {
     Icon::empty().data(logo)
 }
 
-/// The icon of a page, the same in the sidebar and in the menu of its tab.
+/// The icon of a page in the sidebar.
 pub fn page_icon(page: Route) -> Icon {
     Icon::new(match page {
         Route::Shop(store) => return platform_icon(store.platform()),
@@ -838,6 +838,28 @@ pub fn page_header(title: impl Into<SharedString>, subtitle: impl Into<SharedStr
             )
             .child(div().text_color(color(theme::MUTED)).child(subtitle.into())),
     )
+}
+
+/// The header of a page about one account or store, after its logo.
+pub fn platform_header(platform: Platform, subtitle: impl Into<SharedString>) -> Div {
+    h_flex()
+        .flex_none()
+        .gap_4()
+        .child(
+            h_flex()
+                .flex_none()
+                .size(px(48.))
+                .justify_center()
+                .rounded(theme::RADIUS_LG)
+                .bg(color(theme::RAISED))
+                .text_color(color(theme::STRONG))
+                .child(platform_icon(platform).size(px(28.))),
+        )
+        .child(
+            page_header(format::platform(platform), subtitle)
+                .flex_1()
+                .min_w_0(),
+        )
 }
 
 /// The title of a dialog about one game: what is being done, over the name of the game. The name

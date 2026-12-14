@@ -29,8 +29,8 @@ use crate::{
         wish_dialog,
     },
     widgets::{
-        ICON_BUTTON, Shape, artwork, choice, choices, empty_state, icon_only, layout_toggle,
-        page_header, panel, system_tag, toggle, toolbar,
+        ICON_BUTTON, Shape, artwork, choice, choices, empty_state, icon_only, layout_toggle, panel,
+        platform_header, system_tag, toggle, toolbar,
     },
 };
 
@@ -302,8 +302,8 @@ impl Render for PlatformView {
             .pt_6()
             .gap_5()
             .child(
-                page_header(
-                    format::platform(self.platform),
+                platform_header(
+                    self.platform,
                     match self.platform {
                         Platform::Vndb => {
                             "Sua lista de visual novels. Só entra no catálogo o que você adicionar."
