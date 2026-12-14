@@ -4,6 +4,7 @@ mod deepl;
 mod hltb;
 mod igdb;
 mod iidb;
+mod jast;
 mod playstation;
 mod steam;
 mod steamgriddb;
@@ -16,10 +17,11 @@ use std::{
 
 use gamelog_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, AchievementSet, Artwork,
-    ArtworkGame, ArtworkKind, ArtworkSource, FriendOwner, FriendsProblem, IntegrationStatus,
-    Platform, PlatformGame, Provider, SearchResult, Showcase, StorePrice, TimeToBeat, TrendingGame,
+    ArtworkGame, ArtworkKind, ArtworkSource, DownloadLink, FriendOwner, FriendsProblem,
+    IntegrationStatus, Platform, PlatformGame, Provider, SearchResult, Showcase, StoreFile,
+    StoreFileId, StorePrice, TimeToBeat, TrendingGame,
 };
-use reqwest::{Client, RequestBuilder, StatusCode, redirect};
+use reqwest::{Client, RequestBuilder, Response, StatusCode, redirect};
 use serde::de::DeserializeOwned;
 use tokio::sync::Mutex;
 
@@ -66,6 +68,7 @@ pub struct Endpoints {
     /// Says which account the PlayStation sign-in belongs to.
     pub psn_account: String,
     pub psn_store: String,
+    pub jast: String,
     pub steamgriddb: String,
     pub iidb: String,
     pub hltb: String,
@@ -85,6 +88,7 @@ impl Default for Endpoints {
             psn_api: "https://m.np.playstation.com/api".into(),
             psn_account: "https://dms.api.playstation.com/api".into(),
             psn_store: "https://web.np.playstation.com/api/graphql/v1".into(),
+            jast: "https://app.jaststore.com/api/v2".into(),
             steamgriddb: "https://www.steamgriddb.com/api/v2".into(),
             iidb: "https://iidb-api.iisu.network/api/v1".into(),
             hltb: "https://howlongtobeat.com".into(),
@@ -106,6 +110,7 @@ impl Endpoints {
             psn_api: format!("{base}/psn_api"),
             psn_account: format!("{base}/psn_account"),
             psn_store: format!("{base}/psn_store"),
+            jast: format!("{base}/jast"),
             steamgriddb: format!("{base}/steamgriddb"),
             iidb: format!("{base}/iidb"),
             hltb: format!("{base}/hltb"),
@@ -150,6 +155,7 @@ pub struct Integrations {
     vndb: vndb::Vndb,
     steam: steam::Steam,
     playstation: playstation::PlayStation,
+    jast: jast::Jast,
     steamgriddb: steamgriddb::SteamGridDb,
     iidb: iidb::Iidb,
     hltb: hltb::Hltb,
@@ -195,6 +201,7 @@ impl Integrations {
                 endpoints.psn_store,
                 credentials.playstation,
             ),
+            jast: jast::Jast::new(http.clone(), endpoints.jast, credentials.jast),
             steamgriddb: steamgriddb::SteamGridDb::new(
                 http.clone(),
                 endpoints.steamgriddb,
@@ -215,6 +222,7 @@ impl Integrations {
             steam: self.steam.is_configured(),
             playstation: self.playstation.is_configured(),
             playstation_expired: self.playstation.is_refused(),
+            jast: self.jast.is_configured(),
             steamgriddb: self.steamgriddb.is_configured(),
             iidb: self.iidb.is_configured(),
             deepl: self.deepl.is_configured(),
@@ -240,7 +248,18 @@ impl Integrations {
             Platform::Steam => self.steam.account_games().await,
             Platform::Playstation => self.playstation.account_games().await,
             Platform::Vndb => self.vndb.account_games().await.map(AccountGames::from),
+            Platform::Jast => self.jast.account_games().await.map(AccountGames::from),
         }
+    }
+
+    /// The files of a game bought on JAST Store that run on Windows.
+    pub async fn jast_files(&self, game_id: i64) -> Result<Vec<StoreFile>> {
+        self.jast.files(game_id).await
+    }
+
+    /// Where to download one of them from, for a while.
+    pub async fn jast_link(&self, file: StoreFileId) -> Result<DownloadLink> {
+        self.jast.link(file).await
     }
 
     /// Games of an image source that may be the one searched for.
@@ -449,7 +468,7 @@ impl Integrations {
                     Err(_) => continue,
                 },
                 Platform::Playstation => self.playstation.trophies(game).await,
-                Platform::Vndb => continue,
+                Platform::Vndb | Platform::Jast => continue,
             };
             match result {
                 Ok(achievements) if achievements.is_empty() => {}
@@ -502,6 +521,13 @@ async fn fetch_known<T: DeserializeOwned>(
     request: RequestBuilder,
 ) -> Result<Option<T>> {
     let response = request.send().await.map_err(|e| Error::http(provider, e))?;
+    read_known(provider, response).await
+}
+
+async fn read_known<T: DeserializeOwned>(
+    provider: &'static str,
+    response: Response,
+) -> Result<Option<T>> {
     let status = response.status();
     if status == StatusCode::NOT_FOUND {
         return Ok(None);

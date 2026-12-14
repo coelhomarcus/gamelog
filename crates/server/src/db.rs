@@ -908,6 +908,7 @@ async fn lock_account(connection: &mut PgConnection, platform: Platform) -> Resu
         Platform::Steam => 1,
         Platform::Playstation => 2,
         Platform::Vndb => 3,
+        Platform::Jast => 4,
     };
     sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
         .bind(ACCOUNT_LOCKS)

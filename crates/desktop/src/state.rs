@@ -601,6 +601,7 @@ impl AppState {
             Platform::Steam => self.integrations.steam,
             Platform::Playstation => self.integrations.playstation,
             Platform::Vndb => self.integrations.vndb,
+            Platform::Jast => self.integrations.jast,
         }
     }
 

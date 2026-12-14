@@ -33,7 +33,7 @@ pub async fn of_account_game(integrations: &Integrations, game: &PlatformGame) -
         title: game.name.clone(),
         platform: Some(match game.platform {
             Platform::Playstation => game.system.clone().unwrap_or_else(|| "PS5".into()),
-            Platform::Steam | Platform::Vndb => "PC".into(),
+            Platform::Steam | Platform::Vndb | Platform::Jast => "PC".into(),
         }),
         ..GameInput::default()
     };
@@ -64,6 +64,8 @@ fn source_of(game: &PlatformGame) -> Option<ShowcaseSource> {
         Platform::Playstation => {
             (game.list == AccountList::Wishlist).then(|| ShowcaseSource::Playstation(id.clone()))
         }
+        // Its titles are enough to find the game elsewhere, with more to see.
+        Platform::Jast => None,
     }
 }
 

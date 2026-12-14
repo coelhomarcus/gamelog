@@ -101,6 +101,7 @@ pub fn platform(platform: Platform) -> &'static str {
         Platform::Steam => "Steam",
         Platform::Playstation => "PlayStation",
         Platform::Vndb => "VNDB",
+        Platform::Jast => "JAST Store",
     }
 }
 

@@ -129,6 +129,7 @@ pub struct Shell {
     steam: Entity<PlatformView>,
     playstation: Entity<PlatformView>,
     vndb: Entity<PlatformView>,
+    jast: Entity<PlatformView>,
     stats: Entity<StatsView>,
     settings: Entity<SettingsView>,
     friends: Entity<FriendsBar>,
@@ -164,6 +165,7 @@ impl Shell {
             steam: cx.new(|cx| PlatformView::new(Platform::Steam, window, cx)),
             playstation: cx.new(|cx| PlatformView::new(Platform::Playstation, window, cx)),
             vndb: cx.new(|cx| PlatformView::new(Platform::Vndb, window, cx)),
+            jast: cx.new(|cx| PlatformView::new(Platform::Jast, window, cx)),
             stats: cx.new(|_| StatsView::default()),
             settings: cx.new(|cx| SettingsView::new(window, cx)),
             friends: cx.new(|_| FriendsBar::default()),
@@ -338,6 +340,7 @@ impl Shell {
             account(Platform::Steam),
             account(Platform::Playstation),
             account(Platform::Vndb),
+            account(Platform::Jast),
         ];
         let collection = [
             nav_item(
@@ -501,6 +504,7 @@ impl Shell {
                 Route::Search => self.search.clone().into_any_element(),
                 Route::Platform(Platform::Steam) => self.steam.clone().into_any_element(),
                 Route::Platform(Platform::Vndb) => self.vndb.clone().into_any_element(),
+                Route::Platform(Platform::Jast) => self.jast.clone().into_any_element(),
                 Route::Platform(Platform::Playstation) => {
                     self.playstation.clone().into_any_element()
                 }

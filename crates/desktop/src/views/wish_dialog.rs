@@ -125,7 +125,9 @@ fn show(shown: Shown, window: &mut Window, cx: &mut App) {
 fn steam_app_of(game: &PlatformGame, state: &AppState) -> Option<i64> {
     match game.platform {
         Platform::Steam => game.external_id.parse().ok(),
-        Platform::Playstation | Platform::Vndb => state.steam_app_of(game.game_id?),
+        Platform::Playstation | Platform::Vndb | Platform::Jast => {
+            state.steam_app_of(game.game_id?)
+        }
     }
 }
 
@@ -277,6 +279,7 @@ impl WishDialog {
                         Platform::Steam => "Sem preço na Steam agora".to_owned(),
                         Platform::Playstation => "Na sua wishlist da PlayStation".to_owned(),
                         Platform::Vndb => "Na sua wishlist do VNDB".to_owned(),
+                        Platform::Jast => "Na sua wishlist da JAST Store".to_owned(),
                     },
                 )
             }
@@ -315,8 +318,9 @@ impl WishDialog {
                         "Abrir no VNDB",
                         format!("https://vndb.org/{}", game.external_id),
                     )),
-                    // The wishlist mixes two kinds of id, each with an address of its own.
-                    Platform::Playstation => None,
+                    // The wishlist mixes two kinds of id, each with an address of its own, and the
+                    // pages of JAST Store go by a code it does not give with the games.
+                    Platform::Playstation | Platform::Jast => None,
                 },
                 Some(game.clone()),
             ),

@@ -615,6 +615,14 @@ fn integrations(cx: &App) -> impl IntoElement + use<> {
             expired: status.playstation_expired,
         },
         Integration {
+            name: "JAST Store",
+            purpose: "Os jogos que você comprou",
+            setup: "Defina JAST_EMAIL e JAST_PASSWORD, os mesmos com que você entra na loja. Ela não oferece outra forma de acesso.",
+            link: Some(("Abrir a JAST Store", "https://jaststore.com")),
+            active: status.jast,
+            expired: false,
+        },
+        Integration {
             name: "SteamGridDB",
             purpose: "Capas e banners alternativos",
             setup: "Defina STEAMGRIDDB_API_KEY.",

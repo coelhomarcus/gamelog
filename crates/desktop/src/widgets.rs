@@ -29,7 +29,7 @@ use crate::{
 /// shape of what it shows instead of cropping everything into one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shape {
-    /// Box art, used by the catalogue and by VNDB. 3:4, like the covers of IGDB.
+    /// Box art, used by the catalogue, VNDB and JAST Store. 3:4, like the covers of IGDB.
     Portrait,
     /// PlayStation.
     Square,
@@ -42,7 +42,7 @@ impl Shape {
         match platform {
             Platform::Steam => Self::Wide,
             Platform::Playstation => Self::Square,
-            Platform::Vndb => Self::Portrait,
+            Platform::Vndb | Platform::Jast => Self::Portrait,
         }
     }
 
@@ -659,12 +659,14 @@ pub fn system_tag(system: impl Into<SharedString>) -> Div {
     }
 }
 
-/// The logo of a platform, in the colour of the text. Simple Icons has none for VNDB.
+/// The logo of a platform, in the colour of the text. Simple Icons has none for VNDB
+/// and JAST Store.
 pub fn platform_icon(platform: Platform) -> Icon {
     let logo: &[u8] = match platform {
         Platform::Steam => include_bytes!("../assets/platforms/steam.svg"),
         Platform::Playstation => include_bytes!("../assets/platforms/playstation.svg"),
         Platform::Vndb => return Icon::new(IconName::BookOpen),
+        Platform::Jast => return Icon::new(IconName::ShoppingBag),
     };
     Icon::empty().data(logo)
 }

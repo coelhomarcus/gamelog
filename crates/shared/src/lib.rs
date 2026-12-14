@@ -131,16 +131,19 @@ pub enum Platform {
     Steam,
     Playstation,
     Vndb,
+    /// JAST Store, once JAST USA: visual novels sold as files to download.
+    Jast,
 }
 
 impl Platform {
-    pub const ALL: [Self; 3] = [Self::Steam, Self::Playstation, Self::Vndb];
+    pub const ALL: [Self; 4] = [Self::Steam, Self::Playstation, Self::Vndb, Self::Jast];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Steam => "steam",
             Self::Playstation => "playstation",
             Self::Vndb => "vndb",
+            Self::Jast => "jast",
         }
     }
 
@@ -192,8 +195,8 @@ impl AccountList {
     }
 }
 
-/// A game reported by an account: Steam, PlayStation or VNDB. It is not part of the catalogue until the user
-/// adds it, at which point `game_id` points to the catalogue entry.
+/// A game reported by an account: Steam, PlayStation, VNDB or JAST Store. It is not part of the
+/// catalogue until the user adds it, at which point `game_id` points to the catalogue entry.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlatformGame {
     pub platform: Platform,
@@ -683,6 +686,8 @@ pub struct IntegrationStatus {
     /// Sony refused the last sign-in, so `PSN_NPSSO` is wrong or has expired.
     #[serde(default)]
     pub playstation_expired: bool,
+    #[serde(default)]
+    pub jast: bool,
     pub steamgriddb: bool,
     #[serde(default)]
     pub iidb: bool,
@@ -700,6 +705,40 @@ pub struct SyncReport {
     /// Why the games lent by the Steam family could not be read. The previous ones were kept.
     #[serde(default)]
     pub family_error: Option<String>,
+}
+
+/// What a file of a store is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StoreFileKind {
+    Game,
+    Patch,
+    /// Soundtracks, artbooks, wallpapers.
+    Extra,
+}
+
+/// One file the user may download of a game they own on JAST Store.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoreFile {
+    pub kind: StoreFileKind,
+    #[serde(flatten)]
+    pub id: StoreFileId,
+    /// As the store names it.
+    pub label: String,
+    pub version: Option<String>,
+}
+
+/// How JAST Store knows a file. Both ids are needed to ask for its address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct StoreFileId {
+    pub game_id: i64,
+    pub link_id: i64,
+}
+
+/// Where a file can be downloaded from. Signed by the store, so it only works for a while.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DownloadLink {
+    pub url: String,
 }
 
 /// Why IGDB relates two games, the closest first.

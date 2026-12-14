@@ -24,6 +24,23 @@ pub async fn auto_match(
     integrations: &Integrations,
     game: &GameInput,
 ) -> Result<Option<SearchResult>> {
+    find(integrations, game, false).await
+}
+
+/// Like [`auto_match`], for a game known to be a visual novel: VNDB knows more of them than the
+/// others, so it is asked first.
+pub async fn match_visual_novel(
+    integrations: &Integrations,
+    game: &GameInput,
+) -> Result<Option<SearchResult>> {
+    find(integrations, game, true).await
+}
+
+async fn find(
+    integrations: &Integrations,
+    game: &GameInput,
+    is_visual_novel: bool,
+) -> Result<Option<SearchResult>> {
     let system = game.platform.as_deref().unwrap_or("PC");
     let mut providers = Vec::new();
     if integrations.status().igdb {
@@ -32,7 +49,11 @@ pub async fn auto_match(
     if STEAM_ERA_SYSTEMS.contains(&system) {
         providers.push(Provider::Steam);
     }
-    providers.push(Provider::Vndb);
+    if is_visual_novel {
+        providers.insert(0, Provider::Vndb);
+    } else {
+        providers.push(Provider::Vndb);
+    }
 
     let query = split_year(&game.title).0;
     let (mut answered, mut last_error) = (false, None);
@@ -254,7 +275,7 @@ fn known_id(platform: Platform, game: &GameInput) -> Option<String> {
     match platform {
         Platform::Steam => game.steam_app_id.map(|id| id.to_string()),
         Platform::Vndb => game.vndb_id.clone(),
-        Platform::Playstation => None,
+        Platform::Playstation | Platform::Jast => None,
     }
 }
 
@@ -265,7 +286,7 @@ fn may_be(item: &PlatformGame, game: &GameInput) -> bool {
         return false;
     }
     // "God of War" on the PS2 is not the one Steam sells.
-    item.platform == Platform::Vndb
+    matches!(item.platform, Platform::Vndb | Platform::Jast)
         || game.platform.is_none()
         || game.platform == item.system
         || game

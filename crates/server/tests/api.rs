@@ -10,8 +10,8 @@ use axum::{
 };
 use gamelog_server::{
     config::{
-        Credentials, IgdbCredentials, PlayStationCredentials, SteamCredentials, VndbAccount,
-        database_options,
+        Credentials, IgdbCredentials, JastAccount, PlayStationCredentials, SteamCredentials,
+        VndbAccount, database_options,
     },
     db::Db,
     integrations::{Endpoints, Integrations},
@@ -20,10 +20,10 @@ use gamelog_server::{
 };
 use gamelog_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, Artwork, ArtworkGame, Backup,
-    DatePrecision, FinishedEntry, FriendOwner, FriendsProblem, Game, GameStatus, IntegrationStatus,
-    Kinship, Library, MatchReport, Platform, PlatformGame, PlaySession, Presence, Recommendation,
-    SearchResult, Showcase, SimilarGame, StorePrice, SyncReport, TimeSource, TimeToBeat,
-    Translation, TrendingGame, TrophyGrade,
+    DatePrecision, DownloadLink, FinishedEntry, FriendOwner, FriendsProblem, Game, GameStatus,
+    IntegrationStatus, Kinship, Library, MatchReport, Platform, PlatformGame, PlaySession,
+    Presence, Recommendation, SearchResult, Showcase, SimilarGame, StoreFile, StoreFileKind,
+    StorePrice, SyncReport, TimeSource, TimeToBeat, Translation, TrendingGame, TrophyGrade,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -61,6 +61,10 @@ impl TestApp {
             playstation: Some(PlayStationCredentials {
                 npsso: "npsso-value".into(),
                 locale: "pt-BR".into(),
+            }),
+            jast: Some(JastAccount {
+                email: "reader@example.com".into(),
+                password: "jast-password".into(),
             }),
             steamgriddb_key: Some("sgdb-key".into()),
             iidb_key: Some("iidb-key".into()),
@@ -2678,4 +2682,210 @@ async fn keeps_nothing_when_the_translation_fails() {
     let (status, reply) = app.send(Method::POST, uri, body.into()).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(String::from_utf8_lossy(&reply).contains("DeepL is not configured"));
+}
+
+/// An account of JAST Store whose first token expires at once, as after a long time idle.
+async fn mock_jast(app: &TestApp) {
+    let sign_in = || {
+        Mock::given(method("POST"))
+            .and(path("/jast/shop/customers/token"))
+            .and(body_partial_json(
+                json!({ "email": "reader@example.com", "password": "jast-password" }),
+            ))
+    };
+    sign_in()
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "token": "stale" })))
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&app.providers)
+        .await;
+    sign_in()
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "token": "fresh" })))
+        .expect(1)
+        .mount(&app.providers)
+        .await;
+    let games = "/jast/shop/account/user-games";
+    Mock::given(method("GET"))
+        .and(path(games))
+        .and(has_header("Authorization", "Bearer stale"))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&app.providers)
+        .await;
+    let pages = [
+        json!({
+            "products": [
+                {
+                    "game": { "translations": { "ja": { "id": 900 }, "en_US": { "id": 901 } } },
+                    "variant": {
+                        "productName": "Lighthouse of Glass™",
+                        "productCode": "jast001",
+                        "gameId": 79,
+                        "productImages": { "TALL": {
+                            "url": "https://cdn.example/full.jpg",
+                            "matureContent": true,
+                            "thumbnails": { "tall": "https://cdn.example/tall.jpg" },
+                        } },
+                    },
+                },
+                // A figure, which has nothing to download.
+                {
+                    "game": null,
+                    "variant": { "productName": "Figure", "gameId": null, "productImages": [] },
+                },
+            ],
+            "total": 3,
+            "pages": 2,
+        }),
+        json!({
+            "products": [{
+                "game": { "translations": { "ja": { "id": 910 } } },
+                "variant": { "productName": "Yumi no Uta", "gameId": 80, "productImages": [] },
+            }],
+            "total": 3,
+            "pages": 2,
+        }),
+    ];
+    for (index, body) in pages.into_iter().enumerate() {
+        Mock::given(method("GET"))
+            .and(path(games))
+            .and(query_param("page", (index + 1).to_string()))
+            .and(has_header("Authorization", "Bearer fresh"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&app.providers)
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn reads_the_games_of_jast_store_and_their_files() {
+    let app = TestApp::new().await;
+    mock_jast(&app).await;
+    app.mock(
+        "GET",
+        "/jast/shop/account/game-translations/901",
+        json!({
+            "gamePathLinks": [
+                { "gameId": 79, "gameLinkId": 5, "label": "Full game", "platforms": ["Windows"],
+                  "version": "1.02" },
+                { "gameId": 79, "gameLinkId": 6, "label": "Full game", "platforms": ["Mac"],
+                  "version": null },
+            ],
+            "gamePatchLinks": [
+                { "gameId": 79, "gameLinkId": 7, "label": "18+ patch",
+                  "platforms": ["Windows", "Linux"], "version": "" },
+            ],
+            "gameExtraLinks": null,
+        }),
+    )
+    .await;
+    Mock::given(method("POST"))
+        .and(path("/jast/shop/account/user-games/generate-link"))
+        .and(body_partial_json(
+            json!({ "gameId": 79, "gameLinkId": 5, "downloaded": true }),
+        ))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "url": "https://files.example/game.zip?sign=1" })),
+        )
+        .expect(1)
+        .mount(&app.providers)
+        .await;
+
+    // Straight after a start, nothing is known of the account yet.
+    let files: Vec<StoreFile> = app
+        .ok(Method::GET, "/api/jast/games/79/files", Value::Null)
+        .await;
+    let names: Vec<_> = files
+        .iter()
+        .map(|file| (file.kind, file.label.as_str(), file.version.as_deref()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            (StoreFileKind::Game, "Full game", Some("1.02")),
+            (StoreFileKind::Patch, "18+ patch", None),
+        ],
+        "only what runs on Windows"
+    );
+
+    let link: DownloadLink = app
+        .ok(Method::POST, "/api/jast/link", json!(files[0].id))
+        .await;
+    assert_eq!(link.url, "https://files.example/game.zip?sign=1");
+
+    let (status, _) = app
+        .send(Method::GET, "/api/jast/games/4/files", Body::empty())
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let report: SyncReport = app
+        .ok(Method::POST, "/api/platform-games/sync/jast", Value::Null)
+        .await;
+    assert_eq!(report.total, 2);
+    let library = app.library().await;
+    let game = &library.platform_games[0];
+    assert_eq!(
+        (game.platform, game.external_id.as_str(), game.name.as_str()),
+        (Platform::Jast, "79", "Lighthouse of Glass")
+    );
+    assert_eq!(
+        (game.image_url.as_deref(), game.image_explicit),
+        (Some("https://cdn.example/tall.jpg"), true)
+    );
+    assert!(library.games.is_empty() && library.finished.is_empty());
+}
+
+#[tokio::test]
+async fn a_game_of_jast_store_joins_the_catalogue_with_what_vndb_knows() {
+    let app = TestApp::new().await;
+    mock_jast(&app).await;
+    Mock::given(method("POST"))
+        .and(path("/vndb/vn"))
+        .and(body_string_contains("Lighthouse of Glass"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "results": [{
+            "id": "v321",
+            "title": "Lighthouse of Glass",
+            "released": "2015-04-01",
+        }] })),
+        )
+        .mount(&app.providers)
+        .await;
+    let _: SyncReport = app
+        .ok(Method::POST, "/api/platform-games/sync/jast", Value::Null)
+        .await;
+    let add = |id: &str| json!({ "platform": "jast", "external_id": id, "status": "backlog" });
+
+    let known: Game = app
+        .ok(Method::POST, "/api/platform-games/add", add("79"))
+        .await;
+    assert_eq!(known.data.vndb_id.as_deref(), Some("v321"));
+    assert_eq!(known.data.platform.as_deref(), Some("PC"));
+    // VNDB has no cover for it, so the one of the store stands in, flag and all.
+    assert_eq!(
+        (known.data.cover_url.as_deref(), known.data.cover_explicit),
+        (Some("https://cdn.example/tall.jpg"), true)
+    );
+
+    let unknown: Game = app
+        .ok(Method::POST, "/api/platform-games/add", add("80"))
+        .await;
+    assert_eq!(unknown.data.title, "Yumi no Uta");
+    assert_eq!(unknown.data.vndb_id, None);
+}
+
+#[tokio::test]
+async fn says_when_jast_store_refuses_the_sign_in() {
+    let app = TestApp::new().await;
+    Mock::given(method("POST"))
+        .and(path("/jast/shop/customers/token"))
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&app.providers)
+        .await;
+    let uri = "/api/platform-games/sync/jast";
+    let (status, reply) = app.send(Method::POST, uri, Body::empty()).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    let reply = String::from_utf8_lossy(&reply);
+    assert!(reply.contains("JAST_PASSWORD"), "{reply}");
+    assert!(!reply.contains("jast-password"), "{reply}");
 }

@@ -19,6 +19,7 @@ pub struct Credentials {
     pub vndb: Option<VndbAccount>,
     pub steam: Option<SteamCredentials>,
     pub playstation: Option<PlayStationCredentials>,
+    pub jast: Option<JastAccount>,
     pub steamgriddb_key: Option<String>,
     pub iidb_key: Option<String>,
     pub deepl_key: Option<String>,
@@ -46,6 +47,13 @@ pub struct PlayStationCredentials {
     pub npsso: String,
     /// Store of the account, such as `pt-BR`. Each region has its own product ids.
     pub locale: String,
+}
+
+/// JAST Store has no keys for programs: only the sign-in of the user.
+#[derive(Clone)]
+pub struct JastAccount {
+    pub email: String,
+    pub password: String,
 }
 
 #[derive(Clone)]
@@ -83,6 +91,9 @@ impl Config {
                     npsso,
                     locale: var("PSN_LOCALE").unwrap_or_else(|| "pt-BR".into()),
                 }),
+                jast: var("JAST_EMAIL")
+                    .zip(var("JAST_PASSWORD"))
+                    .map(|(email, password)| JastAccount { email, password }),
                 steamgriddb_key: var("STEAMGRIDDB_API_KEY"),
                 iidb_key: var("IIDB_API_KEY"),
                 deepl_key: var("DEEPL_API_KEY"),

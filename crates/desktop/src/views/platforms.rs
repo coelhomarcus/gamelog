@@ -546,6 +546,9 @@ pub fn account_details(game: &PlatformGame) -> Vec<String> {
                 None => "Na wishlist".to_owned(),
             },
         });
+    } else if game.platform == Platform::Jast {
+        // The store does not measure play, so "never played" would be a guess.
+        details.push("Na sua conta".to_owned());
     } else {
         if game.shared {
             details.push("Família Steam".to_owned());

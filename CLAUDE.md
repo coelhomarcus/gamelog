@@ -69,7 +69,7 @@ and what Steam has installed stay on this computer.
    `GameStatus` has no `Finished` variant on purpose: do not add one. `tests/api.rs` guards this rule.
 2. A game may be finished many times (replays, other platforms): one `Game`, many
    `FinishedEntry`.
-3. Account syncs (Steam, PlayStation, VNDB) write only to `platform_games`. A synced game
+3. Account syncs (Steam, PlayStation, VNDB, JAST Store) write only to `platform_games`. A synced game
    enters the catalogue only when the user clicks to add it. `AccountList::Finished` is what
    VNDB says; it may prefill the form for "Zerados", which the user still has to save.
    A sync may link what it recognises without doubt (`matching::recognize`): `game_id` is the
@@ -103,6 +103,7 @@ and what Steam has installed stay on this computer.
 | VNDB         | Metadata, covers, screenshots, user's list | `VNDB_USER`, `VNDB_TOKEN` (list only)        |
 | Steam        | Store search, prices, screenshots, reviews, games, family, wishlist, achievements, friends | `STEAM_API_KEY`, `STEAM_ID` (sync only) |
 | PlayStation  | Games, trophies, wishlist, friends | `PSN_NPSSO` (unofficial API, expires ~60 d)  |
+| JAST Store   | Games bought there and their files | `JAST_EMAIL`, `JAST_PASSWORD` (unofficial API) |
 | SteamGridDB  | Alternative covers, heroes and the icons of desktop shortcuts | `STEAMGRIDDB_API_KEY`                        |
 | iiDB         | Alternative covers and heroes  | `IIDB_API_KEY`                               |
 | HowLongToBeat | Time to beat when IGDB has none | None (private site API, renamed at times)   |

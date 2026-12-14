@@ -13,11 +13,11 @@ use axum::{
 };
 use gamelog_shared::{
     AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame,
-    ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, FinishedEntry, FinishedInput, FriendOwner,
-    Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
-    MatchReport, Platform, PlatformGame, PlaySession, PlaySessionInput, Provider, Recommendation,
-    SearchResult, Showcase, SimilarGame, StorePrice, SyncReport, Translation, TranslationRequest,
-    TrendingGame,
+    ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, DownloadLink, FinishedEntry, FinishedInput,
+    FriendOwner, Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library,
+    LinkPlatformGame, MatchReport, Platform, PlatformGame, PlaySession, PlaySessionInput, Provider,
+    Recommendation, SearchResult, Showcase, SimilarGame, StoreFile, StoreFileId, StorePrice,
+    SyncReport, Translation, TranslationRequest, TrendingGame,
 };
 use serde::Deserialize;
 use subtle::ConstantTimeEq;
@@ -74,6 +74,8 @@ pub fn router(state: AppState) -> Router {
         .route("/platform-games/link", put(link_platform_game))
         .route("/platform-games/showcase", get(platform_game_showcase))
         .route("/platform-games/hidden", put(hide_platform_game))
+        .route("/jast/games/{game_id}/files", get(jast_files))
+        .route("/jast/link", post(jast_link))
         .route("/backup", get(backup))
         .route(
             "/restore",
@@ -467,6 +469,18 @@ async fn add_platform_game(
                         details.apply_to(&mut input);
                     }
                 }
+                Platform::Jast => {
+                    // The store gives neither the description nor the ids other sites know.
+                    if let Ok(Some(details)) =
+                        matching::match_visual_novel(&state.integrations, &input).await
+                    {
+                        details.apply_to(&mut input);
+                    }
+                    if input.cover_url.is_none() {
+                        input.cover_url = found.image_url;
+                        input.cover_explicit = found.image_explicit;
+                    }
+                }
             }
             state.db.create_game(&clean_game(input)?).await?
         }
@@ -481,6 +495,21 @@ async fn add_platform_game(
         })
         .await?;
     Ok(Json(game))
+}
+
+async fn jast_files(
+    State(state): State<AppState>,
+    Path(game_id): Path<i64>,
+) -> Result<Json<Vec<StoreFile>>> {
+    Ok(Json(state.integrations.jast_files(game_id).await?))
+}
+
+/// The store counts the file as downloaded, so only a download the user started asks for this.
+async fn jast_link(
+    State(state): State<AppState>,
+    Json(file): Json<StoreFileId>,
+) -> Result<Json<DownloadLink>> {
+    Ok(Json(state.integrations.jast_link(file).await?))
 }
 
 async fn link_platform_game(
