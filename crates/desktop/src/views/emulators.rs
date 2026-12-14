@@ -276,7 +276,7 @@ fn give(program: PathBuf, systems: Vec<String>, window: &mut Window, cx: &mut Ap
 
 /// The arguments of another program would mean nothing to this one. Those typed for the same one,
 /// maybe an older version in another folder, are the user's, and stay.
-fn set_program(emulator: &mut Emulator, program: &Path, known: Option<String>) {
+pub fn set_program(emulator: &mut Emulator, program: &Path, known: Option<String>) {
     let is_same = emulator.program.file_name() == program.file_name();
     if !is_same || emulator.arguments.is_empty() {
         emulator.arguments = known.unwrap_or_default();
@@ -385,7 +385,7 @@ impl Render for Setup {
     }
 }
 
-fn ask_program(
+pub fn ask_program(
     window: &mut Window,
     cx: &mut App,
     then: impl FnOnce(PathBuf, &mut Window, &mut App) + 'static,

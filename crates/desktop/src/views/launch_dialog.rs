@@ -16,8 +16,9 @@ use gpui_kit::{prelude::*, *};
 use uroboros_shared::{GameInput, Platform};
 
 use crate::{
-    config::{IconSource, Launch},
-    format,
+    api::runtime,
+    config::{Emulator, IconSource, Launch},
+    emulators, format,
     images::{self, ImageSize},
     launcher,
     state::{AppState, SettingsTab, notify_error, put_on_desktop},
@@ -25,6 +26,7 @@ use crate::{
     toast,
     views::{
         artwork_picker::ArtworkPicker,
+        emulators::{ask_program, set_program},
         game_page::{file_name, program_name},
     },
     widgets::{form_footer, open_form_dialog, platform_icon},
@@ -50,6 +52,9 @@ pub struct LaunchDialog {
     opened: Launch,
     mode: Mode,
     path: Entity<InputState>,
+    /// The program of an emulator for this game alone, and what it is given.
+    emulator: Option<PathBuf>,
+    emulator_arguments: Entity<InputState>,
     arguments: Entity<InputState>,
     folder: Entity<InputState>,
     as_admin: bool,
@@ -120,6 +125,8 @@ impl LaunchDialog {
         };
         let path = text(shown(&launch.path), r"C:\Jogos\...", window, cx);
         let arguments = text(launch.arguments.clone(), "-windowed -nointro", window, cx);
+        let own = launch.emulator.clone().unwrap_or_default();
+        let emulator_arguments = text(own.arguments, "Argumentos (opcional)", window, cx);
         let folder = text(shown(&launch.folder), "A pasta do programa", window, cx);
         // What is below the fields follows what they hold.
         let redraw =
@@ -140,6 +147,8 @@ impl LaunchDialog {
                 Some(_) => Mode::File,
             },
             path,
+            emulator: launch.emulator.as_ref().map(|own| own.program.clone()),
+            emulator_arguments,
             arguments,
             folder,
             as_admin: launch.as_admin,
@@ -165,6 +174,12 @@ impl LaunchDialog {
                 true => Self::typed_path(&self.path, cx),
                 false => None,
             },
+            emulator: (self.emulator.clone())
+                .filter(|_| self.mode == Mode::File)
+                .map(|program| Emulator {
+                    program,
+                    arguments: (self.emulator_arguments.read(cx).value().trim()).to_owned(),
+                }),
             arguments: match starts_program {
                 true => self.arguments.read(cx).value().trim().to_owned(),
                 false => String::new(),
@@ -277,6 +292,34 @@ impl LaunchDialog {
             .update(cx, |input, cx| input.set_value(shown, window, cx));
     }
 
+    /// Asks for an emulator for this game alone, with what it is known to need for its system.
+    fn choose_emulator(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let system = self.game.platform.clone().unwrap_or_default();
+        let view = cx.entity().downgrade();
+        ask_program(window, cx, move |program, window, cx| {
+            let of = program.clone();
+            let known = runtime().spawn_blocking(move || emulators::arguments_for(&of, &system));
+            window
+                .spawn(cx, async move |cx| {
+                    let known = known.await.ok().flatten();
+                    view.update_in(cx, |this, window, cx| {
+                        let mut own = Emulator {
+                            program: this.emulator.take().unwrap_or_default(),
+                            arguments: this.emulator_arguments.read(cx).value().to_string(),
+                        };
+                        set_program(&mut own, &program, known);
+                        this.emulator = Some(own.program);
+                        this.emulator_arguments.update(cx, |input, cx| {
+                            input.set_value(own.arguments, window, cx);
+                        });
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .detach();
+        });
+    }
+
     fn set_icon_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if !has_extension(&path, &ICON_FILES) {
             return notify_error(
@@ -370,37 +413,7 @@ impl LaunchDialog {
             ),
             Mode::File => ("Arquivo do jogo", None),
         };
-        let state = AppState::get(cx);
-        let system = self
-            .game
-            .platform
-            .clone()
-            .filter(|system| !system.trim().is_empty());
-        let emulator = match self.mode {
-            Mode::File => Some(match (state.emulator_of(self.game_id), system) {
-                (Some(emulator), Some(system)) => h_flex()
-                    .gap_1p5()
-                    .text_color(color(theme::MUTED))
-                    .child(
-                        Icon::new(IconName::CircleCheck)
-                            .size_3p5()
-                            .text_color(color(theme::SUCCESS)),
-                    )
-                    .child(format!(
-                        "Abre no {}, o emulador de {system}.",
-                        program_name(&emulator.program)
-                    )),
-                (None, Some(system)) => {
-                    self.missing_emulator(format!("Falta definir o emulador de {system}."), cx)
-                }
-                (_, None) => self.missing_emulator(
-                    "Defina a plataforma do jogo em Editar, para saber qual emulador o abre."
-                        .to_owned(),
-                    cx,
-                ),
-            }),
-            _ => None,
-        };
+        let emulator = (self.mode == Mode::File).then(|| self.emulator(cx));
         Some(
             labelled(label)
                 .child(
@@ -414,8 +427,86 @@ impl LaunchDialog {
                         )),
                 )
                 .children(hint.map(note))
-                .children(emulator.map(|line| line.text_xs())),
+                .children(emulator),
         )
+    }
+
+    /// What opens the file: the emulator of the system, or one of this game alone.
+    fn emulator(&self, cx: &mut Context<Self>) -> Div {
+        let system = (self.game.platform.clone()).filter(|system| !system.trim().is_empty());
+        let shared = (system.as_deref())
+            .and_then(|system| AppState::get(cx).emulator_for(system))
+            .map(|emulator| program_name(&emulator.program));
+        let opens = |text: String| {
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_1p5()
+                .text_color(color(theme::MUTED))
+                .child(
+                    Icon::new(IconName::CircleCheck)
+                        .size_3p5()
+                        .flex_none()
+                        .text_color(color(theme::SUCCESS)),
+                )
+                .child(div().min_w_0().child(text))
+        };
+        let line = match (&self.emulator, shared, &system) {
+            (Some(own), ..) => opens(format!("Abre no {}, só este jogo.", program_name(own))),
+            (None, Some(shared), Some(system)) => {
+                opens(format!("Abre no {shared}, o emulador de {system}."))
+            }
+            (None, _, Some(system)) => {
+                self.missing_emulator(format!("Falta definir o emulador de {system}."), cx)
+            }
+            (None, _, None) => self.missing_emulator(
+                "Defina a plataforma do jogo em Editar, para saber qual emulador o abre."
+                    .to_owned(),
+                cx,
+            ),
+        };
+        let has_own = self.emulator.is_some();
+        v_flex()
+            .gap_2()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .text_xs()
+                    .child(line)
+                    .when(has_own, |this| {
+                        this.child(
+                            Button::new("shared-emulator")
+                                .ghost()
+                                .xsmall()
+                                .label("Usar o da plataforma")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.emulator = None;
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .child(
+                        Button::new("own-emulator")
+                            .ghost()
+                            .xsmall()
+                            .label(match has_own {
+                                true => "Trocar…",
+                                false => "Usar outro neste jogo…",
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.choose_emulator(window, cx);
+                            })),
+                    ),
+            )
+            .when(has_own, |this| {
+                this.child(
+                    labelled("Argumentos do emulador")
+                        .child(Input::new(&self.emulator_arguments).cleanable(true))
+                        .child(note(
+                            "{rom} marca onde vai o arquivo do jogo; sem ele, o arquivo vai no fim.",
+                        )),
+                )
+            })
     }
 
     fn missing_emulator(&self, problem: String, cx: &mut Context<Self>) -> Div {
@@ -431,7 +522,7 @@ impl LaunchDialog {
                     .label("Configurar emuladores")
                     .on_click(cx.listener(|_, _, window, cx| {
                         window.close_dialog(cx);
-                        AppState::open_settings(SettingsTab::General, cx);
+                        AppState::open_settings(SettingsTab::Games, cx);
                     })),
             )
     }
@@ -453,11 +544,16 @@ impl LaunchDialog {
                 .as_deref()
                 .and_then(Path::parent)
                 .map(Path::to_path_buf),
-            _ => (AppState::get(cx).emulator_of(self.game_id))
-                .and_then(|emulator| emulator.program.parent().map(Path::to_path_buf)),
+            _ => {
+                let state = AppState::get(cx);
+                let system = self.game.platform.as_deref();
+                let shared = || state.emulator_for(system?).map(|shared| &shared.program);
+                (self.emulator.as_ref().or_else(shared))
+                    .and_then(|program| program.parent().map(Path::to_path_buf))
+            }
         };
         let arguments_hint = match self.mode {
-            Mode::File => "Vão depois dos argumentos do emulador, definidos em Configurações.",
+            Mode::File => "Só deste jogo. Vão depois dos argumentos do emulador.",
             _ => "Do jeito que o programa espera, com aspas se preciso.",
         };
         let folder_hint = match &program_folder {

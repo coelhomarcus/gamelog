@@ -54,6 +54,8 @@ pub struct Emulator {
 pub struct Launch {
     /// A program, a shortcut, or the file an emulator reads. `None`: Steam starts it.
     pub path: Option<PathBuf>,
+    /// Opens this game in place of the emulator of its system, such as one that runs it better.
+    pub emulator: Option<Emulator>,
     /// Given to the program, or to the emulator after its own.
     pub arguments: String,
     /// Where it starts. `None`: the folder of the program.

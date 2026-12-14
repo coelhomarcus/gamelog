@@ -12,11 +12,12 @@ use std::{
     collections::HashMap,
     fs, io,
     os::windows::process::CommandExt as _,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf, Prefix},
     process::Command,
 };
 
 use chrono::{DateTime, Utc};
+use windows::Win32::Storage::FileSystem::GetLogicalDrives;
 use windows_registry::CURRENT_USER;
 
 use crate::config::Emulator;
@@ -166,10 +167,7 @@ pub struct Run {
 /// the process. Blocks: run it off the main thread. Steam and shortcuts are opened by the shell.
 pub fn run(run: &Run) -> io::Result<u32> {
     if !run.program.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("{} não existe mais", run.program.display()),
-        ));
+        return Err(missing(&run.program));
     }
     let folder = (run.folder.clone()).or_else(|| run.program.parent().map(Path::to_path_buf));
     if let Some(folder) = folder.as_ref().filter(|folder| !folder.is_dir()) {
@@ -189,6 +187,12 @@ pub fn run(run: &Run) -> io::Result<u32> {
         command.raw_arg(arguments);
     }
     Ok(command.spawn()?.id())
+}
+
+/// What to tell of a file that is no longer where the user said.
+pub fn missing(path: &Path) -> io::Error {
+    let problem = format!("{} não existe mais", path.display());
+    io::Error::new(io::ErrorKind::NotFound, problem)
 }
 
 /// Only the shell starts a program with more rights, after Windows asks the user.
@@ -238,6 +242,29 @@ fn run_as_admin(program: &Path, arguments: Option<&str>, folder: Option<&Path>) 
         let _ = CloseHandle(info.hProcess);
         Ok(pid)
     }
+}
+
+/// Where `path` is now: an external disk gets another letter from one day to the next, so a file that
+/// is gone is looked for at the same place of the others. `path` itself when it is nowhere. Blocks.
+pub fn anywhere(path: &Path) -> PathBuf {
+    if path.exists() {
+        return path.to_path_buf();
+    }
+    let mut parts = path.components();
+    let is_on_a_disk = matches!(parts.next(), Some(Component::Prefix(prefix))
+        if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)));
+    if !is_on_a_disk {
+        return path.to_path_buf();
+    }
+    // SAFETY: takes nothing and only reads which letters are in use.
+    let in_use = unsafe { GetLogicalDrives() };
+    let inner = parts.as_path();
+    ('A'..='Z')
+        .enumerate()
+        .filter(|(at, _)| in_use & (1 << at) != 0)
+        .map(|(_, letter)| PathBuf::from(format!("{letter}:")).join(inner))
+        .find(|path| path.exists())
+        .unwrap_or_else(|| path.to_path_buf())
 }
 
 /// What the emulator is given to open `file`: `{rom}` is the file, `{folder}` the name of the folder
@@ -385,7 +412,8 @@ mod tests {
     use std::{fs, path::Path};
 
     use super::{
-        arguments, is_program, is_shortcut, libraries, manifest, manifests, title_of, values,
+        anywhere, arguments, is_program, is_shortcut, libraries, manifest, manifests, title_of,
+        values,
     };
 
     const MANIFEST: &str = r#""AppState"
@@ -479,6 +507,22 @@ mod tests {
             arguments("--installed-path {folder} --fullscreen", installed),
             "--installed-path PCSA00150 --fullscreen"
         );
+    }
+
+    #[test]
+    fn a_file_is_found_under_another_letter() {
+        let here = std::env::current_exe().unwrap();
+        assert_eq!(anywhere(&here), here);
+        let moved = here.to_string_lossy().replacen(|c: char| c != ':', "Q", 1);
+        // The letter of a disk that is not there, unless this computer has it.
+        if !Path::new("Q:\\").exists() {
+            let found = anywhere(Path::new(&moved));
+            assert!(found.is_file(), "{}", found.display());
+        }
+        let nowhere = Path::new(r"Q:\nenhum\jogo.iso");
+        assert_eq!(anywhere(nowhere), nowhere);
+        let share = Path::new(r"\\nas\jogos\jogo.iso");
+        assert_eq!(anywhere(share), share);
     }
 
     #[test]

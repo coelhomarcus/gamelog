@@ -1385,9 +1385,10 @@ impl AppState {
             .map(|(_, emulator)| emulator)
     }
 
-    /// The emulator set for the system the game is played on.
+    /// The emulator set for the game, or else for the system it is played on.
     pub fn emulator_of(&self, game_id: i64) -> Option<&Emulator> {
-        self.emulator_for(self.game(game_id)?.data.platform.as_deref()?)
+        let own = (self.config.launches.get(&game_id)).and_then(|launch| launch.emulator.as_ref());
+        own.or_else(|| self.emulator_for(self.game(game_id)?.data.platform.as_deref()?))
     }
 
     /// Steam would install `app_id`: the account owns it, or the Steam family lends it.
@@ -1599,7 +1600,7 @@ pub fn play(game_id: i64, window: &mut Window, cx: &mut App) {
     if !playing::opening(played, cx) {
         return;
     }
-    let run = match start {
+    let (program, file) = match start {
         Start::Steam(installed) => {
             // Steam first updates it, if it has to.
             cx.open_url(&launcher::play_url(installed.app_id));
@@ -1612,26 +1613,32 @@ pub fn play(game_id: i64, window: &mut Window, cx: &mut App) {
             toast::success(format!("Abrindo {name}"), window, cx);
             return leave_screen(&launch, window);
         }
-        Start::Program(path) => Run {
-            program: path,
-            arguments: extra,
-            folder: launch.folder.clone(),
-            as_admin: launch.as_admin,
-        },
-        Start::Emulated { emulator, file } => {
-            let own = launcher::arguments(&emulator.arguments, &file);
-            Run {
-                program: emulator.program,
-                arguments: Some(match extra {
-                    Some(extra) => format!("{own} {extra}"),
-                    None => own,
-                }),
-                folder: launch.folder.clone(),
-                as_admin: launch.as_admin,
-            }
-        }
+        Start::Program(path) => (path, None),
+        Start::Emulated { emulator, file } => (emulator.program, Some((emulator.arguments, file))),
     };
-    let started = runtime().spawn_blocking(move || launcher::run(&run));
+    let (folder, as_admin) = (launch.folder.clone(), launch.as_admin);
+    let started = runtime().spawn_blocking(move || {
+        let own = match file {
+            Some((arguments, file)) => {
+                let file = launcher::anywhere(&file);
+                // An emulator would open with nothing in it, and say nothing.
+                if !file.exists() {
+                    return Err(launcher::missing(&file));
+                }
+                Some(launcher::arguments(&arguments, &file))
+            }
+            None => None,
+        };
+        launcher::run(&Run {
+            program: launcher::anywhere(&program),
+            arguments: match (own, extra) {
+                (Some(own), Some(extra)) => Some(format!("{own} {extra}")),
+                (own, extra) => own.or(extra),
+            },
+            folder: folder.map(|folder| launcher::anywhere(&folder)),
+            as_admin,
+        })
+    });
     window
         .spawn(cx, async move |cx| {
             let started = started
