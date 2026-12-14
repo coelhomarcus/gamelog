@@ -7,7 +7,7 @@ use std::{
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Sizable as _, WindowExt as _,
+    Icon, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -27,6 +27,7 @@ use crate::{
     views::{
         game_form::text_input,
         game_page::{file_name, program_name},
+        rom_import::RomImport,
         system_select::{SystemSelect, chosen_system, system_field, system_select},
     },
     widgets::{dialog_title, form_footer, open_dialog, system_icon, toggle},
@@ -75,6 +76,7 @@ impl Emulators {
         let system = systems::find(code);
         let name = system.map_or(code, |system| system.name);
         let input = self.arguments.get(code).map(|(input, _)| input.clone());
+        let to_import = code.to_owned();
         let to_change = code.to_owned();
         let to_remove = code.to_owned();
         let path = program.display().to_string();
@@ -106,6 +108,16 @@ impl Emulators {
                             .child(file_name(program))
                             .tooltip(move |window, cx| {
                                 Tooltip::new(path.clone()).build(window, cx)
+                            }),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!("import-{code}")))
+                            .small()
+                            .ghost()
+                            .icon(IconName::FolderOpen)
+                            .label("Importar ROMs…")
+                            .on_click(move |_, window, cx| {
+                                RomImport::open(Some(&to_import), window, cx);
                             }),
                     )
                     .child(
@@ -159,6 +171,47 @@ impl Render for Emulators {
             )
             .children(rows)
     }
+}
+
+/// The emulator that opens the games of `system`, or what is missing, beside the way to choose one.
+pub fn emulator_line(system: Option<String>, cx: &App) -> Div {
+    let emulator = (system.as_deref())
+        .and_then(|system| AppState::get(cx).emulator_for(system))
+        .map(|emulator| program_name(&emulator.program));
+    let (icon, tint, text) = match (&system, &emulator) {
+        (None, _) => (
+            IconName::Info,
+            theme::MUTED,
+            "A plataforma diz que emulador abre o jogo.".to_owned(),
+        ),
+        (Some(system), None) => (
+            IconName::TriangleAlert,
+            theme::GOLD,
+            format!("Falta o emulador que abre os jogos de {system}."),
+        ),
+        (Some(system), Some(emulator)) => (
+            IconName::CircleCheck,
+            theme::SUCCESS,
+            format!("Abre no {emulator}, o emulador de {system}."),
+        ),
+    };
+    let choose = system.map(|system| {
+        Button::new("choose-emulator")
+            .small()
+            .when(emulator.is_some(), |this| this.ghost())
+            .label(match emulator {
+                Some(_) => "Trocar emulador…",
+                None => "Escolher emulador…",
+            })
+            .on_click(move |_, window, cx| choose_program(system.clone(), window, cx))
+    });
+    h_flex()
+        .gap_2()
+        .text_sm()
+        .text_color(color(tint))
+        .child(Icon::new(icon).size_4().flex_none())
+        .child(div().flex_1().min_w_0().child(text))
+        .children(choose)
 }
 
 /// Asks for an emulator, and then for its systems when its program does not say which.
@@ -253,11 +306,15 @@ impl Setup {
             other,
         });
         open_dialog(window, cx, move |dialog, _, _| {
-            let save = view.clone();
+            let (save, on_enter) = (view.clone(), view.clone());
             dialog
                 .title(dialog_title("Adicionar emulador", Some(name.clone())))
                 .w(theme::DIALOG_SM)
                 .centered()
+                .on_ok(move |_, window, cx| {
+                    on_enter.update(cx, |this, cx| this.save(window, cx));
+                    false
+                })
                 .child(view.clone())
                 .footer(form_footer(None, "Adicionar", false, move |window, cx| {
                     save.update(cx, |this, cx| this.save(window, cx));

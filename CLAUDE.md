@@ -54,6 +54,7 @@ crates/
     src/nav.rs           The pages, the tab each one belongs to and the history of the arrows.
     src/owned.rs         The library: what this computer starts and what its PC accounts can install.
     src/playing.rs       Where each game stands, from "Jogar" to "Parar de jogar" and its end.
+    src/roms.rs          The games in a folder of ROMs: tracks, discs and the names consoles keep.
     src/shell.rs         The window: tabs at the top, sidebar, page and the bar at the foot.
     src/sessions.rs      Play sessions, measured from the processes of the games.
     src/shortcut.rs      Windows shortcuts: those put on the desktop, and those the user chose.
@@ -108,7 +109,8 @@ or to the wishes), and recording a finished game has to stay one click away from
 the page of the game. Each of those has a dialog of its own, which asks only what matters there
 (`game_form::Purpose`): the diary where the user stands with the game, "Zerados" how it went, a wish
 neither. The one of the PC (`views/add_pc_game.rs`) starts from the file that opens the game, and
-teaches a game of the catalogue how to open instead of adding it twice. What a dialog shows takes its
+teaches a game of the catalogue how to open instead of adding it twice. So does importing a folder of
+ROMs (`views/rom_import.rs`), which shows what it found and keeps nothing until the user confirms. What a dialog shows takes its
 whole width.
 "Jogando" is a shelf of the diary, and never means that the game is open: what is on it is "Em
 andamento" in the banner of the library, and only a game that is running is "Aberto agora".

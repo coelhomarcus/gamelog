@@ -188,7 +188,7 @@ pub fn twin_of<'a>(game: &PlatformGame, games: &'a [PlatformGame]) -> Option<&'a
 }
 
 /// A title without what stores write in their own way: case, accents, "™" and punctuation.
-fn title_key(title: &str) -> String {
+pub fn title_key(title: &str) -> String {
     format::fold(title)
         .chars()
         .filter(|c| c.is_alphanumeric())

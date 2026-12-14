@@ -16,6 +16,7 @@ mod launcher;
 mod nav;
 mod owned;
 mod playing;
+mod roms;
 mod sessions;
 mod shell;
 mod shortcut;

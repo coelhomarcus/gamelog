@@ -1,7 +1,7 @@
 //! The in-memory copy of the library and the actions shared by every screen.
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     env,
     path::PathBuf,
     time::{Duration, Instant},
@@ -143,6 +143,7 @@ pub struct AppState {
     index: Index,
     pub integrations: IntegrationStatus,
     pub matching: Option<MatchProgress>,
+    to_match: VecDeque<i64>,
     /// Games whose time to beat was looked up since the app started.
     pub time_lookups: HashMap<i64, Lookup>,
     /// Steam prices of the catalogue and the wishlist, by app id. Empty until they arrive.
@@ -213,6 +214,7 @@ impl AppState {
             index: Index::default(),
             integrations: IntegrationStatus::default(),
             matching: None,
+            to_match: VecDeque::new(),
             time_lookups: HashMap::new(),
             prices: HashMap::new(),
             prices_pending: false,
@@ -259,6 +261,7 @@ impl AppState {
             library,
             integrations: IntegrationStatus::default(),
             matching: None,
+            to_match: VecDeque::new(),
             time_lookups: HashMap::new(),
             prices: HashMap::new(),
             prices_pending: false,
@@ -1203,13 +1206,11 @@ impl AppState {
         self.on_sale(game).map(|price| price.discount_percent)
     }
 
-    /// Looks up metadata for every game without a cover, one at a time to stay within the
-    /// providers' rate limits.
+    /// Looks up metadata for every game without a cover.
     pub fn match_missing_covers(&mut self, cx: &mut Context<Self>) {
         if self.matching.is_some() {
             return;
         }
-        let Some(api) = self.api.clone() else { return };
         let ids: Vec<i64> = self
             .library
             .games
@@ -1217,13 +1218,24 @@ impl AppState {
             .filter(|game| game.data.cover_url.is_none())
             .map(|game| game.id)
             .collect();
-        self.matching = Some(MatchProgress {
-            total: ids.len(),
-            ..Default::default()
-        });
+        self.match_games(ids, cx);
+    }
+
+    /// Looks up metadata for some games, after those already waiting for it: one at a time, to stay
+    /// within the rate limits of the providers.
+    pub fn match_games(&mut self, ids: Vec<i64>, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone().filter(|_| !ids.is_empty()) else {
+            return;
+        };
+        let is_running = self.matching.is_some();
+        self.matching.get_or_insert_default().total += ids.len();
+        self.to_match.extend(ids);
         cx.notify();
+        if is_running {
+            return;
+        }
         cx.spawn(async move |this, cx| {
-            for id in ids {
+            while let Ok(Some(id)) = this.update(cx, |this, _| this.to_match.pop_front()) {
                 let request = api.spawn(move |api| async move { api.match_game(id).await });
                 let found = flatten(request.await).ok().and_then(|report| report.game);
                 let keep_going = this
@@ -1234,6 +1246,7 @@ impl AppState {
                         progress.done += 1;
                         if let Some(found) = found {
                             progress.matched += 1;
+                            // Not one removed in the meantime.
                             if let Some(game) = this.library.games.iter_mut().find(|g| g.id == id) {
                                 *game = found;
                                 this.revision += 1;
@@ -1257,6 +1270,7 @@ impl AppState {
     }
 
     pub fn stop_matching(&mut self, cx: &mut Context<Self>) {
+        self.to_match.clear();
         self.matching = None;
         cx.notify();
     }
@@ -1295,6 +1309,18 @@ impl AppState {
             false => self.config.launches.insert(game_id, launch),
         };
         // What can be played here changed.
+        self.revision += 1;
+        cx.notify();
+        self.config.save()
+    }
+
+    /// [`Self::set_launch`] for many games, written once.
+    pub fn set_launches(
+        &mut self,
+        launches: Vec<(i64, Launch)>,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        self.config.launches.extend(launches);
         self.revision += 1;
         cx.notify();
         self.config.save()

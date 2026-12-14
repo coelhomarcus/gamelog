@@ -178,7 +178,7 @@ fn confirm_discard(form: DialogId, window: &mut Window, cx: &mut App) {
 /// goes on the other side, away from them.
 pub fn form_footer(
     leading: Option<Button>,
-    label: &'static str,
+    label: impl Into<SharedString>,
     saving: bool,
     on_save: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Div {

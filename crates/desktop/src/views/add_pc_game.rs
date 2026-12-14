@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    button::Button,
     h_flex,
     input::{Input, InputEvent, InputState},
     v_flex,
@@ -26,11 +26,12 @@ use crate::{
     toast,
     views::{
         add_game::{found_game, type_it_footer, typed_game},
-        emulators,
+        emulators::emulator_line,
         game_form::{
             about, back_to_search, form_body, namesake, namesake_warning, text_input, was_found,
         },
-        game_page::{file_name, program_name},
+        game_page::file_name,
+        rom_import::RomImport,
         search_panel::SearchPanel,
         system_select::{SystemSelect, chosen_system, system_field, system_select},
     },
@@ -322,28 +323,42 @@ impl AddPcGame {
         );
     }
 
-    /// The two kinds of file, each with what it is for.
+    /// What a game may be opened by, each with what it is for.
     fn kinds(&self, cx: &mut Context<Self>) -> Div {
+        type Act = fn(&mut AddPcGame, &mut Window, &mut Context<AddPcGame>);
+        let ask_file: Act = |this, window, cx| this.ask_file(window, cx);
+        let import: Act = |_, window, cx| {
+            window.close_dialog(cx);
+            RomImport::open(None, window, cx);
+        };
         let kinds = [
             (
                 IconName::AppWindow,
                 "Programa ou atalho",
                 "Um jogo instalado neste computador: o .exe dele ou um atalho.",
+                ask_file,
             ),
             (
                 IconName::Gamepad2,
                 "Jogo de emulador",
                 "A ROM ou a ISO de um jogo de console, aberta pelo emulador da plataforma.",
+                ask_file,
+            ),
+            (
+                IconName::FolderOpen,
+                "Pasta de ROMs",
+                "Todos os jogos de um console de uma vez, com uma lista para conferir antes.",
+                import,
             ),
         ];
-        let cards = kinds.into_iter().map(|(icon, title, about)| {
+        let cards = kinds.into_iter().map(|(icon, title, about, act)| {
             v_flex()
                 .id(title)
                 .flex_1()
                 .min_w_0()
                 .items_center()
                 .gap_2()
-                .px_6()
+                .px_4()
                 .py_8()
                 .rounded(theme::RADIUS_LG)
                 .border_1()
@@ -351,7 +366,7 @@ impl AddPcGame {
                 .bg(color(theme::SURFACE))
                 .cursor_pointer()
                 .hover(|this| this.border_color(color(theme::PRIMARY)))
-                .on_click(cx.listener(|this, _, window, cx| this.ask_file(window, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| act(this, window, cx)))
                 .child(Icon::new(icon).size_8().text_color(color(theme::ACCENT)))
                 .child(
                     div()
@@ -429,47 +444,10 @@ impl AddPcGame {
     /// The system of a game for an emulator, and the emulator that opens it.
     fn emulator(&self, chosen: &Chosen, cx: &App) -> Div {
         let system = chosen_system(&chosen.system, cx);
-        let emulator = (system.as_deref())
-            .and_then(|system| AppState::get(cx).emulator_for(system))
-            .map(|emulator| program_name(&emulator.program));
-        let (icon, tint, text) = match (&system, &emulator) {
-            (None, _) => (
-                IconName::Info,
-                theme::MUTED,
-                "A plataforma diz que emulador abre o jogo.".to_owned(),
-            ),
-            (Some(system), None) => (
-                IconName::TriangleAlert,
-                theme::GOLD,
-                format!("Falta o emulador que abre os jogos de {system}."),
-            ),
-            (Some(system), Some(emulator)) => (
-                IconName::CircleCheck,
-                theme::SUCCESS,
-                format!("Abre no {emulator}, o emulador de {system}."),
-            ),
-        };
-        let choose = system.map(|system| {
-            Button::new("choose-emulator")
-                .small()
-                .when(emulator.is_some(), |this| this.ghost())
-                .label(match emulator {
-                    Some(_) => "Trocar emulador…",
-                    None => "Escolher emulador…",
-                })
-                .on_click(move |_, window, cx| {
-                    emulators::choose_program(system.clone(), window, cx);
-                })
-        });
-        v_flex().gap_2().child(system_field(&chosen.system)).child(
-            h_flex()
-                .gap_2()
-                .text_sm()
-                .text_color(color(tint))
-                .child(Icon::new(icon).size_4().flex_none())
-                .child(div().flex_1().min_w_0().child(text))
-                .children(choose),
-        )
+        v_flex()
+            .gap_2()
+            .child(system_field(&chosen.system))
+            .child(emulator_line(system, cx))
     }
 
     /// What will be kept: the game, its file and what opens it.

@@ -25,6 +25,7 @@ pub mod link;
 pub mod manage;
 pub mod platforms;
 pub mod playthrough_fields;
+pub mod rom_import;
 pub mod search;
 pub mod search_panel;
 pub mod section;
