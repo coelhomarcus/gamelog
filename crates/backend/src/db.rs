@@ -1,6 +1,11 @@
 //! All SQL lives here.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    str::FromStr,
+    time::Duration,
+};
 
 use anyhow::Context as _;
 use chrono::{DateTime, NaiveDate, Utc};
@@ -10,8 +15,8 @@ use gamelog_shared::{
     PlaySession, PlaySessionInput, Release, TimeToBeat,
 };
 use sqlx::{
-    FromRow, PgConnection, PgPool, QueryBuilder,
-    postgres::{PgConnectOptions, PgPoolOptions},
+    FromRow, QueryBuilder, Sqlite, SqliteConnection, SqlitePool, Transaction,
+    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
     types::Json,
 };
 
@@ -27,7 +32,7 @@ struct LinkRow {
     unlinked: bool,
 }
 
-/// Rows per INSERT, well under the limit of 65535 parameters.
+/// Rows per INSERT, well under the limit of 32766 parameters.
 const INSERT_CHUNK: usize = 500;
 
 /// `platform_games` with whether the user hid each one. A macro, so that `concat!` can build
@@ -43,7 +48,7 @@ macro_rules! platform_games {
 
 #[derive(Clone)]
 pub struct Db {
-    pool: PgPool,
+    pool: SqlitePool,
 }
 
 #[derive(FromRow)]
@@ -201,31 +206,45 @@ impl PlatformGameRow {
 }
 
 impl Db {
-    /// Connects and applies the pending migrations. The pool keeps retrying for a while when
-    /// the database is still starting, and sqlx holds a lock so that two servers starting
-    /// together do not migrate at the same time.
-    pub async fn open(options: PgConnectOptions) -> anyhow::Result<Self> {
-        let pool = PgPoolOptions::new()
-            .max_connections(5)
+    /// Opens the file at `path`, creating it when missing, and applies the pending migrations.
+    pub async fn open(path: &Path) -> anyhow::Result<Self> {
+        let options = SqliteConnectOptions::new()
+            .filename(path)
+            .create_if_missing(true)
+            // Readers go on while a sync writes.
+            .journal_mode(SqliteJournalMode::Wal)
+            .synchronous(SqliteSynchronous::Normal)
+            .foreign_keys(true)
+            // Writes take turns: one waits for the other instead of failing.
+            .busy_timeout(Duration::from_secs(30));
+        let pool = SqlitePoolOptions::new()
+            .max_connections(4)
             .connect_with(options)
             .await
-            .context("cannot connect to PostgreSQL")?;
+            .with_context(|| format!("cannot open the database at {}", path.display()))?;
         Self::migrated(pool).await
     }
 
-    /// A private database for tests. Tables are created in the temporary schema of a single
-    /// connection, so the real ones are never touched and nothing is left behind.
-    pub async fn temporary(options: PgConnectOptions) -> anyhow::Result<Self> {
-        let pool = PgPoolOptions::new()
+    /// A private database in memory, for tests. One connection, kept for as long as the pool,
+    /// because each connection to `:memory:` is a database of its own.
+    pub async fn temporary() -> anyhow::Result<Self> {
+        let options = SqliteConnectOptions::from_str("sqlite::memory:")?.foreign_keys(true);
+        let pool = SqlitePoolOptions::new()
             .max_connections(1)
             .idle_timeout(None)
             .max_lifetime(None)
-            .connect_with(options.options([("search_path", "pg_temp")]))
+            .connect_with(options)
             .await?;
         Self::migrated(pool).await
     }
 
-    async fn migrated(pool: PgPool) -> anyhow::Result<Self> {
+    /// A transaction that holds the write lock from its start. One that read first and wrote
+    /// later would fail, instead of waiting, when another wrote in between.
+    async fn write(&self) -> Result<Transaction<'static, Sqlite>> {
+        Ok(self.pool.begin_with("BEGIN IMMEDIATE").await?)
+    }
+
+    async fn migrated(pool: SqlitePool) -> anyhow::Result<Self> {
         sqlx::migrate!()
             .run(&pool)
             .await
@@ -288,22 +307,23 @@ impl Db {
 
     /// The Portuguese of a text translated before.
     pub async fn translation(&self, source: &str) -> Result<Option<String>> {
-        Ok(sqlx::query_scalar(
-            "SELECT translated FROM translations WHERE source_md5 = md5($1) AND source = $1",
+        Ok(
+            sqlx::query_scalar("SELECT translated FROM translations WHERE source = $1")
+                .bind(source)
+                .fetch_optional(&self.pool)
+                .await?,
         )
-        .bind(source)
-        .fetch_optional(&self.pool)
-        .await?)
     }
 
     pub async fn save_translation(&self, source: &str, translated: &str) -> Result<()> {
         sqlx::query(
-            "INSERT INTO translations (source_md5, source, translated) VALUES (md5($1), $1, $2)
-             ON CONFLICT (source_md5) DO UPDATE
-             SET source = EXCLUDED.source, translated = EXCLUDED.translated, created_at = now()",
+            "INSERT INTO translations (source, translated, created_at) VALUES ($1, $2, $3)
+             ON CONFLICT (source) DO UPDATE
+             SET translated = excluded.translated, created_at = excluded.created_at",
         )
         .bind(source)
         .bind(translated)
+        .bind(Utc::now())
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -315,7 +335,7 @@ impl Db {
     }
 
     pub async fn create_game(&self, input: &GameInput) -> Result<Game> {
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = self.write().await?;
         let id = insert_game(&mut transaction, input).await?;
         let game = fetch_game(&mut transaction, id).await?;
         transaction.commit().await?;
@@ -323,7 +343,7 @@ impl Db {
     }
 
     pub async fn update_game(&self, id: i64, input: &GameInput) -> Result<Game> {
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = self.write().await?;
         let result = sqlx::query(
             "UPDATE games SET title = $1, status = $2, platform = $3, started_on = $4, notes = $5,
                  cover_url = $6, cover_explicit = $7, hero_url = $8, summary = $9, release_date = $10,
@@ -331,7 +351,7 @@ impl Db {
                  updated_at = $16,
                  -- The times belong to the game they were looked up for. Another title or
                  -- IGDB game may be another game, so they are forgotten.
-                 time_to_beat = CASE WHEN title = $1 AND igdb_id IS NOT DISTINCT FROM $13
+                 time_to_beat = CASE WHEN title = $1 AND igdb_id IS $13
                                      THEN time_to_beat END
              WHERE id = $17",
         )
@@ -362,7 +382,7 @@ impl Db {
 
     /// Not a user edit, so `updated_at` stays.
     pub async fn set_time_to_beat(&self, id: i64, times: &TimeToBeat) -> Result<Game> {
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = self.write().await?;
         let result = sqlx::query("UPDATE games SET time_to_beat = $1 WHERE id = $2")
             .bind(Json(times))
             .bind(id)
@@ -385,7 +405,7 @@ impl Db {
     /// Records a finished playthrough. The game leaves the backlog, because the user has
     /// just said they are done with it.
     pub async fn create_finished(&self, input: &FinishedInput) -> Result<FinishedEntry> {
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = self.write().await?;
         let cleared =
             sqlx::query("UPDATE games SET status = NULL, started_on = NULL WHERE id = $1")
                 .bind(input.game_id)
@@ -437,7 +457,7 @@ impl Db {
         let row: SessionRow = sqlx::query_as(
             "INSERT INTO play_sessions (game_id, started_at, ended_at) VALUES ($1, $2, $3)
              ON CONFLICT (game_id, started_at)
-             DO UPDATE SET ended_at = GREATEST(play_sessions.ended_at, EXCLUDED.ended_at)
+             DO UPDATE SET ended_at = max(play_sessions.ended_at, excluded.ended_at)
              RETURNING *",
         )
         .bind(input.game_id)
@@ -469,8 +489,7 @@ impl Db {
         keep_wishlist: bool,
         keep_shared: bool,
     ) -> Result<Vec<i64>> {
-        let mut transaction = self.pool.begin().await?;
-        lock_account(&mut transaction, platform).await?;
+        let mut transaction = self.write().await?;
         let before: Vec<LinkRow> = sqlx::query_as(
             "SELECT external_id, list, game_id, finished_id, unlinked FROM platform_games
              WHERE platform = $1 AND (game_id IS NOT NULL OR unlinked)",
@@ -511,18 +530,19 @@ impl Db {
         sqlx::query(
             "DELETE FROM platform_games
              WHERE platform = $1 AND NOT ($3 AND shared)
-               AND NOT (list = 'wishlist' AND external_id <> ALL($4)
-                        AND ($2 OR external_id = ANY($5)))",
+               AND NOT (list = 'wishlist'
+                        AND external_id NOT IN (SELECT value FROM json_each($4))
+                        AND ($2 OR external_id IN (SELECT value FROM json_each($5))))",
         )
         .bind(platform.as_str())
         .bind(keep_wishlist)
         .bind(keep_shared)
         // A wished game that came back in another list, because it was bought, is replaced.
-        .bind(found.into_iter().collect::<Vec<_>>())
-        .bind(unread_wishes)
+        .bind(Json(found.into_iter().collect::<Vec<_>>()))
+        .bind(Json(unread_wishes))
         .execute(&mut *transaction)
         .await?;
-        // One statement for many rows: the database may be a network away.
+        // One statement for many rows, parsed once.
         for chunk in games.chunks(INSERT_CHUNK) {
             let mut insert = QueryBuilder::new(
                 "INSERT INTO platform_games (platform, external_id, name, list, image_url,
@@ -569,12 +589,14 @@ impl Db {
     /// another account still wishes for them. They stay in the catalogue, with no status.
     pub async fn drop_wishes(&self, game_ids: &[i64]) -> Result<()> {
         sqlx::query(
-            "UPDATE games SET status = NULL, updated_at = now()
-             WHERE id = ANY($1) AND status = 'wishlist' AND NOT EXISTS (
-                 SELECT 1 FROM platform_games
-                 WHERE game_id = games.id AND list = 'wishlist')",
+            "UPDATE games SET status = NULL, updated_at = $2
+             WHERE id IN (SELECT value FROM json_each($1)) AND status = 'wishlist'
+               AND NOT EXISTS (
+                   SELECT 1 FROM platform_games
+                   WHERE game_id = games.id AND list = 'wishlist')",
         )
-        .bind(game_ids)
+        .bind(Json(game_ids))
+        .bind(Utc::now())
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -616,9 +638,9 @@ impl Db {
                 ));
             }
         }
-        let mut transaction = self.pool.begin().await?;
-        // A sync that read the links before this one would write them back without it.
-        lock_account(&mut transaction, link.platform).await?;
+        // A sync that read the links before this one would write them back without it, so this
+        // waits for the write lock as a sync does.
+        let mut transaction = self.write().await?;
         let result = sqlx::query(
             "UPDATE platform_games SET game_id = $1, finished_id = $2, unlinked = $1 IS NULL
              WHERE platform = $3 AND external_id = $4",
@@ -655,14 +677,15 @@ impl Db {
         self.platform_game(request.platform, &request.external_id)
             .await?;
         let query = if request.hidden {
-            "INSERT INTO hidden_platform_games (platform, external_id) VALUES ($1, $2)
-             ON CONFLICT DO NOTHING"
+            "INSERT INTO hidden_platform_games (platform, external_id, hidden_at)
+             VALUES ($1, $2, $3) ON CONFLICT DO NOTHING"
         } else {
             "DELETE FROM hidden_platform_games WHERE platform = $1 AND external_id = $2"
         };
         sqlx::query(query)
             .bind(request.platform.as_str())
             .bind(&request.external_id)
+            .bind(Utc::now())
             .execute(&self.pool)
             .await?;
         self.platform_game(request.platform, &request.external_id)
@@ -671,41 +694,32 @@ impl Db {
 
     /// Links account games recognised by a sync. One the user has linked meanwhile is kept.
     pub async fn link_recognized(&self, links: &[LinkPlatformGame]) -> Result<()> {
-        sqlx::query(
-            "UPDATE platform_games SET game_id = link.game_id, finished_id = link.finished_id
-             FROM UNNEST($1::TEXT[], $2::TEXT[], $3::BIGINT[], $4::BIGINT[])
-                 AS link (platform, external_id, game_id, finished_id)
-             WHERE platform_games.platform = link.platform
-               AND platform_games.external_id = link.external_id
-               AND platform_games.game_id IS NULL AND NOT unlinked",
-        )
-        .bind(
-            links
-                .iter()
-                .map(|l| l.platform.as_str())
-                .collect::<Vec<_>>(),
-        )
-        .bind(
-            links
-                .iter()
-                .map(|l| l.external_id.as_str())
-                .collect::<Vec<_>>(),
-        )
-        .bind(links.iter().map(|l| l.game_id).collect::<Vec<_>>())
-        .bind(links.iter().map(|l| l.finished_id).collect::<Vec<_>>())
-        .execute(&self.pool)
-        .await?;
+        if links.is_empty() {
+            return Ok(());
+        }
+        let mut transaction = self.write().await?;
+        for link in links {
+            sqlx::query(
+                "UPDATE platform_games SET game_id = $1, finished_id = $2
+                 WHERE platform = $3 AND external_id = $4 AND game_id IS NULL AND NOT unlinked",
+            )
+            .bind(link.game_id)
+            .bind(link.finished_id)
+            .bind(link.platform.as_str())
+            .bind(&link.external_id)
+            .execute(&mut *transaction)
+            .await?;
+        }
+        transaction.commit().await?;
         Ok(())
     }
 
     /// Every table, ordered by key so that two backups of the same data are equal.
     pub async fn backup(&self) -> Result<Backup> {
+        // One snapshot for every table, so that a sync running meanwhile cannot leave a link to
+        // a row the backup does not have: a read transaction sees the database as it was at its
+        // first read.
         let mut transaction = self.pool.begin().await?;
-        // One snapshot for every table, so that a sync running meanwhile cannot leave a
-        // link to a row the backup does not have.
-        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-            .execute(&mut *transaction)
-            .await?;
         let games: Vec<GameRow> = sqlx::query_as("SELECT * FROM games ORDER BY id")
             .fetch_all(&mut *transaction)
             .await?;
@@ -756,10 +770,7 @@ impl Db {
     /// Replaces everything with `backup`, ids included, in one transaction: a failure leaves
     /// the catalogue as it was. The caller checks that the links of the backup hold.
     pub async fn restore(&self, backup: &Backup) -> Result<()> {
-        let mut transaction = self.pool.begin().await?;
-        for platform in Platform::ALL {
-            lock_account(&mut transaction, platform).await?;
-        }
+        let mut transaction = self.write().await?;
         for delete in [
             "DELETE FROM play_sessions",
             "DELETE FROM hidden_platform_games",
@@ -774,8 +785,7 @@ impl Db {
             let mut insert = QueryBuilder::new(
                 "INSERT INTO games (id, title, status, platform, started_on, notes, cover_url,
                      cover_explicit, hero_url, summary, release_date, developer, genres, igdb_id,
-                     vndb_id, steam_app_id, time_to_beat, created_at, updated_at)
-                 OVERRIDING SYSTEM VALUE ",
+                     vndb_id, steam_app_id, time_to_beat, created_at, updated_at) ",
             );
             insert.push_values(chunk, |mut row, game| {
                 let data = &game.data;
@@ -805,8 +815,7 @@ impl Db {
         for chunk in backup.finished.chunks(INSERT_CHUNK) {
             let mut insert = QueryBuilder::new(
                 "INSERT INTO finished_entries (id, game_id, started_on, finished_on, platform,
-                     notes, rating)
-                 OVERRIDING SYSTEM VALUE ",
+                     notes, rating) ",
             );
             insert.push_values(chunk, |mut row, entry| {
                 let data = &entry.data;
@@ -867,10 +876,8 @@ impl Db {
         }
 
         for chunk in backup.play_sessions.chunks(INSERT_CHUNK) {
-            let mut insert = QueryBuilder::new(
-                "INSERT INTO play_sessions (id, game_id, started_at, ended_at)
-                 OVERRIDING SYSTEM VALUE ",
-            );
+            let mut insert =
+                QueryBuilder::new("INSERT INTO play_sessions (id, game_id, started_at, ended_at) ");
             insert.push_values(chunk, |mut row, session| {
                 row.push_bind(session.id)
                     .push_bind(session.data.game_id)
@@ -880,44 +887,10 @@ impl Db {
             insert.build().execute(&mut *transaction).await?;
         }
 
-        // The ids were given, so the identities must move past them for new rows.
-        for reset in [
-            "SELECT setval(pg_get_serial_sequence('games', 'id'), COALESCE(MAX(id), 0) + 1, false)
-             FROM games",
-            "SELECT setval(pg_get_serial_sequence('finished_entries', 'id'),
-                 COALESCE(MAX(id), 0) + 1, false)
-             FROM finished_entries",
-            "SELECT setval(pg_get_serial_sequence('play_sessions', 'id'),
-                 COALESCE(MAX(id), 0) + 1, false)
-             FROM play_sessions",
-        ] {
-            sqlx::query(reset).execute(&mut *transaction).await?;
-        }
         transaction.commit().await?;
         Ok(())
     }
 }
-/// First half of the advisory lock keys of this server, so that they cannot meet those of
-/// another program on the same database.
-const ACCOUNT_LOCKS: i32 = 0x474c_0001;
-
-/// Holds the account until the transaction ends. A sync reads the links of an account, deletes
-/// its rows and writes them back with those links: a link made in between would be lost.
-async fn lock_account(connection: &mut PgConnection, platform: Platform) -> Result<()> {
-    let key = match platform {
-        Platform::Steam => 1,
-        Platform::Playstation => 2,
-        Platform::Vndb => 3,
-        Platform::Jast => 4,
-    };
-    sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
-        .bind(ACCOUNT_LOCKS)
-        .bind(key)
-        .execute(connection)
-        .await?;
-    Ok(())
-}
-
 fn found(rows: u64, what: &'static str) -> Result<()> {
     if rows == 0 {
         Err(Error::NotFound(what))
@@ -926,7 +899,7 @@ fn found(rows: u64, what: &'static str) -> Result<()> {
     }
 }
 
-async fn fetch_game(connection: &mut PgConnection, id: i64) -> Result<Game> {
+async fn fetch_game(connection: &mut SqliteConnection, id: i64) -> Result<Game> {
     let row: Option<GameRow> = sqlx::query_as("SELECT * FROM games WHERE id = $1")
         .bind(id)
         .fetch_optional(connection)
@@ -934,7 +907,7 @@ async fn fetch_game(connection: &mut PgConnection, id: i64) -> Result<Game> {
     row.map(Game::from).ok_or(Error::NotFound("game"))
 }
 
-async fn insert_game(connection: &mut PgConnection, input: &GameInput) -> Result<i64> {
+async fn insert_game(connection: &mut SqliteConnection, input: &GameInput) -> Result<i64> {
     let now = Utc::now();
     let id = sqlx::query_scalar(
         "INSERT INTO games (title, status, platform, started_on, notes, cover_url,
@@ -965,7 +938,7 @@ async fn insert_game(connection: &mut PgConnection, input: &GameInput) -> Result
     Ok(id)
 }
 
-async fn insert_finished(connection: &mut PgConnection, input: &FinishedInput) -> Result<i64> {
+async fn insert_finished(connection: &mut SqliteConnection, input: &FinishedInput) -> Result<i64> {
     let id = sqlx::query_scalar(
         "INSERT INTO finished_entries (game_id, started_on, finished_on, platform, notes, rating)
          VALUES ($1, $2, $3, $4, $5, $6)

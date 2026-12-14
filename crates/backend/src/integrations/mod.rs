@@ -170,7 +170,7 @@ impl Integrations {
         let builder = || {
             Client::builder()
                 .timeout(Duration::from_secs(20))
-                .user_agent(concat!("gamelog-server/", env!("CARGO_PKG_VERSION")))
+                .user_agent(concat!("gamelog/", env!("CARGO_PKG_VERSION")))
         };
         let http = builder().build().map_err(|e| Error::http("HTTP", e))?;
         // The PSN sign-in answers with a redirect to an app URL that must be read, not followed.
@@ -534,7 +534,7 @@ async fn read_known<T: DeserializeOwned>(
     }
     if !status.is_success() {
         let hint = match status.as_u16() {
-            401 | 403 => " (check the credentials on the server)",
+            401 | 403 => " (check the credentials in the settings)",
             429 => " (rate limited, try again in a minute)",
             // DeepL's own code for a monthly quota that is used up.
             456 => " (the quota for the month is used up)",

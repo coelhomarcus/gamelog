@@ -3,6 +3,7 @@
 
 mod api;
 mod autostart;
+mod backup;
 mod config;
 mod downloads;
 mod edit;

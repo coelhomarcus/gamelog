@@ -14,7 +14,6 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::*, *};
 
 use crate::{
-    api::ApiError,
     format,
     nav::Route,
     state::{AppState, Friends, Loaded, Phase, in_main_window},
@@ -353,10 +352,6 @@ impl FriendsWindow {
 fn notes(friends: &Friends) -> Vec<AnyElement> {
     let accounts = match friends {
         Friends::Pending => return vec![],
-        // A server older than the app does not know the address.
-        Friends::Failed(ApiError::NotFound) => {
-            return vec![note("Atualize o servidor para ver seus amigos.").into_any_element()];
-        }
         Friends::Failed(error) => return vec![note(error.to_string()).into_any_element()],
         Friends::Ready(accounts) => accounts,
     };
@@ -374,7 +369,9 @@ fn notes(friends: &Friends) -> Vec<AnyElement> {
                     None,
                 ),
                 FriendsProblem::Expired => (
-                    format!("O acesso à {name} venceu. Troque o PSN_NPSSO no servidor."),
+                    format!(
+                        "O acesso à {name} venceu. Troque o NPSSO em Configurações > Integrações."
+                    ),
                     None,
                 ),
                 FriendsProblem::Failed(error) => (

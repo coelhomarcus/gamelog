@@ -109,10 +109,7 @@ impl TransferError {
     /// Whether another attempt may go better without the user doing anything.
     fn is_passing(&self) -> bool {
         match self {
-            Self::Link(error) => matches!(
-                error,
-                ApiError::Offline | ApiError::Upstream(_) | ApiError::Other(_)
-            ),
+            Self::Link(error) => matches!(error, ApiError::Upstream(_) | ApiError::Other(_)),
             Self::Status(_) | Self::Connection => true,
             Self::BadAddress | Self::NoSpace(_) | Self::Disk(_) => false,
         }

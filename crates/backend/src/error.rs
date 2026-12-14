@@ -13,9 +13,7 @@ pub enum Error {
     NotFound(&'static str),
     #[error("{0}")]
     Invalid(String),
-    #[error("missing or wrong API token")]
-    Unauthorized,
-    #[error("{0} is not configured on the server")]
+    #[error("{0} is not configured")]
     NotConfigured(&'static str),
     #[error("{provider} request failed: {message}")]
     Upstream {
@@ -46,7 +44,6 @@ impl IntoResponse for Error {
         let status = match &self {
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::NotConfigured(_) => StatusCode::CONFLICT,
             Self::Upstream { .. } => StatusCode::BAD_GATEWAY,
             Self::Database(_) => StatusCode::INTERNAL_SERVER_ERROR,

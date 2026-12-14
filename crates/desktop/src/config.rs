@@ -1,13 +1,18 @@
-//! Local settings. The API token is kept in Windows Credential Manager, not in the file.
+//! Local settings. The keys and accounts of the integrations are kept in Windows Credential
+//! Manager, not in the file.
 
 use std::{collections::BTreeMap, env, fs, path::PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
+use gamelog_backend::config::ProviderSettings;
 use serde::{Deserialize, Deserializer, Serialize};
 
 const APP_DIR: &str = "GameLog";
 const CONFIG_DIR_VAR: &str = "GAMELOG_CONFIG_DIR";
-const TOKEN_VAR: &str = "GAMELOG_API_TOKEN";
+/// Where tests keep the settings of the integrations, in the folder they chose.
+const PROVIDERS_FILE: &str = "providers.json";
+/// The most a Windows credential holds.
+const MAX_CREDENTIAL_BYTES: usize = 2560;
 
 /// How every screen shows its games.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,7 +70,6 @@ pub enum IconSource {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    pub server_url: String,
     pub layout: Layout,
     /// Where the window of the friends was left: its corner, width and height.
     pub friends_window: Option<[f32; 4]>,
@@ -130,20 +134,44 @@ fn launches<'de, D: Deserializer<'de>>(deserializer: D) -> Result<BTreeMap<i64, 
         .collect())
 }
 
-pub fn load_token() -> Option<String> {
-    if is_overridden() {
-        return env::var(TOKEN_VAR).ok();
-    }
-    credential().ok()?.get_password().ok()
+/// The keys and accounts of the integrations. Missing or unreadable, every one is off.
+pub fn load_providers() -> ProviderSettings {
+    let stored = if is_overridden() {
+        config_dir()
+            .and_then(|dir| Ok(fs::read(dir.join(PROVIDERS_FILE))?))
+            .ok()
+    } else {
+        credential().ok().and_then(|entry| entry.get_secret().ok())
+    };
+    stored
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
 }
 
-pub fn save_token(token: &str) -> Result<()> {
+pub fn save_providers(settings: &ProviderSettings) -> Result<()> {
+    let bytes = serde_json::to_vec(settings)?;
     if is_overridden() {
+        let dir = config_dir()?;
+        fs::create_dir_all(&dir)?;
+        fs::write(dir.join(PROVIDERS_FILE), bytes)?;
         return Ok(());
     }
+    if bytes.len() > MAX_CREDENTIAL_BYTES {
+        bail!("the settings of the integrations are too long to keep in Credential Manager");
+    }
     credential()?
-        .set_password(token)
+        .set_secret(&bytes)
         .context("cannot write to Windows Credential Manager")
+}
+
+/// The catalogue: games, playthroughs, accounts and sessions.
+pub fn database_path() -> Result<PathBuf> {
+    Ok(config_dir()?.join("gamelog.db"))
+}
+
+/// The copies of the catalogue the app makes by itself.
+pub fn backup_dir() -> Result<PathBuf> {
+    Ok(config_dir()?.join("backups"))
 }
 
 pub fn image_cache_dir() -> Option<PathBuf> {
@@ -160,7 +188,7 @@ pub fn icon_dir() -> Option<PathBuf> {
 }
 
 fn credential() -> Result<keyring::Entry> {
-    Ok(keyring::Entry::new(APP_DIR, "api-token")?)
+    Ok(keyring::Entry::new(APP_DIR, "providers")?)
 }
 
 /// Tests point the app at a scratch directory and must not touch the real credentials or the

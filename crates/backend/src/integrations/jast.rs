@@ -1,5 +1,5 @@
 //! JAST Store (once JAST USA) through the API its own site uses, which is not documented. It has no
-//! keys for programs, so the server signs in as the user.
+//! keys for programs, so the app signs in as the user.
 
 use std::collections::{BTreeMap, HashMap};
 

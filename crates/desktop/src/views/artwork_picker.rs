@@ -349,15 +349,12 @@ impl ArtworkPicker {
                     .into_any_element();
             }
             Some(Err(ApiError::NotConfigured(_))) => {
-                let variable = match self.source {
-                    ArtworkSource::Steamgriddb => "STEAMGRIDDB_API_KEY",
-                    ArtworkSource::Iidb => "IIDB_API_KEY",
-                };
                 return empty_state(
                     IconName::KeyRound,
                     format!("Falta a chave do {source}"),
                     format!(
-                        "Adicione {variable} no servidor. O passo a passo está em Configurações."
+                        "Coloque a chave do {source} em Configurações > Integrações, onde está o \
+                         passo a passo."
                     ),
                 )
                 .into_any_element();

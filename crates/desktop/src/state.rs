@@ -10,6 +10,7 @@ use std::{
 use anyhow::Context as _;
 
 use chrono::{DateTime, Local, Utc};
+use gamelog_backend::{Backend, config::ProviderSettings};
 use gamelog_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, AddPlatformGame, ArtworkKind,
     ArtworkSource, FinishedEntry, FriendOwner, Game, GameStatus, HidePlatformGame,
@@ -22,6 +23,7 @@ use gpui_kit::{
 
 use crate::{
     api::{Api, ApiError, ApiResult, Subject, runtime},
+    backup,
     config::{self, Config, Emulator, IconSource, Launch},
     downloads::Downloads,
     edit::{self, Edit, IntoEdits},
@@ -32,7 +34,7 @@ use crate::{
     shortcut, toast,
 };
 
-/// The server keeps its answer for a little less.
+/// The backend keeps its answer for a little less.
 const FRIENDS_INTERVAL: Duration = Duration::from_secs(60);
 /// How often the Steam libraries are read again, to see games installed or removed meanwhile.
 const INSTALLED_INTERVAL: Duration = Duration::from_secs(30);
@@ -44,7 +46,6 @@ const TRENDING_LIFETIME: Duration = Duration::from_secs(60 * 60);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
     General,
-    Server,
     Integrations,
     /// Where downloads go and what opens the games.
     Games,
@@ -54,8 +55,7 @@ pub enum SettingsTab {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Phase {
-    /// No server address or token yet.
-    Setup,
+    /// The catalogue is being opened or read.
     Loading,
     Ready,
     Failed(SharedString),
@@ -183,23 +183,12 @@ impl Global for GlobalState {}
 impl AppState {
     pub fn init(cx: &mut App) {
         let config = Config::load();
-        let api = config::load_token().and_then(|token| Api::new(&config.server_url, &token).ok());
-        let phase = if api.is_some() {
-            Phase::Loading
-        } else {
-            Phase::Setup
-        };
-        let (route, settings_tab) = if api.is_some() {
-            (Route::Home, SettingsTab::General)
-        } else {
-            (Route::Settings, SettingsTab::Server)
-        };
         let state = cx.new(|_| Self {
             config,
-            phase,
-            route,
+            phase: Phase::Loading,
+            route: Route::Home,
             history: History::default(),
-            settings_tab,
+            settings_tab: SettingsTab::General,
             library: Library::default(),
             integrations: IntegrationStatus::default(),
             matching: None,
@@ -222,10 +211,10 @@ impl AppState {
             pending_play: None,
             installed_read: false,
             revision: 0,
-            api,
+            api: None,
         });
         state.update(cx, |state, cx| {
-            state.reload(cx);
+            state.open_catalogue(cx);
             state.watch_friends(cx);
             state.watch_installed(cx);
             state.watch_sessions(cx);
@@ -624,11 +613,61 @@ impl AppState {
         }
     }
 
-    pub fn connect(&mut self, api: Api, cx: &mut Context<Self>) {
-        self.api = Some(api);
-        self.friends = Friends::Pending;
+    /// Opens the database file, creating it the first time, then reads it. The accounts sync
+    /// from then on, for as long as the app runs.
+    pub fn open_catalogue(&mut self, cx: &mut Context<Self>) {
         self.phase = Phase::Loading;
+        cx.notify();
+        let opening = runtime().spawn(async {
+            let path = config::database_path()?;
+            if let Some(dir) = path.parent() {
+                tokio::fs::create_dir_all(dir).await?;
+            }
+            Backend::open(&path, &config::load_providers()).await
+        });
+        cx.spawn(async move |this, cx| {
+            let opened = opening
+                .await
+                .map_err(anyhow::Error::from)
+                .and_then(|opened| opened);
+            this.update(cx, |this, cx| match opened {
+                Ok(backend) => {
+                    let api = Api::new(backend.clone());
+                    runtime().spawn(backend.run_syncs());
+                    runtime().spawn(backup::run_daily(api.clone()));
+                    this.api = Some(api);
+                    this.friends = Friends::Pending;
+                    this.reload(cx);
+                }
+                Err(error) => {
+                    this.phase = Phase::Failed(
+                        format!("Não foi possível abrir o catálogo: {error:#}").into(),
+                    );
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Takes the keys and accounts the user saved, and reads again what depends on them.
+    pub fn reconfigure(
+        &mut self,
+        settings: &ProviderSettings,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        let Some(api) = self.api.clone() else {
+            // Read when the catalogue opens.
+            return Ok(());
+        };
+        api.backend().reconfigure(settings)?;
+        self.friends = Friends::Pending;
+        self.profiles.clear();
+        self.trending = None;
+        self.recommendations = None;
         self.reload(cx);
+        Ok(())
     }
 
     /// Fetches the library again. The current one stays on screen meanwhile.
@@ -837,8 +876,7 @@ impl AppState {
                 for (session, answer) in answers {
                     match answer {
                         Ok(recorded) => edits.push(Edit::Session(recorded)),
-                        // The game left the catalogue: nowhere to keep it. A server older than the
-                        // sessions answers the same, so the library has the last word.
+                        // The game left the catalogue: nowhere to keep it.
                         Err(ApiError::NotFound) if this.game(session.game_id).is_none() => {}
                         // Refused as it is, it would be refused again.
                         Err(ApiError::Rejected(_)) => {}
@@ -1193,7 +1231,7 @@ pub fn submit<T, F>(
     F: Future<Output = ApiResult<T>> + Send + 'static,
 {
     let Some(api) = AppState::get(cx).api() else {
-        notify_error("Configure o servidor primeiro.", window, cx);
+        notify_error("O catálogo ainda não abriu.", window, cx);
         return;
     };
     let request = api.spawn(request);

@@ -338,17 +338,10 @@ impl Sidebar {
         let hidden = (state.library.platform_games.iter())
             .filter(|game| game.hidden)
             .count();
-        let is_offline = matches!(state.phase, Phase::Setup | Phase::Failed(_));
         let expired = state.integrations.playstation_expired;
         let tabs = [
             (SettingsTab::General, IconName::Settings, "Geral", false),
             (SettingsTab::Games, IconName::Gamepad2, "Jogos", false),
-            (
-                SettingsTab::Server,
-                IconName::ServerCog,
-                "Servidor",
-                is_offline,
-            ),
             (
                 SettingsTab::Integrations,
                 IconName::Plug,

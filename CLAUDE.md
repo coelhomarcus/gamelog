@@ -10,31 +10,36 @@ or sent.
 | Part     | Technology                                                             |
 | -------- | ---------------------------------------------------------------------- |
 | Desktop  | Rust + **GPUI** (through `gpui-kit`), native Windows app               |
-| Backend  | Rust + Axum + SQLx + PostgreSQL, deployed on a VPS with Dokploy        |
+| Backend  | Rust library + SQLx + SQLite, run inside the desktop app               |
 | Shared   | Plain Rust crate with the DTOs both sides speak                        |
 
 Hard constraints:
 
 - The desktop app is GPUI only. **No Tauri, Electron, webview, HTML, CSS or JavaScript.**
-- Everything, client and server, is Rust.
-- PostgreSQL is external: the server only connects to `DATABASE_URL`. Deployment is the
-  `Dockerfile` alone. No docker-compose, no database in this repository.
+- Everything is Rust.
+- There is no server. The backend is a library the desktop runs in its own process, on a SQLite
+  file of this computer. Its Axum routes are answered in memory (`Backend::call`), never on a
+  socket, so there is no port and no token. The keys of the providers are typed in the app.
 
 ## Layout
 
 ```
 crates/
   shared/    Domain types and API DTOs (serde). No I/O.
-  server/    HTTP API, database, third-party integrations.
-    migrations/          SQL migrations, applied on startup. See "Database".
+  backend/   The catalogue and the providers, as a library the desktop runs.
+    migrations/          SQL migrations of the SQLite file, applied when it opens. See "Database".
+    src/lib.rs           `Backend`: opens the file, answers the routes in memory, runs the syncs.
+    src/config.rs        `ProviderSettings`, the keys of each provider as typed in the app.
     src/db.rs            The only module that contains SQL.
-    src/routes.rs        HTTP handlers. Thin: validate, call db/integrations, reply.
+    src/routes.rs        API handlers. Thin: validate, call db/integrations, reply.
     src/matching.rs      Title normalisation and conservative auto-matching.
     src/showcase.rs      Screenshots and description of a game, read from the stores when it is opened.
-    src/sync.rs          Account syncs: on request and, for every configured account, every 2 hours.
+    src/sync.rs          Account syncs: on request and, for every configured account, every 2 hours
+                         while the app runs.
     src/integrations/    One module per provider, each with an overridable base URL.
   desktop/   GPUI application.
-    src/api.rs           HTTP client. Runs on a Tokio runtime, awaited from GPUI tasks.
+    src/api.rs           The calls to the backend. Run on a Tokio runtime, awaited from GPUI tasks.
+    src/backup.rs        The copies of the catalogue the app makes by itself.
     src/state.rs         `AppState` entity: the in-memory copy of the library.
     src/images.rs        Cover download, downscale and disk cache.
     src/launcher.rs      How this computer starts each game: Steam's own files, or a program,
@@ -57,20 +62,21 @@ crates/
                          the accounts (from Simple Icons, CC0), `fonts/` Figtree and its licence.
 packaging/   `package.ps1` builds the app as it is distributed and packs its installer with Velopack;
              `test-installer.ps1` installs and uninstalls it, only in the CI.
-.github/     `workflows/build.yml`: checks every push to `main`, and publishes the tags `vX.Y.Z`.
+.github/     `workflows/build.yml`: checks every push to `main`, and publishes the tags `vX.Y.Z`. Lint
+             and tests use the `ci` profile of `Cargo.toml`, the release build runs beside them.
 docs/        The owner's source data. Read-only, and never committed: the repository is public.
 ```
 
-Dependency direction: `desktop -> shared <- server`. The desktop app never talks to a game
-provider; it only talks to our backend. Provider credentials live only on the server.
+Dependency direction: `desktop -> backend -> shared`, and `desktop -> shared`. Only the backend
+talks to game providers; the views reach it through `api.rs`, never directly. Provider keys are
+the backend's to use: the desktop only stores them (Credential Manager) and hands them over.
 What is on this computer is the exception that is not a provider: the desktop reads the manifests
 Steam keeps on disk, starts or installs games through `steam://` addresses, which Steam's client
 handles, starts the programs and emulators the user chose, and reads which processes run to measure
-play sessions. Only the sessions (a game, a start and an end) reach the server; paths, processes
-and what Steam has installed stay on this computer.
-The files bought on JAST Store are the other exception: the server asks the store for an address,
-signed and short-lived, and the desktop downloads from it. Games are too big to pass through the
-server.
+play sessions. Only the sessions (a game, a start and an end) reach the catalogue; paths, processes
+and what Steam has installed stay in the local config.
+The files bought on JAST Store are the other exception: the backend asks the store for an address,
+signed and short-lived, and the desktop downloads from it with resume, as its own queue.
 
 The desktop is divided as Steam is: the tab at the top (Biblioteca, Loja, Diário, Contas) decides
 what the sidebar lists. A new page goes in `nav::Route`, with its tab; `Diário` is where the log is,
@@ -102,18 +108,22 @@ and recording a finished game has to stay one click away from there and from the
 
 ## Database
 
-- Migrations are embedded in the binary and run on every start, so on every deploy, before the
-  server accepts requests. A failed migration stops the start.
-- To change the schema, add `crates/server/migrations/NNNN_description.sql` with the next
+- A SQLite file, `%APPDATA%\GameLog\gamelog.db`, in WAL mode. Only this app opens it.
+- Migrations are embedded in the binary and run every time the app opens the file. A failed
+  migration leaves the catalogue unopened, with the error on screen.
+- To change the schema, add `crates/backend/migrations/NNNN_description.sql` with the next
   number. Never edit or delete one that was already applied: sqlx checks their hashes.
-- Keep migrations compatible with the previous version of the server, which may still be
-  running while the new one starts.
-- `tests/api.rs` needs a PostgreSQL in `TEST_DATABASE_URL`. Each test works in the temporary
-  schema of its own connection, so it leaves nothing behind.
+  `0001_initial.sql` is the PostgreSQL schema of the old server, folded into one.
+- A transaction that writes starts with `BEGIN IMMEDIATE` (`Db::write`): one that read first would
+  fail, not wait, when a sync wrote in between. Timestamps are RFC 3339 text in UTC, so they compare
+  as text.
+- Data comes and goes as backups (`GET /api/backup`, `POST /api/restore`), JSON in the shape of
+  `gamelog_shared::Backup`. That is also how the catalogue of the old server came over.
+- `tests/api.rs` drives the routes against a database in memory, one per test: no setup needed.
 
 ## Integrations
 
-| Provider     | Used for                       | Credentials (server env)                     |
+| Provider     | Used for                       | Settings (named as in the old `.env`)        |
 | ------------ | ------------------------------ | -------------------------------------------- |
 | IGDB         | Metadata, covers, screenshots, time to beat | `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET`       |
 | VNDB         | Metadata, covers, screenshots, user's list | `VNDB_USER`, `VNDB_TOKEN` (list only)        |
@@ -125,7 +135,8 @@ and recording a finished game has to stay one click away from there and from the
 | HowLongToBeat | Time to beat when IGDB has none | None (private site API, renamed at times)   |
 | DeepL        | Descriptions in Portuguese, only on request | `DEEPL_API_KEY`                       |
 
-A missing credential disables that provider with a clear error; it never stops the server.
+A missing key disables that provider with a clear error; it never stops the app. Saving the keys
+takes effect at once (`Providers::reconfigure`).
 
 ## Conventions
 
@@ -149,16 +160,15 @@ Always in English, following [Conventional Commits](https://www.conventionalcomm
 ```
 
 - Types: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`, `ci`, `chore`.
-- Scopes: `desktop`, `server`, `shared`, or omitted for repo-wide changes.
+- Scopes: `desktop`, `backend`, `shared`, or omitted for repo-wide changes.
 - One logical change per commit. Breaking changes use `!` and a `BREAKING CHANGE:` footer.
 
-Examples: `feat(desktop): add cover picker`, `fix(server): reject finish date before start date`.
+Examples: `feat(desktop): add cover picker`, `fix(backend): reject finish date before start date`.
 
 ## Commands
 
 ```powershell
-cargo run -p gamelog-server          # API on http://127.0.0.1:8080, reads .env
-cargo run -p gamelog-desktop         # Desktop app
+cargo run -p gamelog-desktop         # The app, with its backend and catalogue
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo build --release -p gamelog-desktop   # target/release/gamelog-desktop.exe
@@ -181,11 +191,14 @@ Building needs the MSVC toolchain (Visual Studio Build Tools with the Windows SD
 
 ## Configuration and secrets
 
-- Server: environment variables, documented in `.env.example`. `API_TOKEN` and `DATABASE_URL` are
-  mandatory.
-- Desktop: server URL, how each game opens, the emulators, the folder of the downloads, the place of
-  the friends window and the closed shelves in `%APPDATA%\GameLog\config.json`; sessions still
-  running or not sent yet in `sessions.json` and the queue of downloads in `downloads.json` beside
-  it; the token in Windows Credential Manager. `GAMELOG_CONFIG_DIR` overrides the directory for tests, in which case
-  the token is read from `GAMELOG_API_TOKEN` and Credential Manager is left alone.
-- Never commit `.env`, tokens or database files.
+- In `%APPDATA%\GameLog`: `config.json` with how each game opens, the emulators, the folder of the
+  downloads, the place of the friends window and the closed shelves; `sessions.json` with the
+  sessions still running or not recorded yet; `downloads.json` with the queue of downloads;
+  `gamelog.db`, the catalogue; and `backups\`, the copies the app makes once a day and before a
+  restore (`backup.rs`, the last 14 kept).
+- The keys of the providers, `ProviderSettings`, are one JSON in Windows Credential Manager
+  (`GameLog`, `providers`), edited in **Configurações > Integrações**, which can also import the
+  `.env` of the old server. They are never in a backup.
+- `GAMELOG_CONFIG_DIR` overrides the directory for tests, in which case the keys are read from
+  `providers.json` there and Credential Manager is left alone.
+- Never commit `.env`, keys or database files.

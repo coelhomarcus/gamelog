@@ -1,21 +1,20 @@
-//! End-to-end tests of the HTTP API against mocked providers and a real PostgreSQL, whose
-//! address comes from `TEST_DATABASE_URL` (environment or `.env`).
+//! End-to-end tests of the API, against mocked providers and a SQLite database in memory.
 
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 use axum::{
-    Router,
-    body::{Body, to_bytes},
+    body::Body,
     http::{Method, Request, StatusCode, header},
 };
-use gamelog_server::{
+use gamelog_backend::{
+    Backend,
     config::{
-        Credentials, IgdbCredentials, JastAccount, PlayStationCredentials, SteamCredentials,
-        VndbAccount, database_options,
+        Credentials, IgdbCredentials, JastAccount, PlayStationCredentials, ProviderSettings,
+        SteamCredentials, VndbAccount,
     },
     db::Db,
-    integrations::{Endpoints, Integrations},
-    routes::{AppState, router},
+    integrations::Endpoints,
+    routes::{AppState, Providers},
     sync,
 };
 use gamelog_shared::{
@@ -27,7 +26,6 @@ use gamelog_shared::{
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use tower::ServiceExt;
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
     matchers::{
@@ -35,10 +33,8 @@ use wiremock::{
     },
 };
 
-const TOKEN: &str = "a-test-token-of-enough-length";
-
 struct TestApp {
-    router: Router,
+    backend: Backend,
     state: AppState,
     providers: MockServer,
 }
@@ -76,19 +72,13 @@ impl TestApp {
 
     async fn with_credentials(credentials: Credentials) -> Self {
         let providers = MockServer::start().await;
-        let integrations =
-            Integrations::new(credentials, Endpoints::all_at(&providers.uri())).unwrap();
-        dotenvy::dotenv().ok();
-        let database = database_options("TEST_DATABASE_URL").unwrap();
-        let state = AppState {
-            db: Db::temporary(database).await.unwrap(),
-            integrations: Arc::new(integrations),
-            api_token: TOKEN.into(),
-            syncs: sync::Running::default(),
-        };
+        let backend = Backend::new(
+            Db::temporary().await.unwrap(),
+            Providers::new(credentials, Endpoints::all_at(&providers.uri())).unwrap(),
+        );
         Self {
-            router: router(state.clone()),
-            state,
+            state: backend.state().clone(),
+            backend,
             providers,
         }
     }
@@ -97,13 +87,10 @@ impl TestApp {
         let request = Request::builder()
             .method(method)
             .uri(uri)
-            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
             .header(header::CONTENT_TYPE, "application/json")
             .body(body)
             .unwrap();
-        let response = self.router.clone().oneshot(request).await.unwrap();
-        let status = response.status();
-        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let (status, bytes) = self.backend.call(request).await;
         (status, bytes.to_vec())
     }
 
@@ -281,21 +268,31 @@ impl TestApp {
 }
 
 #[tokio::test]
-async fn requires_the_token_except_for_health() {
-    let app = TestApp::new().await;
-    let call = |uri: &'static str, token: Option<&'static str>| {
-        let mut request = Request::builder().uri(uri);
-        if let Some(token) = token {
-            request = request.header(header::AUTHORIZATION, token);
-        }
-        app.router
-            .clone()
-            .oneshot(request.body(Body::empty()).unwrap())
-    };
-    assert_eq!(call("/health", None).await.unwrap().status(), 200);
-    assert_eq!(call("/api/library", None).await.unwrap().status(), 401);
-    let wrong = call("/api/library", Some("Bearer nope")).await.unwrap();
-    assert_eq!(wrong.status(), 401);
+async fn saved_settings_take_effect_without_a_restart() {
+    let app = TestApp::with_credentials(Credentials::default()).await;
+    let status: IntegrationStatus = app.ok(Method::GET, "/api/integrations", Value::Null).await;
+    assert!(!status.igdb && !status.steam);
+
+    let mut settings = ProviderSettings::default();
+    settings.igdb.client_id = "id".into();
+    settings.igdb.client_secret = "secret".into();
+    // Half of the Steam settings is not enough to sync.
+    settings.steam.api_key = "steam-key".into();
+    app.backend.reconfigure(&settings).unwrap();
+    let status: IntegrationStatus = app.ok(Method::GET, "/api/integrations", Value::Null).await;
+    assert!(status.igdb && !status.steam);
+
+    app.backend
+        .reconfigure(&ProviderSettings::default())
+        .unwrap();
+    let (status, _) = app
+        .send(
+            Method::POST,
+            "/api/platform-games/sync/steam",
+            Body::empty(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
 }
 
 #[tokio::test]

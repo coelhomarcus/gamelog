@@ -150,7 +150,7 @@ impl SearchPanel {
             Results::Failed(error) => {
                 let text = match error {
                     ApiError::NotConfigured(_) => format!(
-                        "Falta a chave da {} no servidor. Veja como obter em Configurações.",
+                        "Falta a chave da {} em Configurações > Integrações, onde está como obter.",
                         format::provider(self.provider(cx))
                     ),
                     other => other.to_string(),

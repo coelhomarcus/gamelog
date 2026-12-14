@@ -21,7 +21,7 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     images,
     nav::{Route, Shelf, Tab},
-    state::{AppState, Phase, SettingsTab, notify_error},
+    state::{AppState, Phase, notify_error},
     theme::{self, TypeScale as _, color},
     toast, update,
     views::{
@@ -240,7 +240,7 @@ impl Shell {
         .tooltip("Configurações")
         .on_click(|_, _, cx| AppState::navigate(Route::Settings, cx));
         let reload = refresh_button(Button::new("reload").small(), self.reloading, ICON_BUTTON)
-            .tooltip("Recarregar o catálogo do servidor")
+            .tooltip("Recarregar o catálogo")
             .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx)));
         TitleBar::new()
             .h(TITLE_BAR_HEIGHT)
@@ -281,7 +281,8 @@ impl Shell {
     /// Reads the catalogue again because the user asked, and says how it went.
     fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if AppState::get(cx).api().is_none() {
-            notify_error("Configure o servidor primeiro.", window, cx);
+            // The catalogue did not open: trying again is all there is to do.
+            AppState::global(cx).update(cx, |state, cx| state.open_catalogue(cx));
             return;
         }
         if std::mem::replace(&mut self.reloading, true) {
@@ -315,18 +316,6 @@ impl Shell {
             return self.settings.clone().into_any_element();
         }
         match state.phase.clone() {
-            Phase::Setup => empty_state(
-                IconName::ServerCog,
-                "Conecte seu servidor",
-                "Informe o endereço e o token do backend para carregar seu catálogo.",
-            )
-            .child(
-                Button::new("open-settings")
-                    .primary()
-                    .label("Abrir configurações")
-                    .on_click(|_, _, cx| AppState::open_settings(SettingsTab::Server, cx)),
-            )
-            .into_any_element(),
             Phase::Loading => tiles::skeleton(window).into_any_element(),
             Phase::Failed(message) => {
                 empty_state(IconName::ServerOff, "Catálogo indisponível", message)

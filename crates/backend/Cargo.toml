@@ -1,28 +1,25 @@
 [package]
-name = "gamelog-server"
+name = "gamelog-backend"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-axum = "0.8"
+# The routes are served in memory to the desktop, never on a socket.
+axum = { version = "0.8", default-features = false, features = ["json", "query"] }
 gamelog-shared.workspace = true
 chrono.workspace = true
-dotenvy = "0.15"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"
-sqlx = { version = "0.9", default-features = false, features = ["chrono", "json", "macros", "migrate", "postgres", "runtime-tokio", "tls-rustls-aws-lc-rs"] }
-subtle = "2"
+sqlx = { version = "0.9", default-features = false, features = ["chrono", "json", "macros", "migrate", "runtime-tokio", "sqlite-bundled"] }
 thiserror.workspace = true
 tokio.workspace = true
-tower-http = { version = "0.7", features = ["limit", "trace"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
-tower = { version = "0.5", features = ["util"] }
 wiremock = "0.6"

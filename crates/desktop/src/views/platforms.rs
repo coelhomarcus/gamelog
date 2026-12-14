@@ -278,7 +278,7 @@ impl Render for PlatformView {
             empty_state(
                 IconName::Unplug,
                 format!("{} não está conectado", format::platform(self.platform)),
-                "Coloque as credenciais no servidor. O passo a passo está em Configurações.",
+                "Coloque as credenciais em Configurações > Integrações, onde está o passo a passo.",
             )
             .child(
                 Button::new("open-settings")

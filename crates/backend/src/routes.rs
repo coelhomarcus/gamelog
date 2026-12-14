@@ -1,14 +1,15 @@
+//! The API the desktop speaks. The router is served in memory, never on a socket: the requests
+//! are built and answered inside the app, which keeps the HTTP shape the tests drive.
+
 use std::{
     collections::{HashMap, HashSet},
-    sync::Arc,
+    sync::{Arc, PoisonError, RwLock},
 };
 
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, Query, Request, State},
-    http::{StatusCode, header},
-    middleware::{self, Next},
-    response::Response,
+    extract::{DefaultBodyLimit, Path, Query, State},
+    http::StatusCode,
     routing::{delete, get, post, put},
 };
 use gamelog_shared::{
@@ -20,13 +21,12 @@ use gamelog_shared::{
     SyncReport, Translation, TranslationRequest, TrendingGame,
 };
 use serde::Deserialize;
-use subtle::ConstantTimeEq;
-use tower_http::trace::TraceLayer;
 
 use crate::{
+    config::Credentials,
     db::Db,
     error::{Error, Result},
-    integrations::Integrations,
+    integrations::{Endpoints, Integrations},
     kinship, matching, showcase, sync,
 };
 
@@ -37,9 +37,48 @@ const MAX_BACKUP_BYTES: usize = 64 * 1024 * 1024;
 #[derive(Clone)]
 pub struct AppState {
     pub db: Db,
-    pub integrations: Arc<Integrations>,
-    pub api_token: Arc<str>,
+    pub providers: Providers,
     pub syncs: sync::Running,
+}
+
+impl AppState {
+    /// The clients as the settings were when this was called. A request keeps the ones it
+    /// started with even if the user saves other settings meanwhile.
+    pub fn integrations(&self) -> Arc<Integrations> {
+        self.providers.current()
+    }
+}
+
+/// The clients of the providers, rebuilt whenever the user saves their settings.
+#[derive(Clone)]
+pub struct Providers {
+    current: Arc<RwLock<Arc<Integrations>>>,
+    endpoints: Endpoints,
+}
+
+impl Providers {
+    pub fn new(credentials: Credentials, endpoints: Endpoints) -> Result<Self> {
+        let integrations = Integrations::new(credentials, endpoints.clone())?;
+        Ok(Self {
+            current: Arc::new(RwLock::new(Arc::new(integrations))),
+            endpoints,
+        })
+    }
+
+    pub fn current(&self) -> Arc<Integrations> {
+        self.current
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Starts over with other credentials. What the old clients kept, such as sign-ins and the
+    /// friends read a moment ago, goes with them.
+    pub fn reconfigure(&self, credentials: Credentials) -> Result<()> {
+        let integrations = Arc::new(Integrations::new(credentials, self.endpoints.clone())?);
+        *self.current.write().unwrap_or_else(PoisonError::into_inner) = integrations;
+        Ok(())
+    }
 }
 
 pub fn router(state: AppState) -> Router {
@@ -80,31 +119,11 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/restore",
             post(restore).layer(DefaultBodyLimit::max(MAX_BACKUP_BYTES)),
-        )
-        .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
+        );
     Router::new()
-        .route("/health", get(|| async { "ok" }))
         .nest("/api", api)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
-        .layer(TraceLayer::new_for_http())
         .with_state(state)
-}
-
-async fn authenticate(
-    State(state): State<AppState>,
-    request: Request,
-    next: Next,
-) -> Result<Response> {
-    let authorized = request
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.as_bytes().strip_prefix(b"Bearer "))
-        .is_some_and(|token| bool::from(token.ct_eq(state.api_token.as_bytes())));
-    if authorized {
-        Ok(next.run(request).await)
-    } else {
-        Err(Error::Unauthorized)
-    }
 }
 
 async fn library(State(state): State<AppState>) -> Result<Json<Library>> {
@@ -137,7 +156,7 @@ async fn match_game(
     Path(id): Path<i64>,
 ) -> Result<Json<MatchReport>> {
     let game = state.db.game(id).await?;
-    let game = match matching::auto_match(&state.integrations, &game.data).await? {
+    let game = match matching::auto_match(&state.integrations(), &game.data).await? {
         Some(found) => {
             let mut input = game.data;
             found.apply_to(&mut input);
@@ -154,7 +173,7 @@ async fn achievements(
 ) -> Result<Json<AchievementReport>> {
     state.db.game(id).await?;
     let linked = state.db.platform_games_of(id).await?;
-    Ok(Json(state.integrations.achievements(&linked).await))
+    Ok(Json(state.integrations().achievements(&linked).await))
 }
 
 async fn game_showcase(
@@ -163,7 +182,7 @@ async fn game_showcase(
 ) -> Result<Json<Showcase>> {
     let game = state.db.game(id).await?;
     let linked = state.db.platform_games_of(id).await?;
-    let found = showcase::of_game(&state.integrations, &game.data, &linked).await?;
+    let found = showcase::of_game(&state.integrations(), &game.data, &linked).await?;
     Ok(Json(found))
 }
 
@@ -175,7 +194,7 @@ async fn similar_games(
     state.db.game(id).await?;
     let games = state.db.games().await?;
     Ok(Json(
-        kinship::similar(&state.integrations, &games, id).await?,
+        kinship::similar(&state.integrations(), &games, id).await?,
     ))
 }
 
@@ -183,7 +202,7 @@ async fn similar_games(
 async fn recommendations(State(state): State<AppState>) -> Result<Json<Vec<Recommendation>>> {
     let games = state.db.games().await?;
     let ratings = state.db.best_ratings().await?;
-    let found = kinship::recommendations(&state.integrations, &games, &ratings).await?;
+    let found = kinship::recommendations(&state.integrations(), &games, &ratings).await?;
     Ok(Json(found))
 }
 
@@ -201,7 +220,7 @@ async fn platform_game_showcase(
         .db
         .platform_game(params.platform, &params.external_id)
         .await?;
-    let found = showcase::of_account_game(&state.integrations, &game).await?;
+    let found = showcase::of_account_game(&state.integrations(), &game).await?;
     Ok(Json(found))
 }
 
@@ -211,7 +230,7 @@ async fn find_time_to_beat(
     Path(id): Path<i64>,
 ) -> Result<Json<Game>> {
     let game = state.db.game(id).await?;
-    match matching::time_to_beat(&state.integrations, &game.data).await? {
+    match matching::time_to_beat(&state.integrations(), &game.data).await? {
         Some(times) => Ok(Json(state.db.set_time_to_beat(id, &times).await?)),
         None => Ok(Json(game)),
     }
@@ -269,7 +288,7 @@ fn check_session(input: &PlaySessionInput) -> Result<()> {
 }
 
 async fn integrations(State(state): State<AppState>) -> Json<IntegrationStatus> {
-    Json(state.integrations.status())
+    Json(state.integrations().status())
 }
 
 #[derive(Deserialize)]
@@ -286,7 +305,7 @@ async fn search(
     if query.is_empty() {
         return Ok(Json(vec![]));
     }
-    let results = state.integrations.search(params.provider, query).await?;
+    let results = state.integrations().search(params.provider, query).await?;
     Ok(Json(results))
 }
 
@@ -306,7 +325,7 @@ async fn artwork_games(
         return Ok(Json(vec![]));
     }
     let games = state
-        .integrations
+        .integrations()
         .artwork_games(params.source, title)
         .await?;
     Ok(Json(games))
@@ -328,7 +347,7 @@ async fn artwork(
     Query(params): Query<ArtworkParams>,
 ) -> Result<Json<Vec<Artwork>>> {
     let images = state
-        .integrations
+        .integrations()
         .artwork(
             params.source,
             params.kind,
@@ -344,11 +363,11 @@ async fn artwork(
 const MAX_PRICED_APPS: usize = 2000;
 
 async fn account_profiles(State(state): State<AppState>) -> Json<Vec<AccountProfile>> {
-    Json(state.integrations.profiles().await)
+    Json(state.integrations().profiles().await)
 }
 
 async fn account_friends(State(state): State<AppState>) -> Json<Vec<AccountFriends>> {
-    Json(state.integrations.friends().await)
+    Json(state.integrations().friends().await)
 }
 
 /// The Steam friends who own an app. Nothing about them is kept but in memory.
@@ -356,7 +375,7 @@ async fn friends_owning(
     State(state): State<AppState>,
     Path(app_id): Path<i64>,
 ) -> Result<Json<Vec<FriendOwner>>> {
-    Ok(Json(state.integrations.friends_owning(app_id).await?))
+    Ok(Json(state.integrations().friends_owning(app_id).await?))
 }
 
 #[derive(Deserialize)]
@@ -370,13 +389,13 @@ async fn steam_app_showcase(
     Path(app_id): Path<i64>,
     Query(params): Query<SteamAppParams>,
 ) -> Result<Json<Showcase>> {
-    let found = showcase::of_steam_app(&state.integrations, app_id, &params.name).await?;
+    let found = showcase::of_steam_app(&state.integrations(), app_id, &params.name).await?;
     Ok(Json(found))
 }
 
 /// What the Steam friends played most in the last two weeks. Kept only in memory.
 async fn friends_trending(State(state): State<AppState>) -> Result<Json<Vec<TrendingGame>>> {
-    Ok(Json(state.integrations.friends_trending().await?))
+    Ok(Json(state.integrations().friends_trending().await?))
 }
 
 /// Longer than any description, and well under what the translator takes at once.
@@ -403,7 +422,7 @@ async fn translate(
     if request.cached_only {
         return Ok(Json(None));
     }
-    let translated = state.integrations.translate(text).await?;
+    let translated = state.integrations().translate(text).await?;
     state.db.save_translation(text, &translated).await?;
     Ok(Json(Some(Translation { text: translated })))
 }
@@ -417,7 +436,7 @@ async fn steam_prices(
             "at most {MAX_PRICED_APPS} apps per request"
         )));
     }
-    Ok(Json(state.integrations.steam_prices(&app_ids).await?))
+    Ok(Json(state.integrations().steam_prices(&app_ids).await?))
 }
 
 async fn sync_platform(
@@ -453,7 +472,7 @@ async fn add_platform_game(
                     input.steam_app_id = app_id;
                     // Metadata is a bonus: adding the game must work while the store is down.
                     if let Some(id) = app_id
-                        && let Ok(Some(details)) = state.integrations.steam_app(id).await
+                        && let Ok(Some(details)) = state.integrations().steam_app(id).await
                     {
                         details.apply_to(&mut input);
                     }
@@ -463,8 +482,10 @@ async fn add_platform_game(
                     input.cover_url = found.image_url;
                     input.cover_explicit = found.image_explicit;
                     input.vndb_id = Some(request.external_id.clone());
-                    if let Ok(Some(details)) =
-                        state.integrations.visual_novel(&request.external_id).await
+                    if let Ok(Some(details)) = state
+                        .integrations()
+                        .visual_novel(&request.external_id)
+                        .await
                     {
                         details.apply_to(&mut input);
                     }
@@ -472,7 +493,7 @@ async fn add_platform_game(
                 Platform::Jast => {
                     // The store gives neither the description nor the ids other sites know.
                     if let Ok(Some(details)) =
-                        matching::match_visual_novel(&state.integrations, &input).await
+                        matching::match_visual_novel(&state.integrations(), &input).await
                     {
                         details.apply_to(&mut input);
                     }
@@ -501,7 +522,7 @@ async fn jast_files(
     State(state): State<AppState>,
     Path(game_id): Path<i64>,
 ) -> Result<Json<Vec<StoreFile>>> {
-    Ok(Json(state.integrations.jast_files(game_id).await?))
+    Ok(Json(state.integrations().jast_files(game_id).await?))
 }
 
 /// The store counts the file as downloaded, so only a download the user started asks for this.
@@ -509,7 +530,7 @@ async fn jast_link(
     State(state): State<AppState>,
     Json(file): Json<StoreFileId>,
 ) -> Result<Json<DownloadLink>> {
-    Ok(Json(state.integrations.jast_link(file).await?))
+    Ok(Json(state.integrations().jast_link(file).await?))
 }
 
 async fn link_platform_game(
@@ -583,7 +604,7 @@ fn check_backup(backup: &Backup) -> Result<()> {
     let invalid = |message: String| Err(Error::Invalid(message));
     if backup.version > BACKUP_VERSION {
         return invalid(format!(
-            "the backup is version {}, this server reads up to {BACKUP_VERSION}",
+            "the backup is version {}, this app reads up to {BACKUP_VERSION}",
             backup.version
         ));
     }

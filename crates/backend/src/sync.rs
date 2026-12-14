@@ -42,7 +42,7 @@ pub async fn run(state: AppState) {
 /// Syncs every configured account. Nobody is waiting for the answer, so one that fails is only
 /// logged, keeps what it had and is tried again next time.
 pub async fn all(state: &AppState) {
-    let status = state.integrations.status();
+    let status = state.integrations().status();
     let accounts = [
         (Platform::Steam, status.steam),
         (Platform::Playstation, status.playstation),
@@ -65,7 +65,7 @@ pub async fn all(state: &AppState) {
 /// would drop the links the user made. Only a sync the user asked for may do that.
 async fn scheduled(state: &AppState, platform: Platform) -> Result<Option<SyncReport>> {
     let _running = state.syncs.of(platform).lock().await;
-    let found = state.integrations.account_games(platform).await?;
+    let found = state.integrations().account_games(platform).await?;
     if found.games.is_empty() {
         return Ok(None);
     }
@@ -80,7 +80,7 @@ async fn scheduled(state: &AppState, platform: Platform) -> Result<Option<SyncRe
 /// Syncs one account because the user asked.
 pub async fn account(state: &AppState, platform: Platform) -> Result<SyncReport> {
     let _running = state.syncs.of(platform).lock().await;
-    let found = state.integrations.account_games(platform).await?;
+    let found = state.integrations().account_games(platform).await?;
     store(state, platform, found, false).await
 }
 

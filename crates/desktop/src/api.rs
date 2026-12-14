@@ -1,15 +1,15 @@
-//! Client for the GameLog server.
+//! The way to the catalogue and the providers, which run inside the app.
 //!
-//! reqwest needs Tokio while GPUI has its own executor, so requests run on a private runtime
-//! and GPUI tasks await their `JoinHandle`.
+//! The backend keeps the routes of the server it once was, answered in memory: no socket, no
+//! token. Its database and HTTP clients need Tokio while GPUI has its own executor, so requests run
+//! on a private runtime and GPUI tasks await their `JoinHandle`.
 
-use std::{
-    future::Future,
-    net::IpAddr,
-    sync::{Arc, OnceLock},
-    time::Duration,
+use std::{future::Future, sync::OnceLock};
+
+use gamelog_backend::{
+    Backend,
+    http::{Method, Request, StatusCode, header},
 };
-
 use gamelog_shared::{
     AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame,
     ArtworkKind, ArtworkSource, DownloadLink, ErrorBody, FinishedEntry, FinishedInput, FriendOwner,
@@ -18,7 +18,7 @@ use gamelog_shared::{
     Showcase, StoreFile, StoreFileId, StorePrice, SyncReport, Translation, TranslationRequest,
     TrendingGame,
 };
-use reqwest::{Client, Method, RequestBuilder, StatusCode, Url};
+use reqwest::Url;
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::{runtime::Runtime, task::JoinHandle};
 
@@ -27,23 +27,15 @@ pub type ApiResult<T> = Result<T, ApiError>;
 /// Messages are shown to the user, hence the Portuguese.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum ApiError {
-    #[error("O endereço do servidor é inválido. Exemplo: https://gamelog.seudominio.com")]
-    BadAddress,
-    #[error("Use https:// para um servidor fora da sua rede, senão o token viaja sem proteção.")]
-    Insecure,
-    #[error("Não foi possível conectar ao servidor.")]
-    Offline,
-    #[error("O servidor recusou o token. Confira o API_TOKEN.")]
-    Unauthorized,
-    #[error("Esse item não existe mais no servidor. Atualize a lista.")]
+    #[error("Esse item não existe mais. Atualize a lista.")]
     NotFound,
-    #[error("Integração sem credenciais no servidor: {0}")]
+    #[error("Integração sem credenciais: {0}. Configure em Configurações > Integrações.")]
     NotConfigured(String),
     #[error("O serviço externo falhou: {0}")]
     Upstream(String),
-    #[error("O servidor não aceitou os dados: {0}")]
+    #[error("Os dados não foram aceitos: {0}")]
     Rejected(String),
-    #[error("Erro inesperado do servidor: {0}")]
+    #[error("Erro inesperado: {0}")]
     Other(String),
 }
 
@@ -69,27 +61,41 @@ pub enum Subject {
 
 #[derive(Clone)]
 pub struct Api {
-    http: Client,
-    base: Url,
-    token: Arc<str>,
+    backend: Backend,
+}
+
+/// One request being put together, as reqwest would.
+struct Call {
+    method: Method,
+    url: Url,
+    body: Option<String>,
+}
+
+impl Call {
+    fn query(mut self, pairs: &[(&str, &str)]) -> Self {
+        self.url.query_pairs_mut().extend_pairs(pairs);
+        self
+    }
+
+    fn json(mut self, body: &impl Serialize) -> ApiResult<Self> {
+        self.body = Some(serde_json::to_string(body).map_err(|e| ApiError::Other(e.to_string()))?);
+        Ok(self)
+    }
+
+    fn body(mut self, body: String) -> Self {
+        self.body = Some(body);
+        self
+    }
 }
 
 impl Api {
-    pub fn new(server_url: &str, token: &str) -> ApiResult<Self> {
-        let base = parse_server_url(server_url)?;
-        let http = Client::builder()
-            // Platform syncs page through a slow third party.
-            .timeout(Duration::from_secs(90))
-            .connect_timeout(Duration::from_secs(10))
-            .build()
-            .map_err(|e| ApiError::Other(e.to_string()))?;
-        Ok(Self {
-            http,
-            base,
-            token: token.into(),
-        })
+    pub fn new(backend: Backend) -> Self {
+        Self { backend }
     }
 
+    pub fn backend(&self) -> &Backend {
+        &self.backend
+    }
     /// Runs `request` on the Tokio runtime.
     pub fn spawn<T, F>(&self, request: impl FnOnce(Self) -> F) -> JoinHandle<ApiResult<T>>
     where
@@ -160,29 +166,22 @@ impl Api {
         self.with_body(Method::POST, "jast/link", &file).await
     }
 
-    /// The backup as the server wrote it, so that fields this build does not know survive.
+    /// Everything in the catalogue, as the JSON of a backup file.
     pub async fn backup(self) -> ApiResult<String> {
-        send(self.request(Method::GET, "backup")?)
-            .await?
-            .text()
-            .await
-            .map_err(|e| ApiError::Other(e.without_url().to_string()))
+        self.text(self.request(Method::GET, "backup")?).await
     }
 
-    /// Replaces the whole catalogue on the server with a backup file, sent as it was read.
+    /// Replaces the whole catalogue with a backup file, passed on as it was read.
     pub async fn restore(self, backup: String) -> ApiResult<()> {
-        let request = self
-            .request(Method::POST, "restore")?
-            .header("Content-Type", "application/json")
-            .body(backup);
-        send(request).await.map(drop)
+        let request = self.request(Method::POST, "restore")?.body(backup);
+        self.send(request).await.map(drop)
     }
 
     pub async fn search(self, provider: Provider, query: String) -> ApiResult<Vec<SearchResult>> {
         let request = self
             .request(Method::GET, "search")?
             .query(&[("provider", provider.as_str()), ("q", &query)]);
-        decode(request).await
+        self.decode(request).await
     }
 
     pub async fn artwork_games(
@@ -193,7 +192,7 @@ impl Api {
         let request = self
             .request(Method::GET, "artwork/games")?
             .query(&[("source", artwork_source(source)), ("title", &title)]);
-        decode(request).await
+        self.decode(request).await
     }
 
     pub async fn artwork(
@@ -215,12 +214,12 @@ impl Api {
             ("title", &title),
         ]);
         if let Some(id) = game {
-            request = request.query(&[("game", id)]);
+            request = request.query(&[("game", &id.to_string())]);
         }
         if let Some(id) = steam_app_id {
-            request = request.query(&[("steam_app_id", id)]);
+            request = request.query(&[("steam_app_id", &id.to_string())]);
         }
-        decode(request).await
+        self.decode(request).await
     }
 
     pub async fn sync_platform(self, platform: Platform) -> ApiResult<SyncReport> {
@@ -253,13 +252,13 @@ impl Api {
                         ("platform", platform.as_str()),
                         ("external_id", &external_id),
                     ]);
-                decode(request).await
+                self.decode(request).await
             }
             Subject::SteamApp(app_id, name) => {
                 let request = self
                     .request(Method::GET, &format!("steam/apps/{app_id}/showcase"))?
                     .query(&[("name", &name)]);
-                decode(request).await
+                self.decode(request).await
             }
         }
     }
@@ -304,20 +303,24 @@ impl Api {
             .await
     }
 
-    fn request(&self, method: Method, path: &str) -> ApiResult<RequestBuilder> {
-        let url = self
-            .base
-            .join(&format!("api/{path}"))
-            .map_err(|_| ApiError::BadAddress)?;
-        Ok(self.http.request(method, url).bearer_auth(&self.token))
+    fn request(&self, method: Method, path: &str) -> ApiResult<Call> {
+        // Only the path and the query reach the routes; the host is a placeholder.
+        let url = Url::parse("http://gamelog.invalid/api/")
+            .and_then(|base| base.join(path))
+            .map_err(|e| ApiError::Other(e.to_string()))?;
+        Ok(Call {
+            method,
+            url,
+            body: None,
+        })
     }
 
     async fn get<T: DeserializeOwned>(&self, path: &str) -> ApiResult<T> {
-        decode(self.request(Method::GET, path)?).await
+        self.decode(self.request(Method::GET, path)?).await
     }
 
     async fn post<T: DeserializeOwned>(&self, path: &str) -> ApiResult<T> {
-        decode(self.request(Method::POST, path)?).await
+        self.decode(self.request(Method::POST, path)?).await
     }
 
     async fn with_body<T: DeserializeOwned>(
@@ -326,104 +329,55 @@ impl Api {
         path: &str,
         body: &impl Serialize,
     ) -> ApiResult<T> {
-        decode(self.request(method, path)?.json(body)).await
+        self.decode(self.request(method, path)?.json(body)?).await
     }
 
     async fn delete(&self, path: &str) -> ApiResult<()> {
-        send(self.request(Method::DELETE, path)?).await.map(drop)
+        self.send(self.request(Method::DELETE, path)?)
+            .await
+            .map(drop)
     }
-}
 
-async fn decode<T: DeserializeOwned>(request: RequestBuilder) -> ApiResult<T> {
-    send(request)
-        .await?
-        .json()
-        .await
-        .map_err(|e| ApiError::Other(e.without_url().to_string()))
-}
-
-async fn send(request: RequestBuilder) -> ApiResult<reqwest::Response> {
-    let response = request.send().await.map_err(|_| ApiError::Offline)?;
-    let status = response.status();
-    if status.is_success() {
-        return Ok(response);
+    async fn decode<T: DeserializeOwned>(&self, call: Call) -> ApiResult<T> {
+        let body = self.send(call).await?;
+        serde_json::from_slice(&body).map_err(|e| ApiError::Other(e.to_string()))
     }
-    let detail = response
-        .json::<ErrorBody>()
-        .await
-        .map_or_else(|_| status.to_string(), |body| body.error);
-    Err(match status {
-        StatusCode::UNAUTHORIZED => ApiError::Unauthorized,
-        StatusCode::NOT_FOUND => ApiError::NotFound,
-        StatusCode::CONFLICT => ApiError::NotConfigured(detail),
-        StatusCode::BAD_GATEWAY => ApiError::Upstream(detail),
-        StatusCode::UNPROCESSABLE_ENTITY => ApiError::Rejected(detail),
-        _ => ApiError::Other(detail),
-    })
-}
 
-fn parse_server_url(value: &str) -> ApiResult<Url> {
-    // The trailing slash makes `Url::join` keep a path prefix.
-    let mut url = Url::parse(&format!("{}/", value.trim().trim_end_matches('/')))
-        .map_err(|_| ApiError::BadAddress)?;
-    url.set_query(None);
-    url.set_fragment(None);
-    let host = url.host_str().ok_or(ApiError::BadAddress)?;
-    match url.scheme() {
-        "https" => Ok(url),
-        "http" if is_local(host) => Ok(url),
-        "http" => Err(ApiError::Insecure),
-        _ => Err(ApiError::BadAddress),
+    async fn text(&self, call: Call) -> ApiResult<String> {
+        let body = self.send(call).await?;
+        String::from_utf8(body).map_err(|e| ApiError::Other(e.to_string()))
     }
-}
 
-fn is_local(host: &str) -> bool {
-    host == "localhost"
-        || match host.trim_matches(['[', ']']).parse() {
-            Ok(IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private(),
-            Ok(IpAddr::V6(ip)) => ip.is_loopback(),
-            Err(_) => false,
+    async fn send(&self, call: Call) -> ApiResult<Vec<u8>> {
+        let target = match call.url.query() {
+            Some(query) => format!("{}?{query}", call.url.path()),
+            None => call.url.path().to_owned(),
+        };
+        let request = Request::builder()
+            .method(call.method)
+            .uri(target)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(call.body.unwrap_or_default().into())
+            .map_err(|e| ApiError::Other(e.to_string()))?;
+        let (status, body) = self.backend.call(request).await;
+        if status.is_success() {
+            return Ok(body.to_vec());
         }
+        let detail = serde_json::from_slice::<ErrorBody>(&body)
+            .map_or_else(|_| status.to_string(), |body| body.error);
+        Err(match status {
+            StatusCode::NOT_FOUND => ApiError::NotFound,
+            StatusCode::CONFLICT => ApiError::NotConfigured(detail),
+            StatusCode::BAD_GATEWAY => ApiError::Upstream(detail),
+            StatusCode::UNPROCESSABLE_ENTITY => ApiError::Rejected(detail),
+            _ => ApiError::Other(detail),
+        })
+    }
 }
 
 fn artwork_source(source: ArtworkSource) -> &'static str {
     match source {
         ArtworkSource::Steamgriddb => "steamgriddb",
         ArtworkSource::Iidb => "iidb",
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn accepts_https_and_local_http() {
-        for url in [
-            "https://gamelog.example.com",
-            "https://example.com/gamelog/",
-            "http://localhost:8080",
-            "http://127.0.0.1:8080/",
-            "http://192.168.0.10",
-        ] {
-            assert!(parse_server_url(url).is_ok(), "{url}");
-        }
-        let nested = parse_server_url("https://example.com/gamelog").unwrap();
-        assert_eq!(
-            nested.join("api/library").unwrap().as_str(),
-            "https://example.com/gamelog/api/library"
-        );
-    }
-
-    #[test]
-    fn rejects_plain_http_on_the_internet() {
-        assert!(matches!(
-            parse_server_url("http://gamelog.example.com"),
-            Err(ApiError::Insecure)
-        ));
-        assert!(matches!(
-            parse_server_url("gamelog"),
-            Err(ApiError::BadAddress)
-        ));
     }
 }

@@ -1,4 +1,4 @@
-//! Server connection, integrations, backups and preferences, one tab each.
+//! Preferences, integrations, hidden games and backups, one tab each.
 
 use std::{
     path::{Path, PathBuf},
@@ -7,7 +7,8 @@ use std::{
 
 use anyhow::{Context as _, Result, bail};
 use chrono::Local;
-use gamelog_shared::{BACKUP_VERSION, Backup, PlatformGame};
+use gamelog_backend::config::ProviderSettings;
+use gamelog_shared::{BACKUP_VERSION, Backup, IntegrationStatus, PlatformGame};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, Icon, Sizable as _, WindowExt as _,
@@ -23,8 +24,8 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::*, *};
 
 use crate::{
-    api::Api,
-    autostart, config, downloads, format,
+    api::{Api, ApiError, runtime},
+    autostart, backup, config, downloads, format,
     state::{AppState, Phase, SettingsTab, notify_error, set_hidden, submit},
     theme::{self, TypeScale as _, color},
     toast, update,
@@ -35,9 +36,9 @@ use crate::{
 };
 
 pub struct SettingsView {
-    server_url: Entity<InputState>,
-    token: Entity<InputState>,
-    connecting: bool,
+    /// Every field of the integrations, by the name of its variable in `.env` files.
+    providers: Vec<(&'static str, Entity<InputState>)>,
+    saving_providers: bool,
     backing_up: bool,
     restoring: bool,
     /// Read from the registry when the screen is built, since Windows settings can change it too.
@@ -48,33 +49,176 @@ pub struct SettingsView {
     emulators: Entity<Emulators>,
 }
 
+/// A provider and what it needs, one section of the integrations.
 struct Integration {
     name: &'static str,
     purpose: &'static str,
     setup: &'static str,
     link: Option<(&'static str, &'static str)>,
-    active: bool,
-    /// It has credentials that stopped working.
-    expired: bool,
+    fields: &'static [ProviderField],
+}
+
+struct ProviderField {
+    /// As in `ProviderSettings::fields_mut`.
+    name: &'static str,
+    label: &'static str,
+    placeholder: &'static str,
+    secret: bool,
+}
+
+const fn text(name: &'static str, label: &'static str, placeholder: &'static str) -> ProviderField {
+    ProviderField {
+        name,
+        label,
+        placeholder,
+        secret: false,
+    }
+}
+
+const fn secret(name: &'static str, label: &'static str) -> ProviderField {
+    ProviderField {
+        name,
+        label,
+        placeholder: "",
+        secret: true,
+    }
+}
+
+const INTEGRATIONS: [Integration; 9] = [
+    Integration {
+        name: "IGDB",
+        purpose: "Capas e informações de quase todos os jogos.",
+        setup: "Crie um aplicativo no console da Twitch e copie o Client ID e um Client secret dele.",
+        link: Some(("Console da Twitch", "https://dev.twitch.tv/console/apps")),
+        fields: &[
+            text("IGDB_CLIENT_ID", "Client ID", ""),
+            secret("IGDB_CLIENT_SECRET", "Client secret"),
+        ],
+    },
+    Integration {
+        name: "VNDB",
+        purpose: "Sua lista, progresso e wishlist. A busca de visual novels funciona sem configurar.",
+        setup: "Seu nome de usuário ou id. Se a lista for privada, crie um token no seu perfil, em Applications.",
+        link: Some(("Abrir o VNDB", "https://vndb.org")),
+        fields: &[
+            text("VNDB_USER", "Usuário", "Nome ou id, como u123"),
+            secret("VNDB_TOKEN", "Token (só para lista privada)"),
+        ],
+    },
+    Integration {
+        name: "Steam",
+        purpose: "Seus jogos, os da Família Steam, horas, conquistas, wishlist e amigos. A busca na loja e os preços funcionam sem chave.",
+        setup: "Gere a chave na página abaixo. O SteamID64 é o número de 17 dígitos do seu perfil. Deixe públicos no perfil os detalhes de jogos, a wishlist e a lista de amigos.",
+        link: Some(("Chave da Steam", "https://steamcommunity.com/dev/apikey")),
+        fields: &[
+            secret("STEAM_API_KEY", "Chave da API"),
+            text("STEAM_ID", "SteamID64", "17 dígitos"),
+            text("STEAM_COUNTRY", "País da loja", "br"),
+        ],
+    },
+    Integration {
+        name: "PlayStation",
+        purpose: "Seus jogos, horas, troféus, wishlist e amigos.",
+        setup: "Entre em playstation.com, abra o link e copie o valor npsso. Ele vence depois de uns dois meses e vale como uma senha. A região só muda se a sua loja não for a do Brasil, como en-US.",
+        link: Some(("Página do npsso", NPSSO_PAGE)),
+        fields: &[
+            secret("PSN_NPSSO", "NPSSO"),
+            text("PSN_LOCALE", "Região da loja", "pt-BR"),
+        ],
+    },
+    Integration {
+        name: "JAST Store",
+        purpose: "Os jogos que você comprou, para baixar e jogar por aqui.",
+        setup: "O e-mail e a senha com que você entra na loja. Ela não oferece outra forma de acesso.",
+        link: Some(("Abrir a JAST Store", "https://jaststore.com")),
+        fields: &[
+            text("JAST_EMAIL", "E-mail", ""),
+            secret("JAST_PASSWORD", "Senha"),
+        ],
+    },
+    Integration {
+        name: "SteamGridDB",
+        purpose: "Capas, banners e ícones alternativos.",
+        setup: "Crie a chave nas preferências do seu perfil.",
+        link: Some((
+            "Chave do SteamGridDB",
+            "https://www.steamgriddb.com/profile/preferences/api",
+        )),
+        fields: &[secret("STEAMGRIDDB_API_KEY", "Chave da API")],
+    },
+    Integration {
+        name: "iiDB",
+        purpose: "Mais capas e banners, principalmente de consoles antigos.",
+        setup: "Entre com sua conta iiSU no site e copie a chave de API no seu perfil.",
+        link: Some(("Abrir o iiDB", "https://iisu.network")),
+        fields: &[secret("IIDB_API_KEY", "Chave da API")],
+    },
+    Integration {
+        name: "DeepL",
+        purpose: "Descrições em português, só quando você pede.",
+        setup: "Crie a chave na sua conta. As do plano gratuito terminam em :fx.",
+        link: Some(("Chaves do DeepL", "https://www.deepl.com/your-account/keys")),
+        fields: &[secret("DEEPL_API_KEY", "Chave da API")],
+    },
+    Integration {
+        name: "HowLongToBeat",
+        purpose: "Tempo para zerar quando o IGDB não tem. Não usa chave, mas depende do site, que muda sem aviso.",
+        setup: "",
+        link: None,
+        fields: &[],
+    },
+];
+
+/// Whether a provider works, and whether its credentials stopped working.
+fn status_of(name: &str, status: &IntegrationStatus) -> (bool, bool) {
+    match name {
+        "IGDB" => (status.igdb, false),
+        "VNDB" => (status.vndb, false),
+        "Steam" => (status.steam, false),
+        "PlayStation" => (
+            status.playstation && !status.playstation_expired,
+            status.playstation_expired,
+        ),
+        "JAST Store" => (status.jast, false),
+        "SteamGridDB" => (status.steamgriddb, false),
+        "iiDB" => (status.iidb, false),
+        "DeepL" => (status.deepl, false),
+        _ => (true, false),
+    }
 }
 
 impl SettingsView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let url = AppState::get(cx).config.server_url.clone();
-        let has_token = AppState::get(cx).api().is_some();
         let hide_search = text_input("", "Buscar um jogo das contas para ocultar", window, cx);
+        let providers = INTEGRATIONS
+            .iter()
+            .flat_map(|integration| integration.fields)
+            .map(|field| {
+                let input = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .masked(field.secret)
+                        .placeholder(field.placeholder)
+                });
+                (field.name, input)
+            })
+            .collect();
+        // Credential Manager is read off the main thread, and the fields filled when it answers.
+        let stored = runtime().spawn_blocking(config::load_providers);
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(mut settings) = stored.await else {
+                return;
+            };
+            this.update_in(cx, |this, window, cx| {
+                for (name, value) in settings.fields_mut() {
+                    this.fill(name, value, window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
         Self {
-            server_url: text_input(&url, "https://gamelog.seudominio.com", window, cx),
-            token: cx.new(|cx| {
-                InputState::new(window, cx)
-                    .masked(true)
-                    .placeholder(if has_token {
-                        "Salvo. Digite para trocar"
-                    } else {
-                        "O mesmo API_TOKEN do servidor"
-                    })
-            }),
-            connecting: false,
+            providers,
+            saving_providers: false,
             backing_up: false,
             restoring: false,
             autostart: autostart::is_enabled(),
@@ -88,53 +232,107 @@ impl SettingsView {
         }
     }
 
-    /// Checks the address and token before saving them.
-    fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let url = self.server_url.read(cx).value().trim().to_owned();
-        let typed = self.token.read(cx).value().trim().to_owned();
-        let Some(token) = (!typed.is_empty())
-            .then_some(typed)
-            .or_else(config::load_token)
-        else {
-            return notify_error("Informe o token.", window, cx);
-        };
-        let api = match Api::new(&url, &token) {
-            Ok(api) => api,
-            Err(error) => return notify_error(error.to_string(), window, cx),
-        };
-        self.connecting = true;
+    fn fill(&self, name: &str, value: &str, window: &mut Window, cx: &mut App) {
+        if let Some((_, input)) = self.providers.iter().find(|(field, _)| *field == name) {
+            let value = value.to_owned();
+            input.update(cx, |input, cx| input.set_value(value, window, cx));
+        }
+    }
+
+    /// Keeps every field of the integrations, and has the backend use them from now on.
+    fn save_providers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saving_providers {
+            return;
+        }
+        let mut settings = ProviderSettings::default();
+        for (name, input) in &self.providers {
+            if let Some(field) = settings.field_mut(name) {
+                *field = input.read(cx).value().trim().to_owned();
+            }
+        }
+        self.saving_providers = true;
         cx.notify();
-        let request = api.spawn(Api::integrations);
+        let saving = runtime().spawn_blocking({
+            let settings = settings.clone();
+            move || config::save_providers(&settings)
+        });
         cx.spawn_in(window, async move |this, cx| {
-            let result = crate::state::flatten(request.await);
+            let saved = saving
+                .await
+                .map_err(anyhow::Error::from)
+                .and_then(|saved| saved);
             this.update_in(cx, |this, window, cx| {
-                this.connecting = false;
+                this.saving_providers = false;
                 cx.notify();
-                if let Err(error) = result {
-                    return notify_error(error.to_string(), window, cx);
-                }
-                let state = AppState::global(cx);
-                let saved = state.update(cx, |state, _| {
-                    state.config.server_url = url;
-                    state.config.save()
+                let applied = saved.and_then(|()| {
+                    AppState::global(cx).update(cx, |state, cx| state.reconfigure(&settings, cx))
                 });
-                if let Err(error) = saved.and_then(|()| config::save_token(&token)) {
-                    notify_error(format!("Não foi possível salvar: {error}"), window, cx);
+                match applied {
+                    Ok(()) => toast::success("Integrações salvas", window, cx),
+                    Err(error) => {
+                        notify_error(format!("Não foi possível salvar: {error:#}"), window, cx);
+                    }
                 }
-                this.token
-                    .update(cx, |input, cx| input.set_value("", window, cx));
-                state.update(cx, |state, cx| state.connect(api, cx));
-                toast::success("Conectado ao servidor", window, cx);
             })
             .ok();
         })
         .detach();
     }
 
-    /// Asks where to save, then downloads the backup and writes it there.
+    /// Fills the fields from the `.env` the server used to read, and saves them.
+    fn import_env(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Importar".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let read = cx
+                .background_executor()
+                .spawn(async move { std::fs::read_to_string(path) })
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                let text = match read {
+                    Ok(text) => text,
+                    Err(error) => {
+                        let message = format!("Não foi possível ler o arquivo: {error}");
+                        return notify_error(message, window, cx);
+                    }
+                };
+                let mut found = ProviderSettings::from_env_file(&text);
+                let mut filled = 0;
+                // Only what the file has: a field it leaves empty keeps what was typed here.
+                for (name, value) in found.fields_mut() {
+                    if !value.trim().is_empty() {
+                        this.fill(name, value, window, cx);
+                        filled += 1;
+                    }
+                }
+                if filled == 0 {
+                    return notify_error(
+                        "Esse arquivo não tem nenhuma chave das integrações.",
+                        window,
+                        cx,
+                    );
+                }
+                this.save_providers(window, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Asks where to save, then writes the backup there.
     fn save_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(api) = AppState::get(cx).api() else {
-            return notify_error("Configure o servidor primeiro.", window, cx);
+            return notify_error("O catálogo ainda não abriu.", window, cx);
         };
         let name = format!("gamelog-backup-{}.json", Local::now().format("%Y-%m-%d"));
         let path = cx.prompt_for_new_path(&documents(), Some(&name));
@@ -209,8 +407,9 @@ impl SettingsView {
     ) {
         let created = backup.created_at.with_timezone(&Local);
         let description: SharedString = format!(
-            "O catálogo do servidor será apagado e trocado pelo backup de {} às {}: {}, {} e {}. \
-             Não dá para desfazer. Se quiser guardar o que está no servidor agora, salve um backup antes.",
+            "O catálogo será apagado e trocado pelo backup de {} às {}: {}, {} e {}. \
+             Antes, o GameLog guarda uma cópia do catálogo de agora entre as cópias automáticas, \
+             para você poder voltar atrás.",
             created.format("%d/%m/%Y"),
             created.format("%H:%M"),
             format::count(backup.games.len(), "jogo", "jogos"),
@@ -245,39 +444,88 @@ impl SettingsView {
         });
     }
 
-    fn connection(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (icon, tint, text): (IconName, u32, SharedString) = match &AppState::get(cx).phase {
-            Phase::Setup => (
-                IconName::CircleDashed,
-                theme::MUTED,
-                "Ainda não conectado".into(),
-            ),
-            Phase::Loading => (IconName::CircleDashed, theme::MUTED, "Conectando...".into()),
-            Phase::Ready => (IconName::CircleCheck, theme::SUCCESS, "Conectado".into()),
-            Phase::Failed(message) => (IconName::CircleX, theme::DANGER, message.clone()),
+    /// Where the keys are kept, and a way to bring them from the `.env` of the server.
+    fn integrations_intro(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        section("Onde ficam as chaves").child(setting_row(
+            "Gerenciador de Credenciais do Windows",
+            "As chaves e contas ficam só neste computador, fora dos backups. Quem usava o servidor pode trazer tudo do arquivo .env dele.",
+            Button::new("import-env")
+                .icon(IconName::KeyRound)
+                .label("Importar .env")
+                .disabled(self.saving_providers)
+                .on_click(cx.listener(|this, _, window, cx| this.import_env(window, cx))),
+        ))
+    }
+
+    /// One section per provider: what it is for, how to get its keys, and the fields.
+    fn integration(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let item = &INTEGRATIONS[index];
+        let (active, expired) = status_of(item.name, &AppState::get(cx).integrations);
+        let (icon, tint, label) = if active {
+            (IconName::CircleCheck, theme::SUCCESS, "Ativo")
+        } else if expired {
+            (IconName::TriangleAlert, theme::DANGER, "Acesso vencido")
+        } else {
+            (IconName::CircleDashed, theme::MUTED, "Não configurado")
         };
-        section("Servidor")
-            .child(field("Endereço", Input::new(&self.server_url)))
-            .child(field("Token", Input::new(&self.token).mask_toggle()))
+        let inputs = item.fields.iter().filter_map(|provider_field| {
+            let (_, input) = self
+                .providers
+                .iter()
+                .find(|(name, _)| *name == provider_field.name)?;
+            let input = Input::new(input);
+            let input = if provider_field.secret {
+                input.mask_toggle()
+            } else {
+                input
+            };
+            Some(
+                div()
+                    .flex_1()
+                    .min_w(px(240.))
+                    .child(field(provider_field.label, input)),
+            )
+        });
+        panel()
+            .flex_none()
             .child(
                 h_flex()
+                    .justify_between()
                     .gap_4()
-                    .child(
-                        Button::new("connect")
-                            .primary()
-                            .label("Salvar e conectar")
-                            .loading(self.connecting)
-                            .disabled(self.connecting)
-                            .on_click(cx.listener(|this, _, window, cx| this.connect(window, cx))),
-                    )
+                    .child(section_title(item.name).text_step(theme::SECTION))
                     .child(
                         h_flex()
-                            .gap_2()
-                            .min_w_0()
-                            .child(Icon::new(icon).size_4().text_color(color(tint)))
-                            .child(text),
+                            .gap_1p5()
+                            .text_sm()
+                            .text_color(color(tint))
+                            .child(Icon::new(icon).size_4())
+                            .child(label),
                     ),
             )
+            .child(div().text_color(color(theme::MUTED)).child(item.purpose))
+            .when(!item.setup.is_empty(), |this| {
+                this.child(div().text_sm().child(item.setup).children(
+                    item.link.map(|(label, url)| {
+                        div().child(Link::new(item.name).href(url).child(label))
+                    }),
+                ))
+            })
+            .when(!item.fields.is_empty(), |this| {
+                this.child(h_flex().flex_wrap().gap_4().children(inputs))
+                    .child(
+                        h_flex().justify_end().child(
+                            Button::new(("save-integration", index))
+                                .primary()
+                                .label("Salvar")
+                                .loading(self.saving_providers)
+                                .disabled(self.saving_providers)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.save_providers(window, cx)
+                                })),
+                        ),
+                    )
+            })
+            .into_any_element()
     }
 
     fn covers(&self, cx: &App) -> impl IntoElement + use<> {
@@ -343,7 +591,7 @@ impl SettingsView {
         section("Backup")
             .child(setting_row(
                 "Salvar uma cópia",
-                "Copia para um arquivo tudo o que o servidor guarda: jogos, zerados, jogos das contas, vínculos e ocultos.",
+                "Copia para um arquivo tudo o que o catálogo guarda: jogos, zerados, jogos das contas, vínculos, ocultos e sessões. As chaves das integrações ficam de fora.",
                 Button::new("backup")
                     .icon(IconName::ArrowDown)
                     .label("Salvar backup")
@@ -353,7 +601,7 @@ impl SettingsView {
             ))
             .child(setting_row(
                 "Restaurar uma cópia",
-                "Troca todo o catálogo do servidor pelo de um arquivo de backup. Pede confirmação antes.",
+                "Troca todo o catálogo pelo de um arquivo de backup, inclusive um salvo do servidor antigo. Pede confirmação antes.",
                 Button::new("restore")
                     .label("Escolher arquivo")
                     .loading(self.restoring)
@@ -496,8 +744,7 @@ impl Render for SettingsView {
         let (title, subtitle) = match tab {
             SettingsTab::General => ("Geral", "Como o aplicativo se comporta"),
             SettingsTab::Games => ("Jogos", "Para onde vão os downloads e o que abre cada jogo"),
-            SettingsTab::Server => ("Servidor", "Onde fica o seu catálogo"),
-            SettingsTab::Integrations => ("Integrações", "O que o servidor consegue consultar"),
+            SettingsTab::Integrations => ("Integrações", "As chaves e contas de cada serviço"),
             SettingsTab::Hidden => ("Jogos ocultos", "O que você não quer ver nas contas"),
             SettingsTab::Backup => ("Backup", "Uma cópia de tudo, e como voltar a ela"),
         };
@@ -513,10 +760,16 @@ impl Render for SettingsView {
                     .child(self.emulators.clone())
                     .into_any_element(),
             ],
-            SettingsTab::Server => vec![self.connection(cx).into_any_element()],
-            SettingsTab::Integrations => vec![integrations(cx).into_any_element()],
+            SettingsTab::Integrations => {
+                std::iter::once(self.integrations_intro(cx).into_any_element())
+                    .chain((0..INTEGRATIONS.len()).map(|index| self.integration(index, cx)))
+                    .collect()
+            }
             SettingsTab::Hidden => vec![self.hidden_games(cx).into_any_element()],
-            SettingsTab::Backup => vec![self.backup(cx).into_any_element()],
+            SettingsTab::Backup => vec![
+                self.backup(cx).into_any_element(),
+                automatic_backups().into_any_element(),
+            ],
         };
         v_flex()
             .size_full()
@@ -606,133 +859,61 @@ fn choose_downloads_folder(window: &mut Window, cx: &mut App) {
         .detach();
 }
 
-fn integrations(cx: &App) -> impl IntoElement + use<> {
-    let status = AppState::get(cx).integrations;
-    let items = [
-        Integration {
-            name: "IGDB",
-            purpose: "Capas e informações de quase todos os jogos",
-            setup: "Crie um aplicativo na Twitch e defina IGDB_CLIENT_ID e IGDB_CLIENT_SECRET.",
-            link: Some(("Console da Twitch", "https://dev.twitch.tv/console/apps")),
-            active: status.igdb,
-            expired: false,
-        },
-        Integration {
-            name: "VNDB",
-            purpose: "Sua lista, progresso e wishlist. A busca de visual novels funciona sem configurar",
-            setup: "Defina VNDB_USER com seu nome de usuário ou id. Se a lista for privada, crie um token no seu perfil, em Applications, e defina também VNDB_TOKEN.",
-            link: Some(("Abrir o VNDB", "https://vndb.org")),
-            active: status.vndb,
-            expired: false,
-        },
-        Integration {
-            name: "Steam",
-            purpose: "Seus jogos, os da Família Steam, horas, conquistas, wishlist e amigos. A busca na loja e os preços em reais funcionam sem chave",
-            setup: "Defina STEAM_API_KEY e STEAM_ID, e deixe os detalhes de jogos públicos no perfil. A wishlist e a lista de amigos também precisam estar públicas.",
-            link: Some(("Chave da Steam", "https://steamcommunity.com/dev/apikey")),
-            active: status.steam,
-            expired: false,
-        },
-        Integration {
-            name: "PlayStation",
-            purpose: "Seus jogos, horas, troféus, wishlist e amigos",
-            setup: "Entre em playstation.com, abra o link, copie o valor npsso e defina PSN_NPSSO. Ele expira depois de uns dois meses e vale como uma senha. Se a sua loja não for a do Brasil, defina também PSN_LOCALE, como en-US.",
-            link: Some(("Página do npsso", NPSSO_PAGE)),
-            active: status.playstation && !status.playstation_expired,
-            expired: status.playstation_expired,
-        },
-        Integration {
-            name: "JAST Store",
-            purpose: "Os jogos que você comprou, para baixar e jogar por aqui",
-            setup: "Defina JAST_EMAIL e JAST_PASSWORD, os mesmos com que você entra na loja. Ela não oferece outra forma de acesso.",
-            link: Some(("Abrir a JAST Store", "https://jaststore.com")),
-            active: status.jast,
-            expired: false,
-        },
-        Integration {
-            name: "SteamGridDB",
-            purpose: "Capas e banners alternativos",
-            setup: "Defina STEAMGRIDDB_API_KEY.",
-            link: Some((
-                "Chave do SteamGridDB",
-                "https://www.steamgriddb.com/profile/preferences/api",
-            )),
-            active: status.steamgriddb,
-            expired: false,
-        },
-        Integration {
-            name: "iiDB",
-            purpose: "Mais capas e banners, principalmente de consoles antigos",
-            setup: "Entre com sua conta iiSU no site, copie a chave de API no seu perfil e defina IIDB_API_KEY.",
-            link: Some(("Abrir o iiDB", "https://iisu.network")),
-            active: status.iidb,
-            expired: false,
-        },
-        Integration {
-            name: "HowLongToBeat",
-            purpose: "Tempo para zerar quando o IGDB não tem. Não usa chave, mas depende do site, que muda sem aviso",
-            setup: "",
-            link: None,
-            active: true,
-            expired: false,
-        },
-    ];
-    section("Integrações")
-        .child(
-            div()
-                .text_color(color(theme::MUTED))
-                .child("As chaves ficam só no servidor, como variáveis de ambiente no Dokploy."),
-        )
-        .children(items.into_iter().enumerate().map(|(index, item)| {
-            h_flex()
-                .items_start()
-                .when(index > 0, |this| {
-                    this.pt_4().border_t_1().border_color(color(theme::BORDER))
-                })
-                .gap_3()
-                .child(
-                    Icon::new(if item.active {
-                        IconName::CircleCheck
-                    } else {
-                        IconName::CircleDashed
-                    })
-                    .size_4()
-                    .mt_0p5()
-                    .text_color(color(if item.active {
-                        theme::SUCCESS
-                    } else {
-                        theme::MUTED
-                    })),
-                )
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_0p5()
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .child(div().font_weight(FontWeight::MEDIUM).child(item.name))
-                                .child(div().text_color(color(theme::MUTED)).child(
-                                    if item.active {
-                                        "Ativo"
-                                    } else if item.expired {
-                                        "Acesso vencido"
-                                    } else {
-                                        "Não configurado"
-                                    },
-                                )),
-                        )
-                        .child(div().text_color(color(theme::MUTED)).child(item.purpose))
-                        .when(!item.active, |this| {
-                            this.child(div().child(item.setup)).children(item.link.map(
-                                |(label, url)| {
-                                    div().child(Link::new(item.name).href(url).child(label))
-                                },
-                            ))
-                        }),
-                )
-        }))
+/// The copies the app makes by itself, and where the catalogue is.
+fn automatic_backups() -> impl IntoElement {
+    let folder = |id: &'static str, dir: fn() -> Result<PathBuf>| {
+        Button::new(id)
+            .icon(IconName::FolderOpen)
+            .label("Abrir pasta")
+            .on_click(move |_, window, cx| open_folder(dir, window, cx))
+    };
+    let database = config::database_path()
+        .map(|path| path.display().to_string())
+        .unwrap_or_default();
+    section("Cópias automáticas")
+        .child(setting_row(
+            "Uma por dia",
+            format!(
+                "O GameLog salva uma cópia do catálogo por dia, e outra antes de restaurar um backup. Ficam as últimas {}. Para restaurar uma delas, use Escolher arquivo acima.",
+                backup::KEPT
+            ),
+            folder("backups-folder", config::backup_dir),
+        ))
+        .child(setting_row(
+            "Onde fica o catálogo",
+            format!("{database}. É um banco SQLite, e só este computador o usa."),
+            folder("database-folder", || {
+                config::database_path()?
+                    .parent()
+                    .map(PathBuf::from)
+                    .context("no folder")
+            }),
+        ))
+}
+
+/// Opens a folder of the app in the Explorer, creating it when it does not exist yet.
+fn open_folder(dir: fn() -> Result<PathBuf>, window: &mut Window, cx: &mut App) {
+    let created = cx.background_executor().spawn(async move {
+        let dir = dir()?;
+        std::fs::create_dir_all(&dir)?;
+        anyhow::Ok(dir)
+    });
+    window
+        .spawn(cx, async move |cx| {
+            let created = created.await;
+            cx.update(|window, cx| match created {
+                Ok(dir) => cx.open_with_system(&dir),
+                Err(error) => {
+                    notify_error(
+                        format!("Não foi possível abrir a pasta: {error:#}"),
+                        window,
+                        cx,
+                    );
+                }
+            })
+            .ok();
+        })
+        .detach();
 }
 
 /// A column in the middle of the page, which would be too wide for lines of text.
@@ -845,7 +1026,17 @@ fn restore(view: WeakEntity<SettingsView>, content: String, window: &mut Window,
     submit(
         window,
         cx,
-        move |api| api.restore(content),
+        move |api| async move {
+            // The catalogue of now, to go back to: the restore replaces all of it.
+            backup::write(&api, Some("antes-de-restaurar"))
+                .await
+                .map_err(|error| {
+                    ApiError::Other(format!(
+                        "não foi possível guardar uma cópia antes: {error:#}"
+                    ))
+                })?;
+            api.restore(content).await
+        },
         move |result, window, cx| {
             view.update(cx, |view, cx| {
                 view.restoring = false;
@@ -872,7 +1063,7 @@ fn read_backup(path: &Path) -> Result<(String, Backup)> {
     let backup: Backup =
         serde_json::from_str(&content).context("Esse arquivo não é um backup do GameLog.")?;
     if backup.version > BACKUP_VERSION {
-        bail!("Esse backup é de uma versão mais nova do GameLog. Atualize o app e o servidor.");
+        bail!("Esse backup é de uma versão mais nova do GameLog. Atualize o app.");
     }
     Ok((content, backup))
 }

@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+gamelog-backend.workspace = true
 gamelog-shared.workspace = true
 chrono.workspace = true
 # The names inside the archives of Japanese games are often in Shift JIS.
