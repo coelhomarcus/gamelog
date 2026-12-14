@@ -64,8 +64,8 @@ fn source_of(game: &PlatformGame) -> Option<ShowcaseSource> {
         Platform::Playstation => {
             (game.list == AccountList::Wishlist).then(|| ShowcaseSource::Playstation(id.clone()))
         }
-        // Its titles are enough to find the game elsewhere, with more to see.
-        Platform::Jast => None,
+        // The page of the product, which the titles of a DLC would not find elsewhere.
+        Platform::Jast => id.parse().ok().map(ShowcaseSource::Jast),
     }
 }
 

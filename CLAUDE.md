@@ -130,7 +130,7 @@ and recording a finished game has to stay one click away from there and from the
 | VNDB         | Metadata, covers, screenshots, user's list | `VNDB_USER`, `VNDB_TOKEN` (list only)        |
 | Steam        | Store search, prices, screenshots, reviews, games, family, wishlist, achievements, friends | `STEAM_API_KEY`, `STEAM_ID` (sync only) |
 | PlayStation  | Games, trophies, wishlist, friends | `PSN_NPSSO` (unofficial API, expires ~60 d)  |
-| JAST Store   | Games bought there and their files | `JAST_EMAIL`, `JAST_PASSWORD` (unofficial API) |
+| JAST Store   | Games bought there, their files and store pages | `JAST_EMAIL`, `JAST_PASSWORD` (unofficial API) |
 | SteamGridDB  | Alternative covers, heroes and the icons of desktop shortcuts | `STEAMGRIDDB_API_KEY`                        |
 | iiDB         | Alternative covers and heroes  | `IIDB_API_KEY`                               |
 | HowLongToBeat | Time to beat when IGDB has none | None (private site API, renamed at times)   |

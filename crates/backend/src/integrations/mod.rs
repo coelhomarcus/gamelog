@@ -148,6 +148,8 @@ pub enum ShowcaseSource {
     Igdb(i64),
     /// By store id, as the wishlist gives it.
     Playstation(String),
+    /// By the id of a game bought there.
+    Jast(i64),
 }
 
 pub struct Integrations {
@@ -496,6 +498,7 @@ impl Integrations {
             ShowcaseSource::Vndb(id) => self.vndb.showcase(id).await,
             ShowcaseSource::Igdb(id) => self.igdb.showcase(*id).await,
             ShowcaseSource::Playstation(id) => self.playstation.showcase(id).await.map(Some),
+            ShowcaseSource::Jast(id) => self.jast.showcase(*id).await,
         }
     }
 

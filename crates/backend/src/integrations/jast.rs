@@ -3,15 +3,17 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use chrono::NaiveDate;
 use reqwest::{Client, RequestBuilder, StatusCode};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 use uroboros_shared::{
-    AccountList, DownloadLink, Platform, PlatformGame, StoreFile, StoreFileId, StoreFileKind,
+    AccountList, DownloadLink, Platform, PlatformGame, Screenshot, Showcase, StoreFile,
+    StoreFileId, StoreFileKind,
 };
 
-use super::read_known;
+use super::{fetch_known, read_known};
 use crate::{
     config::JastAccount,
     error::{Error, Result},
@@ -25,15 +27,32 @@ const MAX_PAGES: u32 = 50;
 const LANGUAGES: [&str; 4] = ["en_US", "ja", "zh_Hans", "zh_Hant"];
 /// Compared without case: the store has written it both as `Windows` and as `windows`.
 const WINDOWS: &str = "windows";
+/// The kinds of picture the store keeps of a product, best cover first. The library capsule is the
+/// 600×900 box art; the vertical capsule is smaller, and the main one is wide.
+const COVERS: [&str; 3] = [
+    "PRODUCT_LIBRARY_CAPSULE",
+    "PRODUCT_VERTICAL_CAPSULE",
+    "PRODUCT_MAIN_CAPSULE",
+];
+/// Where the pictures of a product page are, by their path. Their cuts in `media/cache` are WebP
+/// sent as JPEG, and smaller than the screen.
+const IMAGES: &str = "https://miyuki.jast.moe/media/image/";
 
 pub struct Jast {
     http: Client,
     base: String,
     account: Option<JastAccount>,
     token: Mutex<Option<String>>,
-    /// The files are listed by the id of the game in one language, which only the list of games
-    /// tells. By game id.
-    translations: Mutex<HashMap<i64, i64>>,
+    /// What only the list of games tells of each, by game id.
+    owned: Mutex<HashMap<i64, Owned>>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Owned {
+    /// The files are listed by the id of the game in one language.
+    translation: Option<i64>,
+    /// The page of the product in the store.
+    product_code: Option<String>,
 }
 
 impl Jast {
@@ -43,7 +62,7 @@ impl Jast {
             base,
             account,
             token: Mutex::default(),
-            translations: Mutex::default(),
+            owned: Mutex::default(),
         }
     }
 
@@ -54,7 +73,7 @@ impl Jast {
     /// Every game bought. Merchandise is left out: it has no game to download.
     pub async fn account_games(&self) -> Result<Vec<PlatformGame>> {
         let mut games: BTreeMap<i64, PlatformGame> = BTreeMap::new();
-        let mut translations = HashMap::new();
+        let mut owned: HashMap<i64, Owned> = HashMap::new();
         for page in 1..=MAX_PAGES {
             let request = || {
                 self.http
@@ -74,8 +93,12 @@ impl Jast {
                 let Some(id) = product.variant.game_id else {
                     continue;
                 };
-                if let Some(translation) = product.game.and_then(|game| game.translation()) {
-                    translations.insert(id, translation);
+                let known = owned.entry(id).or_default();
+                if known.translation.is_none() {
+                    known.translation = product.game.and_then(|game| game.translation());
+                }
+                if known.product_code.is_none() {
+                    known.product_code = product.variant.product_code.clone();
                 }
                 // Two editions of a game share its files.
                 games
@@ -86,8 +109,27 @@ impl Jast {
                 break;
             }
         }
-        *self.translations.lock().await = translations;
+        *self.owned.lock().await = owned;
         Ok(games.into_values().collect())
+    }
+
+    /// The page of the store of a game bought there: what it says, when it came out, who made it
+    /// and its pictures. Public, so it needs no sign-in, but only the list of games tells the
+    /// product of a game.
+    pub async fn showcase(&self, game_id: i64) -> Result<Option<Showcase>> {
+        let Some(code) = self
+            .owned(game_id)
+            .await?
+            .and_then(|owned| owned.product_code)
+        else {
+            return Ok(None);
+        };
+        let request = self
+            .http
+            .get(format!("{}/shop/products/{code}", self.base))
+            .query(&[("localeCode", "en_US")]);
+        let product: Option<StoreProduct> = fetch_known(PROVIDER, request).await?;
+        Ok(product.map(StoreProduct::into_showcase))
     }
 
     /// The files of a game that run on Windows: the game first, then patches and extras.
@@ -140,13 +182,20 @@ impl Jast {
     }
 
     async fn translation(&self, game_id: i64) -> Result<Option<i64>> {
-        let known = self.translations.lock().await.get(&game_id).copied();
-        if known.is_some() {
-            return Ok(known);
+        Ok(self
+            .owned(game_id)
+            .await?
+            .and_then(|owned| owned.translation))
+    }
+
+    /// What the list of games says of one, read again when it does not know the game: the app
+    /// opened after the last sync, or the game was bought since.
+    async fn owned(&self, game_id: i64) -> Result<Option<Owned>> {
+        if let Some(known) = self.owned.lock().await.get(&game_id) {
+            return Ok(Some(known.clone()));
         }
-        // The server restarted, or the game was bought since the last sync.
         self.account_games().await?;
-        Ok(self.translations.lock().await.get(&game_id).copied())
+        Ok(self.owned.lock().await.get(&game_id).cloned())
     }
 
     /// Sends a request as the user, signing in when there is no token or the store no longer
@@ -253,7 +302,8 @@ impl GameRef {
 struct Variant {
     product_name: String,
     game_id: Option<i64>,
-    /// By name, or an empty list.
+    product_code: Option<String>,
+    /// By kind and language, as `PRODUCT_LIBRARY_CAPSULE_en_US`, or an empty list.
     #[serde(default)]
     product_images: Value,
 }
@@ -268,6 +318,7 @@ impl Variant {
         );
         game.list = AccountList::Library;
         game.system = Some("PC".into());
+        game.alternative_titles = base_title(&self.product_name).into_iter().collect();
         if let Some((url, is_explicit)) = image {
             game.image_url = Some(url);
             game.image_explicit = is_explicit;
@@ -275,24 +326,108 @@ impl Variant {
         game
     }
 
-    /// The box art, and whether it was flagged. The store keeps each image in several cuts.
+    /// The box art, and whether it was flagged: the best kind of [`COVERS`], in English when it
+    /// has more than one language, whole rather than in one of the cuts the store also keeps.
     fn image(&self) -> Option<(String, bool)> {
-        let images: Vec<&Value> = self.product_images.as_object()?.values().collect();
-        let cuts: [fn(&Value) -> &Value; 4] = [
-            |image| &image["thumbnails"]["tall"],
-            |image| &image["thumbnails"]["tallCatalog"],
-            |image| &image["thumbnails"]["main"],
-            |image| &image["url"],
-        ];
-        cuts.iter().find_map(|cut| {
-            images.iter().find_map(|image| {
-                let url = cut(image)
-                    .as_str()
-                    .filter(|url| url.starts_with("https://"))?;
-                let is_explicit = image["matureContent"].as_bool().unwrap_or(false);
-                Some((url.to_owned(), is_explicit))
+        let rank = |key: &str| {
+            let kind = COVERS
+                .iter()
+                .position(|kind| key.starts_with(kind))
+                .unwrap_or(COVERS.len());
+            (kind, !key.ends_with("_en_US"))
+        };
+        let (_, image, url) = self
+            .product_images
+            .as_object()?
+            .iter()
+            .filter_map(|(key, image)| Some((key, image, whole_image(image)?)))
+            .min_by_key(|(key, _, _)| rank(key))?;
+        let is_explicit = image["matureContent"].as_bool().unwrap_or(false);
+        Some((url.to_owned(), is_explicit))
+    }
+}
+
+/// The picture as it was sent to the store, or the largest cut when it is missing.
+fn whole_image(image: &Value) -> Option<&str> {
+    [
+        &image["url"],
+        &image["thumbnails"]["tall"],
+        &image["thumbnails"]["main"],
+    ]
+    .into_iter()
+    .find_map(|url| url.as_str().filter(|url| url.starts_with("https://")))
+}
+
+/// The public page of a product.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoreProduct {
+    short_description: Option<String>,
+    description: Option<String>,
+    /// As `2011-05-13 12:00:00`.
+    release_date: Option<String>,
+    studios: Option<Vec<Named>>,
+    publishers: Option<Vec<Named>>,
+    images: Option<Vec<StoreImage>>,
+}
+
+#[derive(Deserialize)]
+struct Named {
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoreImage {
+    /// Empty for a screenshot; one of [`COVERS`] or `PRODUCT_BACKGROUND` otherwise.
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    path: String,
+    #[serde(default)]
+    mature_content: bool,
+}
+
+impl StoreProduct {
+    fn into_showcase(self) -> Showcase {
+        let names = |people: Option<Vec<Named>>| {
+            people
+                .unwrap_or_default()
+                .into_iter()
+                .map(|person| person.name.trim().to_owned())
+                .filter(|name| !name.is_empty())
+                .collect()
+        };
+        let summary = [self.short_description, self.description]
+            .into_iter()
+            .flatten()
+            .map(|html| plain_text(&html))
+            .find(|text| !text.is_empty());
+        let screenshots = self
+            .images
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|image| image.kind.as_deref().is_none_or(str::is_empty))
+            .map(|image| {
+                let url = format!("{IMAGES}{}", image.path);
+                Screenshot {
+                    thumb_url: url.clone(),
+                    url,
+                    explicit: image.mature_content,
+                }
             })
-        })
+            .collect();
+        Showcase {
+            summary,
+            release_date: self
+                .release_date
+                .as_deref()
+                .and_then(|date| NaiveDate::parse_from_str(date.get(..10)?, "%Y-%m-%d").ok()),
+            developers: names(self.studios),
+            publishers: names(self.publishers),
+            tags: Vec::new(),
+            reviews: None,
+            screenshots,
+        }
     }
 }
 
@@ -355,6 +490,96 @@ fn clean_title(name: &str) -> String {
     title.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The game a DLC is for, as its name says: "Tokyo Necro - 18+ Content DLC" is for "Tokyo Necro".
+/// The account keeps the name of the product, and the catalogue recognises the game by this one.
+fn base_title(name: &str) -> Option<String> {
+    let (at, separator) = [" - ", " – ", " — "]
+        .into_iter()
+        .filter_map(|separator| Some((name.rfind(separator)?, separator)))
+        .max_by_key(|(at, _)| *at)?;
+    let part = name[at + separator.len()..].to_ascii_uppercase();
+    let is_addition = ["DLC", "PATCH"].iter().any(|word| part.contains(word));
+    let base = clean_title(&name[..at]);
+    (is_addition && !base.is_empty()).then_some(base)
+}
+
+/// The text of the store's HTML: paragraphs and breaks become lines, tags go, and the entities it
+/// writes are read.
+fn plain_text(html: &str) -> String {
+    let mut text = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(open) = rest.find('<') {
+        text.push_str(&rest[..open]);
+        let Some(close) = rest[open..].find('>') else {
+            rest = "";
+            break;
+        };
+        let tag = rest[open + 1..open + close].trim().to_ascii_lowercase();
+        if tag.starts_with("br")
+            || ["/p", "/h", "/li", "/div"]
+                .iter()
+                .any(|end| tag.starts_with(end))
+        {
+            text.push('\n');
+        }
+        rest = &rest[open + close + 1..];
+    }
+    text.push_str(rest);
+    let text = decode_entities(&text);
+    let mut paragraphs: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !line.is_empty() {
+            paragraphs.push(line);
+        }
+    }
+    paragraphs.join("\n\n")
+}
+
+fn decode_entities(text: &str) -> String {
+    let mut decoded = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('&') {
+        decoded.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let entity = rest
+            .find(';')
+            .filter(|end| *end <= 10)
+            .and_then(|end| Some((entity_char(&rest[1..end])?, end)));
+        match entity {
+            Some((character, end)) => {
+                decoded.push(character);
+                rest = &rest[end + 1..];
+            }
+            None => {
+                decoded.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    decoded.push_str(rest);
+    decoded
+}
+
+fn entity_char(name: &str) -> Option<char> {
+    match name {
+        "amp" => Some('&'),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        "nbsp" => Some(' '),
+        _ => {
+            let number = name.strip_prefix('#')?;
+            let code = match number.strip_prefix(['x', 'X']) {
+                Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                None => number.parse().ok()?,
+            };
+            char::from_u32(code)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -367,17 +592,73 @@ mod tests {
     }
 
     #[test]
-    fn takes_the_box_art_over_other_cuts() {
+    fn takes_the_whole_box_art_over_other_pictures() {
         let variant = |images: Value| Variant {
             product_name: "Yumi".into(),
             game_id: Some(1),
+            product_code: None,
             product_images: images,
         };
+        let picture = |name: &str, mature: bool| {
+            json!({
+                "url": format!("https://cdn/media/image/{name}.jpg"),
+                "thumbnails": { "tall": format!("https://cdn/media/cache/tall/{name}.jpg") },
+                "matureContent": mature,
+            })
+        };
+        // In the order the store sends them: the small vertical capsule comes first.
         let found = variant(json!({
-            "a": { "url": "https://cdn/full.jpg", "matureContent": false },
-            "b": { "thumbnails": { "tall": "https://cdn/tall.jpg" }, "matureContent": true },
+            "PRODUCT_VERTICAL_CAPSULE_en_US": picture("vertical", false),
+            "PRODUCT_MAIN_CAPSULE_en_US": picture("main", false),
+            "PRODUCT_LIBRARY_CAPSULE_ja": picture("library-ja", false),
+            "PRODUCT_LIBRARY_CAPSULE_en_US": picture("library", true),
         }));
-        assert_eq!(found.image(), Some(("https://cdn/tall.jpg".into(), true)));
+        assert_eq!(
+            found.image(),
+            Some(("https://cdn/media/image/library.jpg".into(), true))
+        );
+        let wide_only = variant(json!({ "PRODUCT_MAIN_CAPSULE_en_US": picture("main", false) }));
+        assert_eq!(
+            wide_only.image(),
+            Some(("https://cdn/media/image/main.jpg".into(), false))
+        );
+        let cut_only = variant(json!({
+            "x": { "thumbnails": { "tall": "https://cdn/tall.jpg" }, "matureContent": false },
+        }));
+        assert_eq!(
+            cut_only.image(),
+            Some(("https://cdn/tall.jpg".into(), false))
+        );
         assert_eq!(variant(json!([])).image(), None);
+    }
+
+    #[test]
+    fn names_the_game_of_a_dlc() {
+        assert_eq!(
+            base_title("Tokyo Necro - 18+ Content DLC").as_deref(),
+            Some("Tokyo Necro")
+        );
+        assert_eq!(
+            base_title("Togainu no Chi –Lost Blood – DLC [Steam]").as_deref(),
+            Some("Togainu no Chi –Lost Blood")
+        );
+        assert_eq!(
+            base_title("Majikoi! Love Me Seriously! - DLC [Steam]").as_deref(),
+            Some("Majikoi! Love Me Seriously!")
+        );
+        assert_eq!(base_title("X-Change – Complete Collection"), None);
+        assert_eq!(base_title("Deus Machina Demonbane"), None);
+    }
+
+    #[test]
+    fn reads_the_text_of_the_store_html() {
+        assert_eq!(
+            plain_text(
+                "<p>Demonbane is an <strong>epic</strong> visual novel.&nbsp;It&#39;s long.</p>\
+                 \n<h3>BEWARE</h3><p>Ages 18&amp;up<br/>only</p>"
+            ),
+            "Demonbane is an epic visual novel. It's long.\n\nBEWARE\n\nAges 18&up\n\nonly"
+        );
+        assert_eq!(plain_text("Plain & simple"), "Plain & simple");
     }
 }

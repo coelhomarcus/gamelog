@@ -2717,11 +2717,19 @@ async fn mock_jast(app: &TestApp) {
                         "productName": "Lighthouse of Glass™",
                         "productCode": "jast001",
                         "gameId": 79,
-                        "productImages": { "TALL": {
-                            "url": "https://cdn.example/full.jpg",
-                            "matureContent": true,
-                            "thumbnails": { "tall": "https://cdn.example/tall.jpg" },
-                        } },
+                        // As the store sends them: the small vertical capsule first.
+                        "productImages": {
+                            "PRODUCT_VERTICAL_CAPSULE_en_US": {
+                                "url": "https://cdn.example/media/image/vertical.jpg",
+                                "matureContent": false,
+                                "thumbnails": { "tall": "https://cdn.example/cache/vertical.jpg" },
+                            },
+                            "PRODUCT_LIBRARY_CAPSULE_en_US": {
+                                "url": "https://cdn.example/media/image/library.jpg",
+                                "matureContent": true,
+                                "thumbnails": { "tall": "https://cdn.example/cache/library.jpg" },
+                            },
+                        },
                     },
                 },
                 // A figure, which has nothing to download.
@@ -2828,9 +2836,60 @@ async fn reads_the_games_of_jast_store_and_their_files() {
     );
     assert_eq!(
         (game.image_url.as_deref(), game.image_explicit),
-        (Some("https://cdn.example/tall.jpg"), true)
+        (Some("https://cdn.example/media/image/library.jpg"), true)
     );
     assert!(library.games.is_empty() && library.finished.is_empty());
+}
+
+#[tokio::test]
+async fn shows_the_store_page_of_a_game_of_jast_store() {
+    let app = TestApp::new().await;
+    mock_jast(&app).await;
+    Mock::given(method("GET"))
+        .and(path("/jast/shop/products/jast001"))
+        // Public: it is asked without the token of the user.
+        .and(|request: &wiremock::Request| !request.headers.contains_key("authorization"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "name": "Lighthouse of Glass",
+            "shortDescription": "<p>A keeper&#39;s <strong>last</strong> summer.</p>",
+            "description": "<p>Longer.</p>",
+            "releaseDate": "2015-04-01 12:00:00",
+            "studios": [{ "name": "Glassworks" }],
+            "publishers": [{ "name": "JAST" }],
+            "images": [
+                { "type": "", "path": "aa/bb/shot.png", "matureContent": false },
+                { "type": "PRODUCT_LIBRARY_CAPSULE", "path": "cc/dd/cover.jpg",
+                  "matureContent": false },
+                { "type": null, "path": "ee/ff/scene.jpg", "matureContent": true },
+            ],
+        })))
+        .expect(1)
+        .mount(&app.providers)
+        .await;
+    // The page belongs to a product, which only the list of games tells.
+    let _: SyncReport = app
+        .ok(Method::POST, "/api/platform-games/sync/jast", Value::Null)
+        .await;
+
+    let uri = "/api/platform-games/showcase?platform=jast&external_id=79";
+    let showcase: Showcase = app.ok(Method::GET, uri, Value::Null).await;
+    assert_eq!(showcase.summary.as_deref(), Some("A keeper's last summer."));
+    assert_eq!(showcase.release_date.unwrap().to_string(), "2015-04-01");
+    assert_eq!(showcase.developers, ["Glassworks"]);
+    assert_eq!(showcase.publishers, ["JAST"]);
+    let shots: Vec<(&str, bool)> = showcase
+        .screenshots
+        .iter()
+        .map(|shot| (shot.url.as_str(), shot.explicit))
+        .collect();
+    assert_eq!(
+        shots,
+        [
+            ("https://miyuki.jast.moe/media/image/aa/bb/shot.png", false),
+            ("https://miyuki.jast.moe/media/image/ee/ff/scene.jpg", true),
+        ],
+        "the screenshots, without the covers"
+    );
 }
 
 #[tokio::test]
@@ -2862,7 +2921,7 @@ async fn a_game_of_jast_store_joins_the_catalogue_with_what_vndb_knows() {
     // VNDB has no cover for it, so the one of the store stands in, flag and all.
     assert_eq!(
         (known.data.cover_url.as_deref(), known.data.cover_explicit),
-        (Some("https://cdn.example/tall.jpg"), true)
+        (Some("https://cdn.example/media/image/library.jpg"), true)
     );
 
     let unknown: Game = app
