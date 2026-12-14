@@ -66,10 +66,13 @@ pub fn page_width(window: &Window) -> Pixels {
     window.viewport_size().width - sidebar::WIDTH
 }
 
+/// Drawn at [`LOGO_SIZE`], one pixel of the logo for each of the screen.
 static LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
-    let svg = include_bytes!("../assets/logo.svg").to_vec();
+    let svg = include_bytes!("../assets/logo_24.svg").to_vec();
     Arc::new(Image::from_bytes(ImageFormat::Svg, svg))
 });
+
+const LOGO_SIZE: Pixels = px(24.);
 
 pub struct Shell {
     /// Takes the focus on a click outside any field, so the search bar lets go of it.
@@ -207,7 +210,7 @@ impl Shell {
             .pl_4()
             .pr_2()
             .gap_2p5()
-            .child(img(LOGO.clone()).size(px(22.)))
+            .child(img(LOGO.clone()).size(LOGO_SIZE))
             .when(is_roomy, |this| {
                 this.child(
                     div()

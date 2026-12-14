@@ -60,7 +60,8 @@ crates/
     src/widgets.rs       Covers, stars, chips and other pieces the screens share.
     src/views/           One module per screen or dialog. `sidebar/` has the bar of each tab, and
                          `friends.rs` a window of its own.
-    assets/              `logo.svg` and the `icon.ico` made from it by `examples/render_icon.rs`.
+    assets/              `logo.svg` and `logo_24.svg`, pixel art of 16 and 24 pixels, and the
+                         `icon.ico` made from them by `examples/render_icon.rs`.
                          `systems/` has the icons we drew for the consoles, `platforms/` the logos of
                          the accounts (from Simple Icons, CC0), `fonts/` Figtree and its licence.
 packaging/   `package.ps1` builds the app as it is distributed and packs its installer with Velopack;

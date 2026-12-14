@@ -1,4 +1,6 @@
-//! Renders `assets/logo.svg` into `assets/icon.ico`, at every size Windows asks for.
+//! Renders the logo into `assets/icon.ico`, at every size Windows asks for.
+//! It is pixel art, sharp only when each of its pixels takes a whole number of those of the screen.
+//! So there are two drawings: `logo.svg`, of 16 pixels, and `logo_24.svg` for the sizes between.
 //! Run it after changing the logo: `cargo run -p uroboros-desktop --example render_icon`.
 
 use std::{fs, path::Path};
@@ -14,20 +16,29 @@ use resvg::{
 
 const SIZES: [u32; 8] = [16, 20, 24, 32, 48, 64, 128, 256];
 
+fn load(path: &Path) -> Tree {
+    let svg = fs::read(path).expect("the logo is readable");
+    Tree::from_data(&svg, &Options::default()).expect("the logo is valid")
+}
+
 fn main() {
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-    let svg = fs::read(assets.join("logo.svg")).expect("logo.svg is readable");
-    let tree = Tree::from_data(&svg, &Options::default()).expect("logo.svg is valid");
+    let logo = load(&assets.join("logo.svg"));
+    let logo_24 = load(&assets.join("logo_24.svg"));
     let frames: Vec<IcoFrame> = SIZES
         .iter()
         .map(|&size| {
             let mut pixmap = Pixmap::new(size, size).expect("size is not zero");
-            let scale = size as f32 / tree.size().width();
-            resvg::render(
-                &tree,
-                Transform::from_scale(scale, scale),
-                &mut pixmap.as_mut(),
-            );
+            let (tree, transform) = match size {
+                // The one of 24 without the outer two pixels, which are only background.
+                20 => (&logo_24, Transform::from_translate(-2., -2.)),
+                24 => (&logo_24, Transform::identity()),
+                _ => {
+                    let scale = size as f32 / logo.size().width();
+                    (&logo, Transform::from_scale(scale, scale))
+                }
+            };
+            resvg::render(tree, transform, &mut pixmap.as_mut());
             let pixels: Vec<u8> = pixmap
                 .pixels()
                 .iter()
