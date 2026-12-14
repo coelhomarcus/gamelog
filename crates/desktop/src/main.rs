@@ -14,6 +14,7 @@ mod index;
 mod instance;
 mod jump_list;
 mod launcher;
+mod menu;
 mod nav;
 mod owned;
 mod playing;

@@ -9,7 +9,7 @@ use std::{
 };
 
 use gpui_kit::component::{Theme, ThemeMode};
-use gpui_kit::{App, Hsla, Pixels, Styled, px, rgb};
+use gpui_kit::{App, BoxShadow, Hsla, Pixels, Styled, hsla, px, rgb};
 use uroboros_shared::GameStatus;
 
 use crate::config::Scheme;
@@ -121,6 +121,8 @@ pub const BACKGROUND: Tone = Tone(|p| p.background);
 pub const SIDEBAR: Tone = Tone(|p| p.sidebar);
 pub const SURFACE: Tone = Tone(|p| p.surface);
 pub const RAISED: Tone = Tone(|p| p.raised);
+/// A raised surface under the pointer.
+pub const RAISED_HOVER: Tone = Tone(|p| p.raised_hover);
 pub const BORDER: Tone = Tone(|p| p.border);
 pub const TEXT: Tone = Tone(|p| p.text);
 /// Titles and numbers that lead a screen.
@@ -170,6 +172,8 @@ pub const RADIUS_XL: Pixels = px(14.);
 /// Height of buttons, inputs and segmented choices.
 pub const CONTROL_HEIGHT: Pixels = px(32.);
 pub const CONTROL_HEIGHT_SM: Pixels = px(26.);
+/// Height of a line of a menu, as Steam has them.
+pub const MENU_ROW: Pixels = px(34.);
 /// Width of a divider line.
 pub const HAIRLINE: Pixels = px(1.);
 
@@ -218,6 +222,11 @@ pub const SECTION: TextStep = TextStep {
     size: px(18.),
     line: px(24.),
 };
+/// The lines of a menu, read at a glance.
+pub const MENU: TextStep = TextStep {
+    size: px(15.),
+    line: px(20.),
+};
 /// Labels under icons, where nothing else fits.
 pub const MICRO: TextStep = TextStep {
     size: px(10.),
@@ -248,6 +257,14 @@ pub fn color(tone: Tone) -> Hsla {
 pub fn swatch(scheme: Scheme) -> [Hsla; 3] {
     let palette = palette_of(scheme);
     [palette.background, palette.raised, palette.primary].map(|hex| rgb(hex).into())
+}
+
+/// Lifts a menu off the page, dark enough to show on any theme: wide below, tight all round.
+pub fn menu_shadow() -> Vec<BoxShadow> {
+    vec![
+        BoxShadow::new(px(0.), px(10.), hsla(0., 0., 0., 0.55)).blur_radius(px(24.)),
+        BoxShadow::new(px(0.), px(2.), hsla(0., 0., 0., 0.4)).blur_radius(px(6.)),
+    ]
 }
 
 pub fn status_color(status: GameStatus) -> Hsla {

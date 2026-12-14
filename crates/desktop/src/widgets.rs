@@ -4,11 +4,10 @@ use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Icon, WindowExt as _,
+    Disableable as _, Icon, Selectable as _, WindowExt as _,
     button::{Button, ButtonCustomVariant, ButtonVariant, ButtonVariants as _},
     dialog::{Dialog, DialogButtonProps, DialogClose, DialogEntrance, DialogId},
     h_flex,
-    menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     skeleton::Skeleton,
     v_flex,
@@ -20,6 +19,7 @@ use crate::{
     config::Layout,
     format,
     images::{self, ImageSize, Picture},
+    menu::{Dropdown, Menu, MenuItem},
     nav::Route,
     playing::{self, Played, Stage},
     state::{AppState, notify_error},
@@ -611,19 +611,25 @@ pub fn sort_menu<S: Copy + PartialEq + 'static>(
         .find(|(option, _)| *option == current)
         .map_or("", |(_, label)| label);
     let on_pick = Rc::new(on_pick);
-    Button::new("sort")
+    let button = Button::new("sort")
         .icon(IconName::ArrowUpDown)
         .label(label)
-        .dropdown_menu(move |menu, _, _| {
-            options.iter().fold(menu, |menu, &(option, label)| {
+        .dropdown_caret(true);
+    Dropdown::new(
+        "sort",
+        move |is_open| button.selected(is_open),
+        move |_, _| {
+            options.iter().fold(Menu::new(), |menu, &(option, label)| {
                 let on_pick = on_pick.clone();
                 menu.item(
-                    PopupMenuItem::new(label)
+                    MenuItem::new(label)
                         .checked(option == current)
-                        .on_click(move |_, _, cx| on_pick(option, cx)),
+                        .on_click(move |_, cx| on_pick(option, cx)),
                 )
             })
-        })
+        },
+    )
+    .anchor(Anchor::TopRight)
 }
 
 /// What to look at on the left. What narrows it down and how to see it on the right, or below when

@@ -50,6 +50,8 @@ crates/
     src/jump_list.rs     The games played last, in the menu of the icon in the taskbar.
     src/launcher.rs      How this computer starts each game: Steam's own files, or a program,
                          shortcut or emulator the user chose (paths kept in the local config).
+    src/menu.rs          The menus: the gear of a page, a right click, the order of a list. Ours and not
+                         the kit's, whose lines are too small, drawn as Steam draws its own.
     src/downloads/       The queue of downloads from JAST Store: `mod.rs` the queue, `transfer.rs` one
                          file with resume, `unpack.rs` its archive and the program in it.
     src/nav.rs           The pages, the tab each one belongs to and the history of the arrows.

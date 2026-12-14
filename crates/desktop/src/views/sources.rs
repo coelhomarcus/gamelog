@@ -3,16 +3,17 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
+    Selectable as _,
     button::{Button, ButtonVariants as _},
-    h_flex,
-    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
-    v_flex,
+    h_flex, v_flex,
 };
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{Game, Platform, PlatformGame};
 
 use crate::{
-    format, owned,
+    format,
+    menu::{Dropdown, Menu, MenuItem},
+    owned,
     state::{AppState, install_on_steam},
     theme::{self, color},
     views::download_dialog::{DownloadDialog, Offer},
@@ -66,27 +67,31 @@ impl Sources {
             Self {
                 steam: Some(steam),
                 jast: Some((game, Offer::Choose)),
-            } => Some(
-                installing(Button::new("download"), cx)
+            } => Some({
+                let button = installing(Button::new("download"), cx)
                     .w_full()
                     .icon(IconName::Download)
                     .label("Baixar")
-                    .dropdown_caret(true)
-                    .dropdown_menu(move |menu, _, _| {
+                    .dropdown_caret(true);
+                Dropdown::new(
+                    "download",
+                    move |is_open| button.selected(is_open),
+                    move |_, _| {
                         let (app, name) = steam.clone();
                         let store = game.clone();
-                        menu.min_w(px(248.))
+                        Menu::new()
+                            .min_w(px(280.))
                             .item(option(Platform::Steam, name.clone()).on_click(
-                                move |_, window, cx| install_on_steam(app, &name, window, cx),
+                                move |window, cx| install_on_steam(app, &name, window, cx),
                             ))
                             .item(option(Platform::Jast, game.name.clone()).on_click(
-                                move |_, window, cx| {
-                                    DownloadDialog::open(store.clone(), window, cx);
-                                },
+                                move |window, cx| DownloadDialog::open(store.clone(), window, cx),
                             ))
-                    })
-                    .into_any_element(),
-            ),
+                    },
+                )
+                .w_full()
+                .into_any_element()
+            }),
             Self {
                 steam: None,
                 jast: None,
@@ -132,16 +137,16 @@ impl Sources {
     }
 
     /// The same for the menu of a tile, where each store is a line.
-    pub fn add_to(self, menu: PopupMenu) -> PopupMenu {
+    pub fn add_to(self, menu: Menu) -> Menu {
         if self.steam.is_none() && self.jast.is_none() {
             return menu;
         }
         let has_both = self.steam.is_some();
         menu.when_some(self.steam, |menu, (app, name)| {
             menu.item(
-                PopupMenuItem::new("Instalar na Steam")
+                MenuItem::new("Instalar na Steam")
                     .icon(IconName::Download)
-                    .on_click(move |_, window, cx| install_on_steam(app, &name, window, cx)),
+                    .on_click(move |window, cx| install_on_steam(app, &name, window, cx)),
             )
         })
         .when_some(self.jast, |menu, (game, offer)| {
@@ -150,9 +155,9 @@ impl Sources {
                 _ => offer.label(),
             };
             menu.item(
-                PopupMenuItem::new(label)
+                MenuItem::new(label)
                     .icon(offer.icon())
-                    .on_click(move |_, window, cx| offer.act(&game, window, cx)),
+                    .on_click(move |window, cx| offer.act(&game, window, cx)),
             )
         })
         .separator()
@@ -167,10 +172,10 @@ fn install((app, name): (i64, String)) -> Button {
 }
 
 /// A store to choose, over the name it sells the game by: that is what tells a DLC from the game.
-fn option(platform: Platform, name: String) -> PopupMenuItem {
+fn option(platform: Platform, name: String) -> MenuItem {
     let name = SharedString::from(name);
     // The menu would draw an icon of its own at the size of a check mark, too small for a logo.
-    PopupMenuItem::element(move |_, _| {
+    MenuItem::element(move |_, _| {
         h_flex()
             .py_1()
             .gap_3()

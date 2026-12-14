@@ -8,14 +8,15 @@ use std::{
 
 use chrono::{DateTime, Utc};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::{App, Window};
 use uroboros_shared::StoreFileId;
 
 use crate::{
     api::runtime,
     downloads::{self, Download},
-    launcher, sessions,
+    launcher,
+    menu::MenuItem,
+    sessions,
     state::{AppState, notify_error, play},
     toast,
 };
@@ -278,12 +279,12 @@ fn end(
 }
 
 /// The line of a menu that does what the button does.
-pub fn menu_item(game: Played, state: &AppState) -> PopupMenuItem {
+pub fn menu_item(game: Played, state: &AppState) -> MenuItem {
     let stage = state.stage_of(game);
-    PopupMenuItem::new(stage.label())
+    MenuItem::new(stage.label())
         .icon(stage.icon())
         .disabled(stage.is_waiting())
-        .on_click(move |_, window, cx| toggle(game, window, cx))
+        .on_click(move |window, cx| toggle(game, window, cx))
 }
 
 #[cfg(test)]

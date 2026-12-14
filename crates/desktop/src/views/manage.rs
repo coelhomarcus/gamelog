@@ -4,17 +4,14 @@
 use std::path::PathBuf;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    WindowExt as _,
-    button::Button,
-    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
-};
+use gpui_kit::component::{Selectable as _, WindowExt as _, button::Button};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{Game, Platform, PlatformGame};
 
 use crate::{
     edit::Edit,
     format,
+    menu::{Dropdown, Menu, MenuItem},
     nav::Owned,
     owned,
     state::{AppState, change, put_on_desktop, set_hidden, show_in_folder, uninstall_from_steam},
@@ -30,16 +27,21 @@ use crate::{
 const GEAR: f32 = 29.;
 
 /// The gear of a page. `items` are read when the menu opens.
-pub fn gear(items: impl Fn(PopupMenu, &App) -> PopupMenu + 'static) -> impl IntoElement {
-    icon_only(Button::new("manage"), IconName::Settings, GEAR)
-        .tooltip("Gerenciar")
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
-            items(menu.min_w(px(210.)), cx)
-        })
+pub fn gear(items: impl Fn(Menu, &App) -> Menu + 'static) -> impl IntoElement {
+    Dropdown::new(
+        "manage",
+        |is_open| {
+            icon_only(Button::new("manage"), IconName::Settings, GEAR)
+                .tooltip("Gerenciar")
+                .selected(is_open)
+        },
+        move |_, cx| items(Menu::new().min_w(px(240.)), cx),
+    )
+    .anchor(Anchor::TopRight)
 }
 
 /// For a game of the catalogue.
-pub fn game_items(menu: PopupMenu, game: &Game, cx: &App) -> PopupMenu {
+pub fn game_items(menu: Menu, game: &Game, cx: &App) -> Menu {
     let id = game.id;
     let data = &game.data;
     let (edit, artwork, metadata) = (data.clone(), data.clone(), game.clone());
@@ -54,20 +56,20 @@ pub fn game_items(menu: PopupMenu, game: &Game, cx: &App) -> PopupMenu {
     let menu = menu
         .item(
             item("Editar", IconName::Pencil)
-                .on_click(move |_, window, cx| GameForm::open_edit(id, edit.clone(), window, cx)),
+                .on_click(move |window, cx| GameForm::open_edit(id, edit.clone(), window, cx)),
         )
         .item(
-            item("Trocar imagens", IconName::Image).on_click(move |_, window, cx| {
+            item("Trocar imagens", IconName::Image).on_click(move |window, cx| {
                 ArtworkPicker::open(id, artwork.clone(), window, cx);
             }),
         )
         .item(
             item("Buscar informações", IconName::Database)
-                .on_click(move |_, window, cx| open_metadata_search(metadata.clone(), window, cx)),
+                .on_click(move |window, cx| open_metadata_search(metadata.clone(), window, cx)),
         )
         .item(
             item("Como abrir", IconName::Play)
-                .on_click(move |_, window, cx| LaunchDialog::open(id, window, cx)),
+                .on_click(move |window, cx| LaunchDialog::open(id, window, cx)),
         )
         .separator();
     let state = AppState::get(cx);
@@ -78,28 +80,28 @@ pub fn game_items(menu: PopupMenu, game: &Game, cx: &App) -> PopupMenu {
         .when(state.can_play(id), |menu| {
             menu.item(
                 item("Criar atalho na área de trabalho", IconName::MonitorDown)
-                    .on_click(move |_, window, cx| put_on_desktop(id, window, cx)),
+                    .on_click(move |window, cx| put_on_desktop(id, window, cx)),
             )
         })
-        .when(has_pages, PopupMenu::separator);
+        .when(has_pages, Menu::separator);
     let uninstall =
         (state.installed_of(id)).map(|installed| uninstall_item(installed.app_id, &title));
     (pages.into_iter().flatten())
-        .fold(menu, PopupMenu::item)
+        .fold(menu, Menu::item)
         .separator()
-        .when_some(uninstall, PopupMenu::item)
+        .when_some(uninstall, Menu::item)
         .item(
             item("Remover do catálogo", IconName::Trash)
-                .on_click(move |_, window, cx| remove(id, &title, window, cx)),
+                .on_click(move |window, cx| remove(id, &title, window, cx)),
         )
 }
 
 /// For a game only an account has.
-pub fn account_items(menu: PopupMenu, game: &PlatformGame, cx: &App) -> PopupMenu {
+pub fn account_items(menu: Menu, game: &PlatformGame, cx: &App) -> Menu {
     let (link, hide) = (game.clone(), game.clone());
-    let menu = menu.when_some(artwork_item(game), PopupMenu::item).item(
+    let menu = menu.when_some(artwork_item(game), Menu::item).item(
         item("Já está no Diário…", IconName::Link)
-            .on_click(move |_, window, cx| LinkDialog::open(link.clone(), window, cx)),
+            .on_click(move |window, cx| LinkDialog::open(link.clone(), window, cx)),
     );
     let menu = installed_items(menu, game, cx).when_some(
         store_page(game.platform, &game.external_id),
@@ -107,23 +109,23 @@ pub fn account_items(menu: PopupMenu, game: &PlatformGame, cx: &App) -> PopupMen
     );
     menu.separator().item(
         item("Ocultar da conta", IconName::EyeOff)
-            .on_click(move |_, window, cx| set_hidden(&hide, true, window, cx)),
+            .on_click(move |window, cx| set_hidden(&hide, true, window, cx)),
     )
 }
 
 /// Only for the games the library shows: elsewhere an account game keeps the art of its store.
-pub fn artwork_item(game: &PlatformGame) -> Option<PopupMenuItem> {
+pub fn artwork_item(game: &PlatformGame) -> Option<MenuItem> {
     owned::owned_of(game)?;
     let game = game.clone();
     Some(
-        item("Trocar imagens", IconName::Image).on_click(move |_, window, cx| {
+        item("Trocar imagens", IconName::Image).on_click(move |window, cx| {
             ArtworkPicker::open_account(game.clone(), window, cx);
         }),
     )
 }
 
 /// For a game only an account has, when it is on this computer.
-pub fn installed_items(menu: PopupMenu, game: &PlatformGame, cx: &App) -> PopupMenu {
+pub fn installed_items(menu: Menu, game: &PlatformGame, cx: &App) -> Menu {
     let state = AppState::get(cx);
     match owned::owned_of(game) {
         Some(Owned::Steam(app)) => menu.when_some(state.installed.get(&app), |menu, installed| {
@@ -141,22 +143,22 @@ pub fn installed_items(menu: PopupMenu, game: &PlatformGame, cx: &App) -> PopupM
     }
 }
 
-fn folder_item(path: PathBuf) -> PopupMenuItem {
+fn folder_item(path: PathBuf) -> MenuItem {
     item("Abrir pasta do jogo", IconName::FolderOpen)
-        .on_click(move |_, window, cx| show_in_folder(path.clone(), window, cx))
+        .on_click(move |window, cx| show_in_folder(path.clone(), window, cx))
 }
 
-fn uninstall_item(app_id: i64, name: &str) -> PopupMenuItem {
+fn uninstall_item(app_id: i64, name: &str) -> MenuItem {
     let name = name.to_owned();
     item("Desinstalar pela Steam", IconName::HardDrive)
-        .on_click(move |_, window, cx| uninstall_from_steam(app_id, &name, window, cx))
+        .on_click(move |window, cx| uninstall_from_steam(app_id, &name, window, cx))
 }
 
-fn item(label: &'static str, icon: IconName) -> PopupMenuItem {
-    PopupMenuItem::new(label).icon(icon)
+fn item(label: &'static str, icon: IconName) -> MenuItem {
+    MenuItem::new(label).icon(icon)
 }
 
-fn store_page(platform: Platform, id: &str) -> Option<PopupMenuItem> {
+fn store_page(platform: Platform, id: &str) -> Option<MenuItem> {
     let (label, url) = match platform {
         Platform::Steam => (
             "Abrir na Steam",
@@ -165,7 +167,7 @@ fn store_page(platform: Platform, id: &str) -> Option<PopupMenuItem> {
         Platform::Vndb => ("Abrir no VNDB", format!("https://vndb.org/{id}")),
         Platform::Playstation | Platform::Jast => return None,
     };
-    Some(item(label, IconName::ExternalLink).on_click(move |_, _, cx| cx.open_url(&url)))
+    Some(item(label, IconName::ExternalLink).on_click(move |_, cx| cx.open_url(&url)))
 }
 
 /// Replaces the metadata of `game` with a result the user picks. The title stays.
