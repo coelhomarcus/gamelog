@@ -25,6 +25,19 @@ pub enum Layout {
     List,
 }
 
+/// The colours of the app. Each is a palette of `theme.rs`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scheme {
+    #[default]
+    Carbon,
+    Purple,
+}
+
+impl Scheme {
+    pub const ALL: [Self; 2] = [Self::Carbon, Self::Purple];
+}
+
 /// A program that opens the games of a system, set once for all of them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -73,6 +86,7 @@ pub enum IconSource {
 #[serde(default)]
 pub struct Config {
     pub layout: Layout,
+    pub theme: Scheme,
     /// Where the window of the friends was left: its corner, width and height.
     pub friends_window: Option<[f32; 4]>,
     /// The shelves closed in the sidebar of the library, by name. `None`: those closed at first.

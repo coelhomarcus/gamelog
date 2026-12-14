@@ -32,7 +32,7 @@ use crate::{
     nav::{History, Owned, Route, Tab},
     owned::{self, Resolved},
     sessions::{self, Found, Journal, Watch},
-    shortcut, toast,
+    shortcut, theme, toast,
 };
 
 /// The backend keeps its answer for a little less.
@@ -186,6 +186,7 @@ impl Global for GlobalState {}
 impl AppState {
     pub fn init(cx: &mut App) {
         let config = Config::load();
+        theme::apply(config.theme, cx);
         let state = cx.new(|_| Self {
             config,
             phase: Phase::Loading,

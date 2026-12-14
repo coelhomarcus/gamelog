@@ -55,7 +55,7 @@ crates/
     src/shortcut.rs      Windows shortcuts: those put on the desktop, and those the user chose.
     src/instance.rs      One Uroboros at a time; a later one hands over `--play <id>` and quits.
     src/systems.rs       The systems games are played on, and their icons.
-    src/theme.rs         Palette and typography. Colours come from here, never inline.
+    src/theme.rs         The themes (`Palette`) and typography. Colours come from here, never inline.
     src/update.rs        Updates from the releases on GitHub, installed when the app closes.
     src/widgets.rs       Covers, stars, chips and other pieces the screens share.
     src/views/           One module per screen or dialog. `sidebar/` has the bar of each tab, and
@@ -96,6 +96,10 @@ or to the wishes), and recording a finished game has to stay one click away from
 the page of the game.
 An account game has two images: `image_url`, what its store shows it with, and `cover()`, its box art.
 The banners of Steam are only for `Loja` (`Shape::in_store`); every other page shows the cover.
+
+A theme is a `Scheme` of the config and its `Palette`, chosen in **Configurações > Geral**; "Carbon
+Dark" is the default. Text over `theme::PRIMARY` is `theme::ON_PRIMARY`, for a theme may have a white
+primary colour.
 
 ## Domain rules
 
@@ -214,9 +218,9 @@ Building needs the MSVC toolchain (Visual Studio Build Tools with the Windows SD
 
 ## Configuration and secrets
 
-- In `%APPDATA%\Uroboros`: `config.json` with how each game opens, the emulators, the folder of the
-  downloads, the place of the friends window and the closed shelves; `sessions.json` with the
-  sessions still running or not recorded yet; `downloads.json` with the queue of downloads;
+- In `%APPDATA%\Uroboros`: `config.json` with the theme, how each game opens, the emulators, the
+  folder of the downloads, the place of the friends window and the closed shelves; `sessions.json`
+  with the sessions still running or not recorded yet; `downloads.json` with the queue of downloads;
   `uroboros.db`, the catalogue; and `backups\`, the copies the app makes once a day and before a
   restore (`backup.rs`, the last 14 kept).
 - The keys of the providers, `ProviderSettings`, are one JSON in Windows Credential Manager

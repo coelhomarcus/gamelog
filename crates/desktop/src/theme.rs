@@ -1,44 +1,153 @@
 //! Colours and typography.
 //!
-//! The palette is three colours: light gray text, "Purple Freedom" and "Beyond Black". Every
-//! surface is the black lifted towards the purple, so nothing looks plain gray next to it.
+//! A theme is a [`Palette`]. The screens name a colour by what it is for, and [`color`] reads it from
+//! the theme in use, so that changing the theme repaints everything without touching a screen.
 
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    sync::atomic::{AtomicUsize, Ordering},
+};
 
 use gpui_kit::component::{Theme, ThemeMode};
-use gpui_kit::{App, Hsla, Pixels, Styled, px, rgb, rgba};
+use gpui_kit::{App, Hsla, Pixels, Styled, px, rgb};
 use uroboros_shared::GameStatus;
 
-pub const BACKGROUND: u32 = 0x060305;
-/// The bar at the left, barely apart from the page.
-pub const SIDEBAR: u32 = 0x0b070b;
-pub const SURFACE: u32 = 0x110b11;
-pub const RAISED: u32 = 0x1c141c;
-pub const BORDER: u32 = 0x2a1f2b;
-pub const TEXT: u32 = 0xd2d2d2;
+use crate::config::Scheme;
+
+/// The colours a theme decides. The others mean the same in all of them.
+struct Palette {
+    background: u32,
+    /// The bar at the left, barely apart from the page.
+    sidebar: u32,
+    surface: u32,
+    raised: u32,
+    /// A raised surface under the pointer, and pressed.
+    raised_hover: u32,
+    raised_active: u32,
+    border: u32,
+    text: u32,
+    strong: u32,
+    muted: u32,
+    primary: u32,
+    primary_hover: u32,
+    primary_active: u32,
+    on_primary: u32,
+    accent: u32,
+    selected: u32,
+    no_art: u32,
+    empty_star: u32,
+    danger: u32,
+    danger_active: u32,
+    success: u32,
+    /// Behind a dialog, over the page.
+    overlay: u32,
+}
+
+/// Graphite with cool gray panels. White is the only accent, so the art of the games is what has
+/// colour.
+const CARBON: Palette = Palette {
+    background: 0x101014,
+    sidebar: 0x141418,
+    surface: 0x18181c,
+    raised: 0x222228,
+    raised_hover: 0x2c2c32,
+    raised_active: 0x36363d,
+    border: 0x2c2c32,
+    text: 0xd9d9dd,
+    strong: 0xffffff,
+    muted: 0x9a9a9a,
+    primary: 0xffffff,
+    primary_hover: 0xe2e2e6,
+    primary_active: 0xc8c8ce,
+    on_primary: 0x101014,
+    accent: 0xffffff,
+    selected: 0x2c2c32,
+    no_art: 0x36363d,
+    empty_star: 0x3e3e46,
+    danger: 0xe5484d,
+    danger_active: 0xc93b40,
+    success: 0x2fb36d,
+    overlay: 0x08080a,
+};
+
+/// "Purple Freedom" on "Beyond Black": every surface is the black lifted towards the purple, so
+/// nothing looks plain gray next to it.
+const PURPLE: Palette = Palette {
+    background: 0x060305,
+    sidebar: 0x0b070b,
+    surface: 0x110b11,
+    raised: 0x1c141c,
+    raised_hover: 0x281d29,
+    raised_active: 0x342636,
+    border: 0x2a1f2b,
+    text: 0xd2d2d2,
+    strong: 0xf5f1f5,
+    muted: 0x958b96,
+    primary: 0xa051a2,
+    primary_hover: 0xb163b3,
+    primary_active: 0x8b438d,
+    on_primary: 0xffffff,
+    accent: 0xcb82cd,
+    selected: 0x351c35,
+    no_art: 0x3a1f3d,
+    empty_star: 0x3a2c3c,
+    danger: 0xe0695c,
+    danger_active: 0xc4554a,
+    success: 0x63cf95,
+    overlay: 0x030103,
+};
+
+fn palette_of(scheme: Scheme) -> &'static Palette {
+    match scheme {
+        Scheme::Carbon => &CARBON,
+        Scheme::Purple => &PURPLE,
+    }
+}
+
+/// The theme in use, by its place in [`Scheme::ALL`]. Global because a colour is asked for where
+/// there is no context to read it from.
+static CURRENT: AtomicUsize = AtomicUsize::new(0);
+
+fn palette() -> &'static Palette {
+    let current = Scheme::ALL.get(CURRENT.load(Ordering::Relaxed)).copied();
+    palette_of(current.unwrap_or_default())
+}
+
+/// A colour by what it is for, whichever theme is in use.
+#[derive(Clone, Copy)]
+pub struct Tone(fn(&Palette) -> u32);
+
+pub const BACKGROUND: Tone = Tone(|p| p.background);
+pub const SIDEBAR: Tone = Tone(|p| p.sidebar);
+pub const SURFACE: Tone = Tone(|p| p.surface);
+pub const RAISED: Tone = Tone(|p| p.raised);
+pub const BORDER: Tone = Tone(|p| p.border);
+pub const TEXT: Tone = Tone(|p| p.text);
 /// Titles and numbers that lead a screen.
-pub const STRONG: u32 = 0xf5f1f5;
-pub const MUTED: u32 = 0x958b96;
-pub const PRIMARY: u32 = 0xa051a2;
-const PRIMARY_HOVER: u32 = 0xb163b3;
-const PRIMARY_ACTIVE: u32 = 0x8b438d;
-/// The purple, light enough for small text, icons and stars on black.
-pub const ACCENT: u32 = 0xcb82cd;
+pub const STRONG: Tone = Tone(|p| p.strong);
+pub const MUTED: Tone = Tone(|p| p.muted);
+pub const PRIMARY: Tone = Tone(|p| p.primary);
+/// Text and icons over [`PRIMARY`].
+pub const ON_PRIMARY: Tone = Tone(|p| p.on_primary);
+/// The primary colour, light enough for small text, icons and stars on the background.
+pub const ACCENT: Tone = Tone(|p| p.accent);
+/// Behind the line or the button that is on, among others like it.
+pub const SELECTED: Tone = Tone(|p| p.selected);
 /// Lit end of the gradient that stands in for missing art.
-pub const NO_ART: u32 = 0x3a1f3d;
-pub const EMPTY_STAR: u32 = 0x3a2c3c;
-pub const DANGER: u32 = 0xe0695c;
-pub const SUCCESS: u32 = 0x63cf95;
+pub const NO_ART: Tone = Tone(|p| p.no_art);
+pub const EMPTY_STAR: Tone = Tone(|p| p.empty_star);
+pub const DANGER: Tone = Tone(|p| p.danger);
+pub const SUCCESS: Tone = Tone(|p| p.success);
 /// The ends of the gradient of "Jogar", the green players know from the stores, and of its hover.
-pub const PLAY_START: u32 = 0x4cc730;
-pub const PLAY_END: u32 = 0x1fa85b;
-pub const PLAY_START_HOVER: u32 = 0x5cd63f;
-pub const PLAY_END_HOVER: u32 = 0x28b968;
+pub const PLAY_START: Tone = Tone(|_| 0x4cc730);
+pub const PLAY_END: Tone = Tone(|_| 0x1fa85b);
+pub const PLAY_START_HOVER: Tone = Tone(|_| 0x5cd63f);
+pub const PLAY_END_HOVER: Tone = Tone(|_| 0x28b968);
 // PlayStation trophy grades, in the metals players know them by.
-pub const BRONZE: u32 = 0xc4834f;
-pub const SILVER: u32 = 0xb9c0c9;
-pub const GOLD: u32 = 0xe2b33c;
-pub const PLATINUM: u32 = 0x9fc3e6;
+pub const BRONZE: Tone = Tone(|_| 0xc4834f);
+pub const SILVER: Tone = Tone(|_| 0xb9c0c9);
+pub const GOLD: Tone = Tone(|_| 0xe2b33c);
+pub const PLATINUM: Tone = Tone(|_| 0x9fc3e6);
 
 // Corners, from small marks to floating cards. Spacing comes from the steps of GPUI itself
 // (`gap_2`, `p_3`…), so only what those do not cover is here.
@@ -125,16 +234,22 @@ const FONT_FILES: [&[u8]; 4] = [
     include_bytes!("../assets/fonts/Figtree-Bold.ttf"),
 ];
 
-pub fn color(hex: u32) -> Hsla {
-    rgb(hex).into()
+pub fn color(tone: Tone) -> Hsla {
+    rgb(tone.0(palette())).into()
+}
+
+/// What a theme looks like, to choose it by: its page, its panels and its accent.
+pub fn swatch(scheme: Scheme) -> [Hsla; 3] {
+    let palette = palette_of(scheme);
+    [palette.background, palette.raised, palette.primary].map(|hex| rgb(hex).into())
 }
 
 pub fn status_color(status: GameStatus) -> Hsla {
     color(match status {
         GameStatus::Playing => SUCCESS,
-        GameStatus::Backlog => 0x74a9ea,
-        GameStatus::Wishlist => 0xe9b65c,
-        GameStatus::Paused => 0xa39aa5,
+        GameStatus::Backlog => Tone(|_| 0x74a9ea),
+        GameStatus::Wishlist => Tone(|_| 0xe9b65c),
+        GameStatus::Paused => Tone(|_| 0xa39aa5),
         GameStatus::Dropped => DANGER,
     })
 }
@@ -152,47 +267,100 @@ pub fn init(cx: &mut App) {
         theme.font_size = px(14.);
         theme.radius = RADIUS;
         theme.radius_lg = RADIUS_XL;
-
-        let colors = &mut theme.colors;
-        colors.background = color(BACKGROUND);
-        colors.foreground = color(TEXT);
-        colors.muted = color(SURFACE);
-        colors.muted_foreground = color(MUTED);
-        colors.border = color(BORDER);
-        colors.input = color(BORDER);
-        colors.ring = color(PRIMARY);
-        colors.caret = color(ACCENT);
-        colors.selection = rgba(0xa051a266).into();
-        colors.popover = color(SURFACE);
-        colors.popover_foreground = color(TEXT);
-        colors.title_bar = color(BACKGROUND);
-        colors.title_bar_border = color(BORDER);
-        colors.accent = color(RAISED);
-        colors.accent_foreground = color(STRONG);
-        colors.overlay = rgba(0x030103d9).into();
-        colors.progress_bar = color(PRIMARY);
-        colors.skeleton = color(RAISED);
-
-        colors.primary = color(PRIMARY);
-        colors.primary_hover = color(PRIMARY_HOVER);
-        colors.primary_active = color(PRIMARY_ACTIVE);
-        colors.primary_foreground = color(0xffffff);
-        colors.button_primary = color(PRIMARY);
-        colors.button_primary_hover = color(PRIMARY_HOVER);
-        colors.button_primary_active = color(PRIMARY_ACTIVE);
-        colors.button_primary_foreground = color(0xffffff);
-
-        colors.secondary = color(RAISED);
-        colors.secondary_hover = color(0x281d29);
-        colors.secondary_active = color(0x342636);
-        colors.secondary_foreground = color(TEXT);
-        colors.button = color(RAISED);
-        colors.button_hover = color(0x281d29);
-        colors.button_active = color(0x342636);
-        colors.button_foreground = color(TEXT);
-        colors.danger = color(DANGER);
-        colors.danger_active = color(0xc4554a);
-        // The default is a red, which made the X of the window vanish into its red hover.
-        colors.danger_foreground = color(0xffffff);
     });
+    apply(Scheme::default(), cx);
+}
+
+/// Paints the app, and the components of the kit, in a theme.
+pub fn apply(scheme: Scheme, cx: &mut App) {
+    CURRENT.store(scheme as usize, Ordering::Relaxed);
+    let palette = palette();
+    let hex = |value: u32| -> Hsla { rgb(value).into() };
+    Theme::update(cx, |theme| {
+        let colors = &mut theme.colors;
+        colors.background = hex(palette.background);
+        colors.foreground = hex(palette.text);
+        colors.muted = hex(palette.surface);
+        colors.muted_foreground = hex(palette.muted);
+        colors.border = hex(palette.border);
+        colors.input = hex(palette.border);
+        colors.ring = hex(palette.primary);
+        colors.caret = hex(palette.accent);
+        colors.selection = hex(palette.primary).opacity(0.4);
+        colors.popover = hex(palette.surface);
+        colors.popover_foreground = hex(palette.text);
+        colors.title_bar = hex(palette.background);
+        colors.title_bar_border = hex(palette.border);
+        colors.accent = hex(palette.raised);
+        colors.accent_foreground = hex(palette.strong);
+        colors.overlay = hex(palette.overlay).opacity(0.85);
+        colors.progress_bar = hex(palette.primary);
+        colors.skeleton = hex(palette.raised);
+
+        colors.primary = hex(palette.primary);
+        colors.primary_hover = hex(palette.primary_hover);
+        colors.primary_active = hex(palette.primary_active);
+        colors.primary_foreground = hex(palette.on_primary);
+        colors.button_primary = hex(palette.primary);
+        colors.button_primary_hover = hex(palette.primary_hover);
+        colors.button_primary_active = hex(palette.primary_active);
+        colors.button_primary_foreground = hex(palette.on_primary);
+
+        colors.secondary = hex(palette.raised);
+        colors.secondary_hover = hex(palette.raised_hover);
+        colors.secondary_active = hex(palette.raised_active);
+        colors.secondary_foreground = hex(palette.text);
+        colors.button = hex(palette.raised);
+        colors.button_hover = hex(palette.raised_hover);
+        colors.button_active = hex(palette.raised_active);
+        colors.button_foreground = hex(palette.text);
+        colors.danger = hex(palette.danger);
+        colors.danger_active = hex(palette.danger_active);
+        // The default is a red, which made the X of the window vanish into its red hover.
+        colors.danger_foreground = hex(0xffffff);
+    });
+    cx.refresh_windows();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// As WCAG defines it.
+    fn contrast(one: u32, other: u32) -> f32 {
+        let luminance = |hex: u32| {
+            let [_, red, green, blue] = hex.to_be_bytes().map(|byte| {
+                let value = f32::from(byte) / 255.;
+                if value <= 0.04045 {
+                    value / 12.92
+                } else {
+                    ((value + 0.055) / 1.055).powf(2.4)
+                }
+            });
+            0.2126 * red + 0.7152 * green + 0.0722 * blue
+        };
+        let (one, other) = (luminance(one), luminance(other));
+        (one.max(other) + 0.05) / (one.min(other) + 0.05)
+    }
+
+    #[test]
+    fn every_theme_can_be_read() {
+        for scheme in Scheme::ALL {
+            let p = palette_of(scheme);
+            for (text, under) in [
+                (p.text, p.raised),
+                (p.strong, p.selected),
+                (p.accent, p.selected),
+                (p.muted, p.background),
+                (p.muted, p.surface),
+                (p.on_primary, p.primary),
+            ] {
+                let ratio = contrast(text, under);
+                assert!(
+                    ratio >= 4.5,
+                    "{scheme:?}: {text:06x} on {under:06x} is {ratio}"
+                );
+            }
+        }
+    }
 }

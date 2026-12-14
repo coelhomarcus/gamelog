@@ -5,6 +5,8 @@ use uroboros_shared::{
     AccountList, DatePrecision, FinishedInput, GameStatus, Platform, Provider, Release, ShelfKind,
 };
 
+use crate::config::Scheme;
+
 pub const MONTHS: [&str; 12] = [
     "jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez",
 ];
@@ -102,6 +104,13 @@ pub fn platform(platform: Platform) -> &'static str {
         Platform::Playstation => "PlayStation",
         Platform::Vndb => "VNDB",
         Platform::Jast => "JAST Store",
+    }
+}
+
+pub fn scheme(scheme: Scheme) -> &'static str {
+    match scheme {
+        Scheme::Carbon => "Carbon Dark",
+        Scheme::Purple => "Roxo",
     }
 }
 

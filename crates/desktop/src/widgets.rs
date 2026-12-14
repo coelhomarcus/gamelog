@@ -462,7 +462,7 @@ fn bare_choice(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
         .map(|this| {
             if selected {
                 this.bg(color(theme::PRIMARY))
-                    .text_color(color(theme::STRONG))
+                    .text_color(color(theme::ON_PRIMARY))
                     // GPUI only follows the pointer on elements with a hover style. Without one it
                     // would miss the pointer leaving, and keep the text bright once unselected.
                     .hover(|this| this)
@@ -514,7 +514,7 @@ pub fn toggle(
                     this.bg(color(theme::PRIMARY)).child(
                         Icon::new(IconName::Check)
                             .size(px(12.))
-                            .text_color(color(theme::STRONG)),
+                            .text_color(color(theme::ON_PRIMARY)),
                     )
                 }),
         )
@@ -548,7 +548,7 @@ pub fn layout_toggle(cx: &App) -> impl IntoElement + use<> {
                 .rounded(theme::RADIUS_SM)
                 .cursor_pointer()
                 .text_color(color(if selected {
-                    theme::STRONG
+                    theme::ON_PRIMARY
                 } else {
                     theme::MUTED
                 }))

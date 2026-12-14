@@ -347,7 +347,7 @@ fn row(id: impl Into<ElementId>, active: bool) -> Stateful<Div> {
         .cursor_pointer()
         .text_sm()
         .text_color(color(if active { theme::STRONG } else { theme::TEXT }))
-        .when(active, |this| this.bg(color(theme::PRIMARY).opacity(0.28)))
+        .when(active, |this| this.bg(color(theme::SELECTED)))
         // Set even when it changes nothing, or GPUI misses the pointer leaving the active one.
         .hover(|this| {
             if active {

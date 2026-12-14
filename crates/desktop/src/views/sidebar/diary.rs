@@ -121,7 +121,7 @@ impl DiarySidebar {
             .rounded(theme::RADIUS_SM)
             .cursor_pointer()
             .text_color(color(if on { theme::ACCENT } else { theme::MUTED }))
-            .when(on, |this| this.bg(color(theme::PRIMARY).opacity(0.28)))
+            .when(on, |this| this.bg(color(theme::SELECTED)))
             .hover(|this| this.text_color(color(theme::STRONG)))
             .tooltip(move |window, cx| Tooltip::new(hint).build(window, cx))
             .on_click(cx.listener(move |this, _, _, cx| {

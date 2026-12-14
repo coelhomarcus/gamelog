@@ -25,7 +25,9 @@ use uroboros_shared::{BACKUP_VERSION, Backup, IntegrationStatus, PlatformGame};
 
 use crate::{
     api::{Api, ApiError, runtime},
-    autostart, backup, config, downloads, format,
+    autostart, backup,
+    config::{self, Scheme},
+    downloads, format,
     state::{AppState, Phase, SettingsTab, notify_error, set_hidden, submit},
     theme::{self, TypeScale as _, color},
     toast, update,
@@ -750,6 +752,7 @@ impl Render for SettingsView {
         };
         let parts: Vec<AnyElement> = match tab {
             SettingsTab::General => vec![
+                appearance(cx).into_any_element(),
                 self.application(cx).into_any_element(),
                 updates(cx).into_any_element(),
                 self.covers(cx).into_any_element(),
@@ -798,6 +801,49 @@ fn configure(window: &mut Window, cx: &mut App, change: impl FnOnce(&mut config:
     if let Err(error) = saved {
         notify_error(format!("Não foi possível salvar: {error}"), window, cx);
     }
+}
+
+/// The theme, chosen by how it looks.
+fn appearance(cx: &App) -> impl IntoElement + use<> {
+    let current = AppState::get(cx).config.theme;
+    let themes = Scheme::ALL.map(|scheme| {
+        let selected = scheme == current;
+        let [page, panel, accent] = theme::swatch(scheme);
+        h_flex()
+            .id(format::scheme(scheme))
+            .gap_3()
+            .p_2()
+            .pr_4()
+            .rounded(theme::RADIUS)
+            .border_1()
+            .border_color(color(if selected {
+                theme::PRIMARY
+            } else {
+                theme::BORDER
+            }))
+            .cursor_pointer()
+            .hover(|this| this.bg(color(theme::RAISED)))
+            .on_click(move |_, window, cx| {
+                configure(window, cx, |config| config.theme = scheme);
+                theme::apply(scheme, cx);
+            })
+            .child(
+                h_flex()
+                    .size_10()
+                    .justify_center()
+                    .rounded(theme::RADIUS_SM)
+                    .border_1()
+                    .border_color(panel)
+                    .bg(page)
+                    .child(div().size_4().rounded_full().bg(accent)),
+            )
+            .child(format::scheme(scheme))
+    });
+    section("Aparência").child(setting_row(
+        "Tema",
+        "As cores do aplicativo.",
+        h_flex().gap_2().children(themes),
+    ))
 }
 
 fn download_settings(cx: &App) -> impl IntoElement + use<> {

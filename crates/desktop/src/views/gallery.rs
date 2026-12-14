@@ -156,7 +156,10 @@ impl Gallery {
                     .cursor_pointer()
                     .bg(color(theme::BACKGROUND).opacity(0.6))
                     .text_color(color(theme::STRONG))
-                    .hover(|this| this.bg(color(theme::PRIMARY)))
+                    .hover(|this| {
+                        this.bg(color(theme::PRIMARY))
+                            .text_color(color(theme::ON_PRIMARY))
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         // The picture under the arrow opens the viewer when clicked.
                         cx.stop_propagation();

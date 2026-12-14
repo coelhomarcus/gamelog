@@ -164,7 +164,7 @@ fn status(downloads: &Downloads) -> AnyElement {
 }
 
 /// What the bar says when nothing is coming.
-fn idle(downloads: &Downloads) -> (IconName, u32, String) {
+fn idle(downloads: &Downloads) -> (IconName, theme::Tone, String) {
     let failed = downloads
         .waiting()
         .filter(|item| matches!(item.stage, Stage::Failed(_)))
