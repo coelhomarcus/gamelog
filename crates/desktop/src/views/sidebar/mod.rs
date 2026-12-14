@@ -345,6 +345,14 @@ fn row(id: impl Into<ElementId>, active: bool) -> Stateful<Div> {
         })
 }
 
+/// A line whose menu is open, as if the pointer were still on it.
+fn lit(row: Stateful<Div>, is_open: bool) -> Stateful<Div> {
+    row.when(is_open, |this| {
+        this.bg(color(theme::RAISED))
+            .text_color(color(theme::STRONG))
+    })
+}
+
 fn labelled(
     row: Stateful<Div>,
     icon: impl Into<Icon>,

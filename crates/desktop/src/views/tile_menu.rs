@@ -1,7 +1,7 @@
 //! The right-click menu of a tile: the quick changes that do not need the page of the game.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{AddPlatformGame, GameStatus, Platform};
 
@@ -47,8 +47,27 @@ impl TileMenu {
         }
     }
 
-    pub fn is_empty(&self) -> bool {
+    fn is_empty(&self) -> bool {
         self.game.is_none() && self.account.is_none()
+    }
+
+    /// Gives the menu to an element, if there is anything to offer. `build` is told whether the menu
+    /// is open, to light the element as the pointer does: that is what the menu is about, once the
+    /// pointer is on the menu and no longer on it.
+    pub fn on(
+        self,
+        id: ElementId,
+        build: impl FnOnce(bool) -> Stateful<Div> + 'static,
+    ) -> AnyElement {
+        if self.is_empty() {
+            return build(false).into_any_element();
+        }
+        WithMenu {
+            id,
+            menu: self,
+            build: Box::new(build),
+        }
+        .into_any_element()
     }
 
     pub fn build(
@@ -189,5 +208,46 @@ impl TileMenu {
             );
         }
         menu
+    }
+}
+
+#[derive(IntoElement)]
+struct WithMenu {
+    id: ElementId,
+    menu: TileMenu,
+    build: Box<dyn FnOnce(bool) -> Stateful<Div>>,
+}
+
+impl RenderOnce for WithMenu {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // The menu on screen, since one may replace another before that one says it closed.
+        let key = SharedString::from(format!("menu-of-{:?}", self.id));
+        let shown = window.use_keyed_state(key, cx, |_, _| None::<EntityId>);
+        let is_open = shown.read(cx).is_some();
+        let menu = self.menu;
+        (self.build)(is_open).context_menu(move |popup, window, cx| {
+            let popup = menu.build(popup, window, cx);
+            if popup.is_empty() {
+                return popup;
+            }
+            let id = cx.entity_id();
+            shown.update(cx, |shown, cx| {
+                *shown = Some(id);
+                cx.notify();
+            });
+            let shown = shown.downgrade();
+            cx.subscribe_self(move |_, _: &DismissEvent, cx| {
+                shown
+                    .update(cx, |shown, cx| {
+                        if *shown == Some(id) {
+                            *shown = None;
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+            })
+            .detach();
+            popup
+        })
     }
 }

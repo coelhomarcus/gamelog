@@ -8,7 +8,6 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, Sizable as _, h_flex,
     input::{Input, InputEvent, InputState},
-    menu::ContextMenuExt as _,
     scroll::ScrollableElement as _,
     tooltip::Tooltip,
     v_flex,
@@ -16,7 +15,7 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::Platform;
 
-use super::{THUMB, count, heading, item, row};
+use super::{THUMB, count, heading, item, lit, row};
 use crate::{
     format,
     nav::{Owned, Route},
@@ -140,29 +139,25 @@ fn entry_line(index: usize, entry: &Entry, cx: &mut App) -> AnyElement {
         Owned::Steam(id) => TileMenu::account(Platform::Steam, id.to_string(), None),
         Owned::Jast(id) => TileMenu::account(Platform::Jast, id.to_string(), None),
     };
-    row(("owned", index), active)
-        .h(LINE)
-        .when(!active && !entry.is_installed, |this| {
-            this.text_color(color(theme::MUTED))
-        })
-        .when(is_running, |this| this.text_color(color(theme::SUCCESS)))
-        .on_click(move |_, _, cx| AppState::navigate(route, cx))
-        .child(image)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(entry.title.clone()),
-        )
-        .children(since.map(|since| {
-            div()
-                .flex_none()
-                .text_xs()
-                .child(format::minutes((Utc::now() - since).num_minutes()))
-        }))
-        .context_menu(move |popup, window, cx| menu.build(popup, window, cx))
-        .into_any_element()
+    let (title, is_installed) = (entry.title.clone(), entry.is_installed);
+    menu.on(("owned", index).into(), move |is_open| {
+        row(("owned", index), active)
+            .h(LINE)
+            .when(!active && !is_installed, |this| {
+                this.text_color(color(theme::MUTED))
+            })
+            .when(is_running, |this| this.text_color(color(theme::SUCCESS)))
+            .on_click(move |_, _, cx| AppState::navigate(route, cx))
+            .child(image)
+            .child(div().flex_1().min_w_0().truncate().child(title))
+            .children(since.map(|since| {
+                div()
+                    .flex_none()
+                    .text_xs()
+                    .child(format::minutes((Utc::now() - since).num_minutes()))
+            }))
+            .map(|this| lit(this, is_open))
+    })
 }
 
 impl Render for LibrarySidebar {

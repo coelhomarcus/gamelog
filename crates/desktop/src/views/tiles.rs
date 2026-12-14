@@ -4,9 +4,7 @@ use std::rc::Rc;
 
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    Icon, h_flex, menu::ContextMenuExt as _, scroll::ScrollableElement as _, v_flex,
-};
+use gpui_kit::component::{Icon, h_flex, scroll::ScrollableElement as _, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{
     FinishedEntry, Game, GameStatus, PlatformGame, Recommendation, Release, SearchResult,
@@ -630,36 +628,38 @@ fn feature(tile: Tile, width: Pixels, cx: &mut App) -> AnyElement {
         tile.discount
             .map(|percent| discount_badge(percent).text_sm()),
     );
-    let element = v_flex()
-        .id(tile.key)
-        .flex_none()
-        .w(width)
-        .rounded(theme::RADIUS_LG)
-        .border_1()
-        .border_color(color(theme::BORDER))
-        .bg(color(theme::SURFACE))
-        .cursor_pointer()
-        .hover(|this| this.border_color(color(theme::ACCENT)))
-        .on_click(move |_, window, cx| tile.opens.open(window, cx))
-        .child(image)
-        .child(
-            v_flex()
-                .flex_1()
-                .justify_center()
-                .px_5()
-                .py_3()
-                .gap_1()
-                .child(
-                    div()
-                        .text_step(theme::SECTION)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color(theme::STRONG))
-                        .truncate()
-                        .child(tile.title),
-                )
-                .child(caption(details, tile.details, tile.system)),
-        );
-    with_menu(element, menu)
+    menu.on(tile.key.clone(), move |is_open| {
+        v_flex()
+            .id(tile.key)
+            .flex_none()
+            .w(width)
+            .rounded(theme::RADIUS_LG)
+            .border_1()
+            .border_color(color(theme::BORDER))
+            .bg(color(theme::SURFACE))
+            .cursor_pointer()
+            .hover(|this| this.border_color(color(theme::ACCENT)))
+            .on_click(move |_, window, cx| tile.opens.open(window, cx))
+            .child(image)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .justify_center()
+                    .px_5()
+                    .py_3()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_step(theme::SECTION)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color(theme::STRONG))
+                            .truncate()
+                            .child(tile.title),
+                    )
+                    .child(caption(details, tile.details, tile.system)),
+            )
+            .when(is_open, |this| this.border_color(color(theme::ACCENT)))
+    })
 }
 
 /// A small banner with the name and the details beside it.
@@ -674,34 +674,36 @@ fn compact(tile: Tile, width: Pixels, cx: &mut App) -> AnyElement {
         cx,
     );
     let details = h_flex().gap_2().text_xs().text_color(color(theme::MUTED));
-    let element = h_flex()
-        .id(tile.key)
-        .flex_none()
-        .w(width)
-        .p_2()
-        .gap_4()
-        .rounded(theme::RADIUS_LG)
-        .bg(color(theme::SURFACE))
-        .cursor_pointer()
-        .hover(|this| this.bg(color(theme::RAISED)))
-        .on_click(move |_, window, cx| tile.opens.open(window, cx))
-        .child(image)
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color(theme::STRONG))
-                        .truncate()
-                        .child(tile.title),
-                )
-                .child(caption(details, tile.details, tile.system)),
-        )
-        .children(tile.discount.map(|percent| discount_badge(percent).mr_2()));
-    with_menu(element, menu)
+    menu.on(tile.key.clone(), move |is_open| {
+        h_flex()
+            .id(tile.key)
+            .flex_none()
+            .w(width)
+            .p_2()
+            .gap_4()
+            .rounded(theme::RADIUS_LG)
+            .bg(color(theme::SURFACE))
+            .cursor_pointer()
+            .hover(|this| this.bg(color(theme::RAISED)))
+            .on_click(move |_, window, cx| tile.opens.open(window, cx))
+            .child(image)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color(theme::STRONG))
+                            .truncate()
+                            .child(tile.title),
+                    )
+                    .child(caption(details, tile.details, tile.system)),
+            )
+            .children(tile.discount.map(|percent| discount_badge(percent).mr_2()))
+            .when(is_open, |this| this.bg(color(theme::RAISED)))
+    })
 }
 
 /// Tiles side by side, always as cards. Give it at most as many as `columns` says.
@@ -749,48 +751,54 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
         .text_xs()
         .text_color(color(theme::MUTED));
     let details = caption(details, tile.details, tile.system);
-    v_flex()
-        .id(tile.key)
-        .group("tile")
-        .w(width)
-        .gap_2()
-        .cursor_pointer()
-        .on_click(move |_, window, cx| tile.opens.open(window, cx))
-        .child(
-            div()
-                .relative()
-                .child(image)
-                .children(badge.map(|badge| badge.absolute().top_2().left_2()))
-                .children(
-                    installed.then(|| installed_badge("installed").absolute().top_2().right_2()),
-                )
-                .children(play.map(|play| div().absolute().bottom_2().right_2().child(play)))
-                // Drawn over the image, so it does not change size when the outline shows up.
-                .child(
-                    div()
-                        // Without an id GPUI never repaints it when the pointer leaves.
-                        .id("outline")
-                        .absolute()
-                        .inset_0()
-                        .rounded(theme::RADIUS)
-                        .border_2()
-                        .border_color(transparent_black())
-                        .group_hover("tile", |this| this.border_color(color(theme::ACCENT))),
-                ),
-        )
-        .child(
-            v_flex()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color(theme::STRONG))
-                        .truncate()
-                        .child(tile.title),
-                )
-                .child(details),
-        )
-        .map(|tile| with_menu(tile, menu))
+    let outline = move |is_open| match is_open {
+        true => color(theme::ACCENT),
+        false => transparent_black(),
+    };
+    menu.on(tile.key.clone(), move |is_open| {
+        v_flex()
+            .id(tile.key)
+            .group("tile")
+            .w(width)
+            .gap_2()
+            .cursor_pointer()
+            .on_click(move |_, window, cx| tile.opens.open(window, cx))
+            .child(
+                div()
+                    .relative()
+                    .child(image)
+                    .children(badge.map(|badge| badge.absolute().top_2().left_2()))
+                    .children(
+                        installed
+                            .then(|| installed_badge("installed").absolute().top_2().right_2()),
+                    )
+                    .children(play.map(|play| div().absolute().bottom_2().right_2().child(play)))
+                    // Drawn over the image, so it does not change size when the outline shows up.
+                    .child(
+                        div()
+                            // Without an id GPUI never repaints it when the pointer leaves.
+                            .id("outline")
+                            .absolute()
+                            .inset_0()
+                            .rounded(theme::RADIUS)
+                            .border_2()
+                            .border_color(outline(is_open))
+                            .group_hover("tile", |this| this.border_color(color(theme::ACCENT))),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color(theme::STRONG))
+                            .truncate()
+                            .child(tile.title),
+                    )
+                    .child(details),
+            )
+    })
 }
 
 /// What is said under the name of a game, added to `line`.
@@ -943,98 +951,92 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
         list_width,
         cx,
     );
-    h_flex()
-        .id(tile.key)
-        .px_3()
-        .py_2()
-        .gap_4()
-        .border_b_1()
-        .border_color(color(theme::BORDER))
-        .cursor_pointer()
-        .hover(|this| this.bg(color(theme::SURFACE)))
-        .on_click(move |_, window, cx| tile.opens.open(window, cx))
-        .child(
-            h_flex().flex_1().min_w_0().gap_4().child(image).child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(color(theme::STRONG))
-                                    .child(tile.title),
-                            )
-                            .children(installed.then(|| installed_badge("installed"))),
-                    )
-                    .children(tile.developer.map(|developer| {
-                        div()
-                            .truncate()
-                            .text_xs()
-                            .text_color(color(theme::MUTED))
-                            .child(developer)
-                    })),
-            ),
-        )
-        .child(
-            cell()
-                .gap_2()
-                .children(tile.system.map(system_tag))
-                .children(tile.discount.map(discount_badge))
-                .children(match tile.details {
-                    Details::Finished { time, .. } => replay(time),
-                    Details::Catalogued { .. }
-                    | Details::Wished { .. }
-                    | Details::Upcoming { .. }
-                    | Details::Installed { .. }
-                    | Details::ForSale { .. }
-                    | Details::Recommended { .. }
-                    | Details::Trending { .. } => None,
-                }),
-        )
-        .map(|this| match tile.details {
-            Details::Finished {
-                on, days, rating, ..
-            } => this
-                .child(cell().children(on.map(format::date)))
-                .child(cell().children(days.map(format::days)))
-                .child(cell().children(rating.map(|rating| stars(rating, px(14.))))),
-            Details::Catalogued { about, released } => this
-                .child(cell().children(about_badge(about)))
-                .child(cell().children(released.map(format::date))),
-            Details::Wished { price, since } => this
-                .child(cell().children(price))
-                .child(cell().children(since.map(format::date))),
-            Details::Upcoming { release, price } => this
-                .child(cell().text_color(color(theme::TEXT)).child(release))
-                .child(cell().children(price)),
-            Details::Trending { players, minutes } => this
-                .child(cell().child(format::count(players, "amigo", "amigos")))
-                .child(cell().child(format::playtime(minutes))),
-            Details::Installed { size, last_played } => this
-                .child(cell().children(size.map(format::bytes)))
-                .child(cell().children(last_played.map(|date| format::date(local_day(date)))))
-                .child(cell().children(play)),
-            Details::ForSale { price, release, .. } => this
-                .child(cell().children(price))
-                .child(cell().children(release)),
-            Details::Recommended { because } => this.child(
-                cell().children(because.map(|because| div().min_w_0().truncate().child(because))),
-            ),
-        })
-        .map(|tile| with_menu(tile, menu))
-}
-
-/// Adds the right-click menu, when the tile has anything to offer.
-fn with_menu(tile: Stateful<Div>, menu: TileMenu) -> AnyElement {
-    if menu.is_empty() {
-        return tile.into_any_element();
-    }
-    tile.context_menu(move |popup, window, cx| menu.build(popup, window, cx))
-        .into_any_element()
+    menu.on(tile.key.clone(), move |is_open| {
+        h_flex()
+            .id(tile.key)
+            .px_3()
+            .py_2()
+            .gap_4()
+            .border_b_1()
+            .border_color(color(theme::BORDER))
+            .cursor_pointer()
+            .hover(|this| this.bg(color(theme::SURFACE)))
+            .on_click(move |_, window, cx| tile.opens.open(window, cx))
+            .child(
+                h_flex().flex_1().min_w_0().gap_4().child(image).child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(color(theme::STRONG))
+                                        .child(tile.title),
+                                )
+                                .children(installed.then(|| installed_badge("installed"))),
+                        )
+                        .children(tile.developer.map(|developer| {
+                            div()
+                                .truncate()
+                                .text_xs()
+                                .text_color(color(theme::MUTED))
+                                .child(developer)
+                        })),
+                ),
+            )
+            .child(
+                cell()
+                    .gap_2()
+                    .children(tile.system.map(system_tag))
+                    .children(tile.discount.map(discount_badge))
+                    .children(match tile.details {
+                        Details::Finished { time, .. } => replay(time),
+                        Details::Catalogued { .. }
+                        | Details::Wished { .. }
+                        | Details::Upcoming { .. }
+                        | Details::Installed { .. }
+                        | Details::ForSale { .. }
+                        | Details::Recommended { .. }
+                        | Details::Trending { .. } => None,
+                    }),
+            )
+            .map(|this| match tile.details {
+                Details::Finished {
+                    on, days, rating, ..
+                } => this
+                    .child(cell().children(on.map(format::date)))
+                    .child(cell().children(days.map(format::days)))
+                    .child(cell().children(rating.map(|rating| stars(rating, px(14.))))),
+                Details::Catalogued { about, released } => this
+                    .child(cell().children(about_badge(about)))
+                    .child(cell().children(released.map(format::date))),
+                Details::Wished { price, since } => this
+                    .child(cell().children(price))
+                    .child(cell().children(since.map(format::date))),
+                Details::Upcoming { release, price } => this
+                    .child(cell().text_color(color(theme::TEXT)).child(release))
+                    .child(cell().children(price)),
+                Details::Trending { players, minutes } => this
+                    .child(cell().child(format::count(players, "amigo", "amigos")))
+                    .child(cell().child(format::playtime(minutes))),
+                Details::Installed { size, last_played } => this
+                    .child(cell().children(size.map(format::bytes)))
+                    .child(cell().children(last_played.map(|date| format::date(local_day(date)))))
+                    .child(cell().children(play)),
+                Details::ForSale { price, release, .. } => this
+                    .child(cell().children(price))
+                    .child(cell().children(release)),
+                Details::Recommended { because } => this
+                    .child(cell().children(
+                        because.map(|because| div().min_w_0().truncate().child(because)),
+                    )),
+            })
+            .when(is_open, |this| this.bg(color(theme::SURFACE)))
+    })
 }
 
 /// The shape of a screen of covers while the catalogue loads, so it does not pop in.

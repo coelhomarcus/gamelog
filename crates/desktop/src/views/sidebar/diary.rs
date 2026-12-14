@@ -13,7 +13,6 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
-    menu::ContextMenuExt as _,
     scroll::ScrollableElement as _,
     tooltip::Tooltip,
     v_flex,
@@ -21,7 +20,7 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::Game;
 
-use super::{THUMB, count, item, row};
+use super::{THUMB, count, item, lit, row};
 use crate::{
     format,
     nav::{Period, Route, Shelf},
@@ -218,6 +217,7 @@ fn game_line(shelf: Shelf, game: &Game, cx: &mut App) -> AnyElement {
     let id = game.id;
     let active = state.route == Route::Game(id);
     let since = state.playing_since(id);
+    let title = game.data.title.clone();
     let image = artwork(
         &game.data.title,
         game.data.cover_url.as_deref(),
@@ -228,29 +228,24 @@ fn game_line(shelf: Shelf, game: &Game, cx: &mut App) -> AnyElement {
     );
     let menu = TileMenu::game(id);
     // One being replayed is on two shelves.
-    row(SharedString::from(format!("{shelf:?}-{id}")), active)
-        .h(LINE)
-        .pl(px(10.))
-        .when(since.is_some(), |this| {
-            this.text_color(color(theme::SUCCESS))
-        })
-        .on_click(move |_, _, cx| AppState::navigate(Route::Game(id), cx))
-        .child(image)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(game.data.title.clone()),
-        )
-        .children(since.map(|since| {
-            div()
-                .flex_none()
-                .text_xs()
-                .child(format::minutes((Utc::now() - since).num_minutes()))
-        }))
-        .context_menu(move |popup, window, cx| menu.build(popup, window, cx))
-        .into_any_element()
+    let key = ElementId::from(SharedString::from(format!("{shelf:?}-{id}")));
+    menu.on(key.clone(), move |is_open| {
+        lit(row(key, active), is_open)
+            .h(LINE)
+            .pl(px(10.))
+            .when(since.is_some(), |this| {
+                this.text_color(color(theme::SUCCESS))
+            })
+            .on_click(move |_, _, cx| AppState::navigate(Route::Game(id), cx))
+            .child(image)
+            .child(div().flex_1().min_w_0().truncate().child(title))
+            .children(since.map(|since| {
+                div()
+                    .flex_none()
+                    .text_xs()
+                    .child(format::minutes((Utc::now() - since).num_minutes()))
+            }))
+    })
 }
 
 impl Render for DiarySidebar {
