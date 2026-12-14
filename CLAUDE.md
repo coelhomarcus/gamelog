@@ -113,6 +113,9 @@ andamento" in the banner of the library, and only a game that is running is "Abe
 An account game has two images: `image_url`, what its store shows it with, and `cover()`, its box art.
 The user may replace its cover and banner in the library (`account_artwork`, which syncs never touch).
 They go with it into the diary, where those of the `Game` count from then on, and follow them.
+The list of the library shows icons, not covers: those Steam gives its games (`icon_url`), and for the
+rest what SteamGridDB has for that very title, looked up once and kept in `icons`. The cover stands in
+when there is none.
 The banners of Steam are only for `Loja` (`Shape::in_store`); every other page shows the cover.
 
 A theme is a `Scheme` of the config and its `Palette`, chosen in **Configurações > Geral**; "Carbon
@@ -169,7 +172,7 @@ primary colour.
 | Steam        | Store shelves, search, prices, screenshots, reviews, games, family, wishlist, achievements, friends | `STEAM_API_KEY`, `STEAM_ID` (sync only) |
 | PlayStation  | Games, trophies, wishlist, friends | `PSN_NPSSO` (unofficial API, expires ~60 d)  |
 | JAST Store   | Store shelves and pages (public), games bought there and their files | `JAST_EMAIL`, `JAST_PASSWORD` (games only, unofficial API) |
-| SteamGridDB  | Alternative covers, heroes and the icons of desktop shortcuts | `STEAMGRIDDB_API_KEY`                        |
+| SteamGridDB  | Alternative covers, heroes, the icons of desktop shortcuts and of the library | `STEAMGRIDDB_API_KEY`                        |
 | iiDB         | Alternative covers and heroes  | `IIDB_API_KEY`                               |
 | HowLongToBeat | Time to beat when IGDB has none | None (private site API, renamed at times)   |
 | DeepL        | Descriptions in Portuguese, only on request | `DEEPL_API_KEY`                       |

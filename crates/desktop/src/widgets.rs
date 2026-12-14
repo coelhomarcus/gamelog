@@ -413,6 +413,24 @@ pub fn backdrop(game: &GameInput, cx: &mut App) -> Option<Backdrop> {
     }
 }
 
+/// The icon of a game, which is small and may have any outline, so it has no frame. `None` when it
+/// cannot be read.
+pub fn game_icon(url: &str, side: Pixels, cx: &mut App) -> Option<Div> {
+    let frame = div().flex_none().size(side);
+    match images::picture(url, ImageSize::Thumb, cx) {
+        Picture::Ready(image) => Some(
+            frame.child(
+                img(image)
+                    .size_full()
+                    .rounded(theme::RADIUS_XS)
+                    .object_fit(ObjectFit::Contain),
+            ),
+        ),
+        Picture::Loading => Some(frame.child(placeholder().size_full())),
+        Picture::Missing => None,
+    }
+}
+
 /// A pulsing block that holds the place of something still loading, so it does not pop in.
 pub fn placeholder() -> Skeleton {
     Skeleton::new().rounded(theme::RADIUS_SM)

@@ -2,12 +2,13 @@
 //! the catalogue, which the diary shows: a game bought and never logged is in the library only,
 //! and a console game in the backlog is in the diary only.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use uroboros_shared::{AccountList, Platform, PlatformGame};
 
 use crate::{
+    config::{IconSource, Launch},
     downloads::{self, Outcome, Stage},
     format,
     nav::{Owned, Route, Tab},
@@ -21,6 +22,11 @@ pub struct Entry {
     pub title: String,
     pub image_url: Option<String>,
     pub image_explicit: bool,
+    /// The small square that stands for it in a list, when that is known here.
+    pub icon_url: Option<String>,
+    /// To look that up by, when it is not: the title, and the Steam app where there is one.
+    pub icon_title: String,
+    pub steam_app: Option<i64>,
     /// This computer starts it now.
     pub is_installed: bool,
     pub last_played: Option<DateTime<Utc>>,
@@ -37,17 +43,35 @@ pub fn entries(state: &AppState) -> Vec<Entry> {
     let mut entries = Vec::new();
     // The Steam apps of the catalogue's games, which an account game must not list twice.
     let mut catalogued_apps = HashSet::new();
+    // A game of the catalogue may know its Steam app without being linked to the account.
+    let icons: HashMap<&str, &str> = (state.library.platform_games.iter())
+        .filter(|game| game.platform == Platform::Steam)
+        .filter_map(|game| Some((game.external_id.as_str(), game.icon_url.as_deref()?)))
+        .collect();
     for game in &state.library.games {
         if !is_in_library(game.id, state) {
             continue;
         }
         let is_installed = state.can_play(game.id);
-        catalogued_apps.extend(state.steam_app_of(game.id));
+        let steam_app = state.steam_app_of(game.id);
+        catalogued_apps.extend(steam_app);
+        // The one chosen for its shortcut is the one the user wants to know it by.
+        let chosen = match state.config.launches.get(&game.id) {
+            Some(Launch {
+                icon: Some(IconSource::Url(url)),
+                ..
+            }) => Some(url.as_str()),
+            _ => None,
+        };
+        let of_steam = || icons.get(steam_app?.to_string().as_str()).copied();
         entries.push(Entry {
             owned: Owned::Game(game.id),
             title: game.data.title.clone(),
             image_url: game.data.cover_url.clone(),
             image_explicit: game.data.cover_explicit,
+            icon_url: chosen.or_else(of_steam).map(str::to_owned),
+            icon_title: game.data.title.clone(),
+            steam_app,
             is_installed,
             last_played: state.last_played(game.id),
         });
@@ -77,6 +101,17 @@ pub fn entries(state: &AppState) -> Vec<Entry> {
             title: game.name.clone(),
             image_url: game.cover().map(str::to_owned),
             image_explicit: game.cover_explicit(),
+            icon_url: game.icon_url.clone(),
+            // Extra content has no icon of its own, so it goes by the game it is for.
+            icon_title: match owned {
+                Owned::Jast(_) => game.alternative_titles.first().unwrap_or(&game.name),
+                Owned::Steam(_) | Owned::Game(_) => &game.name,
+            }
+            .clone(),
+            steam_app: match owned {
+                Owned::Steam(app) => Some(app),
+                Owned::Jast(_) | Owned::Game(_) => None,
+            },
             is_installed: installed.is_some() || is_downloaded(game, state),
             last_played: installed
                 .and_then(|installed| installed.last_played)

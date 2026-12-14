@@ -1,7 +1,7 @@
 //! The bar of the library, as Steam has it: every game this computer starts or can install, one
 //! click from its page. What is not installed is dimmer.
 
-use std::{cmp::Reverse, ops::Range};
+use std::{cmp::Reverse, collections::HashMap, ops::Range};
 
 use chrono::Utc;
 use gpui_kit::assets::IconName;
@@ -21,14 +21,17 @@ use crate::{
     nav::{Owned, Route},
     owned::{self, Entry},
     playing::{Played, Stage},
-    state::{AppState, Phase},
+    state::{AppState, Loaded, Phase, flatten},
     theme::{self, color},
     views::{game_form::text_input, tile_menu::TileMenu},
-    widgets::{Shape, artwork, placeholder},
+    widgets::{Shape, artwork, game_icon, placeholder},
 };
 
 /// All lines have this height, so that only those in sight are built.
 const LINE: Pixels = px(30.);
+
+/// What an icon is looked up by.
+type IconOf = (String, Option<i64>);
 
 pub struct LibrarySidebar {
     filter: Entity<InputState>,
@@ -40,6 +43,8 @@ pub struct LibrarySidebar {
     /// Something changed since `entries` was worked out. The window is drawn again for every image
     /// that arrives and every move of a scrollbar, which change nothing here.
     stale: bool,
+    /// The icons looked up for the lines that were in sight and had none, by title and Steam app.
+    icons: HashMap<IconOf, Loaded<Option<String>>>,
     /// How many of the games are installed, whatever the filter.
     installed: usize,
     scroll: UniformListScrollHandle,
@@ -62,6 +67,7 @@ impl LibrarySidebar {
             by_recent: false,
             entries: Vec::new(),
             stale: true,
+            icons: HashMap::new(),
             installed: 0,
             scroll: UniformListScrollHandle::new(),
         }
@@ -93,6 +99,39 @@ impl LibrarySidebar {
         self.entries = entries;
     }
 
+    /// The icon of a line about to be drawn, as far as it is known. One no store gives is looked up.
+    fn icon_of(&mut self, entry: &Entry, cx: &mut Context<Self>) -> Loaded<Option<String>> {
+        if let Some(url) = &entry.icon_url {
+            return Loaded::Ready(Some(url.clone()));
+        }
+        let key = (entry.icon_title.clone(), entry.steam_app);
+        if let Some(icon) = self.icons.get(&key) {
+            return icon.clone();
+        }
+        let state = AppState::get(cx);
+        let (true, Some(api)) = (state.integrations.steamgriddb, state.api()) else {
+            return Loaded::Ready(None);
+        };
+        self.icons.insert(key.clone(), Loaded::Pending);
+        let request = api.spawn({
+            let (title, app) = key.clone();
+            move |api| api.icon(title, app)
+        });
+        cx.spawn(async move |this, cx| {
+            let icon = match flatten(request.await) {
+                Ok(url) => Loaded::Ready(url),
+                Err(error) => Loaded::Failed(error.to_string().into()),
+            };
+            this.update(cx, |this, cx| {
+                this.icons.insert(key, icon);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        Loaded::Pending
+    }
+
     /// The buttons beside the filter.
     fn switch(
         &self,
@@ -121,7 +160,12 @@ impl LibrarySidebar {
     }
 }
 
-fn entry_line(index: usize, entry: &Entry, cx: &mut App) -> AnyElement {
+fn entry_line(
+    index: usize,
+    entry: &Entry,
+    icon: Loaded<Option<String>>,
+    cx: &mut App,
+) -> AnyElement {
     let state = AppState::get(cx);
     let owned = entry.owned;
     let route = Route::Owned(owned);
@@ -136,14 +180,21 @@ fn entry_line(index: usize, entry: &Entry, cx: &mut App) -> AnyElement {
         Owned::Game(id) => state.playing_since(id),
         Owned::Steam(_) | Owned::Jast(_) => None,
     };
-    let image = artwork(
-        &entry.title,
-        entry.image_url.as_deref(),
-        entry.image_explicit,
-        Shape::Square,
-        THUMB,
-        cx,
-    );
+    let icon = match icon {
+        Loaded::Pending => Some(div().flex_none().child(placeholder().size(THUMB))),
+        Loaded::Ready(Some(url)) => game_icon(&url, THUMB, cx),
+        Loaded::Ready(None) | Loaded::Failed(_) => None,
+    };
+    let image = icon.unwrap_or_else(|| {
+        artwork(
+            &entry.title,
+            entry.image_url.as_deref(),
+            entry.image_explicit,
+            Shape::Square,
+            THUMB,
+            cx,
+        )
+    });
     let menu = match owned {
         Owned::Game(id) => TileMenu::game(id),
         Owned::Steam(id) => TileMenu::account(Platform::Steam, id.to_string(), None),
@@ -221,7 +272,9 @@ impl Render for LibrarySidebar {
                     let Some(entry) = this.entries.get(index).cloned() else {
                         continue;
                     };
-                    lines.push(div().w_full().px_3().child(entry_line(index, &entry, cx)));
+                    let icon = this.icon_of(&entry, cx);
+                    let line = entry_line(index, &entry, icon, cx);
+                    lines.push(div().w_full().px_3().child(line));
                 }
                 lines
             }),

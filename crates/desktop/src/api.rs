@@ -196,6 +196,17 @@ impl Api {
         self.decode(request).await
     }
 
+    /// The icon to show a game with in a list, when no store gives it one.
+    pub async fn icon(self, title: String, steam_app_id: Option<i64>) -> ApiResult<Option<String>> {
+        let mut request = self
+            .request(Method::GET, "icon")?
+            .query(&[("title", &title)]);
+        if let Some(id) = steam_app_id {
+            request = request.query(&[("steam_app_id", &id.to_string())]);
+        }
+        self.decode(request).await
+    }
+
     pub async fn artwork(
         self,
         source: ArtworkSource,
