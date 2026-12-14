@@ -17,8 +17,8 @@ use crate::{
     state::{AppState, change, put_on_desktop, set_hidden, show_in_folder, uninstall_from_steam},
     theme,
     views::{
-        artwork_picker::ArtworkPicker, game_form::GameForm, game_form::text_input,
-        launch_dialog::LaunchDialog, link::LinkDialog, search_panel::SearchPanel,
+        game_form::GameForm, game_form::text_input, launch_dialog::LaunchDialog, link::LinkDialog,
+        personalize::Personalize, search_panel::SearchPanel,
     },
     widgets::{confirm_removal, dialog_body_height, icon_only},
 };
@@ -44,7 +44,7 @@ pub fn gear(items: impl Fn(Menu, &App) -> Menu + 'static) -> impl IntoElement {
 pub fn game_items(menu: Menu, game: &Game, cx: &App) -> Menu {
     let id = game.id;
     let data = &game.data;
-    let (edit, artwork, metadata) = (data.clone(), data.clone(), game.clone());
+    let (edit, metadata) = (data.clone(), game.clone());
     let title = data.title.clone();
     // Also when only the linked account knows it.
     let steam = AppState::get(cx).steam_app_of(id).map(|id| id.to_string());
@@ -59,9 +59,8 @@ pub fn game_items(menu: Menu, game: &Game, cx: &App) -> Menu {
                 .on_click(move |window, cx| GameForm::open_edit(id, edit.clone(), window, cx)),
         )
         .item(
-            item("Trocar imagens", IconName::Image).on_click(move |window, cx| {
-                ArtworkPicker::open(id, artwork.clone(), window, cx);
-            }),
+            item("Personalizar", IconName::Image)
+                .on_click(move |window, cx| Personalize::open_game(id, window, cx)),
         )
         .item(
             item("Buscar informações", IconName::Database)
@@ -118,9 +117,8 @@ pub fn artwork_item(game: &PlatformGame) -> Option<MenuItem> {
     owned::owned_of(game)?;
     let game = game.clone();
     Some(
-        item("Trocar imagens", IconName::Image).on_click(move |window, cx| {
-            ArtworkPicker::open_account(game.clone(), window, cx);
-        }),
+        item("Personalizar", IconName::Image)
+            .on_click(move |window, cx| Personalize::open_account(&game, window, cx)),
     )
 }
 

@@ -1,4 +1,5 @@
-//! Dialog to choose a cover or a banner from the sources that offer them.
+//! Dialog to choose a cover, a banner or an icon from the sources that offer them. Which of them is
+//! decided before it opens: by the row of "Personalização", or by the shortcut it is for.
 
 use std::rc::Rc;
 
@@ -109,11 +110,22 @@ fn give(game: &PlatformGame, artwork: ChosenArtwork, window: &mut Window, cx: &m
 }
 
 impl ArtworkPicker {
-    pub fn open(game_id: i64, game: GameInput, window: &mut Window, cx: &mut App) {
-        Self::open_with(Target::Game(game_id), game, window, cx);
+    pub fn open(
+        game_id: i64,
+        game: GameInput,
+        kind: ArtworkKind,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        Self::open_with(Target::Game(game_id), game, kind, window, cx);
     }
 
-    pub fn open_account(account: PlatformGame, window: &mut Window, cx: &mut App) {
+    pub fn open_account(
+        account: PlatformGame,
+        kind: ArtworkKind,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let game = GameInput {
             title: account.name.clone(),
             steam_app_id: (account.platform == Platform::Steam)
@@ -121,7 +133,7 @@ impl ArtworkPicker {
                 .flatten(),
             ..GameInput::default()
         };
-        Self::open_with(Target::Account(Box::new(account)), game, window, cx);
+        Self::open_with(Target::Account(Box::new(account)), game, kind, window, cx);
     }
 
     /// The icons of SteamGridDB, for the shortcut of a game: the one chosen goes to `on_icon`.
@@ -131,11 +143,23 @@ impl ArtworkPicker {
         window: &mut Window,
         cx: &mut App,
     ) {
-        Self::open_with(Target::Icon(Rc::new(on_icon)), game, window, cx);
+        Self::open_with(
+            Target::Icon(Rc::new(on_icon)),
+            game,
+            ArtworkKind::Icon,
+            window,
+            cx,
+        );
     }
 
-    fn open_with(target: Target, game: GameInput, window: &mut Window, cx: &mut App) {
-        let for_icon = matches!(target, Target::Icon(_));
+    fn open_with(
+        target: Target,
+        game: GameInput,
+        kind: ArtworkKind,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let for_icon = kind == ArtworkKind::Icon;
         let title = text_input(&game.title, "Nome do jogo", window, cx);
         let status = AppState::get(cx).integrations;
         let picker = cx.new(|cx| {
@@ -148,11 +172,7 @@ impl ArtworkPicker {
                 } else {
                     ArtworkSource::Steamgriddb
                 },
-                kind: if for_icon {
-                    ArtworkKind::Icon
-                } else {
-                    ArtworkKind::Cover
-                },
+                kind,
                 _typing: cx.subscribe_in(
                     &title,
                     window,
@@ -174,10 +194,10 @@ impl ArtworkPicker {
         });
         crate::widgets::open_dialog(window, cx, move |dialog, _, _| {
             dialog
-                .title(if for_icon {
-                    "Escolher ícone"
-                } else {
-                    "Trocar imagens"
+                .title(match kind {
+                    ArtworkKind::Cover => "Escolher capa",
+                    ArtworkKind::Hero => "Escolher fundo",
+                    ArtworkKind::Icon => "Escolher ícone",
                 })
                 .w(theme::DIALOG_LG)
                 .centered()
@@ -272,19 +292,6 @@ impl ArtworkPicker {
         }
     }
 
-    fn set_kind(&mut self, kind: ArtworkKind, window: &mut Window, cx: &mut Context<Self>) {
-        if self.kind == kind {
-            return;
-        }
-        self.kind = kind;
-        // The game may still be on its way, or may not have been found.
-        if self.selected.is_some() {
-            self.fetch_images(cx);
-        } else {
-            self.find_game(window, cx);
-        }
-    }
-
     fn choose(&self, artwork: &Artwork, window: &mut Window, cx: &mut App) {
         let url = artwork.url.clone();
         window.close_dialog(cx);
@@ -316,46 +323,17 @@ impl ArtworkPicker {
         }
     }
 
-    /// Back to the image of the store, where the user chose another.
-    fn reset(&self) -> Option<Button> {
-        let Target::Account(account) = &self.target else {
-            return None;
-        };
-        let mut left = account.artwork.clone();
-        if self.kind == ArtworkKind::Hero {
-            left.hero_url.take()?;
-        } else {
-            left.cover_url.take()?;
-            left.cover_explicit = false;
-        }
-        let account = account.clone();
-        Some(
-            Button::new("reset")
-                .icon(IconName::Undo2)
-                .label("Usar a da loja")
-                .on_click(move |_, window, cx| {
-                    window.close_dialog(cx);
-                    give(&account, left.clone(), window, cx);
-                }),
-        )
-    }
-
     fn options(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let kinds = [
-            (ArtworkKind::Cover, "cover", "Capas"),
-            (ArtworkKind::Hero, "hero", "Banners"),
-        ];
         let sources = [ArtworkSource::Steamgriddb, ArtworkSource::Iidb];
         h_flex()
             .flex_none()
             .gap_3()
-            .child(choices(kinds.into_iter().map(|(kind, id, label)| {
-                choice(id, label, self.kind == kind).on_click(
-                    cx.listener(move |this, _, window, cx| this.set_kind(kind, window, cx)),
-                )
-            })))
-            .children(self.reset())
-            .child(div().flex_1())
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(color(theme::MUTED))
+                    .child("Imagens do"),
+            )
             .child(choices(sources.into_iter().map(|source| {
                 choice(
                     source_name(source),

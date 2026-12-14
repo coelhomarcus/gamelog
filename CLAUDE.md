@@ -69,7 +69,8 @@ crates/
     src/views/           One module per screen or dialog. `sidebar/` has the bar of each tab, and
                          `friends.rs` a window of its own. `manage.rs` is the menu of a game, opened
                          by the gear of its page and by a right click: what is done now and then
-                         goes there, not on the page.
+                         goes there, not on the page. `personalize.rs` is its art, a row for each kind
+                         as in Steam, and `artwork_picker.rs` the images of one kind to choose from.
     assets/              `logo.svg` and `logo_24.svg`, pixel art of 16 and 24 pixels, and the
                          `icon.ico` made from them by `examples/render_icon.rs`.
                          `systems/` has the icons we drew for the consoles, `platforms/` the logos of
