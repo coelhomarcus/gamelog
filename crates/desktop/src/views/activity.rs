@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use chrono::{DateTime, Local, NaiveDate, Utc};
+use chrono::{DateTime, Datelike as _, Local, NaiveDate, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon,
@@ -10,15 +10,15 @@ use gpui_kit::component::{
     h_flex, v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{FinishedEntry, Library};
+use uroboros_shared::{FinishedEntry, GameInput, Library};
 
 use crate::{
     format,
     nav::Route,
     state::AppState,
-    theme::{self, TypeScale as _, color},
+    theme::{self, Tone, color},
     views::{tiles::PAGE_PADDING, upcoming::today},
-    widgets::{cover, empty_state, page_header, panel, scroll_area, stars, system_tag},
+    widgets::{Shape, cover, empty_state, page_header, panel, scroll_area, stars, system_tag},
 };
 
 /// Days with something to tell, shown at first and more at each request.
@@ -26,8 +26,9 @@ const DAYS: usize = 30;
 /// A day with more games added than this was an import, and only their number matters.
 const MAX_ADDED: usize = 4;
 /// Beyond this a line is too long to follow.
-const MAX_WIDTH: Pixels = px(860.);
-const COVER: Pixels = px(36.);
+const MAX_WIDTH: Pixels = px(1000.);
+const COVER: Pixels = px(42.);
+const DATE_WIDTH: Pixels = px(132.);
 
 /// Something that happened in a day. In the order a day tells it.
 #[derive(Debug, Clone, PartialEq)]
@@ -177,23 +178,24 @@ impl Render for ActivityView {
             let days: Vec<_> = shown
                 .into_iter()
                 .map(|(date, events)| {
-                    let lines: Vec<_> = events
+                    let state = AppState::get(cx);
+                    let entries: Vec<_> = events
+                        .into_iter()
+                        .filter_map(|event| entry(event, state))
+                        .collect();
+                    let lines = entries
                         .into_iter()
                         .enumerate()
-                        .filter_map(|(index, event)| line((date, index), event, cx))
+                        .map(|(index, entry)| line((date, index), entry, cx))
                         .collect();
-                    v_flex()
-                        .flex_none()
-                        .gap_2()
-                        .child(day_heading(date, today))
-                        .children(lines)
+                    day_block(date, today, lines)
                 })
                 .collect();
             let content = v_flex()
                 .max_w(MAX_WIDTH + PAGE_PADDING * 2.)
                 .px(PAGE_PADDING)
                 .pb_8()
-                .gap_6()
+                .gap_3()
                 .children(days)
                 .when(rest > 0, |this| {
                     this.child(
@@ -225,143 +227,181 @@ impl Render for ActivityView {
     }
 }
 
-fn day_heading(date: NaiveDate, today: NaiveDate) -> impl IntoElement {
+/// A day: its date on the left, and what happened in it on the right.
+fn day_block(date: NaiveDate, today: NaiveDate, lines: Vec<AnyElement>) -> Div {
     let name = match format::recent_day(date, today) {
         Some(day) => day.to_owned(),
-        None => format::long_date(date),
+        None => format::day_and_month(date),
     };
+    let mut about = format::weekday(date).to_owned();
+    if date.year() != today.year() {
+        about = format!("{about}, {}", date.year());
+    }
     h_flex()
-        .gap_3()
+        .flex_none()
+        .items_start()
+        .gap_5()
         .child(
-            div()
-                .text_step(theme::SECTION)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(color(theme::STRONG))
-                .child(name),
+            v_flex()
+                .flex_none()
+                .w(DATE_WIDTH)
+                // In line with the title of the first game.
+                .pt_4()
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color(theme::STRONG))
+                        .child(name),
+                )
+                .child(div().text_sm().text_color(color(theme::MUTED)).child(about)),
         )
-        .child(div().flex_1().h(theme::HAIRLINE).bg(color(theme::BORDER)))
+        .child(panel().flex_1().min_w_0().p_1p5().gap_0().children(lines))
+}
+
+/// What a line tells, whatever happened. All of them are drawn the same way.
+struct Entry {
+    /// `None` for the import, which is of many games.
+    game: Option<(i64, GameInput)>,
+    title: SharedString,
+    icon: IconName,
+    tint: Tone,
+    /// What happened, under the title.
+    story: String,
+    system: Option<String>,
+    notes: String,
+    /// The one thing worth seeing at a glance, at the end of the line.
+    end: Option<AnyElement>,
 }
 
 /// Nothing for a game that left the catalogue.
-fn line(key: (NaiveDate, usize), event: Event, cx: &mut App) -> Option<AnyElement> {
-    let (id, icon, tint, verb) = match &event {
-        Event::Finished(entry) => (entry.data.game_id, IconName::Trophy, theme::ACCENT, "Zerou"),
-        Event::Played { game, .. } => (*game, IconName::Gamepad2, theme::SUCCESS, "Jogou"),
-        Event::Started(game) => (*game, IconName::Flag, theme::MUTED, "Começou"),
-        Event::Added(game) => (*game, IconName::Plus, theme::MUTED, "Adicionou"),
-        Event::Imported(count) => {
-            return Some(
-                h_flex()
-                    .px_3()
-                    .py_1p5()
-                    .gap_3()
-                    .text_color(color(theme::MUTED))
-                    .child(Icon::new(IconName::Plus).size_4())
-                    .child(format!("Adicionou {count} jogos ao catálogo"))
-                    .into_any_element(),
-            );
-        }
+fn entry(event: Event, state: &AppState) -> Option<Entry> {
+    let of = |id: i64, icon, tint, story: String| {
+        let data = state.game(id)?.data.clone();
+        Some(Entry {
+            title: data.title.clone().into(),
+            game: Some((id, data)),
+            icon,
+            tint,
+            story,
+            system: None,
+            notes: String::new(),
+            end: None,
+        })
     };
-    let game = AppState::get(cx).game(id)?.data.clone();
-    let details = match &event {
+    match event {
+        Event::Finished(entry) => {
+            let data = entry.data;
+            let story = match format::duration(&data) {
+                Some(days) => format!("Zerou em {}", format::days(days)),
+                None => "Zerou".to_owned(),
+            };
+            Some(Entry {
+                system: data.platform,
+                notes: data.notes,
+                end: (data.rating).map(|rating| stars(rating, px(16.)).into_any_element()),
+                ..of(data.game_id, IconName::Trophy, theme::ACCENT, story)?
+            })
+        }
         Event::Played {
+            game,
             minutes,
             sessions,
             first,
             last,
-            ..
         } => {
-            let time = |at: &DateTime<Utc>| at.with_timezone(&Local).format("%H:%M").to_string();
-            let span = format!("{} às {}", time(first), time(last));
-            let mut parts = vec![format::minutes(*minutes)];
-            if *sessions > 1 {
-                parts.push(format!("{sessions} sessões"));
+            let time = |at: DateTime<Utc>| at.with_timezone(&Local).format("%H:%M").to_string();
+            let mut story = format!("Jogou das {} às {}", time(first), time(last));
+            if sessions > 1 {
+                story = format!("{story}, em {sessions} sessões");
             }
-            parts.push(span);
-            Some(parts.join(" · "))
-        }
-        Event::Finished(entry) => {
-            format::duration(&entry.data).map(|days| format!("em {}", format::days(days)))
-        }
-        _ => None,
-    };
-    let title = h_flex()
-        .flex_1()
-        .min_w_0()
-        .gap_2()
-        .child(Icon::new(icon).size_4().flex_none().text_color(color(tint)))
-        .child(
-            div()
-                .flex_none()
-                .text_color(color(theme::MUTED))
-                .child(verb),
-        )
-        .child(
-            div()
-                .truncate()
+            let length = div()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color(theme::STRONG))
-                .child(game.title.clone()),
-        );
-    let details = details.map(|details| {
-        div()
-            .flex_none()
-            .text_sm()
-            .text_color(color(theme::MUTED))
-            .child(details)
-    });
-    let key = SharedString::from(format!("event-{}-{}", key.0, key.1));
-    let open = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-        AppState::navigate(Route::Game(id), cx);
-    };
-    // Finishing a game is what the diary is for, so it gets room for the opinion.
-    if let Event::Finished(entry) = event {
-        let data = entry.data;
-        let image = cover(&game, px(56.), cx);
-        return Some(
-            panel()
-                .id(key)
-                .p_3()
-                .cursor_pointer()
-                .hover(|this| this.border_color(color(theme::PRIMARY)))
-                .on_click(open)
-                .child(
-                    h_flex().items_start().gap_4().child(image).child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_1p5()
-                            .child(h_flex().gap_3().child(title).children(details))
-                            .child(
-                                h_flex()
-                                    .gap_3()
-                                    .children(data.rating.map(|rating| stars(rating, px(16.))))
-                                    .children(data.platform.map(system_tag)),
-                            )
-                            .when(!data.notes.is_empty(), |this| {
-                                this.child(div().text_sm().line_clamp(3).child(data.notes))
-                            }),
-                    ),
-                )
-                .into_any_element(),
-        );
+                .child(format::minutes(minutes));
+            Some(Entry {
+                end: Some(length.into_any_element()),
+                ..of(game, IconName::Gamepad2, theme::SUCCESS, story)?
+            })
+        }
+        Event::Started(game) => of(game, IconName::Flag, theme::MUTED, "Começou a jogar".into()),
+        Event::Added(game) => of(
+            game,
+            IconName::Plus,
+            theme::MUTED,
+            "Adicionou ao Diário".into(),
+        ),
+        Event::Imported(count) => Some(Entry {
+            game: None,
+            title: format::count(count, "jogo", "jogos").into(),
+            icon: IconName::Plus,
+            tint: theme::MUTED,
+            story: "Adicionou ao Diário".into(),
+            system: None,
+            notes: String::new(),
+            end: None,
+        }),
     }
-    let image = cover(&game, COVER, cx);
-    Some(
-        h_flex()
-            .id(key)
-            .px_3()
-            .py_1p5()
-            .gap_4()
-            .rounded(theme::RADIUS)
-            .cursor_pointer()
-            .hover(|this| this.bg(color(theme::SURFACE)))
-            .on_click(open)
-            .child(image)
-            .child(title)
-            .children(details)
-            .into_any_element(),
-    )
+}
+
+fn line(key: (NaiveDate, usize), entry: Entry, cx: &mut App) -> AnyElement {
+    let image = match &entry.game {
+        Some((_, game)) => cover(game, COVER, cx),
+        // As wide as a cover, so the titles stay in line.
+        None => h_flex()
+            .flex_none()
+            .w(COVER)
+            .h(Shape::Portrait.height(COVER))
+            .justify_center()
+            .rounded(theme::RADIUS_SM)
+            .bg(color(theme::RAISED))
+            .text_color(color(theme::MUTED))
+            .child(Icon::new(IconName::LayoutGrid).size_5()),
+    };
+    let target = match entry.game {
+        Some((id, _)) => Route::Game(id),
+        None => Route::Catalogue,
+    };
+    h_flex()
+        .id(SharedString::from(format!("event-{}-{}", key.0, key.1)))
+        .p_2()
+        .gap_4()
+        .rounded(theme::RADIUS_LG)
+        .cursor_pointer()
+        .hover(|this| this.bg(color(theme::RAISED)))
+        .on_click(move |_, _, cx| AppState::navigate(target, cx))
+        .child(image)
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_0p5()
+                .child(
+                    div()
+                        .truncate()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color(theme::STRONG))
+                        .child(entry.title),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .text_sm()
+                        .text_color(color(theme::MUTED))
+                        .child(
+                            Icon::new(entry.icon)
+                                .size_3p5()
+                                .flex_none()
+                                .text_color(color(entry.tint)),
+                        )
+                        .child(entry.story)
+                        .children(entry.system.map(system_tag)),
+                )
+                .when(!entry.notes.is_empty(), |this| {
+                    this.child(div().text_sm().line_clamp(2).child(entry.notes))
+                }),
+        )
+        .children(entry.end.map(|end| div().flex_none().pr_2().child(end)))
+        .into_any_element()
 }
 
 #[cfg(test)]

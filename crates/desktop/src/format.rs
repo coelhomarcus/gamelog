@@ -1,6 +1,6 @@
 //! Text shown to the user, in Brazilian Portuguese.
 
-use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc, Weekday};
 use uroboros_shared::{
     AccountList, DatePrecision, FinishedInput, GameStatus, Platform, Provider, Release, ShelfKind,
 };
@@ -153,10 +153,21 @@ pub fn recent_day(date: NaiveDate, today: NaiveDate) -> Option<&'static str> {
     }
 }
 
-/// "6 de dezembro de 2026".
-pub fn long_date(date: NaiveDate) -> String {
-    let month = FULL_MONTHS[date.month0() as usize];
-    format!("{} de {month} de {}", date.day(), date.year())
+/// "6 de dezembro".
+pub fn day_and_month(date: NaiveDate) -> String {
+    format!("{} de {}", date.day(), FULL_MONTHS[date.month0() as usize])
+}
+
+pub fn weekday(date: NaiveDate) -> &'static str {
+    match date.weekday() {
+        Weekday::Mon => "segunda-feira",
+        Weekday::Tue => "terça-feira",
+        Weekday::Wed => "quarta-feira",
+        Weekday::Thu => "quinta-feira",
+        Weekday::Fri => "sexta-feira",
+        Weekday::Sat => "sábado",
+        Weekday::Sun => "domingo",
+    }
 }
 
 pub fn short_date(date: NaiveDate) -> String {
