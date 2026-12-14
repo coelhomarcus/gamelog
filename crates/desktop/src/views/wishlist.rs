@@ -6,7 +6,7 @@ use std::{cmp::Reverse, collections::HashSet};
 use chrono::NaiveDate;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon, Sizable as _,
+    Icon, Sizable as _, VirtualListScrollHandle,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
@@ -20,7 +20,7 @@ use crate::{
     state::AppState,
     views::{
         add_game::AddGame,
-        tiles::{self, PAGE_PADDING, Tile},
+        tiles::{self, Group, PAGE_PADDING, Tile},
     },
     widgets::{
         Shape, choice, choices, empty_state, group_heading, layout_toggle, page_header,
@@ -190,7 +190,7 @@ pub struct WishlistView {
     only_on_sale: bool,
     sort: Sort,
     scroll: ScrollHandle,
-    list_scroll: UniformListScrollHandle,
+    list_scroll: VirtualListScrollHandle,
 }
 
 impl WishlistView {
@@ -200,7 +200,7 @@ impl WishlistView {
             only_on_sale: false,
             sort: Sort::Added,
             scroll: ScrollHandle::new(),
-            list_scroll: UniformListScrollHandle::new(),
+            list_scroll: VirtualListScrollHandle::new(),
         }
     }
 
@@ -354,7 +354,14 @@ impl Render for WishlistView {
             .into_any_element()
         } else if self.source.is_some() {
             let shown = shown.into_iter().map(|(_, tile)| tile).collect();
-            tiles::page(shown, &self.list_scroll, window, cx).into_any_element()
+            tiles::page(
+                cx.entity(),
+                vec![Group::untitled(shown)],
+                &self.list_scroll,
+                window,
+                cx,
+            )
+            .into_any_element()
         } else {
             self.overview(shown, window, cx)
         };

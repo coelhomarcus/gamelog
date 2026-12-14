@@ -182,6 +182,8 @@ takes effect at once (`Providers::reconfigure`).
 - `cargo fmt` and `cargo clippy --workspace --all-targets -- -D warnings` must be clean.
 - No `unwrap()`/`expect()` outside tests and startup code.
 - Never block the GPUI main thread: I/O goes through `api.rs` or `images.rs`.
+- A page that lists the catalogue or an account goes through `tiles::page`, which builds only the
+  lines in sight and so needs lines of a known height. `tiles::render` builds every tile: only for a few.
 - Every integration is tested against a mock server (`wiremock`), never the live API.
 
 ## Commits

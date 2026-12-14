@@ -4,7 +4,7 @@ use std::{cmp::Reverse, collections::HashMap};
 
 use chrono::Datelike as _;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{VirtualListScrollHandle, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{FinishedEntry, Game};
 
@@ -12,10 +12,9 @@ use crate::{
     format,
     nav::{Period, Route},
     state::AppState,
-    views::tiles::{self, PAGE_PADDING, Tile},
+    views::tiles::{self, Group, PAGE_PADDING, Tile},
     widgets::{
-        choice, choices, empty_state, group_heading, layout_toggle, page_header, scroll_area,
-        sort_menu, system_choice, toolbar,
+        choice, choices, empty_state, layout_toggle, page_header, sort_menu, system_choice, toolbar,
     },
 };
 
@@ -54,7 +53,7 @@ pub fn latest(state: &AppState) -> impl Iterator<Item = (&FinishedEntry, &Game, 
 pub struct FinishedView {
     system: Option<SharedString>,
     sort: Sort,
-    scroll: ScrollHandle,
+    scroll: VirtualListScrollHandle,
     /// The period on screen, to start each one at its top.
     shown: Period,
 }
@@ -64,7 +63,7 @@ impl FinishedView {
         Self {
             system: None,
             sort: Sort::default(),
-            scroll: ScrollHandle::new(),
+            scroll: VirtualListScrollHandle::new(),
             shown: Period::Every,
         }
     }
@@ -195,23 +194,19 @@ impl Render for FinishedView {
         } else {
             // With one year on the page, its name is already the title.
             let is_grouped = self.sort == Sort::Finished && period == Period::Every;
-            let groups: Vec<Div> = if is_grouped {
-                by_year(items)
-                    .into_iter()
-                    .map(|(period, tiles)| {
-                        v_flex()
-                            .flex_none()
-                            .gap_4()
-                            .child(group_heading(None, period.title(), tiles.len()))
-                            .child(tiles::render(tiles, window, cx))
+            let groups = if is_grouped {
+                (by_year(items).into_iter())
+                    .map(|(period, tiles)| Group {
+                        title: Some(period.title().into()),
+                        tiles,
                     })
                     .collect()
             } else {
-                let tiles = items.into_iter().map(|(_, tile)| tile).collect();
-                vec![tiles::render(tiles, window, cx)]
+                vec![Group::untitled(
+                    items.into_iter().map(|(_, tile)| tile).collect(),
+                )]
             };
-            let content = v_flex().px(PAGE_PADDING).gap_8().pb_8().children(groups);
-            scroll_area("finished-scroll", &self.scroll, content).into_any_element()
+            tiles::page(cx.entity(), groups, &self.scroll, window, cx).into_any_element()
         };
 
         let title = match period {

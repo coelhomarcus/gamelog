@@ -4,6 +4,7 @@ use std::cmp::Reverse;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
+    VirtualListScrollHandle,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
@@ -16,9 +17,9 @@ use crate::{
     theme::{self, color},
     views::{
         add_game::AddGame,
-        tiles::{self, PAGE_PADDING, Tile},
+        tiles::{self, Group, PAGE_PADDING, Tile},
     },
-    widgets::{empty_state, layout_toggle, page_header, scroll_area, sort_menu, toggle, toolbar},
+    widgets::{empty_state, layout_toggle, page_header, sort_menu, toggle, toolbar},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,7 +44,7 @@ pub struct BacklogView {
     /// Only what this computer can start.
     only_installed: bool,
     sort: Sort,
-    scroll: ScrollHandle,
+    scroll: VirtualListScrollHandle,
 }
 
 impl BacklogView {
@@ -52,7 +53,7 @@ impl BacklogView {
             only_on_sale: false,
             only_installed: false,
             sort: Sort::Added,
-            scroll: ScrollHandle::new(),
+            scroll: VirtualListScrollHandle::new(),
         }
     }
 
@@ -134,11 +135,8 @@ impl Render for BacklogView {
             )
             .into_any_element()
         } else {
-            let content = v_flex()
-                .px(PAGE_PADDING)
-                .pb_8()
-                .child(tiles::render(tiles, window, cx));
-            scroll_area("backlog-scroll", &self.scroll, content).into_any_element()
+            let groups = vec![Group::untitled(tiles)];
+            tiles::page(cx.entity(), groups, &self.scroll, window, cx).into_any_element()
         };
 
         let view = cx.entity().downgrade();

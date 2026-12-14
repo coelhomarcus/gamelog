@@ -1,10 +1,12 @@
 //! Games as a grid of covers or as a list.
 
-use std::rc::Rc;
+use std::{ops::Range, rc::Rc};
 
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, scroll::ScrollableElement as _, v_flex};
+use gpui_kit::component::{
+    Icon, VirtualListScrollHandle, h_flex, scroll::ScrollableElement as _, v_flex, v_virtual_list,
+};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{
     FinishedEntry, Game, GameStatus, PlatformGame, Recommendation, Release, SearchResult,
@@ -25,8 +27,8 @@ use crate::{
         add_game::found_game, game_form::GameForm, tile_menu::TileMenu, wish_dialog, wishlist::Wish,
     },
     widgets::{
-        Shape, artwork, discount_badge, installed_badge, placeholder, play_button_small,
-        rating_badge, stars, status_badge, system_tag, tag,
+        Shape, artwork, discount_badge, group_heading, installed_badge, placeholder,
+        play_button_small, rating_badge, stars, status_badge, system_tag, tag,
     },
 };
 
@@ -35,6 +37,19 @@ pub const PAGE_PADDING: Pixels = px(32.);
 pub const GRID_GAP: Pixels = px(18.);
 /// Between two lines of cards, which end in text.
 const LINE_GAP: Pixels = px(22.);
+/// Between the title of a group and its tiles, and between two groups.
+const TITLE_GAP: Pixels = px(16.);
+const GROUP_GAP: Pixels = px(32.);
+/// The text under a cover: the name, the details, and the space over them. These heights are fixed
+/// because a page has to know where each line is without building it.
+const CARD_NAME: Pixels = px(22.);
+const CARD_DETAILS: Pixels = px(20.);
+const CARD_GAP: Pixels = px(8.);
+/// The names of the columns of a list, with the line under them.
+const LIST_HEADING: Pixels = px(28.);
+/// Two lines of text, for a picture that is shorter.
+const ROW_TEXT: Pixels = px(46.);
+const ROW_PADDING: Pixels = px(8.);
 const LIST_COVER: Pixels = px(36.);
 const COLUMN: Pixels = px(120.);
 
@@ -427,6 +442,24 @@ fn shape_of(tiles: &[Tile]) -> Shape {
     tiles.first().map_or(Shape::Portrait, |tile| tile.shape)
 }
 
+fn card_height(shape: Shape, width: Pixels) -> Pixels {
+    shape.height(width) + CARD_GAP + CARD_NAME + CARD_DETAILS
+}
+
+/// Width of the picture in a row of a list.
+fn row_picture(shape: Shape) -> Pixels {
+    match shape {
+        Shape::Portrait => LIST_COVER,
+        other => other.row_width(),
+    }
+}
+
+fn row_height(shape: Shape) -> Pixels {
+    let picture = shape.height(row_picture(shape));
+    picture.max(ROW_TEXT) + ROW_PADDING * 2. + theme::HAIRLINE
+}
+
+/// For a few tiles: every one is built. A [`page`] takes any number.
 pub fn render(tiles: Vec<Tile>, window: &Window, cx: &mut App) -> Div {
     match AppState::get(cx).config.layout {
         Layout::Grid => {
@@ -459,54 +492,121 @@ pub fn tiles_in(lines: usize, shape: Shape, window: &Window, cx: &App) -> usize 
     }
 }
 
-/// [`render`] for a whole page of tiles, however many: only the visible ones are drawn. It brings
-/// its own scrolling and padding.
-pub fn page(
-    tiles: Vec<Tile>,
-    scroll: &UniformListScrollHandle,
-    window: &Window,
-    cx: &mut App,
-) -> Div {
-    let tiles = Rc::new(tiles);
-    let heading = tiles.first().map(|tile| list_heading(&tile.details));
-    let (heading, list) = match AppState::get(cx).config.layout {
-        Layout::List => {
-            let list = uniform_list("tile-rows", tiles.len(), move |range, _, cx| {
-                range
-                    .map(|index| {
-                        div()
-                            .w_full()
-                            .px(PAGE_PADDING)
-                            .child(row(tiles[index].clone(), cx))
-                    })
-                    .collect()
-            });
-            (heading, list)
+/// Tiles under a title of their own, in a [`page`].
+pub struct Group {
+    /// None where the title of the page says it already.
+    pub title: Option<SharedString>,
+    pub tiles: Vec<Tile>,
+}
+
+impl Group {
+    pub fn untitled(tiles: Vec<Tile>) -> Self {
+        Self { title: None, tiles }
+    }
+}
+
+/// What takes the width of a [`page`], one under the other.
+#[derive(Debug, Clone, PartialEq)]
+enum Line {
+    /// The title of a group and how many tiles it has.
+    Title(SharedString, usize),
+    /// The names of the columns, for the tile that tells which they are.
+    Columns(usize),
+    Cards(Range<usize>),
+    Row(usize),
+    /// The last, with nothing in it. The list measures one line apart from those on screen, and this
+    /// one costs nothing.
+    End,
+}
+
+/// The lines of groups with as many tiles each, where the tiles are numbered through all of them.
+/// Each comes with the space to leave under it.
+fn lines(groups: &[(Option<SharedString>, usize)], columns: Option<usize>) -> Vec<(Line, Pixels)> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    for (title, count) in groups {
+        let end = start + count;
+        if let Some(title) = title {
+            lines.push((Line::Title(title.clone(), *count), TITLE_GAP));
         }
-        Layout::Grid => {
-            let (columns, width) = columns(shape_of(&tiles), window);
-            let lines = tiles.len().div_ceil(columns);
-            let list = uniform_list("tile-lines", lines, move |range, _, cx| {
-                range
-                    .map(|line| {
-                        let cards: Vec<_> = tiles
-                            .iter()
-                            .skip(line * columns)
-                            .take(columns)
+        match columns {
+            Some(columns) => lines.extend((start..end).step_by(columns).map(|first| {
+                let cards = first..(first + columns).min(end);
+                (Line::Cards(cards), LINE_GAP)
+            })),
+            None => {
+                // Alone, they stay in sight over the list instead.
+                if title.is_some() {
+                    lines.push((Line::Columns(start), px(0.)));
+                }
+                lines.extend((start..end).map(|index| (Line::Row(index), px(0.))));
+            }
+        }
+        if let Some((_, gap)) = lines.last_mut() {
+            *gap = GROUP_GAP;
+        }
+        start = end;
+    }
+    lines.push((Line::End, px(0.)));
+    lines
+}
+
+/// Whole groups of tiles, however many: only those in sight are built. It brings its own scrolling
+/// and padding. `view` is the screen it is on.
+pub fn page<V: Render>(
+    view: Entity<V>,
+    groups: Vec<Group>,
+    scroll: &VirtualListScrollHandle,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let counts: Vec<_> = (groups.iter())
+        .map(|group| (group.title.clone(), group.tiles.len()))
+        .collect();
+    let tiles: Vec<Tile> = groups.into_iter().flat_map(|group| group.tiles).collect();
+    let shape = shape_of(&tiles);
+    let layout = AppState::get(cx).config.layout;
+    let (columns, width) = columns(shape, window);
+    let lines = lines(&counts, (layout == Layout::Grid).then_some(columns));
+    let heading = (layout == Layout::List && counts.iter().all(|(title, _)| title.is_none()))
+        .then(|| tiles.first().map(|tile| list_heading(&tile.details)))
+        .flatten();
+    let heights = lines.iter().map(|(line, gap)| {
+        let height = match line {
+            Line::Title(..) => theme::SUBHEADING.line,
+            Line::Columns(_) => LIST_HEADING,
+            Line::Cards(_) => card_height(shape, width),
+            Line::Row(_) => row_height(shape),
+            Line::End => px(0.),
+        };
+        // The list gives every line the width there is.
+        size(px(0.), height + *gap)
+    });
+    let heights = Rc::new(heights.collect::<Vec<_>>());
+    let end = lines.len() - 1;
+    let list = v_virtual_list(view, "tiles", heights, move |_, range, _, cx| {
+        (lines[range].iter())
+            .map(|(line, _)| {
+                let frame = div().w_full().px(PAGE_PADDING);
+                match line {
+                    Line::Title(title, count) => {
+                        frame.child(group_heading(None, title.clone(), *count))
+                    }
+                    Line::Columns(first) => frame.child(list_heading(&tiles[*first].details)),
+                    Line::Cards(range) => {
+                        let cards: Vec<_> = (tiles[range.clone()].iter())
                             .map(|tile| card(tile.clone(), width, cx))
                             .collect();
-                        h_flex()
-                            .items_start()
-                            .px(PAGE_PADDING)
-                            .pb(LINE_GAP)
-                            .gap(GRID_GAP)
-                            .children(cards)
-                    })
-                    .collect()
-            });
-            (None, list)
-        }
-    };
+                        frame.child(h_flex().items_start().gap(GRID_GAP).children(cards))
+                    }
+                    Line::Row(index) => frame.child(row(tiles[*index].clone(), cx)),
+                    Line::End => frame,
+                }
+            })
+            .collect()
+    })
+    .with_item_to_measure_index(end)
+    .track_scroll(scroll);
     v_flex()
         .flex_1()
         .min_h_0()
@@ -516,7 +616,7 @@ pub fn page(
                 .relative()
                 .flex_1()
                 .min_h_0()
-                .child(list.track_scroll(scroll).size_full())
+                .child(list)
                 .vertical_scrollbar(scroll),
         )
 }
@@ -746,7 +846,7 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
         | Details::Trending { .. } => tile.discount.map(discount_badge),
     };
     let details = h_flex()
-        .h(px(20.))
+        .h(CARD_DETAILS)
         .gap_2()
         .text_xs()
         .text_color(color(theme::MUTED));
@@ -760,7 +860,7 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
             .id(tile.key)
             .group("tile")
             .w(width)
-            .gap_2()
+            .gap(CARD_GAP)
             .cursor_pointer()
             .on_click(move |_, window, cx| tile.opens.open(window, cx))
             .child(
@@ -790,6 +890,8 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
                 v_flex()
                     .child(
                         div()
+                            .h(CARD_NAME)
+                            .line_height(CARD_NAME)
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(color(theme::STRONG))
@@ -911,6 +1013,7 @@ fn list_heading(details: &Details) -> impl IntoElement + use<> {
         Details::Installed { .. } => ["Plataforma", "Tamanho", "Jogado em", " "],
     };
     h_flex()
+        .h(LIST_HEADING)
         .px_3()
         .pb_2()
         .gap_4()
@@ -938,24 +1041,21 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
             .text_sm()
             .text_color(color(theme::MUTED))
     };
-    let list_width = match tile.shape {
-        Shape::Portrait => LIST_COVER,
-        other => other.row_width(),
-    };
+    let height = row_height(tile.shape);
     let play = play.map(|game| play_button_small("play", game, cx));
     let image = artwork(
         &tile.title,
         tile.cover_url.as_deref(),
         tile.cover_explicit,
         tile.shape,
-        list_width,
+        row_picture(tile.shape),
         cx,
     );
     menu.on(tile.key.clone(), move |is_open| {
         h_flex()
             .id(tile.key)
+            .h(height)
             .px_3()
-            .py_2()
             .gap_4()
             .border_b_1()
             .border_color(color(theme::BORDER))
@@ -1070,4 +1170,45 @@ pub fn skeleton(window: &Window) -> Div {
                 .gap_y(LINE_GAP)
                 .children((0..count * 3).map(card)),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::px;
+
+    use super::{GROUP_GAP, LINE_GAP, Line, TITLE_GAP, lines};
+
+    #[test]
+    fn lays_groups_out_in_lines_of_cards() {
+        let groups = [(Some("2026".into()), 3), (Some("2025".into()), 2)];
+        assert_eq!(
+            lines(&groups, Some(2)),
+            [
+                (Line::Title("2026".into(), 3), TITLE_GAP),
+                (Line::Cards(0..2), LINE_GAP),
+                (Line::Cards(2..3), GROUP_GAP),
+                (Line::Title("2025".into(), 2), TITLE_GAP),
+                (Line::Cards(3..5), GROUP_GAP),
+                (Line::End, px(0.)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_list_names_its_columns_under_each_title() {
+        assert_eq!(
+            lines(&[(Some("2026".into()), 2)], None),
+            [
+                (Line::Title("2026".into(), 2), TITLE_GAP),
+                (Line::Columns(0), px(0.)),
+                (Line::Row(0), px(0.)),
+                (Line::Row(1), GROUP_GAP),
+                (Line::End, px(0.)),
+            ]
+        );
+        assert_eq!(
+            lines(&[(None, 1)], None),
+            [(Line::Row(0), GROUP_GAP), (Line::End, px(0.))]
+        );
+    }
 }

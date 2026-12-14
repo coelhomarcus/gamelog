@@ -8,7 +8,7 @@ use std::{
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon,
+    Icon, VirtualListScrollHandle,
     button::{Button, ButtonVariants as _},
     h_flex,
     tooltip::Tooltip,
@@ -24,11 +24,11 @@ use crate::{
     views::{
         add_game::AddGame,
         finished::latest,
-        tiles::{self, PAGE_PADDING, Tile},
+        tiles::{self, Group, PAGE_PADDING, Tile},
     },
     widgets::{
-        choice, choices, empty_state, group_heading, layout_toggle, page_header, scroll_area,
-        sort_menu, system_choice, toggle, toolbar,
+        choice, choices, empty_state, layout_toggle, page_header, sort_menu, system_choice, toggle,
+        toolbar,
     },
 };
 
@@ -57,7 +57,7 @@ pub struct LibraryView {
     /// Only what this computer can start.
     only_installed: bool,
     sort: Sort,
-    scroll: ScrollHandle,
+    scroll: VirtualListScrollHandle,
     /// The shelf on screen, to start each one at its top.
     shown: Option<Shelf>,
     _genre_asked: Subscription,
@@ -87,7 +87,7 @@ impl LibraryView {
             genre: None,
             only_installed: false,
             sort: Sort::default(),
-            scroll: ScrollHandle::new(),
+            scroll: VirtualListScrollHandle::new(),
             shown: None,
             _genre_asked: asked,
         }
@@ -239,21 +239,12 @@ impl Render for LibraryView {
             };
             empty_state(IconName::LibraryBig, title, text).into_any_element()
         } else {
-            let groups: Vec<Div> = shelves
-                .into_iter()
-                .map(|(group, tiles)| {
-                    v_flex()
-                        .flex_none()
-                        .gap_4()
-                        // On the page of a shelf its name is already the title.
-                        .when(shelf.is_none(), |this| {
-                            this.child(group_heading(None, group.title(), tiles.len()))
-                        })
-                        .child(tiles::render(tiles, window, cx))
-                })
-                .collect();
-            let content = v_flex().px(PAGE_PADDING).gap_8().pb_8().children(groups);
-            scroll_area("library-scroll", &self.scroll, content).into_any_element()
+            let groups = shelves.into_iter().map(|(group, tiles)| Group {
+                // On the page of a shelf its name is already the title.
+                title: shelf.is_none().then(|| group.title().into()),
+                tiles,
+            });
+            tiles::page(cx.entity(), groups.collect(), &self.scroll, window, cx).into_any_element()
         };
 
         let view = cx.entity().downgrade();
