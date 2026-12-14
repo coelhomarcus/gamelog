@@ -16,7 +16,7 @@ use crate::{
     state::{AppState, install_on_steam},
     theme::{self, color},
     views::download_dialog::{DownloadDialog, Offer},
-    widgets::{platform_icon, play_button},
+    widgets::{installing, platform_icon, play_button},
 };
 
 /// Where a game can be brought from.
@@ -67,7 +67,7 @@ impl Sources {
                 steam: Some(steam),
                 jast: Some((game, Offer::Choose)),
             } => Some(
-                Button::new("download")
+                installing(Button::new("download"), cx)
                     .w_full()
                     .icon(IconName::Download)
                     .label("Baixar")
@@ -101,6 +101,7 @@ impl Sources {
                                 .w_full()
                                 .into_any_element(),
                             _ => Button::new("download")
+                                .when(matches!(offer, Offer::Choose), |this| installing(this, cx))
                                 .w_full()
                                 .icon(offer.icon())
                                 .label(offer.label())
@@ -108,7 +109,7 @@ impl Sources {
                                 .into_any_element(),
                         }
                     }))
-                    .children(steam.map(|steam| install(steam).w_full()))
+                    .children(steam.map(|steam| installing(install(steam), cx).w_full()))
                     .into_any_element(),
             ),
         }

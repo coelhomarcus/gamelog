@@ -5,7 +5,7 @@ use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, Icon, WindowExt as _,
-    button::{Button, ButtonVariant, ButtonVariants as _},
+    button::{Button, ButtonCustomVariant, ButtonVariant, ButtonVariants as _},
     dialog::{Dialog, DialogButtonProps, DialogClose, DialogEntrance, DialogId},
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -24,7 +24,7 @@ use crate::{
     playing::{self, Played, Stage},
     state::{AppState, notify_error},
     systems,
-    theme::{self, TypeScale as _, color},
+    theme::{self, Tone, TypeScale as _, color},
 };
 
 /// Proportions of an image frame. Each source has its own kind of art, so a grid takes the
@@ -1041,15 +1041,32 @@ pub fn play_button_small(id: impl Into<ElementId>, game: Played, cx: &App) -> St
         .text_sm()
 }
 
+fn gradient(start: Tone, end: Tone) -> Background {
+    linear_gradient(
+        90.,
+        linear_color_stop(color(start), 0.),
+        linear_color_stop(color(end), 1.),
+    )
+}
+
+/// Makes a button the one that brings a game to this computer: blue, as Steam has it, so that it
+/// does not pass for "Jogar".
+pub fn installing(button: Button, cx: &App) -> Button {
+    // Under the pointer a button has one colour only, so there the gradient gives way to it.
+    button
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(color(theme::PLAYING_END))
+                .foreground(white())
+                .hover(color(theme::PLAYING_END_HOVER))
+                .active(color(theme::PLAYING_END)),
+        )
+        .bg(gradient(theme::PLAYING_START, theme::PLAYING_END))
+        .font_weight(FontWeight::SEMIBOLD)
+}
+
 fn play_face(id: impl Into<ElementId>, game: Played, cx: &App) -> Stateful<Div> {
     let stage = AppState::get(cx).stage_of(game);
-    let gradient = |start, end| {
-        linear_gradient(
-            90.,
-            linear_color_stop(color(start), 0.),
-            linear_color_stop(color(end), 1.),
-        )
-    };
     let (resting, hovered) = match stage {
         Stage::Idle => (
             gradient(theme::PLAY_START, theme::PLAY_END),

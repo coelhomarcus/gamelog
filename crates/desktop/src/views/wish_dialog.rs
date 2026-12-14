@@ -35,7 +35,7 @@ use crate::{
         translation,
         wishlist::account_price,
     },
-    widgets::{Shape, artwork, discount_badge, placeholder, platform_icon, tag},
+    widgets::{Shape, artwork, discount_badge, installing, placeholder, platform_icon, tag},
 };
 
 const MAX_WIDTH: Pixels = px(1140.);
@@ -306,8 +306,8 @@ impl WishDialog {
                         .filter(|_| wished)
                         .cloned()
                         .map(StoreOffer::from),
-                    (launch(game, state).into_iter())
-                        .chain(download(game, state))
+                    (launch(game, state, cx).into_iter())
+                        .chain(download(game, state, cx))
                         .chain(account_actions(game, same_title.is_some()))
                         .collect(),
                     match game.platform {
@@ -407,7 +407,7 @@ impl WishDialog {
 }
 
 /// A Steam game the account owns starts, or installs, through Steam.
-fn launch(game: &PlatformGame, state: &AppState) -> Option<Button> {
+fn launch(game: &PlatformGame, state: &AppState, cx: &App) -> Option<Button> {
     if game.platform != Platform::Steam || game.list == AccountList::Wishlist {
         return None;
     }
@@ -423,7 +423,7 @@ fn launch(game: &PlatformGame, state: &AppState) -> Option<Button> {
             .disabled(stage.is_waiting())
             .on_click(move |_, window, cx| playing::toggle(played, window, cx))
     } else {
-        Button::new("install")
+        installing(Button::new("install"), cx)
             .icon(IconName::Download)
             .label("Instalar na Steam")
             .on_click(move |_, window, cx| {
@@ -435,10 +435,11 @@ fn launch(game: &PlatformGame, state: &AppState) -> Option<Button> {
 }
 
 /// The way to the files of a game of JAST Store.
-fn download(game: &PlatformGame, state: &AppState) -> Option<Button> {
+fn download(game: &PlatformGame, state: &AppState, cx: &App) -> Option<Button> {
     let offer = Offer::of(game, state)?;
     let game = game.clone();
     let button = Button::new("download")
+        .when(matches!(offer, Offer::Choose), |this| installing(this, cx))
         .icon(offer.icon())
         .label(offer.label())
         .on_click(move |_, window, cx| {
