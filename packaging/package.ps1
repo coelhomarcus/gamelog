@@ -55,6 +55,8 @@ try {
             '--icon', (Join-Path $root 'crates\desktop\assets\icon.ico')
             '--channel', 'win'
             '--outputDir', $output
+            # Only the installer and the update packages: there is one way to install.
+            '--noPortable'
         )
         if ($ReleaseNotes) {
             $arguments += '--releaseNotes', (Resolve-Path -LiteralPath $ReleaseNotes).ProviderPath

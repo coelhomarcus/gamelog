@@ -177,9 +177,10 @@ jobs:
           vpk upload github --outputDir dist/velopack --channel win \
             --repoUrl "https://github.com/$GITHUB_REPOSITORY" --token "$GH_TOKEN" \
             --tag "$GITHUB_REF_NAME" --releaseName "Uroboros $VERSION"
-      - name: Publish it with its notes and checksums
+      # The legacy RELEASES is for apps made with Squirrel, which vpk cannot skip; this app reads
+      # releases.win.json. GitHub shows the SHA-256 of every file, so no checksum file either.
+      - name: Publish it with its notes
         run: |
-          (cd dist/velopack && sha256sum -- *-Setup.exe *-Portable.zip *"-$VERSION-"*.nupkg) > SHA256SUMS
-          gh release upload "$GITHUB_REF_NAME" SHA256SUMS --repo "$GITHUB_REPOSITORY"
+          gh release delete-asset "$GITHUB_REF_NAME" RELEASES --repo "$GITHUB_REPOSITORY" --yes || true
           gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --notes-file dist/notes.md --draft=false --latest

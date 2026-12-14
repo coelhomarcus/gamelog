@@ -100,3 +100,6 @@ then publishes the release with the message of the tag, in English, as its notes
 git tag -a v0.2.0 -m "What changed"
 git push origin main v0.2.0
 ```
+
+A release has the installer and the update packages the installed apps read: `Setup.exe`, the
+`.nupkg` files and `releases.win.json`.

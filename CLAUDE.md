@@ -186,6 +186,10 @@ Building needs the MSVC toolchain (Visual Studio Build Tools with the Windows SD
   `Cargo.lock`, commit, and push an annotated tag `vX.Y.Z`. Its message becomes the release notes.
   **Release notes, the release title and everything else in a release are in English only.** Only
   tag when the user asks.
+- A release holds only what installing and updating need: `Uroboros.App-win-Setup.exe`, the
+  `.nupkg` packages and `releases.win.json`. No portable zip (`--noPortable`), no checksum file
+  (GitHub shows the SHA-256 of each asset), and the legacy `RELEASES` that vpk writes for Squirrel
+  is deleted from the draft before it is published.
 - The package is `Uroboros.App` because uninstalling removes `%LOCALAPPDATA%\Uroboros.App`, and
   `%LOCALAPPDATA%\Uroboros` already holds the covers. Never rename it: installed apps would not
   find their updates. The app was called GameLog; `config::adopt_legacy_folders`
