@@ -47,20 +47,45 @@ pub fn create(shortcut: &Shortcut) -> Result<()> {
     // SAFETY: COM is ready on this thread for as long as `_com` lives, and every string handed
     // over outlives its call.
     unsafe {
-        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
-        link.SetPath(&HSTRING::from(shortcut.program.as_os_str()))?;
-        link.SetArguments(&HSTRING::from(shortcut.arguments.as_str()))?;
-        if let Some(dir) = shortcut.program.parent() {
-            link.SetWorkingDirectory(&HSTRING::from(dir.as_os_str()))?;
-        }
-        link.SetDescription(&HSTRING::from(shortcut.description.as_str()))?;
-        if let Some(icon) = &shortcut.icon {
-            link.SetIconLocation(&HSTRING::from(icon.as_os_str()), 0)?;
-        }
+        let Shortcut {
+            path,
+            program,
+            arguments,
+            description,
+            icon,
+        } = shortcut;
+        let link = link(program, arguments, description, icon.as_deref())?;
         let file: IPersistFile = link.cast()?;
-        file.Save(&HSTRING::from(shortcut.path.as_os_str()), true)?;
+        file.Save(&HSTRING::from(path.as_os_str()), true)?;
     }
     Ok(())
+}
+
+/// A shortcut not saved anywhere yet.
+///
+/// # Safety
+///
+/// COM has to be ready on this thread, as [`Com`] makes it.
+pub unsafe fn link(
+    program: &Path,
+    arguments: &str,
+    description: &str,
+    icon: Option<&Path>,
+) -> Result<IShellLinkW> {
+    // SAFETY: as the caller says; every string handed over outlives its call.
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        link.SetPath(&HSTRING::from(program.as_os_str()))?;
+        link.SetArguments(&HSTRING::from(arguments))?;
+        if let Some(dir) = program.parent() {
+            link.SetWorkingDirectory(&HSTRING::from(dir.as_os_str()))?;
+        }
+        link.SetDescription(&HSTRING::from(description))?;
+        if let Some(icon) = icon {
+            link.SetIconLocation(&HSTRING::from(icon.as_os_str()), 0)?;
+        }
+        Ok(link)
+    }
 }
 
 /// The program a shortcut opens. `None` for one that opens an address, or that cannot be read.
@@ -149,10 +174,10 @@ pub fn write_icon(image: &DynamicImage, path: &Path) -> Result<()> {
 }
 
 /// COM for the current thread, given back when dropped.
-struct Com;
+pub struct Com;
 
 impl Com {
-    fn init() -> Result<Self> {
+    pub fn init() -> Result<Self> {
         // SAFETY: balanced by `CoUninitialize` in `drop`, on the same thread.
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
         Ok(Self)

@@ -4,7 +4,7 @@
 //! whose messages GPUI's loop already dispatches, and reports clicks to global handlers that
 //! must be `Send`. Those handlers only forward a command to a GPUI task, which acts on the app.
 
-use std::{cmp::Reverse, sync::Arc};
+use std::sync::Arc;
 
 use anyhow::Result;
 use gpui_kit::{App, Global, Window};
@@ -14,9 +14,9 @@ use tray_icon::{
     Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
     menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOW, ShowWindow};
+use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, SW_HIDE, SW_SHOW, ShowWindow};
 
-use crate::state::{AppState, in_main_window, play, sync_accounts};
+use crate::state::{AppState, in_main_window, play, recent_games, sync_accounts};
 
 /// The id `build.rs` gives `assets/icon.ico` in the executable's resources.
 const ICON_RESOURCE: u16 = 1;
@@ -147,7 +147,10 @@ fn show_recent(cx: &mut App) {
     if !cx.has_global::<Tray>() {
         return;
     }
-    let games = recent_games(AppState::get(cx));
+    let games: Vec<(i64, String)> = recent_games(AppState::get(cx))
+        .take(RECENT_GAMES)
+        .map(|game| (game.id, game.data.title.clone()))
+        .collect();
     let tray = cx.global_mut::<Tray>();
     if tray.shown == games {
         return;
@@ -163,15 +166,16 @@ fn show_recent(cx: &mut App) {
     tray.shown = games;
 }
 
-fn recent_games(state: &AppState) -> Vec<(i64, String)> {
-    let mut games: Vec<_> = (state.library.games.iter())
-        .filter(|game| state.can_play(game.id))
-        .collect();
-    games.sort_by_key(|game| Reverse(state.last_played(game.id)));
-    (games.into_iter())
-        .take(RECENT_GAMES)
-        .map(|game| (game.id, game.data.title.clone()))
-        .collect()
+/// Whether the user, or Uroboros itself, left the window in the taskbar.
+pub fn is_minimized(window: &Window) -> bool {
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return false;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return false;
+    };
+    // SAFETY: the handle belongs to a live window of this thread.
+    unsafe { IsIconic(handle.hwnd.get() as _) != 0 }
 }
 
 /// The app has a single window; dialogs are drawn inside it.

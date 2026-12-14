@@ -12,6 +12,7 @@ mod format;
 mod images;
 mod index;
 mod instance;
+mod jump_list;
 mod launcher;
 mod nav;
 mod owned;
@@ -67,6 +68,7 @@ fn main() {
             if let Err(error) = tray::init(cx) {
                 eprintln!("cannot create the tray icon: {error:#}");
             }
+            jump_list::init(cx);
             if let Some(mut requests) = instance::listen() {
                 cx.spawn(async move |cx| {
                     while let Some(request) = requests.recv().await {

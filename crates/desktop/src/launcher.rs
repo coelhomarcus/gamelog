@@ -304,6 +304,11 @@ pub fn install_url(app_id: i64) -> String {
     format!("steam://install/{app_id}")
 }
 
+/// Steam asks before it removes anything.
+pub fn uninstall_url(app_id: i64) -> String {
+    format!("steam://uninstall/{app_id}")
+}
+
 fn steam_dir() -> Option<PathBuf> {
     let path = CURRENT_USER
         .open(STEAM_KEY)

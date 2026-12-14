@@ -600,7 +600,8 @@ impl LaunchDialog {
     fn playing(&self, cx: &mut Context<Self>) -> Div {
         block("Ao jogar").child(switch_row(
             "Minimizar o Uroboros",
-            "A janela sai da frente quando o jogo abre. O tempo jogado continua sendo medido.",
+            "A janela sai da frente quando o jogo abre e volta quando ele fecha. O tempo jogado \
+             continua sendo medido.",
             Switch::new("minimize")
                 .checked(self.minimize)
                 .on_click(cx.listener(|this, checked: &bool, _, cx| {

@@ -1,8 +1,9 @@
 //! The in-memory copy of the library and the actions shared by every screen.
 
 use std::{
+    cmp::Reverse,
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
-    env,
+    env, fs,
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -35,7 +36,7 @@ use crate::{
     owned::{self, Resolved},
     playing::{self, Played, Playing},
     sessions::{self, Found, Journal, Launched, Watch},
-    shortcut, theme, toast,
+    shortcut, theme, toast, tray,
 };
 
 /// The backend keeps its answer for a little less.
@@ -44,6 +45,9 @@ const FRIENDS_INTERVAL: Duration = Duration::from_secs(60);
 const INSTALLED_INTERVAL: Duration = Duration::from_secs(30);
 /// How often it is asked whether the processes are due another look.
 const SESSIONS_TICK: Duration = Duration::from_millis(500);
+/// Between a game closing and the window coming back: while the game still leaves the screen, Windows
+/// would keep the window behind.
+const RETURN_WAIT: Duration = Duration::from_secs(1);
 /// The shelves of a store are asked for again after this, when its page is opened. The backend
 /// keeps them for as long.
 const SHELVES_LIFETIME: Duration = Duration::from_secs(30 * 60);
@@ -175,6 +179,8 @@ pub struct AppState {
     pub downloads: Downloads,
     /// The games that are opening, running or closing now, for their buttons.
     pub playing: Playing,
+    /// The game the window was minimised for.
+    aside_for: Option<Played>,
     /// Processes Uroboros started, by game, so that games with no folder to watch are found too.
     launched: Vec<(Played, Launched)>,
     /// When the journal was last written down.
@@ -231,6 +237,7 @@ impl AppState {
             journal,
             downloads: Downloads::load(),
             playing: Playing::default(),
+            aside_for: None,
             launched,
             journal_kept: Instant::now(),
             sending_sessions: false,
@@ -278,6 +285,7 @@ impl AppState {
             journal: Journal::default(),
             downloads: Downloads::default(),
             playing: Playing::default(),
+            aside_for: None,
             launched: Vec::new(),
             journal_kept: Instant::now(),
             sending_sessions: false,
@@ -978,6 +986,11 @@ impl AppState {
         if self.playing.saw(&running, Instant::now()) {
             cx.notify();
         }
+        // Gone, or it never opened.
+        if (self.aside_for).is_some_and(|game| self.stage_of(game) == playing::Stage::Idle) {
+            self.aside_for = None;
+            return_to_screen(cx);
+        }
         let games = running.iter().filter_map(|game| match game {
             Played::Game(id) => Some(*id),
             Played::App(_) | Played::Download(_) => None,
@@ -1290,6 +1303,12 @@ impl AppState {
     /// The copy of a catalogue game Steam has on this computer.
     pub fn installed_of(&self, game_id: i64) -> Option<&Installed> {
         self.installed.get(&self.steam_app_of(game_id)?)
+    }
+
+    /// What a game is on this computer: the file that opens it, or the folder Steam has it in.
+    pub fn place_of(&self, game_id: i64) -> Option<PathBuf> {
+        let steam = || self.installed_of(game_id).map(|installed| &installed.dir);
+        self.launch_path(game_id).or_else(steam).cloned()
     }
 
     /// The program, shortcut or file the user chose to open a game with.
@@ -1605,13 +1624,13 @@ pub fn play(game_id: i64, window: &mut Window, cx: &mut App) {
             // Steam first updates it, if it has to.
             cx.open_url(&launcher::play_url(installed.app_id));
             toast::success(format!("Abrindo {name} na Steam"), window, cx);
-            return leave_screen(&launch, window);
+            return leave_screen(played, &launch, window, cx);
         }
         // Only the shell opens it, and it says nothing back when that fails.
         Start::Program(path) if launcher::is_shortcut(&path) => {
             cx.open_with_system(&path);
             toast::success(format!("Abrindo {name}"), window, cx);
-            return leave_screen(&launch, window);
+            return leave_screen(played, &launch, window, cx);
         }
         Start::Program(path) => (path, None),
         Start::Emulated { emulator, file } => (emulator.program, Some((emulator.arguments, file))),
@@ -1652,7 +1671,7 @@ pub fn play(game_id: i64, window: &mut Window, cx: &mut App) {
                         AppState::global(cx).update(cx, |state, _| state.launched(played, pid));
                     }
                     toast::success(format!("Abrindo {name}"), window, cx);
-                    leave_screen(&launch, window);
+                    leave_screen(played, &launch, window, cx);
                 }
                 Err(error) => {
                     playing::failed(played, cx);
@@ -1666,10 +1685,113 @@ pub fn play(game_id: i64, window: &mut Window, cx: &mut App) {
 }
 
 /// The game takes the screen, when the user asked Uroboros to step aside for it.
-fn leave_screen(launch: &Launch, window: &mut Window) {
+fn leave_screen(game: Played, launch: &Launch, window: &mut Window, cx: &mut App) {
     if launch.minimize {
         window.minimize_window();
+        AppState::global(cx).update(cx, |state, _| state.aside_for = Some(game));
     }
+}
+
+/// Shows the window again once the game it stepped aside for is gone, unless the user already did
+/// something else with it.
+fn return_to_screen(cx: &mut Context<AppState>) {
+    cx.spawn(async move |_, cx| {
+        cx.background_executor().timer(RETURN_WAIT).await;
+        cx.update(|cx| {
+            // Another game may have opened meanwhile.
+            if AppState::get(cx).aside_for.is_some() {
+                return;
+            }
+            in_main_window(cx, |window, _| {
+                if tray::is_minimized(window) {
+                    window.activate_window();
+                }
+            });
+        });
+    })
+    .detach();
+}
+
+/// The games this computer can start, the last played first.
+pub fn recent_games(state: &AppState) -> impl Iterator<Item = &Game> {
+    let mut games: Vec<_> = (state.library.games.iter())
+        .filter(|game| state.can_play(game.id))
+        .map(|game| (Reverse(state.last_played(game.id)), game))
+        .collect();
+    games.sort_by_key(|(last, _)| *last);
+    games.into_iter().map(|(_, game)| game)
+}
+
+/// Opens the folder `path` is in, with it selected, or the folder it is.
+pub fn show_in_folder(path: PathBuf, window: &mut Window, cx: &mut App) {
+    let found = runtime().spawn_blocking(move || {
+        // The folder of a shortcut is the desktop: the game is where it points to.
+        let target = launcher::is_shortcut(&path).then(|| shortcut::target(&path));
+        let path = launcher::anywhere(&target.flatten().unwrap_or(path));
+        let is_dir = path.is_dir();
+        path.exists().then_some((path.clone(), is_dir)).ok_or(path)
+    });
+    window
+        .spawn(cx, async move |cx| {
+            let Ok(found) = found.await else { return };
+            cx.update(|window, cx| match found {
+                Ok((dir, true)) => cx.open_with_system(&dir),
+                Ok((file, false)) => cx.reveal_path(&file),
+                Err(path) => {
+                    let problem = format!("{} não existe mais.", path.display());
+                    notify_error(problem, window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+}
+
+/// Asks Steam to remove a game from this computer. Steam asks the user first.
+pub fn uninstall_from_steam(app_id: i64, name: &str, window: &mut Window, cx: &mut App) {
+    cx.open_url(&launcher::uninstall_url(app_id));
+    let message = format!("A Steam vai perguntar se quer desinstalar {name}");
+    toast::success(message, window, cx);
+}
+
+/// The icon of a game for what starts it out of the app: the last one made for it, or one made now
+/// as [`put_on_desktop`] does.
+pub fn shortcut_icon(
+    game_id: i64,
+    cx: &App,
+) -> impl Future<Output = Option<PathBuf>> + Send + 'static {
+    let state = AppState::get(cx);
+    let data = state.game(game_id).map(|game| &game.data);
+    let made = (
+        game_id,
+        data.map(|data| data.title.clone()).unwrap_or_default(),
+        data.and_then(|data| data.cover_url.clone()),
+        state.steam_app_of(game_id),
+    );
+    let source = (state.config.launches.get(&game_id)).and_then(|launch| launch.icon.clone());
+    let api = state.api();
+    async move {
+        // One the user chose and a shortcut shows as it is was never written by us.
+        if let Some(IconSource::File(path)) = &source
+            && launcher::is_icon(path)
+        {
+            return Some(path.clone());
+        }
+        let known = runtime().spawn_blocking(move || last_icon(game_id));
+        match known.await.ok().flatten() {
+            Some(icon) => Some(icon),
+            None => make_icon(made, source, api).await,
+        }
+    }
+}
+
+/// The last icon [`make_icon`] wrote for a game.
+fn last_icon(game_id: i64) -> Option<PathBuf> {
+    let start = format!("{game_id}-");
+    (fs::read_dir(config::icon_dir()?).ok()?.flatten())
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(&start))
+        .max_by_key(|entry| entry.metadata().and_then(|data| data.modified()).ok())
+        .map(|entry| entry.path())
 }
 
 /// Puts on the desktop a shortcut that starts the game through Uroboros, so that its sessions are

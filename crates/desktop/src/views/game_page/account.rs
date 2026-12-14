@@ -86,7 +86,7 @@ pub fn render(game: &PlatformGame, window: &mut Window, cx: &mut App) -> AnyElem
                         .gap_6()
                         .child(heading(&data, {
                             let game = game.clone();
-                            manage::gear(move |menu, _| manage::account_items(menu, &game))
+                            manage::gear(move |menu, cx| manage::account_items(menu, &game, cx))
                         }))
                         .child(strip(game))
                         .child(if is_wide {

@@ -47,6 +47,7 @@ crates/
                          size, and all of it goes when the window is out of sight.
     src/index.rs         Where each game and what belongs to it is in the library, by id.
     src/emulators.rs     The emulators known by their program: systems, arguments and files.
+    src/jump_list.rs     The games played last, in the menu of the icon in the taskbar.
     src/launcher.rs      How this computer starts each game: Steam's own files, or a program,
                          shortcut or emulator the user chose (paths kept in the local config).
     src/downloads/       The queue of downloads from JAST Store: `mod.rs` the queue, `transfer.rs` one

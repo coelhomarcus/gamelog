@@ -208,8 +208,9 @@ impl TileMenu {
                 cx,
                 move |menu, _, cx| manage::game_items(menu, &game, cx),
             );
-        } else if let Some(item) = account.as_ref().and_then(manage::artwork_item) {
-            menu = menu.item(item);
+        } else if let Some(account) = &account {
+            menu = menu.when_some(manage::artwork_item(account), PopupMenu::item);
+            menu = manage::installed_items(menu, account, cx);
         }
 
         if let Some(account) = account {
