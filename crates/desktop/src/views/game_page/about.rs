@@ -26,15 +26,15 @@ const LINE_HEIGHT: f32 = 1.6;
 
 /// The summary, which may be read in Portuguese when it is in English.
 pub(super) fn about_section(
-    id: i64,
+    key: &str,
     summary: Option<&String>,
     column_width: Pixels,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<impl IntoElement + use<>> {
-    let readable = translation::readable(&format!("game-{id}"), summary?, window, cx);
+    let readable = translation::readable(&format!("game-{key}"), summary?, window, cx);
     text_section(
-        id,
+        key,
         "Sobre",
         Some(&readable.text),
         Around {
@@ -57,7 +57,7 @@ pub(super) struct Around {
 }
 
 pub(super) fn text_section(
-    id: i64,
+    key: &str,
     title: &'static str,
     text: Option<&String>,
     around: Around,
@@ -72,7 +72,7 @@ pub(super) fn text_section(
     let clamped = Theme::global(cx).font_size * LINE_HEIGHT * TEXT_LINES as f32;
     // Lives while the page is shown, so a text opens collapsed each time the game is opened.
     let open = window.use_keyed_state(
-        SharedString::from(format!("text-{id}-{title}")),
+        SharedString::from(format!("text-{key}-{title}")),
         cx,
         |_, _| false,
     );
@@ -156,7 +156,7 @@ pub(super) fn text_column_width(page_width: Pixels, is_wide: bool) -> Pixels {
 /// The first screenshots, each opening the viewer. Nothing when no store has any: there is nothing
 /// the user could do about it here.
 pub(super) fn screenshots(
-    id: i64,
+    subject: Subject,
     entry: Presentation,
     text_width: Pixels,
     cx: &mut App,
@@ -184,10 +184,11 @@ pub(super) fn screenshots(
                 .take(first)
                 .enumerate()
                 .map(|(index, shot)| {
+                    let subject = subject.clone();
                     gallery::thumb(("screenshot", index), shot, width, height, cx)
                         .hover(|this| this.opacity(0.85))
                         .on_click(move |_, window, cx| {
-                            open_viewer("Screenshots", Subject::Game(id), index, window, cx);
+                            open_viewer("Screenshots", subject.clone(), index, window, cx);
                         })
                 })
                 .collect();
@@ -208,7 +209,7 @@ pub(super) fn screenshots(
                                 .small()
                                 .label(format!("Ver todas ({count})"))
                                 .on_click(move |_, window, cx| {
-                                    open_viewer("Screenshots", Subject::Game(id), 0, window, cx);
+                                    open_viewer("Screenshots", subject.clone(), 0, window, cx);
                                 }),
                         )
                     }),

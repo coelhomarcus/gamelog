@@ -402,9 +402,11 @@ impl StoreProduct {
             .flatten()
             .map(|html| plain_text(&html))
             .find(|text| !text.is_empty());
-        let screenshots = self
-            .images
-            .unwrap_or_default()
+        let images = self.images.unwrap_or_default();
+        let hero_url = (images.iter())
+            .find(|image| image.kind.as_deref() == Some("PRODUCT_BACKGROUND"))
+            .map(|image| format!("{IMAGES}{}", image.path));
+        let screenshots = images
             .into_iter()
             .filter(|image| image.kind.as_deref().is_none_or(str::is_empty))
             .map(|image| {
@@ -427,6 +429,7 @@ impl StoreProduct {
             tags: Vec::new(),
             reviews: None,
             screenshots,
+            hero_url,
         }
     }
 }

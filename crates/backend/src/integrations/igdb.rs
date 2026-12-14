@@ -448,6 +448,7 @@ impl From<IgdbGame> for Showcase {
                     explicit: false,
                 })
                 .collect(),
+            hero_url: None,
         }
     }
 }

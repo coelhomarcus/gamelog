@@ -44,7 +44,6 @@ use crate::{
         store::StoreView,
         tiles,
         upcoming::UpcomingView,
-        wish_dialog::{self, Storefront},
         wishlist::WishlistView,
     },
     widgets::{ICON_BUTTON, REFRESH_TURN, empty_state, icon_only, refresh_button},
@@ -89,8 +88,6 @@ pub struct Shell {
     vndb: Entity<PlatformView>,
     jast: Entity<PlatformView>,
     settings: Entity<SettingsView>,
-    /// The page of the game of an account being shown in the library, kept while it is.
-    account_page: Option<(Owned, Entity<Storefront>)>,
     last_route: Route,
     /// The tab just clicked. Its menu would cover the page it opened, so it waits for the pointer
     /// to leave and come back.
@@ -142,7 +139,6 @@ impl Shell {
             vndb: cx.new(|cx| PlatformView::new(Platform::Vndb, window, cx)),
             jast: cx.new(|cx| PlatformView::new(Platform::Jast, window, cx)),
             settings: cx.new(|cx| SettingsView::new(window, cx)),
-            account_page: None,
             _state_changed: cx.observe_in(
                 &AppState::global(cx),
                 window,
@@ -318,7 +314,7 @@ impl Shell {
         .detach();
     }
 
-    fn content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn content(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let state = AppState::get(cx);
         let route = state.route;
         if route == Route::Settings {
@@ -363,40 +359,23 @@ impl Shell {
         }
     }
 
-    /// A game of the library: its page, once the catalogue has it, or what its account and store
-    /// say about it. Adding it to the diary turns the one into the other where it stands.
-    fn owned_page(
-        &mut self,
-        owned: Owned,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    /// A game of the library: its page in the catalogue, or the same page made of what its account
+    /// and store say. Adding it to the diary turns the one into the other where it stands.
+    fn owned_page(&self, owned: Owned, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let state = AppState::get(cx);
-        let account = match owned::resolve(owned, state) {
-            Some(Resolved::Game(id)) => return game_page::render(id, window, cx),
-            Some(Resolved::Account(game)) => game.clone(),
-            None => {
-                return empty_state(
-                    IconName::Ghost,
-                    "Jogo não encontrado",
-                    "Ele pode ter saído da conta ou sido ocultado.",
-                )
-                .into_any_element();
+        match owned::resolve(owned, state) {
+            Some(Resolved::Game(id)) => game_page::render(id, window, cx),
+            Some(Resolved::Account(game)) => {
+                let game = game.clone();
+                game_page::account::render(&game, window, cx)
             }
-        };
-        let page = match &self.account_page {
-            Some((shown, page))
-                if *shown == owned && page.read(cx).account_game() == Some(&account) =>
-            {
-                page.clone()
-            }
-            _ => {
-                let page = wish_dialog::page(account, cx);
-                self.account_page = Some((owned, page.clone()));
-                page
-            }
-        };
-        page.into_any_element()
+            None => empty_state(
+                IconName::Ghost,
+                "Jogo não encontrado",
+                "Ele pode ter saído da conta ou sido ocultado.",
+            )
+            .into_any_element(),
+        }
     }
 }
 

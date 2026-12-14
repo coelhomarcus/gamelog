@@ -659,6 +659,9 @@ pub struct Showcase {
     pub tags: Vec<String>,
     pub reviews: Option<Reviews>,
     pub screenshots: Vec<Screenshot>,
+    /// Wide art of the game, for the top of its page.
+    #[serde(default)]
+    pub hero_url: Option<String>,
 }
 
 /// A text to put into Brazilian Portuguese.

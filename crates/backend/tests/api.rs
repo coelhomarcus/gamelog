@@ -2861,6 +2861,7 @@ async fn shows_the_store_page_of_a_game_of_jast_store() {
                 { "type": "PRODUCT_LIBRARY_CAPSULE", "path": "cc/dd/cover.jpg",
                   "matureContent": false },
                 { "type": null, "path": "ee/ff/scene.jpg", "matureContent": true },
+                { "type": "PRODUCT_BACKGROUND", "path": "gg/hh/wide.jpg", "matureContent": false },
             ],
         })))
         .expect(1)
@@ -2889,6 +2890,11 @@ async fn shows_the_store_page_of_a_game_of_jast_store() {
             ("https://miyuki.jast.moe/media/image/ee/ff/scene.jpg", true),
         ],
         "the screenshots, without the covers"
+    );
+    assert_eq!(
+        showcase.hero_url.as_deref(),
+        Some("https://miyuki.jast.moe/media/image/gg/hh/wide.jpg"),
+        "the background of the page, for the top of the page of the game"
     );
 }
 

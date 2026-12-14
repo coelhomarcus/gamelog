@@ -320,6 +320,17 @@ impl AppState {
         }
         if let Some(id) = self.page_game(route) {
             self.load_game_page(id, cx);
+        } else if let Route::Owned(owned) = route
+            && let Some(Resolved::Account(game)) = owned::resolve(owned, self)
+        {
+            let subject = Subject::Account(game.platform, game.external_id.clone());
+            let app = (game.platform == Platform::Steam)
+                .then(|| game.external_id.parse().ok())
+                .flatten();
+            self.load_presentation(subject, cx);
+            if let Some(app_id) = app {
+                self.load_owners(app_id, cx);
+            }
         }
     }
 

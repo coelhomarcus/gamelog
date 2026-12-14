@@ -442,6 +442,7 @@ impl StoreItem {
 
     fn into_showcase(self, tags: Vec<String>) -> Showcase {
         let release_date = self.release_date();
+        let hero_url = self.asset(self.assets.as_ref().and_then(|a| a.library_hero.as_ref()));
         let names = |companies: Vec<Company>| companies.into_iter().map(|c| c.name).collect();
         let (summary, developers, publishers) = match self.basic_info {
             Some(info) => (
@@ -488,6 +489,7 @@ impl StoreItem {
                     })
                 }),
             screenshots: screenshots.into_iter().map(|(_, shot)| shot).collect(),
+            hero_url,
         }
     }
 

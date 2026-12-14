@@ -1,7 +1,6 @@
-//! A game not in the catalogue, so it has no page of its own: one of an account, wished or played
-//! there, or a Steam game the friends are playing. Laid out like the page of a store: the
-//! screenshots, what the game is, and what to do about it. In the library it is the page of a game
-//! an account owns and the diary does not have.
+//! A game not in the catalogue, so it has no page: one of an account, wished or played there, or a
+//! Steam game the friends are playing. Laid out like the page of a store: the screenshots, what the game is, and what to do
+//! about it.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -21,7 +20,6 @@ use crate::{
     api::Subject,
     format,
     nav::Route,
-    shell::page_width,
     state::{
         AppState, Presentation, add_to_catalogue, install_on_steam, play_on_steam, set_hidden,
         submit,
@@ -36,7 +34,6 @@ use crate::{
         game_form::GameForm,
         link::LinkDialog,
         platforms::account_details,
-        tiles::PAGE_PADDING,
         translation,
         wishlist::account_price,
     },
@@ -48,8 +45,6 @@ const SIDE_WIDTH: Pixels = px(310.);
 const GAP: Pixels = px(22.);
 /// What the price and the buttons under the screenshots take, with their gaps.
 const BELOW: Pixels = px(150.);
-/// Above and below the page of a game of the library: the bars of the window and its title.
-const PAGE_CHROME: Pixels = px(210.);
 /// Kept free on the right of the side column, where its scrollbar shows.
 const SCROLL_ROOM: Pixels = px(10.);
 
@@ -84,29 +79,7 @@ pub fn open_store(game: StoreGame, window: &mut Window, cx: &mut App) {
     show(Shown::Store(game), window, cx);
 }
 
-/// A game of an account that the catalogue does not have, as a page of the library.
-pub fn page(game: PlatformGame, cx: &mut App) -> Entity<Storefront> {
-    view(Shown::Account(game), true, cx)
-}
-
 fn show(shown: Shown, window: &mut Window, cx: &mut App) {
-    let title = SharedString::from(shown.name().to_owned());
-    let view = view(shown, false, cx);
-    let focus = view.read(cx).gallery.read(cx).focus_handle();
-    crate::widgets::open_dialog(window, cx, move |dialog, window, _| {
-        dialog
-            .title(title.clone())
-            .w(content_width(window) + theme::DIALOG_FRAME)
-            .centered()
-            // Enter would close it, as if something had been confirmed.
-            .on_ok(|_, _, _| false)
-            .child(view.clone())
-    });
-    // The dialog takes the focus when it opens, and the arrow keys need it on the screenshots.
-    window.defer(cx, move |window, cx| window.focus(&focus, cx));
-}
-
-fn view(shown: Shown, in_page: bool, cx: &mut App) -> Entity<Storefront> {
     let (subject, steam_app) = match &shown {
         Shown::Account(game) => (
             Subject::Account(game.platform, game.external_id.clone()),
@@ -131,14 +104,26 @@ fn view(shown: Shown, in_page: bool, cx: &mut App) -> Entity<Storefront> {
             state.load_price(app_id, cx);
         }
     });
-    cx.new(|cx| Storefront {
+    let title = SharedString::from(shown.name().to_owned());
+    let view = cx.new(|cx| WishDialog {
         steam_app,
         gallery: cx.new(|cx| Gallery::new(subject.clone(), 0, false, cx)),
         _state_changed: cx.observe(&AppState::global(cx), |_, _, cx| cx.notify()),
         subject,
         shown,
-        in_page,
-    })
+    });
+    let focus = view.read(cx).gallery.read(cx).focus_handle();
+    crate::widgets::open_dialog(window, cx, move |dialog, window, _| {
+        dialog
+            .title(title.clone())
+            .w(content_width(window) + theme::DIALOG_FRAME)
+            .centered()
+            // Enter would close it, as if something had been confirmed.
+            .on_ok(|_, _, _| false)
+            .child(view.clone())
+    });
+    // The dialog takes the focus when it opens, and the arrow keys need it on the screenshots.
+    window.defer(cx, move |window, cx| window.focus(&focus, cx));
 }
 
 /// The Steam app of an account game: its own on Steam, or that of the catalogue game it is linked to.
@@ -158,55 +143,16 @@ fn content_width(window: &Window) -> Pixels {
         - theme::DIALOG_FRAME
 }
 
-/// What a store would show about a game: in a dialog, or as a page of the library.
-pub struct Storefront {
+struct WishDialog {
     subject: Subject,
     shown: Shown,
     /// The Steam app it is, to tell which friends own it.
     steam_app: Option<i64>,
     gallery: Entity<Gallery>,
-    /// A page of the library rather than a dialog: it has its title and the width of the page.
-    in_page: bool,
     _state_changed: Subscription,
 }
 
-impl Storefront {
-    /// The account game it shows, if it is one.
-    pub fn account_game(&self) -> Option<&PlatformGame> {
-        match &self.shown {
-            Shown::Account(game) => Some(game),
-            Shown::Store(_) => None,
-        }
-    }
-
-    /// The name and what the account says of it, at the top of the page.
-    fn heading(&self) -> impl IntoElement + use<> {
-        let details = match &self.shown {
-            Shown::Account(game) => {
-                let mut details = vec![format::platform(game.platform).to_owned()];
-                details.extend(account_details(game));
-                details.push("Fora do Diário".to_owned());
-                details.join(" · ")
-            }
-            Shown::Store(_) => "Steam".to_owned(),
-        };
-        v_flex()
-            .gap_1()
-            .child(
-                div()
-                    .text_step(theme::TITLE)
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(color(theme::STRONG))
-                    .child(self.shown.name().to_owned()),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(color(theme::MUTED))
-                    .child(details),
-            )
-    }
-
+impl WishDialog {
     /// What the game is, beside the screenshots.
     /// As tall as the screenshots: what does not fit scrolls, so the dialog keeps its size
     /// however much the store and the friends have to say.
@@ -435,7 +381,6 @@ fn launch(game: &PlatformGame, state: &AppState) -> Option<Button> {
             })
     } else {
         Button::new("install")
-            .primary()
             .icon(IconName::Download)
             .label("Instalar na Steam")
             .on_click(move |_, window, cx| {
@@ -568,21 +513,15 @@ fn fill(id: &'static str, game: &StoreGame, status: GameStatus) -> Button {
     })
 }
 
-impl Render for Storefront {
+impl Render for WishDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The screenshots take the width left, or less on a short window, so that it all fits.
-        let (available, chrome) = if self.in_page {
-            let width = (page_width(window) - PAGE_PADDING * 2.).min(MAX_WIDTH);
-            (width, PAGE_CHROME)
-        } else {
-            (content_width(window), theme::DIALOG_CHROME)
-        };
-        let room = window.viewport_size().height - chrome - BELOW;
-        let width = (available - SIDE_WIDTH - GAP).min(gallery::width_within(room));
+        let room = window.viewport_size().height - theme::DIALOG_CHROME - BELOW;
+        let width = (content_width(window) - SIDE_WIDTH - GAP).min(gallery::width_within(room));
         let height = gallery::height(width);
         self.gallery
             .update(cx, |gallery, cx| gallery.set_width(width, cx));
-        let body = v_flex()
+        v_flex()
             .pt_2()
             .gap_5()
             .child(
@@ -594,25 +533,7 @@ impl Render for Storefront {
                     .child(self.side(height, window, cx)),
             )
             .child(self.offer(cx))
-            .child(self.footer());
-        if !self.in_page {
-            return body.into_any_element();
-        }
-        v_flex()
-            .id(SharedString::from(format!("store-page-{:?}", self.subject)))
-            .size_full()
-            .overflow_y_scroll()
-            .child(
-                v_flex()
-                    .w(available)
-                    .px(PAGE_PADDING)
-                    .pt_6()
-                    .pb_8()
-                    .gap_3()
-                    .child(self.heading())
-                    .child(body),
-            )
-            .into_any_element()
+            .child(self.footer())
     }
 }
 

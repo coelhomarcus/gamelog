@@ -12,7 +12,9 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{FinishedEntry, Game, GameStatus, PlatformGame, Reviews, StorePrice};
+use uroboros_shared::{
+    FinishedEntry, Game, GameInput, GameStatus, PlatformGame, Reviews, StorePrice,
+};
 
 use crate::{
     api::Subject,
@@ -43,6 +45,7 @@ use crate::{
 };
 
 mod about;
+pub mod account;
 mod achievements;
 mod playthroughs;
 mod sessions;
@@ -101,7 +104,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         .min_w_0()
         .gap_8()
         .children(about_section(
-            id,
+            &id.to_string(),
             game.data.summary.as_ref(),
             text_width,
             window,
@@ -113,7 +116,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
             achievements.map(|entry| achievements_section(id, entry, achievement_columns, cx)),
         )
         .children(text_section(
-            id,
+            &id.to_string(),
             "Anotações",
             Some(&game.data.notes),
             Around::default(),
@@ -123,7 +126,9 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         ))
         .child(activity(id, accounts, cx))
         // Last: the pictures are to look at once the rest is read.
-        .children(presentation.and_then(|entry| screenshots(id, entry, text_width, cx)));
+        .children(
+            presentation.and_then(|entry| screenshots(Subject::Game(id), entry, text_width, cx)),
+        );
     let facts = facts(&game)
         .children(price.map(steam_price))
         .when(price_pending, |this| this.child(price_placeholder()))
@@ -136,7 +141,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         .overflow_y_scrollbar()
         // Keeps the scroll position of one game from leaking into the next.
         .id(("game-page", id as u64))
-        .child(hero(&game, window, cx))
+        .child(hero(&game.data, window, cx))
         .child(
             h_flex()
                 .flex_none()
@@ -151,7 +156,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
                         .flex_1()
                         .min_w_0()
                         .gap_6()
-                        .child(heading(&game))
+                        .child(heading(&game.data))
                         .children(strip)
                         .child(if is_wide {
                             h_flex()
@@ -167,13 +172,13 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         .into_any_element()
 }
 
-fn hero(game: &Game, window: &Window, cx: &mut App) -> impl IntoElement + use<> {
+fn hero(data: &GameInput, window: &Window, cx: &mut App) -> impl IntoElement + use<> {
     let black = color(theme::BACKGROUND);
     let width = page_width(window);
     // Only the window decides the height. Taken from the image, the page would jump down as
     // soon as it loaded.
     let height = (window.viewport_size().height * HERO_SHARE).max(HERO_MIN_HEIGHT);
-    let backdrop_state = backdrop(&game.data, cx);
+    let backdrop_state = backdrop(data, cx);
     let loading = matches!(backdrop_state, Some(Backdrop::Loading));
     let art = match backdrop_state {
         // The art takes the whole width and starts at its top, where the faces are. Whatever
@@ -223,8 +228,7 @@ fn hero(game: &Game, window: &Window, cx: &mut App) -> impl IntoElement + use<> 
         )))
 }
 
-fn heading(game: &Game) -> impl IntoElement + use<> {
-    let data = &game.data;
+fn heading(data: &GameInput) -> impl IntoElement + use<> {
     let fact = |label: &'static str, value: String| {
         h_flex().gap_1p5().child(label).child(
             div()
