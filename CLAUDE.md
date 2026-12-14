@@ -45,6 +45,7 @@ crates/
     src/state.rs         `AppState` entity: the in-memory copy of the library.
     src/images.rs        Cover download, downscale and disk cache. What stays in memory is limited by
                          size, and all of it goes when the window is out of sight.
+    src/index.rs         Where each game and what belongs to it is in the library, by id.
     src/launcher.rs      How this computer starts each game: Steam's own files, or a program,
                          shortcut or emulator the user chose (paths kept in the local config).
     src/downloads/       The queue of downloads from JAST Store: `mod.rs` the queue, `transfer.rs` one

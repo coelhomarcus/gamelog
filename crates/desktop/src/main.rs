@@ -9,6 +9,7 @@ mod downloads;
 mod edit;
 mod format;
 mod images;
+mod index;
 mod instance;
 mod launcher;
 mod nav;

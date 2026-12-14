@@ -37,10 +37,14 @@ pub struct LibrarySidebar {
     /// The last played first, instead of by name.
     by_recent: bool,
     entries: Vec<Entry>,
+    /// Something changed since `entries` was worked out. The window is drawn again for every image
+    /// that arrives and every move of a scrollbar, which change nothing here.
+    stale: bool,
     /// How many of the games are installed, whatever the filter.
     installed: usize,
     scroll: UniformListScrollHandle,
     _filter_changed: Subscription,
+    _state_changed: Subscription,
 }
 
 impl LibrarySidebar {
@@ -52,21 +56,27 @@ impl LibrarySidebar {
                     this.back_to_top(cx);
                 }
             }),
+            _state_changed: cx.observe(&AppState::global(cx), |this, _, _| this.stale = true),
             filter,
             only_installed: false,
             by_recent: false,
             entries: Vec::new(),
+            stale: true,
             installed: 0,
             scroll: UniformListScrollHandle::new(),
         }
     }
 
     fn back_to_top(&mut self, cx: &mut Context<Self>) {
+        self.stale = true;
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         cx.notify();
     }
 
     fn refresh(&mut self, cx: &App) {
+        if !std::mem::replace(&mut self.stale, false) {
+            return;
+        }
         let state = AppState::get(cx);
         let query = self.filter.read(cx).value();
         let is_filtered = !query.trim().is_empty();

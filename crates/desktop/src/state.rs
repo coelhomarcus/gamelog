@@ -27,7 +27,9 @@ use crate::{
     config::{self, Config, Emulator, IconSource, Launch},
     downloads::Downloads,
     edit::{self, Edit, IntoEdits},
-    format, images, instance,
+    format, images,
+    index::Index,
+    instance,
     launcher::{self, Installed, InstalledGames, Run, Start},
     nav::{History, Owned, Route, Tab},
     owned::{self, Resolved},
@@ -136,7 +138,9 @@ pub struct AppState {
     pub route: Route,
     pub history: History,
     pub settings_tab: SettingsTab,
+    /// Whoever changes it works out `index` again.
     pub library: Library,
+    index: Index,
     pub integrations: IntegrationStatus,
     pub matching: Option<MatchProgress>,
     /// Games whose time to beat was looked up since the app started.
@@ -201,6 +205,7 @@ impl AppState {
             history: History::default(),
             settings_tab: SettingsTab::General,
             library: Library::default(),
+            index: Index::default(),
             integrations: IntegrationStatus::default(),
             matching: None,
             time_lookups: HashMap::new(),
@@ -245,6 +250,7 @@ impl AppState {
             route: Route::Home,
             history: History::default(),
             settings_tab: SettingsTab::General,
+            index: Index::of(&library),
             library,
             integrations: IntegrationStatus::default(),
             matching: None,
@@ -768,6 +774,7 @@ impl AppState {
             }
             edit::apply(&mut self.library, edit);
         }
+        self.index = Index::of(&self.library);
         self.revision += 1;
         self.forget_old_presentations(&before, cx);
         self.review_downloads(cx);
@@ -796,6 +803,7 @@ impl AppState {
                 }
                 match library {
                     Ok(library) => {
+                        this.index = Index::of(&library);
                         let before = std::mem::replace(&mut this.library, library);
                         this.revision += 1;
                         this.forget_old_presentations(&before, cx);
@@ -1232,7 +1240,7 @@ impl AppState {
     }
 
     pub fn game(&self, id: i64) -> Option<&Game> {
-        self.library.games.iter().find(|game| game.id == id)
+        self.index.game(&self.library, id)
     }
 
     pub fn games_by_id(&self) -> HashMap<i64, &Game> {
@@ -1240,10 +1248,7 @@ impl AppState {
     }
 
     pub fn finished_of(&self, game_id: i64) -> impl Iterator<Item = &FinishedEntry> {
-        self.library
-            .finished
-            .iter()
-            .filter(move |entry| entry.data.game_id == game_id)
+        self.index.finished_of(&self.library, game_id)
     }
 
     /// The copy of a catalogue game Steam has on this computer.
@@ -1302,7 +1307,7 @@ impl AppState {
     }
 
     pub fn sessions_of(&self, game_id: i64) -> impl Iterator<Item = &PlaySession> {
-        (self.library.sessions.iter()).filter(move |session| session.data.game_id == game_id)
+        self.index.sessions_of(&self.library, game_id)
     }
 
     /// [`Self::start_of`] without building the answer, for filters that ask it of every game.
@@ -1327,19 +1332,11 @@ impl AppState {
 
     /// Steam would install `app_id`: the account owns it, or the Steam family lends it.
     pub fn can_install(&self, app_id: i64) -> bool {
-        let id = app_id.to_string();
-        self.library.platform_games.iter().any(|game| {
-            game.platform == Platform::Steam
-                && game.external_id == id
-                && game.list != AccountList::Wishlist
-        })
+        self.index.has_steam_app(app_id)
     }
 
     pub fn platform_games_of(&self, game_id: i64) -> impl Iterator<Item = &PlatformGame> {
-        self.library
-            .platform_games
-            .iter()
-            .filter(move |game| game.game_id == Some(game_id))
+        self.index.accounts_of(&self.library, game_id)
     }
 
     pub fn with_status(&self, status: GameStatus) -> impl Iterator<Item = &Game> {

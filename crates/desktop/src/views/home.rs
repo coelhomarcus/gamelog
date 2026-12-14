@@ -37,7 +37,7 @@ impl HomeView {
 impl Render for HomeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = AppState::get(cx);
-        if owned::entries(state).is_empty() {
+        if owned::is_empty(state) {
             return v_flex().size_full().child(empty_state(
                 IconName::House,
                 "Nada por aqui ainda",

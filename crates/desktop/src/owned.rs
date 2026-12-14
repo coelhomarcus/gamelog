@@ -86,6 +86,19 @@ pub fn entries(state: &AppState) -> Vec<Entry> {
     entries
 }
 
+/// Whether the library has any game, without listing them.
+pub fn is_empty(state: &AppState) -> bool {
+    let in_accounts = || {
+        (state.library.platform_games.iter()).any(|game| {
+            // One in the catalogue was asked about there.
+            let is_catalogued = game.game_id.is_some_and(|id| state.game(id).is_some());
+            !game.hidden && !is_catalogued && owned_of(game).is_some()
+        })
+    };
+    let in_catalogue = || (state.library.games.iter()).any(|game| is_in_library(game.id, state));
+    !in_catalogue() && !in_accounts()
+}
+
 /// Whether a catalogue game is in the library: this computer starts it, or an account installs it.
 pub fn is_in_library(game_id: i64, state: &AppState) -> bool {
     state.can_play(game_id)
