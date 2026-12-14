@@ -1393,6 +1393,69 @@ async fn hidden_account_games_stay_hidden_across_syncs() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+/// Chosen in the library, the images outlive the syncs and go with the game into the catalogue.
+#[tokio::test]
+async fn images_of_an_account_game_survive_syncs_and_enter_the_catalogue() {
+    let app = TestApp::new().await;
+    app.mock_steam(json!([{ "appid": 10, "name": "Control" }]), json!({}))
+        .await;
+    let sync = "/api/platform-games/sync/steam";
+    let _: Value = app.ok(Method::POST, sync, Value::Null).await;
+    let artwork = "/api/platform-games/artwork";
+    let give = |id: &str, cover: Option<&str>, hero: Option<&str>| {
+        json!({ "platform": "steam", "external_id": id, "cover_url": cover,
+                "cover_explicit": cover.is_some(), "hero_url": hero })
+    };
+    let (cover, hero) = (Some("https://cdn/cover.png"), Some("https://cdn/hero.png"));
+
+    let game: PlatformGame = app.ok(Method::PUT, artwork, give("10", cover, hero)).await;
+    assert_eq!((game.cover(), game.cover_explicit()), (cover, true));
+    assert!(!game.image_explicit, "what the store says stays");
+
+    let reset: PlatformGame = app.ok(Method::PUT, artwork, give("10", None, None)).await;
+    assert!(reset.artwork.is_empty());
+    assert_ne!(reset.cover(), cover);
+
+    let _: PlatformGame = app.ok(Method::PUT, artwork, give("10", cover, hero)).await;
+    let _: Value = app.ok(Method::POST, sync, Value::Null).await;
+    assert_eq!(app.library().await.platform_games[0].cover(), cover);
+
+    let added: Game = app
+        .ok(
+            Method::POST,
+            "/api/platform-games/add",
+            json!({ "platform": "steam", "external_id": "10" }),
+        )
+        .await;
+    assert_eq!(added.data.cover_url.as_deref(), cover);
+    assert!(added.data.cover_explicit);
+    assert_eq!(added.data.hero_url.as_deref(), hero);
+
+    // Changed in the catalogue, they change in the account, which keeps them once the game leaves.
+    let uri = format!("/api/games/{}", added.id);
+    let other = Some("https://cdn/other.png");
+    let mut edited = added.data;
+    edited.cover_url = other.map(str::to_owned);
+    let _: Game = app.ok(Method::PUT, &uri, json!(edited)).await;
+    let (status, _) = app.send(Method::DELETE, &uri, Body::empty()).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let left = app.library().await.platform_games.remove(0);
+    assert_eq!((left.game_id, left.cover()), (None, other));
+
+    for (body, expected) in [
+        (give("99", cover, None), StatusCode::NOT_FOUND),
+        (
+            give("10", Some("file:///c:/x"), None),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ] {
+        let (status, _) = app
+            .send(Method::PUT, artwork, Body::from(body.to_string()))
+            .await;
+        assert_eq!(status, expected);
+    }
+}
+
 #[tokio::test]
 async fn steam_prices_come_in_reais_and_are_kept_for_a_while() {
     let app = TestApp::new().await;
@@ -1836,6 +1899,14 @@ async fn backup_round_trips_through_restore() {
             json!({ "platform": "playstation", "external_id": old, "hidden": true }),
         )
         .await;
+    let _: PlatformGame = app
+        .ok(
+            Method::PUT,
+            "/api/platform-games/artwork",
+            json!({ "platform": "playstation", "external_id": old,
+                    "cover_url": "https://cdn/cover.png", "hero_url": null }),
+        )
+        .await;
 
     let _: PlaySession = app
         .ok(
@@ -1850,6 +1921,7 @@ async fn backup_round_trips_through_restore() {
     assert_eq!((backup.games.len(), backup.finished.len()), (5, 5));
     assert_eq!(backup.play_sessions.len(), 1);
     assert_eq!(backup.hidden_platform_games.len(), 1);
+    assert_eq!(backup.account_artwork.len(), 1);
     // What the API cannot set without more mocks.
     backup.games[0].time_to_beat = Some(TimeToBeat {
         source: TimeSource::Igdb,

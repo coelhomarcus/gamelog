@@ -5,7 +5,9 @@
 
 use std::cmp::Reverse;
 
-use uroboros_shared::{FinishedEntry, Game, Library, Platform, PlatformGame, PlaySession};
+use uroboros_shared::{
+    ChosenArtwork, FinishedEntry, Game, Library, Platform, PlatformGame, PlaySession,
+};
 
 #[derive(Debug, Clone)]
 pub enum Edit {
@@ -73,7 +75,19 @@ impl IntoEdits for Vec<Edit> {
 
 pub fn apply(library: &mut Library, edit: Edit) {
     match edit {
-        Edit::Game(game) => put_game(library, game),
+        Edit::Game(game) => {
+            let accounts = library.platform_games.iter_mut();
+            for account in accounts.filter(|account| account.game_id == Some(game.id)) {
+                if !account.artwork.is_empty() {
+                    account.artwork = ChosenArtwork {
+                        cover_url: game.data.cover_url.clone(),
+                        cover_explicit: game.data.cover_explicit,
+                        hero_url: game.data.hero_url.clone(),
+                    };
+                }
+            }
+            put_game(library, game);
+        }
         Edit::GameRemoved(id) => {
             library.games.retain(|game| game.id != id);
             library
@@ -245,6 +259,7 @@ mod tests {
             shared: false,
             trophy_id: None,
             release: None,
+            artwork: Default::default(),
         }
     }
 
@@ -265,6 +280,22 @@ mod tests {
         apply(&mut library, Edit::Game(game(3, "dead cells")));
         apply(&mut library, Edit::Game(game(1, "Zelda")));
         assert_eq!(titles(&library), ["dead cells", "Hades", "Zelda"]);
+    }
+
+    #[test]
+    fn chosen_images_follow_those_of_the_catalogue() {
+        let mut chosen = account("a", Some(1), None);
+        chosen.artwork.cover_url = Some("old".into());
+        let mut library = Library {
+            games: vec![game(1, "Celeste")],
+            platform_games: vec![chosen, account("b", Some(1), None)],
+            ..Default::default()
+        };
+        let mut edited = game(1, "Celeste");
+        edited.data.cover_url = Some("new".into());
+        apply(&mut library, Edit::Game(edited));
+        assert_eq!(library.platform_games[0].cover(), Some("new"));
+        assert_eq!(library.platform_games[1].cover(), None, "it had none");
     }
 
     #[test]

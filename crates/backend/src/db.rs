@@ -15,9 +15,9 @@ use sqlx::{
     types::Json,
 };
 use uroboros_shared::{
-    AccountList, BACKUP_VERSION, Backup, FinishedEntry, FinishedInput, Game, GameInput, GameStatus,
-    HiddenPlatformGame, HidePlatformGame, Library, LinkPlatformGame, Platform, PlatformGame,
-    PlaySession, PlaySessionInput, Release, TimeToBeat,
+    AccountArtwork, AccountList, BACKUP_VERSION, Backup, ChosenArtwork, FinishedEntry,
+    FinishedInput, Game, GameInput, GameStatus, HiddenPlatformGame, HidePlatformGame, Library,
+    LinkPlatformGame, Platform, PlatformGame, PlaySession, PlaySessionInput, Release, TimeToBeat,
 };
 
 use crate::error::{Error, Result};
@@ -35,14 +35,19 @@ struct LinkRow {
 /// Rows per INSERT, well under the limit of 32766 parameters.
 const INSERT_CHUNK: usize = 500;
 
-/// `platform_games` with whether the user hid each one. A macro, so that `concat!` can build
+/// `platform_games` with what the user said of each one: the images, and whether to hide it. A macro, so that `concat!` can build
 /// static queries with it.
 macro_rules! platform_games {
     () => {
-        "(SELECT p.*, EXISTS (
-        SELECT 1 FROM hidden_platform_games h
-        WHERE h.platform = p.platform AND h.external_id = p.external_id
-    ) AS hidden FROM platform_games p) AS platform_games"
+        "(SELECT p.*, a.cover_url AS chosen_cover_url, a.hero_url AS chosen_hero_url,
+        COALESCE(a.cover_explicit, FALSE) AS chosen_cover_explicit,
+        EXISTS (
+            SELECT 1 FROM hidden_platform_games h
+            WHERE h.platform = p.platform AND h.external_id = p.external_id
+        ) AS hidden
+    FROM platform_games p
+    LEFT JOIN account_artwork a ON a.platform = p.platform AND a.external_id = p.external_id
+    ) AS platform_games"
     };
 }
 
@@ -151,6 +156,29 @@ impl From<SessionRow> for PlaySession {
 }
 
 #[derive(FromRow)]
+struct ArtworkRow {
+    platform: String,
+    external_id: String,
+    cover_url: Option<String>,
+    cover_explicit: bool,
+    hero_url: Option<String>,
+}
+
+impl ArtworkRow {
+    fn into_domain(self) -> Option<AccountArtwork> {
+        Some(AccountArtwork {
+            platform: Platform::parse(&self.platform)?,
+            external_id: self.external_id,
+            artwork: ChosenArtwork {
+                cover_url: self.cover_url,
+                cover_explicit: self.cover_explicit,
+                hero_url: self.hero_url,
+            },
+        })
+    }
+}
+
+#[derive(FromRow)]
 struct PlatformGameRow {
     platform: String,
     external_id: String,
@@ -175,6 +203,9 @@ struct PlatformGameRow {
     shared: bool,
     trophy_id: Option<String>,
     release: Option<Json<Release>>,
+    chosen_cover_url: Option<String>,
+    chosen_cover_explicit: bool,
+    chosen_hero_url: Option<String>,
 }
 
 impl PlatformGameRow {
@@ -203,6 +234,11 @@ impl PlatformGameRow {
             shared: self.shared,
             trophy_id: self.trophy_id,
             release: self.release.map(|release| release.0),
+            artwork: ChosenArtwork {
+                cover_url: self.chosen_cover_url,
+                cover_explicit: self.chosen_cover_explicit,
+                hero_url: self.chosen_hero_url,
+            },
         })
     }
 }
@@ -394,6 +430,21 @@ impl Db {
         .execute(&mut *transaction)
         .await?;
         found(result.rows_affected(), "game")?;
+        // An account game that came with images of its own follows those of the catalogue, so that
+        // it does not go back to the old ones when the game leaves.
+        sqlx::query(
+            "UPDATE account_artwork SET cover_url = $1, cover_explicit = $2, hero_url = $3
+             WHERE EXISTS (
+                 SELECT 1 FROM platform_games p
+                 WHERE p.game_id = $4 AND p.platform = account_artwork.platform
+                   AND p.external_id = account_artwork.external_id)",
+        )
+        .bind(&input.cover_url)
+        .bind(input.cover_explicit)
+        .bind(&input.hero_url)
+        .bind(id)
+        .execute(&mut *transaction)
+        .await?;
         let game = fetch_game(&mut transaction, id).await?;
         transaction.commit().await?;
         Ok(game)
@@ -712,6 +763,35 @@ impl Db {
             .await
     }
 
+    /// Sets the images of an account game, or with none of them takes them away.
+    pub async fn set_account_artwork(&self, request: &AccountArtwork) -> Result<PlatformGame> {
+        // Checked first, so that a typo does not leave images for no game.
+        self.platform_game(request.platform, &request.external_id)
+            .await?;
+        let artwork = &request.artwork;
+        let query = if artwork.is_empty() {
+            sqlx::query("DELETE FROM account_artwork WHERE platform = $1 AND external_id = $2")
+                .bind(request.platform.as_str())
+                .bind(&request.external_id)
+        } else {
+            sqlx::query(
+                "INSERT INTO account_artwork (platform, external_id, cover_url, cover_explicit,
+                     hero_url)
+                 VALUES ($1, $2, $3, $4, $5)
+                 ON CONFLICT (platform, external_id) DO UPDATE SET cover_url = excluded.cover_url,
+                     cover_explicit = excluded.cover_explicit, hero_url = excluded.hero_url",
+            )
+            .bind(request.platform.as_str())
+            .bind(&request.external_id)
+            .bind(&artwork.cover_url)
+            .bind(artwork.cover_explicit)
+            .bind(&artwork.hero_url)
+        };
+        query.execute(&self.pool).await?;
+        self.platform_game(request.platform, &request.external_id)
+            .await
+    }
+
     /// Links account games recognised by a sync. One the user has linked meanwhile is kept.
     pub async fn link_recognized(&self, links: &[LinkPlatformGame]) -> Result<()> {
         if links.is_empty() {
@@ -760,6 +840,12 @@ impl Db {
         )
         .fetch_all(&mut *transaction)
         .await?;
+        let artwork: Vec<ArtworkRow> = sqlx::query_as(
+            "SELECT platform, external_id, cover_url, cover_explicit, hero_url FROM account_artwork
+             ORDER BY platform, external_id",
+        )
+        .fetch_all(&mut *transaction)
+        .await?;
         let sessions: Vec<SessionRow> = sqlx::query_as("SELECT * FROM play_sessions ORDER BY id")
             .fetch_all(&mut *transaction)
             .await?;
@@ -784,6 +870,10 @@ impl Db {
                     })
                 })
                 .collect(),
+            account_artwork: artwork
+                .into_iter()
+                .filter_map(ArtworkRow::into_domain)
+                .collect(),
         })
     }
 
@@ -794,6 +884,7 @@ impl Db {
         for delete in [
             "DELETE FROM play_sessions",
             "DELETE FROM hidden_platform_games",
+            "DELETE FROM account_artwork",
             "DELETE FROM platform_games",
             "DELETE FROM finished_entries",
             "DELETE FROM games",
@@ -892,6 +983,21 @@ impl Db {
                 row.push_bind(hidden.platform.as_str())
                     .push_bind(&hidden.external_id)
                     .push_bind(hidden.hidden_at);
+            });
+            insert.build().execute(&mut *transaction).await?;
+        }
+
+        for chunk in backup.account_artwork.chunks(INSERT_CHUNK) {
+            let mut insert = QueryBuilder::new(
+                "INSERT INTO account_artwork (platform, external_id, cover_url, cover_explicit,
+                     hero_url) ",
+            );
+            insert.push_values(chunk, |mut row, given| {
+                row.push_bind(given.platform.as_str())
+                    .push_bind(&given.external_id)
+                    .push_bind(&given.artwork.cover_url)
+                    .push_bind(given.artwork.cover_explicit)
+                    .push_bind(&given.artwork.hero_url);
             });
             insert.build().execute(&mut *transaction).await?;
         }

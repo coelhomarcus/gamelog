@@ -244,6 +244,9 @@ pub struct PlatformGame {
     /// When the store says the game comes out. Only some stores say, and only for some lists.
     #[serde(default)]
     pub release: Option<Release>,
+    /// What the user chose to see in place of the images above.
+    #[serde(default)]
+    pub artwork: ChosenArtwork,
 }
 
 /// How much of a release date a store gives.
@@ -348,13 +351,49 @@ impl PlatformGame {
             shared: false,
             trophy_id: None,
             release: None,
+            artwork: ChosenArtwork::default(),
         }
     }
 
     /// What to show where a cover goes.
     pub fn cover(&self) -> Option<&str> {
-        self.cover_url.as_deref().or(self.image_url.as_deref())
+        (self.artwork.cover_url.as_deref())
+            .or(self.cover_url.as_deref())
+            .or(self.image_url.as_deref())
     }
+
+    /// Whether [`Self::cover`] is flagged as sexual or violent.
+    pub fn cover_explicit(&self) -> bool {
+        match self.artwork.cover_url {
+            Some(_) => self.artwork.cover_explicit,
+            None => self.image_explicit,
+        }
+    }
+}
+
+/// Images the user gave an account game. Once it is in the catalogue, those of its [`Game`] count.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChosenArtwork {
+    pub cover_url: Option<String>,
+    #[serde(default)]
+    pub cover_explicit: bool,
+    pub hero_url: Option<String>,
+}
+
+impl ChosenArtwork {
+    pub fn is_empty(&self) -> bool {
+        self.cover_url.is_none() && self.hero_url.is_none()
+    }
+}
+
+/// Gives an account game its images. Without any, it goes back to those of its store. In a backup,
+/// it may name a game that is no longer in the account.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AccountArtwork {
+    pub platform: Platform,
+    pub external_id: String,
+    #[serde(flatten)]
+    pub artwork: ChosenArtwork,
 }
 
 /// Hides an account game from its account, or shows it again.
@@ -901,9 +940,13 @@ pub struct Backup {
     pub created_at: DateTime<Utc>,
     pub games: Vec<Game>,
     pub finished: Vec<FinishedEntry>,
-    /// Their `hidden` flag is ignored on restore: `hidden_platform_games` is what counts.
+    /// Their `hidden` flag and their `artwork` are ignored on restore: the two lists below are what
+    /// counts.
     pub platform_games: Vec<PlatformGame>,
     pub hidden_platform_games: Vec<HiddenPlatformGame>,
+    /// Missing from backups older than it.
+    #[serde(default)]
+    pub account_artwork: Vec<AccountArtwork>,
     /// Not in backups of version 1, which had no sessions.
     #[serde(default)]
     pub play_sessions: Vec<PlaySession>,
@@ -916,6 +959,7 @@ impl Backup {
             && self.finished.is_empty()
             && self.platform_games.is_empty()
             && self.hidden_platform_games.is_empty()
+            && self.account_artwork.is_empty()
             && self.play_sessions.is_empty()
     }
 }

@@ -14,12 +14,12 @@ use axum::{
 };
 use serde::Deserialize;
 use uroboros_shared::{
-    AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame,
-    ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, DownloadLink, FinishedEntry, FinishedInput,
-    FriendOwner, Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library,
-    LinkPlatformGame, MatchReport, Platform, PlatformGame, PlaySession, PlaySessionInput, Provider,
-    Recommendation, SearchResult, Showcase, SimilarGame, Store, StoreFile, StoreFileId, StorePrice,
-    StoreShelf, SyncReport, Translation, TranslationRequest, TrendingGame,
+    AccountArtwork, AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork,
+    ArtworkGame, ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, DownloadLink, FinishedEntry,
+    FinishedInput, FriendOwner, Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus,
+    Library, LinkPlatformGame, MatchReport, Platform, PlatformGame, PlaySession, PlaySessionInput,
+    Provider, Recommendation, SearchResult, Showcase, SimilarGame, Store, StoreFile, StoreFileId,
+    StorePrice, StoreShelf, SyncReport, Translation, TranslationRequest, TrendingGame,
 };
 
 use crate::{
@@ -117,6 +117,7 @@ pub fn router(state: AppState) -> Router {
         .route("/platform-games/link", put(link_platform_game))
         .route("/platform-games/showcase", get(platform_game_showcase))
         .route("/platform-games/hidden", put(hide_platform_game))
+        .route("/platform-games/artwork", put(set_account_artwork))
         .route("/jast/games/{game_id}/files", get(jast_files))
         .route("/jast/link", post(jast_link))
         .route("/backup", get(backup))
@@ -516,6 +517,13 @@ async fn add_platform_game(
                     }
                 }
             }
+            // The images the user gave it in the account come along.
+            let chosen = found.artwork;
+            if chosen.cover_url.is_some() {
+                input.cover_url = chosen.cover_url;
+                input.cover_explicit = chosen.cover_explicit;
+            }
+            input.hero_url = chosen.hero_url.or(input.hero_url);
             state.db.create_game(&clean_game(input)?).await?
         }
     };
@@ -560,16 +568,31 @@ async fn hide_platform_game(
     Ok(Json(state.db.hide_platform_game(&request).await?))
 }
 
+async fn set_account_artwork(
+    State(state): State<AppState>,
+    Json(request): Json<AccountArtwork>,
+) -> Result<Json<PlatformGame>> {
+    check_images([&request.artwork.cover_url, &request.artwork.hero_url])?;
+    Ok(Json(state.db.set_account_artwork(&request).await?))
+}
+
+fn check_images(urls: [&Option<String>; 2]) -> Result<()> {
+    match urls
+        .into_iter()
+        .flatten()
+        .all(|url| url.starts_with("https://"))
+    {
+        true => Ok(()),
+        false => Err(Error::Invalid("image URLs must use https".into())),
+    }
+}
+
 fn clean_game(mut input: GameInput) -> Result<GameInput> {
     input.title = input.title.trim().to_owned();
     if input.title.is_empty() {
         return Err(Error::Invalid("title must not be empty".into()));
     }
-    for url in [&input.cover_url, &input.hero_url].into_iter().flatten() {
-        if !url.starts_with("https://") {
-            return Err(Error::Invalid("image URLs must use https".into()));
-        }
-    }
+    check_images([&input.cover_url, &input.hero_url])?;
     input.platform = clean_text(input.platform);
     input.developer = clean_text(input.developer);
     input.summary = clean_text(input.summary);
@@ -671,6 +694,16 @@ fn check_backup(backup: &Backup) -> Result<()> {
                 "hidden {} game {} appears twice",
                 game.platform.as_str(),
                 game.external_id
+            ));
+        }
+    }
+    let mut artwork = HashSet::new();
+    for given in &backup.account_artwork {
+        if !artwork.insert((given.platform, given.external_id.as_str())) {
+            return invalid(format!(
+                "the images of {} game {} appear twice",
+                given.platform.as_str(),
+                given.external_id
             ));
         }
     }
