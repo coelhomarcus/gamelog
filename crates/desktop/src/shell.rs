@@ -52,8 +52,8 @@ const TITLE_BAR_HEIGHT: Pixels = px(52.);
 const SEARCH_WIDTH: Pixels = px(420.);
 /// Narrower, the name of the app gives its place to the search.
 const ROOMY_WINDOW: Pixels = px(1180.);
-/// Long enough for the pointer to cross a tab without opening its menu.
-const MENU_DELAY: Duration = Duration::from_millis(140);
+/// Long enough for the pointer to cross from a tab to its menu. A menu opens at once, as in Steam.
+const MENU_CLOSE_DELAY: Duration = Duration::from_millis(140);
 
 /// Width of the current screen: what the sidebar leaves. The screens lay themselves out from it.
 pub fn page_width(window: &Window) -> Pixels {
@@ -91,6 +91,9 @@ pub struct Shell {
     /// The tab just clicked. Its menu would cover the page it opened, so it waits for the pointer
     /// to leave and come back.
     clicked_tab: Option<Tab>,
+    /// How many times the menu of each tab was closed because another opened. Part of the name of
+    /// the menu, so a new one starts closed and two are never on screen together.
+    menu_closings: [u32; Tab::ALL.len()],
     /// The user asked to reload the catalogue and the answer has not arrived.
     reloading: bool,
     _state_changed: Subscription,
@@ -146,6 +149,7 @@ impl Shell {
             ),
             last_route: AppState::get(cx).route,
             clicked_tab: None,
+            menu_closings: [0; Tab::ALL.len()],
             reloading: false,
             _shortcuts: shortcuts,
             search_input,
@@ -358,6 +362,14 @@ impl Shell {
 const NAV_BUTTON: f32 = 25.;
 
 impl Shell {
+    /// The menu that lingers while the pointer crosses to it goes at once when another opens.
+    fn close_other_menus(&mut self, open: Tab, cx: &mut Context<Self>) {
+        for tab in Tab::ALL.into_iter().filter(|&tab| tab != open) {
+            self.menu_closings[tab.index()] += 1;
+        }
+        cx.notify();
+    }
+
     /// A tab, and the menu of its pages while the pointer is on it.
     fn tab_button(&self, tab: Tab, current: Route, cx: &mut Context<Self>) -> AnyElement {
         let button = tab_label(tab, current).on_click(cx.listener(move |this, _, _, cx| {
@@ -366,7 +378,18 @@ impl Shell {
             AppState::open_tab(tab, cx);
         }));
         if self.clicked_tab != Some(tab) {
-            return tab_menu(tab, current, button).into_any_element();
+            let closings = self.menu_closings[tab.index()];
+            let shell = cx.entity().downgrade();
+            let on_open = move |open: &bool, _: &mut Window, cx: &mut App| {
+                if *open {
+                    shell
+                        .update(cx, |this, cx| this.close_other_menus(tab, cx))
+                        .ok();
+                }
+            };
+            return tab_menu(tab, current, closings, button)
+                .on_open_change(on_open)
+                .into_any_element();
         }
         button
             .on_hover(cx.listener(|this, is_over: &bool, _, cx| {
@@ -406,34 +429,37 @@ fn tab_label(tab: Tab, current: Route) -> Stateful<Div> {
         })
 }
 
-fn tab_menu(tab: Tab, current: Route, button: Stateful<Div>) -> impl IntoElement {
-    // Named after the page as well: choosing one starts a new card, which is closed.
-    HoverCard::new(SharedString::from(format!("menu-{tab:?}-{current:?}")))
-        .anchor(Anchor::TopLeft)
-        .open_delay(MENU_DELAY)
-        .close_delay(MENU_DELAY)
-        .p_1()
-        .min_w(px(190.))
-        .trigger(button)
-        .content(move |_, _, _| {
-            v_flex().children(tab.pages().iter().map(|&(label, page)| {
-                let selected = page == current;
-                h_flex()
-                    .id(label)
-                    .h(px(34.))
-                    .px_3()
-                    .rounded(theme::RADIUS_SM)
-                    .cursor_pointer()
-                    .text_sm()
-                    .text_color(color(if selected { theme::ACCENT } else { theme::TEXT }))
-                    .hover(|this| {
-                        this.bg(color(theme::RAISED))
-                            .text_color(color(theme::STRONG))
-                    })
-                    .on_click(move |_, _, cx| AppState::navigate(page, cx))
-                    .child(label)
-            }))
-        })
+fn tab_menu(tab: Tab, current: Route, closings: u32, button: Stateful<Div>) -> HoverCard {
+    // Named after the page as well: choosing one starts a new card, which is closed. The same for
+    // the closings, when another menu opens.
+    HoverCard::new(SharedString::from(format!(
+        "menu-{tab:?}-{current:?}-{closings}"
+    )))
+    .anchor(Anchor::TopLeft)
+    .open_delay(Duration::ZERO)
+    .close_delay(MENU_CLOSE_DELAY)
+    .p_1()
+    .min_w(px(190.))
+    .trigger(button)
+    .content(move |_, _, _| {
+        v_flex().children(tab.pages().iter().map(|&(label, page)| {
+            let selected = page == current;
+            h_flex()
+                .id(label)
+                .h(px(34.))
+                .px_3()
+                .rounded(theme::RADIUS_SM)
+                .cursor_pointer()
+                .text_sm()
+                .text_color(color(if selected { theme::ACCENT } else { theme::TEXT }))
+                .hover(|this| {
+                    this.bg(color(theme::RAISED))
+                        .text_color(color(theme::STRONG))
+                })
+                .on_click(move |_, _, cx| AppState::navigate(page, cx))
+                .child(label)
+        }))
+    })
 }
 
 impl Render for Shell {

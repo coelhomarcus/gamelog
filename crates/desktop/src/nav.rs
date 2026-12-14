@@ -114,6 +114,11 @@ pub enum Tab {
 impl Tab {
     pub const ALL: [Self; 4] = [Self::Library, Self::Store, Self::Diary, Self::Accounts];
 
+    /// Its place in [`Self::ALL`].
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Library => "Biblioteca",
