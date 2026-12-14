@@ -4,7 +4,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    WindowExt as _,
+    Disableable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     scroll::ScrollableElement as _,
@@ -20,10 +20,8 @@ use crate::{
     api::Subject,
     format,
     nav::Route,
-    state::{
-        AppState, Presentation, add_to_catalogue, install_on_steam, play_on_steam, set_hidden,
-        submit,
-    },
+    playing,
+    state::{AppState, Presentation, add_to_catalogue, install_on_steam, set_hidden, submit},
     theme::{self, TypeScale as _, color},
     views::{
         add_game::{found_game, typed_game},
@@ -416,14 +414,14 @@ fn launch(game: &PlatformGame, state: &AppState) -> Option<Button> {
     let app_id: i64 = game.external_id.parse().ok()?;
     let name = game.name.clone();
     let button = if state.installed.contains_key(&app_id) {
+        let played = state.played_app(app_id);
+        let stage = state.stage_of(played);
         Button::new("play")
             .primary()
-            .icon(IconName::Play)
-            .label("Jogar")
-            .on_click(move |_, window, cx| {
-                window.close_dialog(cx);
-                play_on_steam(app_id, &name, window, cx);
-            })
+            .icon(stage.icon())
+            .label(stage.label())
+            .disabled(stage.is_waiting())
+            .on_click(move |_, window, cx| playing::toggle(played, window, cx))
     } else {
         Button::new("install")
             .icon(IconName::Download)
@@ -444,7 +442,10 @@ fn download(game: &PlatformGame, state: &AppState) -> Option<Button> {
         .icon(offer.icon())
         .label(offer.label())
         .on_click(move |_, window, cx| {
-            window.close_dialog(cx);
+            // The button of a game that is here follows it, so it stays on screen.
+            if !matches!(offer, Offer::Play(..)) {
+                window.close_dialog(cx);
+            }
             offer.act(&game, window, cx);
         });
     Some(button)

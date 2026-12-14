@@ -17,7 +17,8 @@ use crate::{
     format,
     nav::Route,
     owned,
-    state::{AppState, play},
+    playing::Played,
+    state::AppState,
     theme::{self, TypeScale as _, color},
     views::tiles,
     widgets::{
@@ -192,8 +193,9 @@ impl Render for Banner {
             .previous
             .filter(|previous| *previous != self.current)
             .and_then(|previous| slides.get(previous))
-            .map(|slide| layer(slide, width, height, cx));
-        let front = layer(slide, width, height, cx);
+            .map(|slide| layer(slide, None, width, height, cx));
+        let button = resume_button(slide, cx).map(IntoElement::into_any_element);
+        let front = layer(slide, button, width, height, cx);
         let front = if below.is_some() {
             front
                 .with_animation(
@@ -271,7 +273,7 @@ fn resume(state: &AppState) -> Option<Slide> {
         kind: SlideKind::Resume {
             minutes,
             last,
-            running: (state.journal.running.get(&game.id)).map(|running| running.started_at),
+            running: state.playing_since(game.id),
         },
     })
 }
@@ -307,8 +309,15 @@ fn others(state: &AppState, resumed: Option<i64>) -> Vec<Slide> {
     finished.into_iter().collect()
 }
 
-/// A slide: the art of the game with its title and details over it.
-fn layer(slide: &Slide, width: Pixels, height: Pixels, cx: &mut App) -> Div {
+/// A slide: the art of the game with its title and details over it. Only the one in front has its
+/// `button`: behind it, the button would still take the clicks without being seen.
+fn layer(
+    slide: &Slide,
+    button: Option<AnyElement>,
+    width: Pixels,
+    height: Pixels,
+    cx: &mut App,
+) -> Div {
     let dark = color(theme::SURFACE);
     let art = match backdrop(&slide.game.data, cx) {
         // Banners come in many proportions. When the height is not enough for the art to fill the
@@ -446,7 +455,7 @@ fn layer(slide: &Slide, width: Pixels, height: Pixels, cx: &mut App) -> Div {
                 .child(game.title.clone()),
         )
         .child(details)
-        .children(resume_button(slide));
+        .children(button);
 
     div()
         .absolute()
@@ -459,20 +468,17 @@ fn layer(slide: &Slide, width: Pixels, height: Pixels, cx: &mut App) -> Div {
         .child(heading)
 }
 
-/// "Jogar", on the game last played, when it is not running already.
-fn resume_button(slide: &Slide) -> Option<impl IntoElement + use<>> {
-    let SlideKind::Resume { running: None, .. } = slide.kind else {
+/// "Jogar", on the game last played, or what stops it while it runs.
+fn resume_button(slide: &Slide, cx: &App) -> Option<impl IntoElement + use<>> {
+    let SlideKind::Resume { .. } = slide.kind else {
         return None;
     };
-    let id = slide.game.id;
     Some(
-        div()
+        h_flex()
             .pt_2()
             // A click here must not open the game behind.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(play_button("resume", move |window, cx| {
-                play(id, window, cx)
-            })),
+            .child(play_button("resume", Played::Game(slide.game.id), cx)),
     )
 }
 

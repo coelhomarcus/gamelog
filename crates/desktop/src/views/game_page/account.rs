@@ -23,7 +23,7 @@ use crate::{
     api::Subject,
     format,
     shell::page_width,
-    state::{AppState, Presentation, add_to_catalogue, play_on_steam, set_hidden},
+    state::{AppState, Presentation, add_to_catalogue, set_hidden},
     theme::{self, TypeScale as _, color},
     views::{
         finished_form::FinishedForm, friends, link::LinkDialog, sources::Sources,
@@ -279,12 +279,9 @@ fn launch(game: &PlatformGame, cx: &App) -> Option<AnyElement> {
     let sources = Sources::of_account(game, state);
     let installed = steam_app(game).and_then(|app| Some((app, state.installed.get(&app)?)));
     let Some((app_id, installed)) = installed else {
-        return sources.buttons();
+        return sources.buttons(cx);
     };
-    let name = game.name.clone();
-    let play = play_button("play", move |window, cx| {
-        play_on_steam(app_id, &name, window, cx);
-    });
+    let play = play_button("play", state.played_app(app_id), cx);
     Some(
         v_flex()
             .gap_1p5()

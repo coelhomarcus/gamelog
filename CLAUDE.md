@@ -50,6 +50,7 @@ crates/
                          file with resume, `unpack.rs` its archive and the program in it.
     src/nav.rs           The pages, the tab each one belongs to and the history of the arrows.
     src/owned.rs         The library: what this computer starts and what its PC accounts can install.
+    src/playing.rs       Where each game stands, from "Jogar" to "Parar de jogar" and its end.
     src/shell.rs         The window: tabs at the top, sidebar, page and the bar at the foot.
     src/sessions.rs      Play sessions, measured from the processes of the games.
     src/shortcut.rs      Windows shortcuts: those put on the desktop, and those the user chose.
@@ -129,6 +130,8 @@ primary colour.
 . Play sessions are measured by the desktop while a game's processes run, however it was started,
    and written to `play_sessions` without asking. They never touch `finished_entries` or the status
    of a game: when a game starts, the desktop only offers to move it to "Jogando".
+. "Parar de jogar" asks the windows of the game to close. Ending its processes loses what was not
+   saved, so it is only offered when the game stays open, and only done when the user accepts.
 
 ## Database
 

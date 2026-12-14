@@ -21,6 +21,7 @@ use crate::{
     format,
     images::{self, ImageSize, Picture},
     nav::Route,
+    playing::{self, Played, Stage},
     state::{AppState, notify_error},
     systems,
     theme::{self, TypeScale as _, color},
@@ -1020,12 +1021,23 @@ fn sized_icon_button(button: Button, side: f32) -> Button {
     button.size(px(side)).p_0()
 }
 
-/// "Jogar": the one green button, so that starting a game stands apart from everything else. The
-/// click stops here, for a button that sits on a card that opens something else.
-pub fn play_button(
-    id: impl Into<ElementId>,
-    on_click: impl Fn(&mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
+/// "Jogar": the one green button, so that starting a game stands apart from everything else. From
+/// the click on it turns blue and follows the game: it is opening, it can be stopped, it is closing.
+/// The click stops here, for a button that sits on a card that opens something else.
+pub fn play_button(id: impl Into<ElementId>, game: Played, cx: &App) -> Stateful<Div> {
+    play_face(id, game, cx).h(theme::CONTROL_HEIGHT).px_4()
+}
+
+/// [`play_button`] for a card or a line of a list.
+pub fn play_button_small(id: impl Into<ElementId>, game: Played, cx: &App) -> Stateful<Div> {
+    play_face(id, game, cx)
+        .h(theme::CONTROL_HEIGHT_SM)
+        .px_2p5()
+        .text_sm()
+}
+
+fn play_face(id: impl Into<ElementId>, game: Played, cx: &App) -> Stateful<Div> {
+    let stage = AppState::get(cx).stage_of(game);
     let gradient = |start, end| {
         linear_gradient(
             90.,
@@ -1033,23 +1045,47 @@ pub fn play_button(
             linear_color_stop(color(end), 1.),
         )
     };
+    let (resting, hovered) = match stage {
+        Stage::Idle => (
+            gradient(theme::PLAY_START, theme::PLAY_END),
+            gradient(theme::PLAY_START_HOVER, theme::PLAY_END_HOVER),
+        ),
+        Stage::Running => (
+            gradient(theme::PLAYING_START, theme::PLAYING_END),
+            gradient(theme::PLAYING_START_HOVER, theme::PLAYING_END_HOVER),
+        ),
+        Stage::Starting | Stage::Closing => {
+            let waiting = gradient(theme::PLAYING_START, theme::PLAYING_END);
+            (waiting, waiting)
+        }
+    };
+    let icon = Icon::new(stage.icon()).size_4();
+    let icon = if stage.is_waiting() {
+        icon.with_animation(
+            "waiting",
+            Animation::new(REFRESH_TURN).repeat(),
+            |icon, delta| icon.transform(Transformation::rotate(percentage(delta))),
+        )
+        .into_any_element()
+    } else {
+        icon.into_any_element()
+    };
     h_flex()
         .id(id)
         .flex_none()
-        .h(theme::CONTROL_HEIGHT)
-        .px_4()
         .gap_2()
         .justify_center()
         .rounded(theme::RADIUS)
-        .bg(gradient(theme::PLAY_START, theme::PLAY_END))
-        .hover(|this| this.bg(gradient(theme::PLAY_START_HOVER, theme::PLAY_END_HOVER)))
+        .bg(resting)
+        .hover(|this| this.bg(hovered))
         .text_color(white())
         .font_weight(FontWeight::SEMIBOLD)
-        .cursor_pointer()
+        .when(stage.is_waiting(), |this| this.opacity(0.8))
+        .when(!stage.is_waiting(), |this| this.cursor_pointer())
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
-            on_click(window, cx);
+            playing::toggle(game, window, cx);
         })
-        .child(Icon::new(IconName::Play).size_4())
-        .child("Jogar")
+        .child(icon)
+        .child(stage.label())
 }

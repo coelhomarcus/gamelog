@@ -19,15 +19,16 @@ use crate::{
     launcher::Installed,
     nav::{Route, Tab},
     owned,
+    playing::Played,
     shell::page_width,
-    state::{AppState, play, play_on_steam},
+    state::AppState,
     theme::{self, TypeScale as _, color},
     views::{
         add_game::found_game, game_form::GameForm, tile_menu::TileMenu, wish_dialog, wishlist::Wish,
     },
     widgets::{
-        Shape, artwork, discount_badge, installed_badge, placeholder, play_button, rating_badge,
-        stars, status_badge, system_tag, tag,
+        Shape, artwork, discount_badge, installed_badge, placeholder, play_button_small,
+        rating_badge, stars, status_badge, system_tag, tag,
     },
 };
 
@@ -49,23 +50,6 @@ pub enum Opens {
     Found(Box<SearchResult>),
     /// A game of a store that is in none of the accounts.
     Store(Box<StoreItem>),
-}
-
-/// What the button "Jogar" of a tile starts.
-#[derive(Clone)]
-pub enum Play {
-    Game(i64),
-    /// An app Steam has installed that is not in the catalogue.
-    Steam(i64, String),
-}
-
-impl Play {
-    fn start(&self, window: &mut Window, cx: &mut App) {
-        match self {
-            Self::Game(id) => play(*id, window, cx),
-            Self::Steam(app, name) => play_on_steam(*app, name, window, cx),
-        }
-    }
 }
 
 impl Opens {
@@ -105,7 +89,7 @@ pub struct Tile {
     /// What a right click offers.
     menu: TileMenu,
     /// A button to start it, where starting it is what the screen is for.
-    play: Option<Play>,
+    play: Option<Played>,
 }
 
 #[derive(Clone)]
@@ -352,7 +336,7 @@ impl Tile {
             last_played: state.last_played(game.id),
         };
         Self {
-            play: Some(Play::Game(game.id)),
+            play: Some(Played::Game(game.id)),
             ..Self::new(
                 ("game", game.id as u64).into(),
                 game,
@@ -379,7 +363,7 @@ impl Tile {
                 last_played: installed.last_played.or(game.last_played_at),
             },
             menu: TileMenu::account(game.platform, game.external_id.clone(), game.game_id),
-            play: Some(Play::Steam(installed.app_id, game.name.clone())),
+            play: Some(Played::App(installed.app_id)),
         }
     }
 
@@ -736,9 +720,10 @@ fn line(tiles: Vec<Tile>, window: &Window, cx: &mut App) -> Div {
 
 fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
     let menu = tile.menu.clone();
-    let play = tile.play.clone();
+    let play = tile.play;
     // The button says it already.
     let installed = is_installed(&tile, cx) && play.is_none();
+    let play = play.map(|game| play_button_small("play", game, cx));
     let image = artwork(
         &tile.title,
         tile.cover_url.as_deref(),
@@ -779,13 +764,7 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
                 .children(
                     installed.then(|| installed_badge("installed").absolute().top_2().right_2()),
                 )
-                .children(play.map(|play| {
-                    div()
-                        .absolute()
-                        .bottom_2()
-                        .right_2()
-                        .child(start_button(play))
-                }))
+                .children(play.map(|play| div().absolute().bottom_2().right_2().child(play)))
                 // Drawn over the image, so it does not change size when the outline shows up.
                 .child(
                     div()
@@ -870,13 +849,6 @@ fn caption(line: Div, details: Details, system: Option<String>) -> Div {
     }
 }
 
-fn start_button(play: Play) -> Stateful<Div> {
-    play_button("play", move |window, cx| play.start(window, cx))
-        .h(theme::CONTROL_HEIGHT_SM)
-        .px_2p5()
-        .text_sm()
-}
-
 fn local_day(moment: DateTime<Utc>) -> NaiveDate {
     moment.with_timezone(&Local).date_naive()
 }
@@ -949,7 +921,7 @@ fn list_heading(details: &Details) -> impl IntoElement + use<> {
 
 fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
     let menu = tile.menu.clone();
-    let play = tile.play.clone();
+    let play = tile.play;
     let installed = is_installed(&tile, cx) && play.is_none();
     let cell = || {
         h_flex()
@@ -962,6 +934,7 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
         Shape::Portrait => LIST_COVER,
         other => other.row_width(),
     };
+    let play = play.map(|game| play_button_small("play", game, cx));
     let image = artwork(
         &tile.title,
         tile.cover_url.as_deref(),
@@ -1044,7 +1017,7 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
             Details::Installed { size, last_played } => this
                 .child(cell().children(size.map(format::bytes)))
                 .child(cell().children(last_played.map(|date| format::date(local_day(date)))))
-                .child(cell().children(play.map(start_button))),
+                .child(cell().children(play)),
             Details::ForSale { price, release, .. } => this
                 .child(cell().children(price))
                 .child(cell().children(release)),

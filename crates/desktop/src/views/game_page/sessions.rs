@@ -24,7 +24,7 @@ const SHOWN: usize = 5;
 pub(super) fn sessions(game_id: i64, cx: &App) -> Option<impl IntoElement + use<>> {
     let state = AppState::get(cx);
     let sessions: Vec<PlaySession> = state.sessions_of(game_id).cloned().collect();
-    let running = state.journal.running.get(&game_id).copied();
+    let running = state.playing_since(game_id);
     if sessions.is_empty() && running.is_none() {
         return None;
     }
@@ -37,8 +37,8 @@ pub(super) fn sessions(game_id: i64, cx: &App) -> Option<impl IntoElement + use<
             format::count(count, "sessão", "sessões")
         ),
     };
-    let now = running.map(|running| {
-        let minutes = (Utc::now() - running.started_at).num_minutes();
+    let now = running.map(|since| {
+        let minutes = (Utc::now() - since).num_minutes();
         h_flex()
             .gap_2()
             .text_sm()
@@ -46,7 +46,7 @@ pub(super) fn sessions(game_id: i64, cx: &App) -> Option<impl IntoElement + use<
             .child(div().size_2().rounded_full().bg(color(theme::SUCCESS)))
             .child(format!(
                 "Jogando agora, desde {} ({})",
-                time(running.started_at),
+                time(since),
                 format::minutes(minutes)
             ))
     });

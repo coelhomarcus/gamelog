@@ -143,6 +143,11 @@ pub const PLAY_START: Tone = Tone(|_| 0x4cc730);
 pub const PLAY_END: Tone = Tone(|_| 0x1fa85b);
 pub const PLAY_START_HOVER: Tone = Tone(|_| 0x5cd63f);
 pub const PLAY_END_HOVER: Tone = Tone(|_| 0x28b968);
+/// The same button while the game opens, runs or closes: the blue Steam gives it.
+pub const PLAYING_START: Tone = Tone(|_| 0x2e9bf5);
+pub const PLAYING_END: Tone = Tone(|_| 0x1c5fd1);
+pub const PLAYING_START_HOVER: Tone = Tone(|_| 0x4aaeff);
+pub const PLAYING_END_HOVER: Tone = Tone(|_| 0x2a70e8);
 // PlayStation trophy grades, in the metals players know them by.
 pub const BRONZE: Tone = Tone(|_| 0xc4834f);
 pub const SILVER: Tone = Tone(|_| 0xb9c0c9);

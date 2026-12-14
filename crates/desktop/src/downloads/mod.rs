@@ -23,6 +23,7 @@ use crate::{
     api::{Api, runtime},
     config::{self, Config},
     launcher::{self, Run},
+    playing::{self, Played},
     shortcut,
     state::{AppState, Phase, in_main_window, notify_error, play},
     toast,
@@ -281,6 +282,17 @@ impl Downloads {
             .filter(|item| item.stage == Stage::Downloading)?;
         let left = item.size?.saturating_sub(item.received);
         left.checked_div(self.meter.speed())
+    }
+
+    /// The games that came, with the program that starts each.
+    pub fn programs(&self) -> impl Iterator<Item = (&Download, &PathBuf)> {
+        self.items.iter().filter_map(|item| match &item.stage {
+            Stage::Done {
+                outcome: Outcome::Program(program),
+                ..
+            } if item.kind == StoreFileKind::Game => Some((item, program)),
+            _ => None,
+        })
     }
 
     /// The folder of the game `path` is in, if it came from here.
@@ -857,11 +869,21 @@ pub fn play_download(file: StoreFileId, window: &mut Window, cx: &mut App) {
         ..
     } = &item.stage
     {
-        start_program(program.clone(), item.game.clone(), window, cx);
+        start_program(file, program.clone(), item.game.clone(), window, cx);
     }
 }
 
-fn start_program(program: PathBuf, name: String, window: &mut Window, cx: &mut App) {
+fn start_program(
+    file: StoreFileId,
+    program: PathBuf,
+    name: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let played = Played::Download(file);
+    if !playing::opening(played, cx) {
+        return;
+    }
     let run = Run {
         program,
         ..Run::default()
@@ -874,8 +896,12 @@ fn start_program(program: PathBuf, name: String, window: &mut Window, cx: &mut A
                 .map_err(std::io::Error::other)
                 .and_then(|started| started);
             cx.update(|window, cx| match started {
-                Ok(_) => toast::success(format!("Abrindo {name}"), window, cx),
+                Ok(pid) => {
+                    AppState::global(cx).update(cx, |state, _| state.launched(played, pid));
+                    toast::success(format!("Abrindo {name}"), window, cx);
+                }
                 Err(error) => {
+                    playing::failed(played, cx);
                     let message = format!("Não foi possível abrir {name}: {error}");
                     notify_error(message, window, cx);
                 }

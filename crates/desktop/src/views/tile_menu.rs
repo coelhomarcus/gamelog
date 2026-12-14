@@ -7,7 +7,8 @@ use uroboros_shared::{AddPlatformGame, GameStatus, Platform};
 
 use crate::{
     format,
-    state::{AppState, add_to_catalogue, change, play, play_on_steam, set_hidden},
+    playing::{self, Played},
+    state::{AppState, add_to_catalogue, change, set_hidden},
     views::sources::Sources,
 };
 
@@ -72,41 +73,23 @@ impl TileMenu {
         });
 
         let mut menu = menu.min_w(px(200.));
-        // The Steam app the tile stands for, through the catalogue or straight from the account.
-        let steam = game
-            .as_ref()
-            .and_then(|game| Some((state.steam_app_of(game.id)?, game.data.title.clone())))
-            .or_else(|| {
-                let account = account.as_ref().filter(|a| a.platform == Platform::Steam)?;
-                Some((account.external_id.parse().ok()?, account.name.clone()))
-            });
+        // What the tile starts: the game, or the Steam app of an account that is not in the catalogue.
+        let played = match (&game, &account) {
+            (Some(game), _) => state.can_play(game.id).then_some(Played::Game(game.id)),
+            (None, Some(account)) if account.platform == Platform::Steam => {
+                (account.external_id.parse().ok())
+                    .filter(|app| state.installed.contains_key(app))
+                    .map(Played::App)
+            }
+            (None, _) => None,
+        };
         let sources = match (&game, &account) {
             (Some(game), _) => Some(Sources::of_game(game, state)),
             (None, Some(account)) => Some(Sources::of_account(account, state)),
             (None, None) => None,
         };
-        if let Some(id) = game
-            .as_ref()
-            .map(|game| game.id)
-            .filter(|id| state.can_play(*id))
-        {
-            menu = menu
-                .item(
-                    PopupMenuItem::new("Jogar")
-                        .icon(IconName::Play)
-                        .on_click(move |_, window, cx| play(id, window, cx)),
-                )
-                .separator();
-        } else if let Some((app_id, name)) =
-            steam.filter(|(app, _)| state.installed.contains_key(app))
-        {
-            menu = menu
-                .item(
-                    PopupMenuItem::new("Jogar")
-                        .icon(IconName::Play)
-                        .on_click(move |_, window, cx| play_on_steam(app_id, &name, window, cx)),
-                )
-                .separator();
+        if let Some(played) = played {
+            menu = menu.item(playing::menu_item(played, state)).separator();
         } else if let Some(sources) = sources {
             menu = sources.add_to(menu);
         }

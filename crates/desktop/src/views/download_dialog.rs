@@ -20,6 +20,7 @@ use crate::{
     downloads::{self, Download, Stage, disk},
     format,
     nav::Route,
+    playing::{self, Played},
     state::{AppState, submit},
     theme::{self, color},
     toast,
@@ -287,8 +288,8 @@ pub enum Offer {
     Choose,
     /// It is being downloaded or waits for it: in a word, how that is going.
     Follow(String),
-    /// Its program is here.
-    Play(StoreFileId),
+    /// Its program is here: starts it, or stops it while it runs.
+    Play(Played, playing::Stage),
     /// It is here, but nothing in it starts by itself.
     Open,
 }
@@ -305,7 +306,10 @@ impl Offer {
             Stage::Done {
                 outcome: downloads::Outcome::Program(_),
                 ..
-            } => Self::Play(item.file),
+            } => {
+                let played = state.played_download(item);
+                Self::Play(played, state.stage_of(played))
+            }
             Stage::Done { .. } => Self::Open,
             _ => Self::Follow(progress(item)),
         })
@@ -315,14 +319,14 @@ impl Offer {
         match self {
             Self::Choose => "Baixar".into(),
             Self::Follow(progress) => progress.clone(),
-            Self::Play(_) => "Jogar".into(),
+            Self::Play(_, stage) => stage.label().into(),
             Self::Open => "Ver download".into(),
         }
     }
 
     pub fn icon(&self) -> IconName {
         match self {
-            Self::Play(_) => IconName::Play,
+            Self::Play(_, stage) => stage.icon(),
             Self::Choose | Self::Follow(_) | Self::Open => IconName::Download,
         }
     }
@@ -330,7 +334,7 @@ impl Offer {
     pub fn act(&self, game: &PlatformGame, window: &mut Window, cx: &mut App) {
         match self {
             Self::Choose => DownloadDialog::open(game.clone(), window, cx),
-            Self::Play(file) => downloads::play_download(*file, window, cx),
+            Self::Play(played, _) => playing::toggle(*played, window, cx),
             Self::Follow(_) | Self::Open => AppState::navigate(Route::Downloads, cx),
         }
     }

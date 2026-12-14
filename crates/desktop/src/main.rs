@@ -13,6 +13,7 @@ mod instance;
 mod launcher;
 mod nav;
 mod owned;
+mod playing;
 mod sessions;
 mod shell;
 mod shortcut;

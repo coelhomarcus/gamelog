@@ -21,6 +21,7 @@ use crate::{
     format,
     nav::{Owned, Route},
     owned::{self, Entry},
+    playing::{Played, Stage},
     state::{AppState, Phase},
     theme::{self, color},
     views::{game_form::text_input, tile_menu::TileMenu},
@@ -116,8 +117,14 @@ fn entry_line(index: usize, entry: &Entry, cx: &mut App) -> AnyElement {
     let owned = entry.owned;
     let route = Route::Owned(owned);
     let active = state.route == route;
+    let played = match owned {
+        Owned::Game(id) => Some(Played::Game(id)),
+        Owned::Steam(app) => Some(Played::App(app)),
+        Owned::Jast(_) => None,
+    };
+    let is_running = played.is_some_and(|played| state.stage_of(played) == Stage::Running);
     let since = match owned {
-        Owned::Game(id) => (state.journal.running.get(&id)).map(|running| running.started_at),
+        Owned::Game(id) => state.playing_since(id),
         Owned::Steam(_) | Owned::Jast(_) => None,
     };
     let image = artwork(
@@ -138,9 +145,7 @@ fn entry_line(index: usize, entry: &Entry, cx: &mut App) -> AnyElement {
         .when(!active && !entry.is_installed, |this| {
             this.text_color(color(theme::MUTED))
         })
-        .when(since.is_some(), |this| {
-            this.text_color(color(theme::SUCCESS))
-        })
+        .when(is_running, |this| this.text_color(color(theme::SUCCESS)))
         .on_click(move |_, _, cx| AppState::navigate(route, cx))
         .child(image)
         .child(

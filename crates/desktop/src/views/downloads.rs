@@ -539,9 +539,7 @@ fn done_row(index: usize, item: &Download, cx: &mut App) -> AnyElement {
     }
     let has_program = matches!(outcome, Outcome::Program(_));
     if is_game && (can_play || has_program) {
-        let play = play_button(("play", index), move |window, cx| {
-            downloads::play_download(file, window, cx);
-        });
+        let play = play_button(("play", index), state.played_download(item), cx);
         actions.push(play.into_any_element());
     } else if is_game
         && !has_program

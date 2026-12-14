@@ -1,7 +1,7 @@
 //! The in-memory copy of the library and the actions shared by every screen.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     env,
     path::PathBuf,
     time::{Duration, Instant},
@@ -31,7 +31,8 @@ use crate::{
     launcher::{self, Installed, InstalledGames, Run, Start},
     nav::{History, Owned, Route, Tab},
     owned::{self, Resolved},
-    sessions::{self, Found, Journal, Watch},
+    playing::{self, Played, Playing},
+    sessions::{self, Found, Journal, Launched, Watch},
     shortcut, theme, toast,
 };
 
@@ -39,6 +40,8 @@ use crate::{
 const FRIENDS_INTERVAL: Duration = Duration::from_secs(60);
 /// How often the Steam libraries are read again, to see games installed or removed meanwhile.
 const INSTALLED_INTERVAL: Duration = Duration::from_secs(30);
+/// How often it is asked whether the processes are due another look.
+const SESSIONS_TICK: Duration = Duration::from_millis(500);
 /// The shelves of a store are asked for again after this, when its page is opened. The backend
 /// keeps them for as long.
 const SHELVES_LIFETIME: Duration = Duration::from_secs(30 * 60);
@@ -165,8 +168,12 @@ pub struct AppState {
     /// The games running now and the sessions the server has not taken yet.
     pub journal: Journal,
     pub downloads: Downloads,
+    /// The games that are opening, running or closing now, for their buttons.
+    pub playing: Playing,
     /// Processes Uroboros started, by game, so that games with no folder to watch are found too.
-    launched: Vec<(i64, u32)>,
+    launched: Vec<(Played, Launched)>,
+    /// When the journal was last written down.
+    journal_kept: Instant,
     sending_sessions: bool,
     /// A game to start once the library and the Steam games are read, for a shortcut that opened
     /// the app.
@@ -211,7 +218,9 @@ impl AppState {
             installed: InstalledGames::new(),
             journal: Journal::load(),
             downloads: Downloads::load(),
+            playing: Playing::default(),
             launched: Vec::new(),
+            journal_kept: Instant::now(),
             sending_sessions: false,
             pending_play: None,
             installed_read: false,
@@ -254,7 +263,9 @@ impl AppState {
             installed: InstalledGames::new(),
             journal: Journal::default(),
             downloads: Downloads::default(),
+            playing: Playing::default(),
             launched: Vec::new(),
+            journal_kept: Instant::now(),
             sending_sessions: false,
             pending_play: None,
             installed_read: false,
@@ -861,62 +872,101 @@ impl AppState {
 
     fn watch_sessions(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
+            let mut looked: Option<Instant> = None;
             loop {
-                let Ok(watch) = this.update(cx, |this, _| this.watched()) else {
+                // Asked again at each tick, so that a click on "Jogar" is followed at once.
+                let Ok(watch) = this.update(cx, |this, _| {
+                    let is_due = looked.is_none_or(|at| at.elapsed() >= this.playing.pause());
+                    (is_due && this.knows_games()).then(|| this.watched())
+                }) else {
                     return;
                 };
-                let Ok(found) = runtime()
-                    .spawn_blocking(move || sessions::running(&watch))
-                    .await
-                else {
-                    return;
-                };
-                if this.update(cx, |this, cx| this.saw(found, cx)).is_err() {
-                    return;
+                if let Some(watch) = watch {
+                    let Ok(found) = runtime()
+                        .spawn_blocking(move || sessions::running(&watch))
+                        .await
+                    else {
+                        return;
+                    };
+                    if this.update(cx, |this, cx| this.saw(found, cx)).is_err() {
+                        return;
+                    }
+                    looked = Some(Instant::now());
                 }
-                cx.background_executor().timer(sessions::POLL).await;
+                cx.background_executor().timer(SESSIONS_TICK).await;
             }
         })
         .detach();
     }
 
+    /// The catalogue and what Steam has installed were both read. Until then every game would look
+    /// closed, and the sessions kept from before the app opened would end.
+    fn knows_games(&self) -> bool {
+        self.phase == Phase::Ready && self.installed_read
+    }
+
     /// Where the processes of the games this computer can start come from.
-    fn watched(&self) -> Watch {
+    pub fn watched(&self) -> Watch {
         let mut watch = Watch {
-            pids: self.launched.clone(),
+            launched: self.launched.clone(),
             ..Watch::default()
         };
+        let mut catalogued = HashSet::new();
         for game in &self.library.games {
+            let played = Played::Game(game.id);
             match self.launch_path(game.id) {
                 Some(path) if launcher::is_program(path) && !launcher::is_shortcut(path) => {
-                    watch.program(game.id, path);
+                    watch.program(played, path);
                     // Ours, so every process in it is the game, wherever the user keeps it.
                     if let Some(dir) = self.downloads.folder_with(path) {
-                        watch.dirs.push((game.id, dir.clone()));
+                        watch.dirs.push((played, dir.clone()));
                     }
                 }
                 Some(path) if launcher::is_shortcut(path) => {
-                    watch.shortcuts.push((game.id, path.clone()));
+                    watch.shortcuts.push((played, path.clone()));
                 }
                 // The file of an emulator: only what Uroboros starts for it.
                 Some(_) => {}
                 None => {
                     if let Some(installed) = self.installed_of(game.id) {
-                        watch.dirs.push((game.id, installed.dir.clone()));
+                        catalogued.insert(installed.app_id);
+                        watch.dirs.push((played, installed.dir.clone()));
                     }
                 }
+            }
+        }
+        // Out of the catalogue there is no session to measure, but there is a button to follow.
+        let apps = (self.installed.values()).filter(|app| !catalogued.contains(&app.app_id));
+        (watch.dirs).extend(apps.map(|app| (Played::App(app.app_id), app.dir.clone())));
+        for (item, program) in self.downloads.programs() {
+            let played = self.played_download(item);
+            if matches!(played, Played::Download(_)) {
+                watch.program(played, program);
+                watch.dirs.push((played, item.dir.clone()));
             }
         }
         watch
     }
 
     fn saw(&mut self, found: Found, cx: &mut Context<Self>) {
-        self.launched = found.pids;
+        self.launched = found.launched;
+        let running: HashSet<Played> = found.processes.iter().map(|(game, _)| *game).collect();
+        if self.playing.saw(&running, Instant::now()) {
+            cx.notify();
+        }
+        let games = running.iter().filter_map(|game| match game {
+            Played::Game(id) => Some(*id),
+            Played::App(_) | Played::Download(_) => None,
+        });
         let before = self.journal.clone();
-        let started = self.journal.saw(&found.games, Utc::now());
-        if self.journal == before {
+        let started = self.journal.saw(&games.collect(), Utc::now());
+        let same_games = before.running.keys().eq(self.journal.running.keys());
+        let is_news = !same_games || before.unsent != self.journal.unsent;
+        // Every look moves the end of what runs, which is not worth a write and a redraw each time.
+        if !is_news && (self.journal == before || self.journal_kept.elapsed() < sessions::KEEP) {
             return;
         }
+        self.journal_kept = Instant::now();
         // The sidebar counts the time of what runs.
         cx.notify();
         let journal = self.journal.clone();
@@ -984,7 +1034,7 @@ impl AppState {
     }
 
     fn play_pending(&mut self, cx: &mut Context<Self>) {
-        if self.phase != Phase::Ready || !self.installed_read {
+        if !self.knows_games() {
             return;
         }
         if let Some(game_id) = self.pending_play.take() {
@@ -993,8 +1043,12 @@ impl AppState {
     }
 
     /// Remembers a process Uroboros started for a game.
-    pub fn launched(&mut self, game_id: i64, pid: u32) {
-        self.launched.push((game_id, pid));
+    pub fn launched(&mut self, game: Played, pid: u32) {
+        let launched = Launched {
+            pid,
+            started_at: None,
+        };
+        self.launched.push((game, launched));
     }
 
     fn watch_friends(&mut self, cx: &mut Context<Self>) {
@@ -1445,12 +1499,6 @@ pub fn set_hidden(game: &PlatformGame, hidden: bool, window: &mut Window, cx: &m
     });
 }
 
-/// Starts a game through Steam, which first updates it if it has to.
-pub fn play_on_steam(app_id: i64, name: &str, window: &mut Window, cx: &mut App) {
-    cx.open_url(&launcher::play_url(app_id));
-    toast::success(format!("Abrindo {name} na Steam"), window, cx);
-}
-
 /// Starts a game of the catalogue the way [`AppState::start_of`] says, with what the user set.
 pub fn play(game_id: i64, window: &mut Window, cx: &mut App) {
     let state = AppState::get(cx);
@@ -1462,31 +1510,37 @@ pub fn play(game_id: i64, window: &mut Window, cx: &mut App) {
         .cloned()
         .unwrap_or_default();
     let extra = Some(launch.arguments.trim().to_owned()).filter(|extra| !extra.is_empty());
-    let run = match state.start_of(game_id) {
-        None => {
-            let problem = match launch.path.is_some() {
-                true => format!("Defina em Configurações o emulador que abre {name}."),
-                false => format!("{name} não tem como abrir neste computador."),
-            };
-            return notify_error(problem, window, cx);
-        }
-        Some(Start::Steam(installed)) => {
-            play_on_steam(installed.app_id, &name, window, cx);
+    let Some(start) = state.start_of(game_id) else {
+        let problem = match launch.path.is_some() {
+            true => format!("Defina em Configurações o emulador que abre {name}."),
+            false => format!("{name} não tem como abrir neste computador."),
+        };
+        return notify_error(problem, window, cx);
+    };
+    let played = Played::Game(game_id);
+    if !playing::opening(played, cx) {
+        return;
+    }
+    let run = match start {
+        Start::Steam(installed) => {
+            // Steam first updates it, if it has to.
+            cx.open_url(&launcher::play_url(installed.app_id));
+            toast::success(format!("Abrindo {name} na Steam"), window, cx);
             return leave_screen(&launch, window);
         }
         // Only the shell opens it, and it says nothing back when that fails.
-        Some(Start::Program(path)) if launcher::is_shortcut(&path) => {
+        Start::Program(path) if launcher::is_shortcut(&path) => {
             cx.open_with_system(&path);
             toast::success(format!("Abrindo {name}"), window, cx);
             return leave_screen(&launch, window);
         }
-        Some(Start::Program(path)) => Run {
+        Start::Program(path) => Run {
             program: path,
             arguments: extra,
             folder: launch.folder.clone(),
             as_admin: launch.as_admin,
         },
-        Some(Start::Emulated { emulator, file }) => {
+        Start::Emulated { emulator, file } => {
             let own = launcher::arguments(&emulator.arguments, &file);
             Run {
                 program: emulator.program,
@@ -1510,16 +1564,16 @@ pub fn play(game_id: i64, window: &mut Window, cx: &mut App) {
                 Ok(pid) => {
                     // No process to follow: the shell handed the program over to another one.
                     if pid != 0 {
-                        AppState::global(cx).update(cx, |state, _| state.launched(game_id, pid));
+                        AppState::global(cx).update(cx, |state, _| state.launched(played, pid));
                     }
                     toast::success(format!("Abrindo {name}"), window, cx);
                     leave_screen(&launch, window);
                 }
-                Err(error) => notify_error(
-                    format!("Não foi possível abrir {name}: {error}"),
-                    window,
-                    cx,
-                ),
+                Err(error) => {
+                    playing::failed(played, cx);
+                    let message = format!("Não foi possível abrir {name}: {error}");
+                    notify_error(message, window, cx);
+                }
             })
             .ok();
         })

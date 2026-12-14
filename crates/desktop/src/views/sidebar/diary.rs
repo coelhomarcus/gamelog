@@ -217,7 +217,7 @@ fn game_line(shelf: Shelf, game: &Game, cx: &mut App) -> AnyElement {
     let state = AppState::get(cx);
     let id = game.id;
     let active = state.route == Route::Game(id);
-    let since = (state.journal.running.get(&id)).map(|running| running.started_at);
+    let since = state.playing_since(id);
     let image = artwork(
         &game.data.title,
         game.data.cover_url.as_deref(),

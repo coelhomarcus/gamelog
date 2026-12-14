@@ -21,8 +21,9 @@ use crate::{
     edit::Edit,
     format,
     launcher::Start,
+    playing::Played,
     shell::page_width,
-    state::{AppState, Presentation, change, play},
+    state::{AppState, Presentation, change},
     theme::{self, TypeScale as _, color},
     views::{
         artwork_picker::ArtworkPicker, finished_form::FinishedForm, friends, game_form::GameForm,
@@ -322,7 +323,7 @@ fn launch(game: &Game, cx: &App) -> Option<AnyElement> {
             // What opens it is set in "Como abrir", and needs no reminder here.
             Start::Program(_) | Start::Emulated { .. } => vec![],
         };
-        let play = play_button("play", move |window, cx| play(id, window, cx)).w_full();
+        let play = play_button("play", Played::Game(id), cx).w_full();
         let details = (!details.is_empty()).then(|| {
             div()
                 .text_xs()
@@ -352,7 +353,7 @@ fn launch(game: &Game, cx: &App) -> Option<AnyElement> {
                 .into_any_element(),
         );
     }
-    sources.buttons()
+    sources.buttons(cx)
 }
 
 /// "Okami.iso", for a path.

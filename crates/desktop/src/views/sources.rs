@@ -16,7 +16,7 @@ use crate::{
     state::{AppState, install_on_steam},
     theme::{self, color},
     views::download_dialog::{DownloadDialog, Offer},
-    widgets::platform_icon,
+    widgets::{platform_icon, play_button},
 };
 
 /// Where a game can be brought from.
@@ -61,7 +61,7 @@ impl Sources {
     }
 
     /// What brings the game here. With two stores to choose from, one button that asks which.
-    pub fn buttons(self) -> Option<AnyElement> {
+    pub fn buttons(self, cx: &App) -> Option<AnyElement> {
         match self {
             Self {
                 steam: Some(steam),
@@ -96,11 +96,17 @@ impl Sources {
                 v_flex()
                     .gap_1p5()
                     .children(jast.map(|(game, offer)| {
-                        Button::new("download")
-                            .w_full()
-                            .icon(offer.icon())
-                            .label(offer.label())
-                            .on_click(move |_, window, cx| offer.act(&game, window, cx))
+                        match offer {
+                            Offer::Play(played, _) => play_button("download", played, cx)
+                                .w_full()
+                                .into_any_element(),
+                            _ => Button::new("download")
+                                .w_full()
+                                .icon(offer.icon())
+                                .label(offer.label())
+                                .on_click(move |_, window, cx| offer.act(&game, window, cx))
+                                .into_any_element(),
+                        }
                     }))
                     .children(steam.map(|steam| install(steam).w_full()))
                     .into_any_element(),

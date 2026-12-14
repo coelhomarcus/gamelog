@@ -37,6 +37,8 @@ pub enum Kind {
     Error,
     /// Something the app could do, which waits for the user to say yes.
     Offer,
+    /// An offer with something to lose.
+    Risk,
 }
 
 /// A button in a toast, such as "Desfazer". Clicking it also dismisses the toast.
@@ -91,6 +93,18 @@ pub fn offer(
     show(Kind::Offer, message.into(), Some(action), window, cx);
 }
 
+/// [`offer`] of something that may cost the user what they have not saved.
+pub fn offer_at_risk(
+    message: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    accept: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let action: Action = (label.into(), Rc::new(accept));
+    show(Kind::Risk, message.into(), Some(action), window, cx);
+}
+
 pub fn warning(message: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
     show(Kind::Warning, message.into(), None, window, cx);
 }
@@ -136,7 +150,7 @@ impl Toasts {
         }
         cx.notify();
         let shown_for = match kind {
-            Kind::Offer => OFFER_SHOWN_FOR,
+            Kind::Offer | Kind::Risk => OFFER_SHOWN_FOR,
             _ => SHOWN_FOR,
         };
         cx.spawn(async move |this, cx| {
@@ -170,7 +184,7 @@ impl Toasts {
         let group = SharedString::from(format!("toast-{id}"));
         let (icon, tint) = match toast.kind {
             Kind::Success => (IconName::CircleCheck, theme::SUCCESS),
-            Kind::Warning => (IconName::TriangleAlert, theme::GOLD),
+            Kind::Warning | Kind::Risk => (IconName::TriangleAlert, theme::GOLD),
             Kind::Error => (IconName::CircleX, theme::DANGER),
             Kind::Offer => (IconName::Play, theme::ACCENT),
         };
