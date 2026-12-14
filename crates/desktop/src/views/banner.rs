@@ -33,6 +33,9 @@ const MAX_HEIGHT: Pixels = px(340.);
 /// below does not move when they change.
 const RATIO: f32 = 3.1;
 const RADIUS: Pixels = px(14.);
+const BORDER: Pixels = px(1.);
+/// The art ends inside the border. Under it, the art would show past the curve of the corners.
+const ART_RADIUS: Pixels = px(13.);
 /// How long a slide stays when the pointer is not on it.
 const SHOWN_FOR: Duration = Duration::from_secs(7);
 const FADE: Duration = Duration::from_millis(600);
@@ -189,13 +192,14 @@ impl Render for Banner {
 
         let width = tiles::content_width(window);
         let height = (width / RATIO).clamp(MIN_HEIGHT, MAX_HEIGHT);
+        let art = size(width - BORDER * 2., height - BORDER * 2.);
         let below = self
             .previous
             .filter(|previous| *previous != self.current)
             .and_then(|previous| slides.get(previous))
-            .map(|slide| layer(slide, None, width, height, cx));
+            .map(|slide| layer(slide, None, art, cx));
         let button = resume_button(slide, cx).map(IntoElement::into_any_element);
-        let front = layer(slide, button, width, height, cx);
+        let front = layer(slide, button, art, cx);
         let front = if below.is_some() {
             front
                 .with_animation(
@@ -311,20 +315,17 @@ fn others(state: &AppState, resumed: Option<i64>) -> Vec<Slide> {
 
 /// A slide: the art of the game with its title and details over it. Only the one in front has its
 /// `button`: behind it, the button would still take the clicks without being seen.
-fn layer(
-    slide: &Slide,
-    button: Option<AnyElement>,
-    width: Pixels,
-    height: Pixels,
-    cx: &mut App,
-) -> Div {
+fn layer(slide: &Slide, button: Option<AnyElement>, space: Size<Pixels>, cx: &mut App) -> Div {
+    let Size { width, height } = space;
     let dark = color(theme::SURFACE);
     let art = match backdrop(&slide.game.data, cx) {
         // Banners come in many proportions. When the height is not enough for the art to fill the
         // width it takes only part of it, instead of being cropped to a strip.
         Some(Backdrop::Banner(image)) => {
-            let art_width = (height * aspect_ratio(&image)).min(width);
-            let fills = art_width >= width;
+            let art_width = height * aspect_ratio(&image);
+            // Art that stops inside the corner would leave it square, so it is stretched to the end.
+            let fills = art_width > width - ART_RADIUS;
+            let art_width = if fills { width } else { art_width };
             let art = div()
                 .absolute()
                 .top_0()
@@ -334,8 +335,8 @@ fn layer(
                 .child(
                     img(image)
                         .size_full()
-                        .when(!fills, |this| this.rounded_r(RADIUS))
-                        .when(fills, |this| this.rounded(RADIUS))
+                        .when(!fills, |this| this.rounded_r(ART_RADIUS))
+                        .when(fills, |this| this.rounded(ART_RADIUS))
                         .object_fit(ObjectFit::Cover),
                 )
                 // Melts the edge of the art into the side that has the text.
@@ -343,7 +344,7 @@ fn layer(
                     div()
                         .absolute()
                         .inset_0()
-                        .when(fills, |this| this.rounded_l(RADIUS))
+                        .when(fills, |this| this.rounded_l(ART_RADIUS))
                         .bg(linear_gradient(
                             90.,
                             linear_color_stop(dark, 0.),
@@ -359,14 +360,14 @@ fn layer(
                 .child(
                     img(image)
                         .size_full()
-                        .rounded(RADIUS)
+                        .rounded(ART_RADIUS)
                         .object_fit(ObjectFit::Cover),
                 )
                 .child(
                     div()
                         .absolute()
                         .inset_0()
-                        .rounded(RADIUS)
+                        .rounded(ART_RADIUS)
                         .bg(linear_gradient(
                             90.,
                             linear_color_stop(dark.opacity(0.9), 0.),
@@ -378,7 +379,7 @@ fn layer(
             div()
                 .absolute()
                 .inset_0()
-                .child(placeholder().size_full().rounded(RADIUS)),
+                .child(placeholder().size_full().rounded(ART_RADIUS)),
         ),
         None => None,
     };
@@ -459,8 +460,8 @@ fn layer(
 
     div()
         .absolute()
-        .inset_0()
-        .rounded(RADIUS)
+        .inset(BORDER)
+        .rounded(ART_RADIUS)
         .map(|this| match art {
             Some(art) => this.bg(dark).child(art),
             None => this.bg(no_art()),
