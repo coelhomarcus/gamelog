@@ -359,12 +359,13 @@ impl Tile {
         }
     }
 
-    /// A game Steam has installed that the account has and the catalogue has not.
+    /// A game Steam has installed that the account has and the catalogue has not. It takes the
+    /// shape of those of the catalogue, which it stands among.
     pub fn installed_app(game: &PlatformGame, installed: &Installed) -> Self {
         Self {
             key: SharedString::from(format!("app-{}", installed.app_id)).into(),
             opens: Opens::Wish(Box::new(game.clone())),
-            shape: Shape::of(game.platform),
+            shape: Shape::Portrait,
             title: game.name.clone(),
             developer: None,
             cover_url: game.cover().map(str::to_owned),

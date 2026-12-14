@@ -191,7 +191,7 @@ impl WishDialog {
         };
         let width = match shape {
             Shape::Wide | Shape::Capsule => column,
-            Shape::Square | Shape::Portrait => px(150.),
+            Shape::Square | Shape::Portrait | Shape::Tall => px(150.),
         };
         let image = artwork(self.shown.name(), image_url, explicit, shape, width, cx);
         let text = |value: String| div().child(value).into_any_element();

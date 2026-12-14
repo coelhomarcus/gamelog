@@ -31,9 +31,10 @@ use crate::{
 /// shape of what it shows instead of cropping everything into one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shape {
-    /// Box art, used by the catalogue and by every account but PlayStation. 3:4, like the
-    /// covers of IGDB.
+    /// Box art, used by the catalogue and by VNDB. 3:4, like the covers of IGDB.
     Portrait,
+    /// The box art of Steam and JAST Store, 600×900.
+    Tall,
     /// PlayStation.
     Square,
     /// The banners of the Steam store.
@@ -47,7 +48,8 @@ impl Shape {
     pub fn of(platform: Platform) -> Self {
         match platform {
             Platform::Playstation => Self::Square,
-            Platform::Steam | Platform::Vndb | Platform::Jast => Self::Portrait,
+            Platform::Steam | Platform::Jast => Self::Tall,
+            Platform::Vndb => Self::Portrait,
         }
     }
 
@@ -70,6 +72,7 @@ impl Shape {
     pub fn height(self, width: Pixels) -> Pixels {
         match self {
             Self::Portrait => width * (4. / 3.),
+            Self::Tall => width * 1.5,
             Self::Square => width,
             Self::Wide => width * (215. / 460.),
             Self::Capsule => width * (353. / 616.),
@@ -79,7 +82,7 @@ impl Shape {
     /// Width of a thumbnail in a list. The shapes get about the same height.
     pub fn row_width(self) -> Pixels {
         match self {
-            Self::Portrait => px(32.),
+            Self::Portrait | Self::Tall => px(32.),
             Self::Square => px(46.),
             Self::Wide => px(98.),
             Self::Capsule => px(80.),
@@ -89,7 +92,7 @@ impl Shape {
     /// Narrowest a card of this shape gets in a grid.
     pub fn min_card_width(self) -> Pixels {
         match self {
-            Self::Portrait => px(152.),
+            Self::Portrait | Self::Tall => px(152.),
             Self::Square => px(184.),
             Self::Wide => px(220.),
             Self::Capsule => px(220.),
