@@ -24,14 +24,16 @@ this computer: no account, no server, no cloud.
 
 The tab at the top decides what the sidebar lists:
 
-- **Biblioteca**: every game by shelf (playing, backlog, paused, finished, dropped), what this
-  computer can start now, from Steam, JAST Store or any program or emulator you choose, and the
-  downloads.
-- **Loja**: the wishlists of Steam, PlayStation and VNDB, what is on sale, what comes out soon and
-  what friends are playing.
-- **Diário**: the log. What was played, finished and added day by day, every finished game by year
-  with dates, platform, rating and notes, and the statistics. Finished games are only ever edited
-  by hand; no sync writes to them.
+- **Loja**: the stores, each on a page of its own: the best sellers, deals, releases and free games
+  of Steam, and the highlights of JAST Store, without the games you already have. Beside them, your
+  wishlists of Steam, PlayStation and VNDB, what is on sale in them, what comes out soon and what
+  friends are playing.
+- **Biblioteca**: what this computer plays: the games it starts, from Steam, JAST Store or any
+  program or emulator you choose, and those your accounts can install.
+- **Diário**: your catalogue. Every game by shelf (playing, backlog, paused, dropped), what was
+  played, finished and added day by day, every finished game by year with dates, platform, rating
+  and notes, and the statistics. Finished games are only ever edited by hand; no sync writes to
+  them.
 - **Contas**: the games of your Steam, PlayStation, VNDB and JAST Store accounts, ready to add.
 
 The time you play is measured while a game runs, however it was started. The bar at the foot
