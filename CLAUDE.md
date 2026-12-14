@@ -92,7 +92,9 @@ across accounts by title), nor one that is on another shelf of the page. How a s
 (`tiles::Display`) goes by what it is for, so they do not all look the same. A new store is a variant of `Store`, a `shelves()` in its integration that
 answers in the kinds of `ShelfKind`, and what the compiler then asks for.
 `Biblioteca` is only what this computer plays: the games it starts and those the Steam and JAST Store
-accounts can install, listed beside the page of the one chosen (`Route::Owned`). `Diário` is the
+accounts can install, listed beside the page of the one chosen (`Route::Owned`). A game that is in both accounts, such
+as one of Steam with its DLC on JAST Store, offers the two wherever it can be brought from
+(`views/sources.rs`). `Diário` is the
 catalogue: the shelves, the log, "Zerados" and the stats. The two are never mixed, and a game opens
 in the tab it was clicked in. The button that adds a game says where it goes (to the PC, to the diary
 or to the wishes), and recording a finished game has to stay one click away from the diary and from

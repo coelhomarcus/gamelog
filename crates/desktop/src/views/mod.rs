@@ -29,6 +29,7 @@ pub mod section;
 pub mod settings;
 pub mod shop;
 pub mod sidebar;
+pub mod sources;
 pub mod stats;
 pub mod system_select;
 pub mod tile_menu;

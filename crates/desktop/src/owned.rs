@@ -9,6 +9,7 @@ use uroboros_shared::{AccountList, Platform, PlatformGame};
 
 use crate::{
     downloads::{self, Outcome, Stage},
+    format,
     nav::{Owned, Route, Tab},
     state::AppState,
 };
@@ -115,6 +116,37 @@ pub fn owned_of(game: &PlatformGame) -> Option<Owned> {
     }
 }
 
+/// The same game in the other PC account, when neither is in the catalogue to say so. By the whole
+/// title, or the one of the game a DLC is for; with more than one candidate there is none.
+pub fn twin_of<'a>(game: &PlatformGame, games: &'a [PlatformGame]) -> Option<&'a PlatformGame> {
+    owned_of(game)?;
+    let titles = |game: &PlatformGame| -> HashSet<String> {
+        std::iter::once(&game.name)
+            .chain(&game.alternative_titles)
+            .map(|title| title_key(title))
+            .filter(|title| !title.is_empty())
+            .collect()
+    };
+    let wanted = titles(game);
+    let mut twins = games.iter().filter(|other| {
+        other.platform != game.platform
+            && !other.hidden
+            && other.game_id.is_none()
+            && owned_of(other).is_some()
+            && !titles(other).is_disjoint(&wanted)
+    });
+    let twin = twins.next()?;
+    twins.next().is_none().then_some(twin)
+}
+
+/// A title without what stores write in their own way: case, accents, "™" and punctuation.
+fn title_key(title: &str) -> String {
+    format::fold(title)
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect()
+}
+
 /// What to show for a game of the library: its page in the catalogue, once it has one.
 pub fn resolve(owned: Owned, state: &AppState) -> Option<Resolved<'_>> {
     let (platform, id) = match owned {
@@ -153,7 +185,7 @@ fn is_downloaded(game: &PlatformGame, state: &AppState) -> bool {
 mod tests {
     use uroboros_shared::{AccountList, Platform, PlatformGame};
 
-    use super::owned_of;
+    use super::{owned_of, twin_of};
     use crate::nav::Owned;
 
     fn account(platform: Platform, list: AccountList) -> PlatformGame {
@@ -177,5 +209,33 @@ mod tests {
         assert_eq!(owned(Platform::Steam, AccountList::Wishlist), None);
         assert_eq!(owned(Platform::Playstation, AccountList::Library), None);
         assert_eq!(owned(Platform::Vndb, AccountList::Playing), None);
+    }
+
+    #[test]
+    fn finds_the_same_game_in_the_other_store() {
+        let game =
+            |platform, id: &str, name: &str| PlatformGame::new(platform, id.into(), name.into());
+        let dlc = PlatformGame {
+            alternative_titles: vec!["Tokyo Necro".into()],
+            ..game(Platform::Jast, "1", "Tokyo Necro - 18+ Content DLC")
+        };
+        let games = vec![
+            dlc.clone(),
+            game(Platform::Steam, "2", "TOKYO NECRO™"),
+            game(Platform::Steam, "3", "Tokyo Necro 2"),
+            game(Platform::Playstation, "4", "Tokyo Necro"),
+            game(Platform::Steam, "5", "Prey"),
+            game(Platform::Steam, "6", "PREY"),
+        ];
+        let twin =
+            |game: &PlatformGame| twin_of(game, &games).map(|twin| twin.external_id.as_str());
+        assert_eq!(twin(&dlc), Some("2"));
+        assert_eq!(twin(&games[1]), Some("1"));
+        assert_eq!(twin(&games[2]), None);
+        assert_eq!(
+            twin(&game(Platform::Jast, "7", "Prey")),
+            None,
+            "in doubt, none"
+        );
     }
 }

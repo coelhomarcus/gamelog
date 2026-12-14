@@ -7,10 +7,8 @@ use uroboros_shared::{AddPlatformGame, GameStatus, Platform};
 
 use crate::{
     format,
-    state::{
-        AppState, add_to_catalogue, change, install_on_steam, play, play_on_steam, set_hidden,
-    },
-    views::download_dialog::Offer,
+    state::{AppState, add_to_catalogue, change, play, play_on_steam, set_hidden},
+    views::sources::Sources,
 };
 
 /// What a tile stands for, by id. The menu reads the rest from the state when it opens, so that
@@ -82,11 +80,11 @@ impl TileMenu {
                 let account = account.as_ref().filter(|a| a.platform == Platform::Steam)?;
                 Some((account.external_id.parse().ok()?, account.name.clone()))
             });
-        let store = match &game {
-            Some(game) => state.jast_game_of(game.id).cloned(),
-            None => account.clone(),
+        let sources = match (&game, &account) {
+            (Some(game), _) => Some(Sources::of_game(game, state)),
+            (None, Some(account)) => Some(Sources::of_account(account, state)),
+            (None, None) => None,
         };
-        let offer = store.and_then(|store| Some((Offer::of(&store, state)?, store)));
         if let Some(id) = game
             .as_ref()
             .map(|game| game.id)
@@ -99,34 +97,18 @@ impl TileMenu {
                         .on_click(move |_, window, cx| play(id, window, cx)),
                 )
                 .separator();
-        } else if let Some((offer, store)) = offer {
+        } else if let Some((app_id, name)) =
+            steam.filter(|(app, _)| state.installed.contains_key(app))
+        {
             menu = menu
                 .item(
-                    PopupMenuItem::new(offer.label())
-                        .icon(offer.icon())
-                        .on_click(move |_, window, cx| offer.act(&store, window, cx)),
+                    PopupMenuItem::new("Jogar")
+                        .icon(IconName::Play)
+                        .on_click(move |_, window, cx| play_on_steam(app_id, &name, window, cx)),
                 )
                 .separator();
-        } else if let Some((app_id, name)) = steam {
-            if state.installed.contains_key(&app_id) {
-                menu = menu
-                    .item(
-                        PopupMenuItem::new("Jogar").icon(IconName::Play).on_click(
-                            move |_, window, cx| play_on_steam(app_id, &name, window, cx),
-                        ),
-                    )
-                    .separator();
-            } else if state.can_install(app_id) {
-                menu = menu
-                    .item(
-                        PopupMenuItem::new("Instalar na Steam")
-                            .icon(IconName::Download)
-                            .on_click(move |_, window, cx| {
-                                install_on_steam(app_id, &name, window, cx);
-                            }),
-                    )
-                    .separator();
-            }
+        } else if let Some(sources) = sources {
+            menu = sources.add_to(menu);
         }
         if let Some(game) = game {
             let current = game.data.status;

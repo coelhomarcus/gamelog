@@ -23,12 +23,10 @@ use crate::{
     api::Subject,
     format,
     shell::page_width,
-    state::{
-        AppState, Presentation, add_to_catalogue, install_on_steam, play_on_steam, set_hidden,
-    },
+    state::{AppState, Presentation, add_to_catalogue, play_on_steam, set_hidden},
     theme::{self, TypeScale as _, color},
     views::{
-        download_dialog::Offer, finished_form::FinishedForm, friends, link::LinkDialog,
+        finished_form::FinishedForm, friends, link::LinkDialog, sources::Sources,
         tiles::PAGE_PADDING,
     },
     widgets::{cover, panel, play_button, tag},
@@ -278,44 +276,29 @@ fn side(game: &PlatformGame, data: &GameInput, cx: &mut App) -> impl IntoElement
 /// "Jogar" when this computer has it, or how to bring it here: through Steam or from JAST Store.
 fn launch(game: &PlatformGame, cx: &App) -> Option<AnyElement> {
     let state = AppState::get(cx);
-    if let Some(offer) = Offer::of(game, state) {
-        let store = game.clone();
-        let button = Button::new("download")
-            .w_full()
-            .icon(offer.icon())
-            .label(offer.label())
-            .on_click(move |_, window, cx| offer.act(&store, window, cx));
-        return Some(button.into_any_element());
-    }
-    let app_id = steam_app(game)?;
+    let sources = Sources::of_account(game, state);
+    let installed = steam_app(game).and_then(|app| Some((app, state.installed.get(&app)?)));
+    let Some((app_id, installed)) = installed else {
+        return sources.buttons();
+    };
     let name = game.name.clone();
-    if let Some(installed) = state.installed.get(&app_id) {
-        let details = format!("Instalado · {}", format::bytes(installed.size));
-        return Some(
-            v_flex()
-                .gap_1p5()
-                .child(
-                    play_button("play", move |window, cx| {
-                        play_on_steam(app_id, &name, window, cx);
-                    })
-                    .w_full(),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_center()
-                        .text_color(color(theme::MUTED))
-                        .child(details),
-                )
-                .into_any_element(),
-        );
-    }
-    let install = Button::new("install")
-        .w_full()
-        .icon(IconName::Download)
-        .label("Instalar na Steam")
-        .on_click(move |_, window, cx| install_on_steam(app_id, &name, window, cx));
-    Some(install.into_any_element())
+    let play = play_button("play", move |window, cx| {
+        play_on_steam(app_id, &name, window, cx);
+    });
+    Some(
+        v_flex()
+            .gap_1p5()
+            .child(play.w_full())
+            .child(
+                div()
+                    .text_xs()
+                    .text_center()
+                    .text_color(color(theme::MUTED))
+                    .child(format!("Instalado · {}", format::bytes(installed.size))),
+            )
+            .children(sources.beside_play())
+            .into_any_element(),
+    )
 }
 
 /// What the store says of it, beside the text.
