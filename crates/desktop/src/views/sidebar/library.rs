@@ -19,12 +19,13 @@ use super::{THUMB, count, heading, item, lit, row};
 use crate::{
     format,
     nav::{Owned, Route},
-    owned::{self, Entry},
+    owned::{self, Entry, Source},
     playing::{Played, Stage},
     state::{AppState, Loaded, Phase, flatten},
+    systems::{self, SYSTEMS},
     theme::{self, color},
     views::{game_form::text_input, tile_menu::TileMenu},
-    widgets::{Shape, artwork, game_icon, placeholder},
+    widgets::{Shape, artwork, game_icon, placeholder, system_icon},
 };
 
 /// All lines have this height, so that only those in sight are built.
@@ -35,8 +36,16 @@ type IconOf = (String, Option<i64>);
 
 pub struct LibrarySidebar {
     filter: Entity<InputState>,
-    /// Only what this computer starts now.
-    only_installed: bool,
+    show: Show,
+    /// Only the games that come this way. None: all of them.
+    sources: Vec<Source>,
+    /// Only the games of these systems, by code. None: all of them.
+    systems: Vec<&'static str>,
+    /// The filters beyond the name are open below it.
+    is_panel_open: bool,
+    /// The ways and systems the library has games of, and how many, to offer as filters.
+    found_sources: Vec<(Source, usize)>,
+    found_systems: Vec<(&'static str, usize)>,
     /// The last played first, instead of by name.
     by_recent: bool,
     entries: Vec<Entry>,
@@ -63,7 +72,12 @@ impl LibrarySidebar {
             }),
             _state_changed: cx.observe(&AppState::global(cx), |this, _, _| this.stale = true),
             filter,
-            only_installed: false,
+            show: Show::All,
+            sources: Vec::new(),
+            systems: Vec::new(),
+            is_panel_open: false,
+            found_sources: Vec::new(),
+            found_systems: Vec::new(),
             by_recent: false,
             entries: Vec::new(),
             stale: true,
@@ -88,9 +102,41 @@ impl LibrarySidebar {
         let is_filtered = !query.trim().is_empty();
         let mut entries = owned::entries(state);
         self.installed = entries.iter().filter(|entry| entry.is_installed).count();
+        self.found_sources = (Source::ALL.into_iter())
+            .map(|source| {
+                let count = (entries.iter())
+                    .filter(|entry| entry.sources.contains(&source))
+                    .count();
+                (source, count)
+            })
+            .filter(|(_, count)| *count > 0)
+            .collect();
+        self.found_systems = (SYSTEMS.iter())
+            .map(|system| {
+                let count = (entries.iter())
+                    .filter(|entry| entry.system == Some(system.code))
+                    .count();
+                (system.code, count)
+            })
+            .filter(|(_, count)| *count > 0)
+            .collect();
+        // A filter of what the library no longer has would hide everything, with no chip to undo it.
+        let found = &self.found_sources;
+        (self.sources).retain(|source| found.iter().any(|(found, _)| found == source));
+        let found = &self.found_systems;
+        (self.systems).retain(|system| found.iter().any(|(found, _)| found == system));
         entries.retain(|entry| {
             (!is_filtered || format::matches(&entry.title, &query))
-                && (!self.only_installed || entry.is_installed)
+                && self.show.admits(entry)
+                && (self.sources.is_empty()
+                    || entry
+                        .sources
+                        .iter()
+                        .any(|source| self.sources.contains(source)))
+                && (self.systems.is_empty()
+                    || entry
+                        .system
+                        .is_some_and(|system| self.systems.contains(&system)))
         });
         entries.sort_by_cached_key(|entry| {
             let played = self.by_recent.then_some(entry.last_played);
@@ -140,7 +186,7 @@ impl LibrarySidebar {
         on: bool,
         flip: fn(&mut Self),
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> Stateful<Div> {
         h_flex()
             .id(hint)
             .flex_none()
@@ -158,6 +204,188 @@ impl LibrarySidebar {
             }))
             .child(Icon::new(icon).size_4())
     }
+
+    /// Whether anything beyond the name narrows the list.
+    fn has_filters(&self) -> bool {
+        self.show != Show::All || !self.sources.is_empty() || !self.systems.is_empty()
+    }
+
+    fn clear_filters(&mut self, cx: &mut Context<Self>) {
+        self.show = Show::All;
+        self.sources.clear();
+        self.systems.clear();
+        self.back_to_top(cx);
+    }
+
+    /// The filters beyond the name, as Steam has them below its search: each group narrows the
+    /// list, and within one any chip that is on lets a game in.
+    fn panel(&self, cx: &mut Context<Self>) -> Div {
+        let shows = Show::ALL.map(|show| {
+            chip(("show", show as usize), self.show == show)
+                .child(show.label())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.show = show;
+                    this.back_to_top(cx);
+                }))
+        });
+        let sources = (self.found_sources.iter()).map(|&(source, count)| {
+            let is_on = self.sources.contains(&source);
+            chip(("source", source as usize), is_on)
+                .child(source_label(source))
+                .child(chip_count(count, is_on))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    flip(&mut this.sources, source);
+                    this.back_to_top(cx);
+                }))
+        });
+        let systems = (self.found_systems.iter()).map(|&(code, count)| {
+            let is_on = self.systems.contains(&code);
+            let name = systems::find(code).map_or(code, |system| system.name);
+            chip(SharedString::from(format!("system-{code}")), is_on)
+                .children(system_icon(code))
+                .child(code)
+                .child(chip_count(count, is_on))
+                .tooltip(move |window, cx| Tooltip::new(name).build(window, cx))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    flip(&mut this.systems, code);
+                    this.back_to_top(cx);
+                }))
+        });
+        let has_filters = self.has_filters();
+        v_flex()
+            .flex_none()
+            .mx_3()
+            .mb_2()
+            .p_3()
+            .gap_3()
+            .rounded(theme::RADIUS)
+            .bg(color(theme::RAISED))
+            .child(group("Mostrar", shows))
+            // One way alone filters nothing.
+            .when(self.found_sources.len() > 1, |this| {
+                this.child(group("Origem", sources))
+            })
+            .when(self.found_systems.len() > 1, |this| {
+                this.child(group("Sistema", systems))
+            })
+            .when(has_filters, |this| {
+                this.child(
+                    h_flex()
+                        .id("clear-filters")
+                        .gap_1p5()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(color(theme::MUTED))
+                        .cursor_pointer()
+                        .hover(|this| this.text_color(color(theme::STRONG)))
+                        .child(Icon::new(IconName::X).size_3p5())
+                        .child("Limpar filtros")
+                        .on_click(cx.listener(|this, _, _, cx| this.clear_filters(cx))),
+                )
+            })
+    }
+}
+
+/// Which games, by whether this computer starts them now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Show {
+    All,
+    Installed,
+    NotInstalled,
+}
+
+impl Show {
+    const ALL: [Self; 3] = [Self::All, Self::Installed, Self::NotInstalled];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "Todos",
+            Self::Installed => "Instalados",
+            Self::NotInstalled => "Não instalados",
+        }
+    }
+
+    fn admits(self, entry: &Entry) -> bool {
+        match self {
+            Self::All => true,
+            Self::Installed => entry.is_installed,
+            Self::NotInstalled => !entry.is_installed,
+        }
+    }
+}
+
+fn source_label(source: Source) -> &'static str {
+    match source {
+        Source::Steam => "Steam",
+        Source::Jast => "JAST Store",
+        Source::Program => "Programas",
+        Source::Emulator => "Emuladores",
+    }
+}
+
+/// Puts `item` in the list, or takes it out.
+fn flip<T: PartialEq>(list: &mut Vec<T>, item: T) {
+    match list.iter().position(|other| *other == item) {
+        Some(at) => {
+            list.remove(at);
+        }
+        None => list.push(item),
+    }
+}
+
+fn group(label: &'static str, chips: impl IntoIterator<Item = Stateful<Div>>) -> Div {
+    v_flex()
+        .gap_1p5()
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color(theme::MUTED))
+                .child(label),
+        )
+        .child(h_flex().flex_wrap().gap_1p5().children(chips))
+}
+
+/// A filter that is on or off.
+fn chip(id: impl Into<ElementId>, is_on: bool) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .flex_none()
+        .h(px(26.))
+        .px_2p5()
+        .gap_1p5()
+        .rounded(theme::RADIUS_SM)
+        .border_1()
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .map(|this| {
+            if is_on {
+                this.bg(color(theme::PRIMARY))
+                    .border_color(color(theme::PRIMARY))
+                    .text_color(color(theme::ON_PRIMARY))
+                    // Without a hover style GPUI misses the pointer leaving.
+                    .hover(|this| this)
+            } else {
+                this.border_color(color(theme::BORDER))
+                    .text_color(color(theme::TEXT))
+                    .hover(|this| {
+                        this.bg(color(theme::RAISED_HOVER))
+                            .text_color(color(theme::STRONG))
+                    })
+            }
+        })
+}
+
+fn chip_count(count: usize, is_on: bool) -> Div {
+    div()
+        .text_color(color(if is_on {
+            theme::ON_PRIMARY
+        } else {
+            theme::MUTED
+        }))
+        .opacity(if is_on { 0.7 } else { 1. })
+        .child(count.to_string())
 }
 
 fn entry_line(
@@ -228,7 +456,7 @@ impl Render for LibrarySidebar {
         let state = AppState::get(cx);
         let route = state.route;
         let is_loading = state.phase == Phase::Loading && is_empty;
-        let is_filtered = !self.filter.read(cx).value().trim().is_empty() || self.only_installed;
+        let is_filtered = !self.filter.read(cx).value().trim().is_empty() || self.has_filters();
         let pages = v_flex()
             .flex_none()
             .px_3()
@@ -245,7 +473,7 @@ impl Render for LibrarySidebar {
                 div().flex_1().min_w_0().child(
                     Input::new(&self.filter)
                         .small()
-                        .prefix(Icon::new(IconName::ListFilter).size_3p5())
+                        .prefix(Icon::new(IconName::Search).size_3p5())
                         .cleanable(true),
                 ),
             )
@@ -256,13 +484,21 @@ impl Render for LibrarySidebar {
                 |this| this.by_recent = !this.by_recent,
                 cx,
             ))
-            .child(self.switch(
-                IconName::CirclePlay,
-                "Só os instalados",
-                self.only_installed,
-                |this| this.only_installed = !this.only_installed,
-                cx,
-            ));
+            .child(
+                self.switch(
+                    IconName::SlidersHorizontal,
+                    "Filtros",
+                    self.is_panel_open,
+                    |this| this.is_panel_open = !this.is_panel_open,
+                    cx,
+                )
+                // Closed, the button still says the list is narrowed.
+                .when(!self.is_panel_open && self.has_filters(), |this| {
+                    this.text_color(color(theme::ACCENT))
+                        .bg(color(theme::SELECTED))
+                }),
+            );
+        let panel = self.is_panel_open.then(|| self.panel(cx));
         let list = uniform_list(
             "owned-lines",
             self.entries.len(),
@@ -290,6 +526,7 @@ impl Render for LibrarySidebar {
             .child(pages)
             .child(heading("Jogos", Some(self.entries.len())).mx_3().mt_2())
             .child(filters)
+            .children(panel)
             .when(is_loading, |this| {
                 let lines = (0..8).map(|index| {
                     let width = 130. + (index % 3) as f32 * 34.;

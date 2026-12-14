@@ -10,9 +10,10 @@ use uroboros_shared::{AccountList, Platform, PlatformGame};
 use crate::{
     config::{IconSource, Launch},
     downloads::{self, Outcome, Stage},
-    format,
+    format, launcher,
     nav::{Owned, Route, Tab},
     state::AppState,
+    systems,
 };
 
 /// A game of the library, as its list shows it.
@@ -29,7 +30,27 @@ pub struct Entry {
     pub steam_app: Option<i64>,
     /// This computer starts it now.
     pub is_installed: bool,
+    /// How it comes to this computer, to filter by. Empty for a game of the catalogue no longer
+    /// here.
+    pub sources: Vec<Source>,
+    /// The system it is played on, as `systems` knows it.
+    pub system: Option<&'static str>,
     pub last_played: Option<DateTime<Utc>>,
+}
+
+/// How a game of the library comes to this computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    Steam,
+    Jast,
+    /// A program or a shortcut the user chose.
+    Program,
+    /// A file an emulator reads.
+    Emulator,
+}
+
+impl Source {
+    pub const ALL: [Self; 4] = [Self::Steam, Self::Jast, Self::Program, Self::Emulator];
 }
 
 /// What a game of the library is now: the catalogue may have taken it since it was listed.
@@ -64,6 +85,15 @@ pub fn entries(state: &AppState) -> Vec<Entry> {
             _ => None,
         };
         let of_steam = || icons.get(steam_app?.to_string().as_str()).copied();
+        let sources = sources_of(game.id, steam_app, state);
+        // Steam, JAST Store and programs are games of this computer, whatever the diary says.
+        let system = (game.data.platform.as_deref())
+            .and_then(systems::find)
+            .map(|system| system.code)
+            .or_else(|| {
+                let is_pc = sources.iter().any(|source| *source != Source::Emulator);
+                is_pc.then_some(PC)
+            });
         entries.push(Entry {
             owned: Owned::Game(game.id),
             title: game.data.title.clone(),
@@ -73,6 +103,8 @@ pub fn entries(state: &AppState) -> Vec<Entry> {
             icon_title: game.data.title.clone(),
             steam_app,
             is_installed,
+            sources,
+            system,
             last_played: state.last_played(game.id),
         });
     }
@@ -113,12 +145,42 @@ pub fn entries(state: &AppState) -> Vec<Entry> {
                 Owned::Jast(_) | Owned::Game(_) => None,
             },
             is_installed: installed.is_some() || is_downloaded(game, state),
+            sources: vec![match owned {
+                Owned::Jast(_) => Source::Jast,
+                Owned::Steam(_) | Owned::Game(_) => Source::Steam,
+            }],
+            system: Some(PC),
             last_played: installed
                 .and_then(|installed| installed.last_played)
                 .or(game.last_played_at),
         });
     }
     entries
+}
+
+/// What `systems` calls this computer.
+const PC: &str = "PC";
+
+/// How a game of the catalogue comes here: what it was told to open with, and the accounts that
+/// install it.
+fn sources_of(game_id: i64, steam_app: Option<i64>, state: &AppState) -> Vec<Source> {
+    let mut sources = Vec::new();
+    if let Some(path) = state.launch_path(game_id) {
+        if launcher::is_program(path) {
+            sources.push(Source::Program);
+        } else if state.emulator_of(game_id).is_some() {
+            sources.push(Source::Emulator);
+        }
+    }
+    let on_steam = state.installed_of(game_id).is_some()
+        || steam_app.is_some_and(|app| state.can_install(app));
+    if on_steam {
+        sources.push(Source::Steam);
+    }
+    if state.jast_game_of(game_id).is_some() {
+        sources.push(Source::Jast);
+    }
+    sources
 }
 
 /// Whether the library has any game, without listing them.
