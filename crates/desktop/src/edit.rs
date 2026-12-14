@@ -242,6 +242,7 @@ mod tests {
             list: AccountList::Library,
             image_url: None,
             cover_url: None,
+            icon_url: None,
             image_explicit: false,
             playtime_minutes: 0,
             last_played_at: None,

@@ -12,6 +12,7 @@ use axum::{
     http::StatusCode,
     routing::{delete, get, post, put},
 };
+use chrono::{TimeDelta, Utc};
 use serde::Deserialize;
 use uroboros_shared::{
     AccountArtwork, AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork,
@@ -101,6 +102,7 @@ pub fn router(state: AppState) -> Router {
         .route("/search", get(search))
         .route("/artwork", get(artwork))
         .route("/artwork/games", get(artwork_games))
+        .route("/icon", get(icon))
         .route("/prices/steam", post(steam_prices))
         .route("/translations", post(translate))
         .route("/accounts/profiles", get(account_profiles))
@@ -362,6 +364,37 @@ async fn artwork(
         )
         .await?;
     Ok(Json(images))
+}
+
+#[derive(Deserialize)]
+struct IconParams {
+    title: String,
+    steam_app_id: Option<i64>,
+}
+
+/// How long a game without an icon is left alone before it is looked up again.
+const NO_ICON_FOR: TimeDelta = TimeDelta::days(30);
+
+/// The icon of a game for a list. Each one is looked up once and remembered.
+async fn icon(
+    State(state): State<AppState>,
+    Query(params): Query<IconParams>,
+) -> Result<Json<Option<String>>> {
+    let game = match params.steam_app_id {
+        Some(id) => format!("steam:{id}"),
+        None => matching::normalize(&params.title),
+    };
+    if game.is_empty() {
+        return Ok(Json(None));
+    }
+    if let Some(known) = state.db.icon(&game, Utc::now() - NO_ICON_FOR).await? {
+        return Ok(Json(known));
+    }
+    let found = (state.integrations())
+        .icon(&params.title, params.steam_app_id)
+        .await?;
+    state.db.save_icon(&game, found.as_deref()).await?;
+    Ok(Json(found))
 }
 
 /// More than any catalogue holds, and still a few requests to the store.

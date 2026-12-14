@@ -17,6 +17,7 @@ use self::social::RecentGame;
 
 const NAME: &str = "Steam";
 const ASSET_BASE: &str = "https://shared.akamai.steamstatic.com/store_item_assets";
+const ICON_BASE: &str = "https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps";
 /// Ids per store request. They travel in the URL, which must stay short.
 const DETAILS_CHUNK: usize = 50;
 

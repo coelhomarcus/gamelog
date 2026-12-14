@@ -3352,3 +3352,63 @@ async fn says_when_jast_store_refuses_the_sign_in() {
     assert!(reply.contains("JAST_PASSWORD"), "{reply}");
     assert!(!reply.contains("jast-password"), "{reply}");
 }
+
+#[tokio::test]
+async fn keeps_the_icons_of_steam() {
+    let app = TestApp::new().await;
+    app.mock_steam(
+        json!([
+            { "appid": 10, "name": "Control", "img_icon_url": "abc" },
+            { "appid": 20, "name": "No Icon", "img_icon_url": "" }
+        ]),
+        json!({}),
+    )
+    .await;
+    let sync = "/api/platform-games/sync/steam";
+    let _: SyncReport = app.ok(Method::POST, sync, Value::Null).await;
+    let mut games = app.library().await.platform_games;
+    games.sort_by(|a, b| a.external_id.cmp(&b.external_id));
+    let icon = games[0].icon_url.as_deref();
+    assert!(icon.is_some_and(|url| url.ends_with("/apps/10/abc.jpg")));
+    assert_eq!(games[1].icon_url, None);
+}
+
+#[tokio::test]
+async fn looks_up_each_icon_once() {
+    let app = TestApp::new().await;
+    Mock::given(method("GET"))
+        .and(path("/steamgriddb/search/autocomplete/Echoes%20of%20Dust"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [
+            { "id": 1, "name": "Echoes of Dust II" }, { "id": 2, "name": "Echoes of Dust" }
+        ]})))
+        .expect(1)
+        .mount(&app.providers)
+        .await;
+    app.mock(
+        "GET",
+        "/steamgriddb/icons/game/2",
+        json!({ "data": [
+            { "url": "https://cdn/x.ico", "thumb": "https://cdn/x.png", "nsfw": true },
+            { "url": "https://cdn/a.ico", "thumb": "https://cdn/a.png" }
+        ]}),
+    )
+    .await;
+    // Two games of the same name: nothing says which one it is.
+    Mock::given(method("GET"))
+        .and(path("/steamgriddb/search/autocomplete/Twins"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [
+            { "id": 3, "name": "Twins" }, { "id": 4, "name": "Twins" }
+        ]})))
+        .expect(1)
+        .mount(&app.providers)
+        .await;
+    for _ in 0..2 {
+        let uri = "/api/icon?title=Echoes%20of%20Dust";
+        let icon: Option<String> = app.ok(Method::GET, uri, Value::Null).await;
+        assert_eq!(icon.as_deref(), Some("https://cdn/a.png"));
+        let icon: Option<String> = app
+            .ok(Method::GET, "/api/icon?title=Twins", Value::Null)
+            .await;
+        assert_eq!(icon, None);
+    }
+}

@@ -208,6 +208,9 @@ pub struct PlatformGame {
     /// The box art, where the account has it apart from the image.
     #[serde(default)]
     pub cover_url: Option<String>,
+    /// The small square it has in a list. Only Steam gives one.
+    #[serde(default)]
+    pub icon_url: Option<String>,
     /// The image was flagged as sexual or violent by its source.
     pub image_explicit: bool,
     pub playtime_minutes: i64,
@@ -334,6 +337,7 @@ impl PlatformGame {
             list: AccountList::default(),
             image_url: None,
             cover_url: None,
+            icon_url: None,
             image_explicit: false,
             playtime_minutes: 0,
             last_played_at: None,

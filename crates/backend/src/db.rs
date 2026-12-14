@@ -186,6 +186,7 @@ struct PlatformGameRow {
     list: String,
     image_url: Option<String>,
     cover_url: Option<String>,
+    icon_url: Option<String>,
     image_explicit: bool,
     playtime_minutes: i64,
     last_played_at: Option<DateTime<Utc>>,
@@ -217,6 +218,7 @@ impl PlatformGameRow {
             list: AccountList::parse(&self.list)?,
             image_url: self.image_url,
             cover_url: self.cover_url,
+            icon_url: self.icon_url,
             image_explicit: self.image_explicit,
             playtime_minutes: self.playtime_minutes,
             last_played_at: self.last_played_at,
@@ -378,6 +380,35 @@ impl Db {
         )
         .bind(source)
         .bind(translated)
+        .bind(Utc::now())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// What was found of the icon of a game, if it was looked up: `Some(None)` when there was none,
+    /// which is only believed since `missing_since`.
+    pub async fn icon(
+        &self,
+        game: &str,
+        missing_since: DateTime<Utc>,
+    ) -> Result<Option<Option<String>>> {
+        Ok(sqlx::query_scalar(
+            "SELECT url FROM icons WHERE game = $1 AND (url IS NOT NULL OR looked_at > $2)",
+        )
+        .bind(game)
+        .bind(missing_since)
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
+    pub async fn save_icon(&self, game: &str, url: Option<&str>) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO icons (game, url, looked_at) VALUES ($1, $2, $3)
+             ON CONFLICT (game) DO UPDATE SET url = excluded.url, looked_at = excluded.looked_at",
+        )
+        .bind(game)
+        .bind(url)
         .bind(Utc::now())
         .execute(&self.pool)
         .await?;
@@ -616,8 +647,8 @@ impl Db {
         for chunk in games.chunks(INSERT_CHUNK) {
             let mut insert = QueryBuilder::new(
                 "INSERT INTO platform_games (platform, external_id, name, list, image_url,
-                     cover_url, image_explicit, playtime_minutes, last_played_at, trophy_progress,
-                     system, added_at, started_on, finished_on, rating, alternative_titles, game_id,
+                     cover_url, icon_url, image_explicit, playtime_minutes, last_played_at,
+                     trophy_progress, system, added_at, started_on, finished_on, rating, alternative_titles, game_id,
                      finished_id, unlinked, shared, trophy_id, release) ",
             );
             insert.push_values(chunk, |mut row, game| {
@@ -629,6 +660,7 @@ impl Db {
                     .push_bind(game.list.as_str())
                     .push_bind(&game.image_url)
                     .push_bind(&game.cover_url)
+                    .push_bind(&game.icon_url)
                     .push_bind(game.image_explicit)
                     .push_bind(game.playtime_minutes)
                     .push_bind(game.last_played_at)
@@ -944,8 +976,8 @@ impl Db {
         for chunk in backup.platform_games.chunks(INSERT_CHUNK) {
             let mut insert = QueryBuilder::new(
                 "INSERT INTO platform_games (platform, external_id, name, list, image_url,
-                     cover_url, image_explicit, playtime_minutes, last_played_at, trophy_progress,
-                     system, added_at, started_on, finished_on, rating, alternative_titles, game_id,
+                     cover_url, icon_url, image_explicit, playtime_minutes, last_played_at,
+                     trophy_progress, system, added_at, started_on, finished_on, rating, alternative_titles, game_id,
                      finished_id, unlinked, shared, trophy_id, release) ",
             );
             insert.push_values(chunk, |mut row, game| {
@@ -955,6 +987,7 @@ impl Db {
                     .push_bind(game.list.as_str())
                     .push_bind(&game.image_url)
                     .push_bind(&game.cover_url)
+                    .push_bind(&game.icon_url)
                     .push_bind(game.image_explicit)
                     .push_bind(game.playtime_minutes)
                     .push_bind(game.last_played_at)

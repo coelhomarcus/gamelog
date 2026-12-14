@@ -309,6 +309,11 @@ impl Integrations {
         }
     }
 
+    /// The icon of a game no store gives one to.
+    pub async fn icon(&self, title: &str, steam_app_id: Option<i64>) -> Result<Option<String>> {
+        self.steamgriddb.icon(title, steam_app_id).await
+    }
+
     /// Metadata for a known Steam app.
     pub async fn steam_app(&self, app_id: i64) -> Result<Option<SearchResult>> {
         Ok(self.steam.details(&[app_id]).await?.into_iter().next())
