@@ -158,10 +158,7 @@ pub fn form_footer(
         .gap_2()
         .children(leading)
         .child(div().flex_1())
-        .child(
-            // Closes the way Esc does, so whatever the dialog checks before closing applies.
-            DialogClose::new().trigger(|button| button.ghost().label("Cancelar")),
-        )
+        .child(cancel_button())
         .child(
             Button::new("save")
                 .primary()
@@ -170,6 +167,14 @@ pub fn form_footer(
                 .disabled(saving)
                 .on_click(move |_, window, cx| on_save(window, cx)),
         )
+}
+
+/// Closes a dialog the way Esc does, so whatever the dialog checks before closing applies.
+pub fn cancel_button() -> Div {
+    // By itself it would take all the room of the row.
+    div()
+        .flex_none()
+        .child(DialogClose::new().trigger(|button| button.ghost().label("Cancelar")))
 }
 
 pub fn cover(game: &GameInput, width: Pixels, cx: &mut App) -> Div {
