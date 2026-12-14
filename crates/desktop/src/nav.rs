@@ -118,14 +118,14 @@ pub enum Period {
 /// The parts of the app. Each has its own sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
-    Library,
     Store,
+    Library,
     Diary,
     Accounts,
 }
 
 impl Tab {
-    pub const ALL: [Self; 4] = [Self::Library, Self::Store, Self::Diary, Self::Accounts];
+    pub const ALL: [Self; 4] = [Self::Store, Self::Library, Self::Diary, Self::Accounts];
 
     /// Its place in [`Self::ALL`].
     pub fn index(self) -> usize {
