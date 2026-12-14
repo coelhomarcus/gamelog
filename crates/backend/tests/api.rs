@@ -2757,6 +2757,7 @@ async fn mock_jast(app: &TestApp) {
 async fn reads_the_games_of_jast_store_and_their_files() {
     let app = TestApp::new().await;
     mock_jast(&app).await;
+    // The store names the systems in lower case now, and used to capitalise them.
     app.mock(
         "GET",
         "/jast/shop/account/game-translations/901",
@@ -2764,12 +2765,12 @@ async fn reads_the_games_of_jast_store_and_their_files() {
             "gamePathLinks": [
                 { "gameId": 79, "gameLinkId": 5, "label": "Full game", "platforms": ["Windows"],
                   "version": "1.02" },
-                { "gameId": 79, "gameLinkId": 6, "label": "Full game", "platforms": ["Mac"],
+                { "gameId": 79, "gameLinkId": 6, "label": "Full game", "platforms": ["mac"],
                   "version": null },
             ],
             "gamePatchLinks": [
                 { "gameId": 79, "gameLinkId": 7, "label": "18+ patch",
-                  "platforms": ["Windows", "Linux"], "version": "" },
+                  "platforms": ["windows", "linux"], "version": "" },
             ],
             "gameExtraLinks": null,
         }),

@@ -23,7 +23,8 @@ const PAGE_SIZE: &str = "1000";
 const MAX_PAGES: u32 = 50;
 /// Each game has its own files per language. The first of these it was bought in is used.
 const LANGUAGES: [&str; 4] = ["en_US", "ja", "zh_Hans", "zh_Hant"];
-const WINDOWS: &str = "Windows";
+/// Compared without case: the store has written it both as `Windows` and as `windows`.
+const WINDOWS: &str = "windows";
 
 pub struct Jast {
     http: Client,
@@ -316,9 +317,12 @@ struct Link {
 impl Link {
     /// Extras such as soundtracks may name no system at all.
     fn is_for_windows(&self) -> bool {
-        self.platforms
-            .as_ref()
-            .is_none_or(|names| names.is_empty() || names.iter().any(|name| name == WINDOWS))
+        self.platforms.as_ref().is_none_or(|names| {
+            names.is_empty()
+                || names
+                    .iter()
+                    .any(|name| name.trim().eq_ignore_ascii_case(WINDOWS))
+        })
     }
 
     fn into_file(self, kind: StoreFileKind) -> StoreFile {
