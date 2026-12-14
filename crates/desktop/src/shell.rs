@@ -1,7 +1,10 @@
 //! Window frame: the tabs at the top, the sidebar of the current one, its page and the bar at the
 //! foot.
 
-use std::sync::{Arc, LazyLock};
+use std::{
+    sync::{Arc, LazyLock},
+    time::Duration,
+};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -50,6 +53,9 @@ const TITLE_BAR_HEIGHT: Pixels = px(40.);
 const SEARCH_WIDTH: Pixels = px(420.);
 /// Narrower, the name of the app gives its place to the search.
 const ROOMY_WINDOW: Pixels = px(1180.);
+/// How long the window is out of sight, in the notification area or minimised, before its images
+/// leave the memory. One that comes back at once keeps them.
+const UNSEEN_FOR: Duration = Duration::from_secs(10);
 
 /// Width of the current screen: what the sidebar leaves. The screens lay themselves out from it.
 pub fn page_width(window: &Window) -> Pixels {
@@ -91,6 +97,9 @@ pub struct Shell {
     last_route: Route,
     /// The user asked to reload the catalogue and the answer has not arrived.
     reloading: bool,
+    /// The wait before the images go, while nobody sees the window. Dropping it keeps them.
+    unseen: Option<Task<()>>,
+    _visibility_changed: Subscription,
     _state_changed: Subscription,
     _shortcuts: Subscription,
 }
@@ -112,6 +121,15 @@ impl Shell {
                 "right" if key.modifiers.alt => AppState::forward(cx),
                 _ => {}
             }
+        });
+        let shell = cx.entity().downgrade();
+        let visibility_changed = window.observe_window_visibility(move |visibility, _, cx| {
+            let unseen = !visibility.is_visible();
+            shell
+                .update(cx, |this, cx| {
+                    this.unseen = unseen.then(|| Self::release_images(cx));
+                })
+                .ok();
         });
         Self {
             focus_handle: cx.focus_handle(),
@@ -145,9 +163,19 @@ impl Shell {
             ),
             last_route: AppState::get(cx).route,
             reloading: false,
+            unseen: None,
+            _visibility_changed: visibility_changed,
             _shortcuts: shortcuts,
             search_input,
         }
+    }
+
+    /// The app spends most of its time hidden beside a game, which has a better use for the memory.
+    fn release_images(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(UNSEEN_FOR).await;
+            cx.update(images::release_all);
+        })
     }
 
     /// Empties and leaves the search bar once the user moves on. A game opened from the results keeps

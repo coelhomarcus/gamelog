@@ -18,7 +18,9 @@ use crate::{api::runtime, config};
 
 const MAX_DOWNLOAD_BYTES: usize = 25 * 1024 * 1024;
 const MAX_PARALLEL_DOWNLOADS: usize = 8;
-const MAX_IN_MEMORY: usize = 600;
+/// Pixels kept in memory, about 280 covers. GPUI keeps as much again on the graphics card. By size and
+/// not by number, for a screenshot takes as much as four covers.
+const MAX_IN_MEMORY: usize = 256 * 1024 * 1024;
 /// A few thousand covers and banners. Trimmed when the app starts.
 const MAX_ON_DISK: u64 = 512 * 1024 * 1024;
 const MARK_USED_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -41,6 +43,8 @@ type Key = (String, ImageSize);
 #[derive(Default)]
 struct ImageStore {
     entries: HashMap<Key, Entry>,
+    /// What the loaded images take.
+    bytes: usize,
     clock: u64,
     /// The clock when the frame being drawn started: images used since then are on screen.
     frame_start: u64,
@@ -177,12 +181,6 @@ pub fn picture(url: &str, size: ImageSize, cx: &mut App) -> Picture {
             last_used: clock,
         },
     );
-    // Evicting now could drop an image the rest of this frame is about to draw. It would load
-    // again, redraw the window and be evicted again, forever.
-    if store.entries.len() > MAX_IN_MEMORY && !store.eviction_pending {
-        store.eviction_pending = true;
-        cx.defer(evict);
-    }
 
     let request = runtime().spawn(fetch(url.to_owned(), size));
     cx.spawn(async move |cx| {
@@ -191,8 +189,11 @@ pub fn picture(url: &str, size: ImageSize, cx: &mut App) -> Picture {
             _ => Loadable::Failed,
         };
         cx.update(|cx| {
-            if let Some(entry) = cx.global_mut::<ImageStore>().entries.get_mut(&key) {
-                entry.image = image;
+            let store = cx.global_mut::<ImageStore>();
+            if store.arrived(&key, image) {
+                // Evicting in the middle of a frame could drop an image the rest of it is about
+                // to draw. It would load again, redraw the window and be evicted again, forever.
+                cx.defer(evict);
             }
             cx.refresh_windows();
         });
@@ -208,42 +209,96 @@ pub fn forget_failures(cx: &mut App) {
         .retain(|_, entry| !matches!(entry.image, Loadable::Failed));
 }
 
+/// Lets go of every image, for a window nobody sees. What is still on screen somewhere loads again
+/// from the disk.
+pub fn release_all(cx: &mut App) {
+    let store = cx.global_mut::<ImageStore>();
+    store.bytes = 0;
+    let entries = std::mem::take(&mut store.entries);
+    drop_images(entries.into_values().map(|entry| entry.image), cx);
+    // The last frame drawn points to images that are gone.
+    cx.refresh_windows();
+}
+
 fn evict(cx: &mut App) {
     let store = cx.global_mut::<ImageStore>();
     store.eviction_pending = false;
-    let dropped: Vec<_> = evictable(store)
-        .into_iter()
-        .filter_map(|key| match store.entries.remove(&key)?.image {
-            Loadable::Ready(image) => Some(image),
-            _ => None,
-        })
+    let dropped: Vec<_> = (store.evictable(MAX_IN_MEMORY).into_iter())
+        .filter_map(|key| store.remove(&key))
         .collect();
-    // Frees the copy in GPU memory too.
-    for image in dropped {
-        cx.drop_image(image, None);
+    drop_images(dropped, cx);
+}
+
+/// Frees the copies in GPU memory too.
+fn drop_images(images: impl IntoIterator<Item = Loadable>, cx: &mut App) {
+    for image in images {
+        if let Loadable::Ready(image) = image {
+            cx.drop_image(image, None);
+        }
     }
 }
 
-/// The oldest loaded images, when the store holds too many. Those drawn in the current frame are
-/// never among them: a screen that shows more than the limit keeps them all until it shows fewer.
-fn evictable(store: &ImageStore) -> Vec<Key> {
-    if store.entries.len() <= MAX_IN_MEMORY {
-        return vec![];
+impl Loadable {
+    /// Four bytes for each pixel.
+    fn bytes(&self) -> usize {
+        match self {
+            Self::Ready(image) => {
+                let size = image.size(0);
+                size.width.0.max(0) as usize * size.height.0.max(0) as usize * 4
+            }
+            Self::Loading | Self::Failed => 0,
+        }
     }
-    let mut by_age: Vec<_> = store
-        .entries
-        .iter()
-        .filter(|(_, entry)| {
-            matches!(entry.image, Loadable::Ready(_)) && entry.last_used < store.frame_start
-        })
-        .map(|(key, entry)| (entry.last_used, key))
-        .collect();
-    by_age.sort_by_key(|(age, _)| *age);
-    by_age
-        .into_iter()
-        .take(MAX_IN_MEMORY / 4)
-        .map(|(_, key)| key.clone())
-        .collect()
+}
+
+impl ImageStore {
+    /// Keeps an image that was on its way, unless nobody waits for it any more. Answers whether an
+    /// eviction has to follow.
+    fn arrived(&mut self, key: &Key, image: Loadable) -> bool {
+        let Some(entry) = self.entries.get_mut(key) else {
+            return false;
+        };
+        // Released and asked for again meanwhile, it arrives twice.
+        if matches!(entry.image, Loadable::Ready(_)) {
+            return false;
+        }
+        self.bytes += image.bytes();
+        entry.image = image;
+        let is_due = self.bytes > MAX_IN_MEMORY && !self.eviction_pending;
+        self.eviction_pending |= is_due;
+        is_due
+    }
+
+    fn remove(&mut self, key: &Key) -> Option<Loadable> {
+        let image = self.entries.remove(key)?.image;
+        self.bytes -= image.bytes();
+        Some(image)
+    }
+
+    /// The oldest loaded images, down to three quarters of `limit`, when the store takes more than
+    /// that. Those drawn in the current frame are never among them: a screen that shows more than
+    /// the limit keeps them all until it shows fewer.
+    fn evictable(&self, limit: usize) -> Vec<Key> {
+        if self.bytes <= limit {
+            return vec![];
+        }
+        let mut by_age: Vec<_> = (self.entries.iter())
+            .filter(|(_, entry)| {
+                matches!(entry.image, Loadable::Ready(_)) && entry.last_used < self.frame_start
+            })
+            .collect();
+        by_age.sort_by_key(|(_, entry)| entry.last_used);
+        let mut left = self.bytes;
+        by_age
+            .into_iter()
+            .take_while(|(_, entry)| {
+                let is_over = left > limit / 4 * 3;
+                left -= entry.image.bytes();
+                is_over
+            })
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
 }
 
 async fn fetch(url: String, size: ImageSize) -> Result<DynamicImage> {
@@ -353,6 +408,9 @@ mod tests {
 
     use super::*;
 
+    /// What each image of these tests takes.
+    const PIXEL: usize = 4;
+
     fn ready() -> Loadable {
         let pixels = RgbaImage::new(1, 1);
         Loadable::Ready(Arc::new(RenderImage::new(vec![Frame::new(pixels)])))
@@ -371,6 +429,7 @@ mod tests {
                 image: ready(),
                 last_used: store.clock,
             };
+            store.bytes += entry.image.bytes();
             store
                 .entries
                 .insert((format!("https://img/{index}"), ImageSize::Cover), entry);
@@ -380,25 +439,44 @@ mod tests {
 
     #[test]
     fn keeps_every_image_of_the_current_frame() {
-        let store = store(MAX_IN_MEMORY + 50, 0);
-        assert!(evictable(&store).is_empty());
+        assert!(store(50, 0).evictable(40 * PIXEL).is_empty());
     }
 
     #[test]
     fn evicts_the_oldest_images_off_screen() {
-        let store = store(MAX_IN_MEMORY + 1, 10);
-        let evicted = evictable(&store);
-        assert_eq!(evicted.len(), 10);
-        assert!(evicted.iter().all(|(url, _)| {
-            let index: usize = url.trim_start_matches("https://img/").parse().unwrap_or(99);
-            index < 10
-        }));
+        let evicted = |store: ImageStore| {
+            let mut indices: Vec<usize> = (store.evictable(40 * PIXEL).iter())
+                .filter_map(|(url, _)| url.trim_start_matches("https://img/").parse().ok())
+                .collect();
+            indices.sort_unstable();
+            indices
+        };
+        // Down to 30 of them, however many are off screen.
+        assert_eq!(evicted(store(41, 40)), (0..11).collect::<Vec<_>>());
+        assert_eq!(evicted(store(41, 5)), (0..5).collect::<Vec<_>>());
     }
 
     #[test]
     fn evicts_nothing_under_the_limit() {
-        let store = store(MAX_IN_MEMORY, MAX_IN_MEMORY);
-        assert!(evictable(&store).is_empty());
+        assert!(store(40, 40).evictable(40 * PIXEL).is_empty());
+    }
+
+    #[test]
+    fn counts_what_comes_and_goes() {
+        let mut store = ImageStore::default();
+        let key = ("https://img/1".to_owned(), ImageSize::Cover);
+        // Released while it was on its way: there is nowhere to keep it.
+        assert!(!store.arrived(&key, ready()));
+        assert_eq!(store.bytes, 0);
+        let entry = Entry {
+            image: Loadable::Loading,
+            last_used: 1,
+        };
+        store.entries.insert(key.clone(), entry);
+        store.arrived(&key, ready());
+        assert_eq!(store.bytes, PIXEL);
+        store.remove(&key);
+        assert_eq!(store.bytes, 0);
     }
 
     #[test]
