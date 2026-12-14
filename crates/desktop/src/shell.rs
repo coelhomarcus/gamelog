@@ -48,7 +48,7 @@ use crate::{
     widgets::{ICON_BUTTON, REFRESH_TURN, empty_state, icon_only, refresh_button},
 };
 
-const TITLE_BAR_HEIGHT: Pixels = px(52.);
+const TITLE_BAR_HEIGHT: Pixels = px(40.);
 const SEARCH_WIDTH: Pixels = px(420.);
 /// Narrower, the name of the app gives its place to the search.
 const ROOMY_WINDOW: Pixels = px(1180.);
@@ -198,7 +198,7 @@ impl Shell {
             .pl_4()
             .pr_2()
             .gap_2p5()
-            .child(img(LOGO.clone()).size(px(26.)))
+            .child(img(LOGO.clone()).size(px(22.)))
             .when(is_roomy, |this| {
                 this.child(
                     div()
