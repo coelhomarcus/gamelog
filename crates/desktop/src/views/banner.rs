@@ -1,5 +1,6 @@
 //! The carousel on top of the home page: the game last played on this computer, ready to start
-//! again, then the games being played or, without any, the last finished.
+//! again, then the games the user is in the middle of or, without any, the last finished. Only one
+//! that is running is said to be open: being on the shelf "Jogando" is about the diary.
 
 use std::time::Duration;
 
@@ -60,7 +61,8 @@ struct Slide {
 
 enum SlideKind {
     Finished(FinishedEntry),
-    Playing {
+    /// On the shelf "Jogando", which says nothing about being open now.
+    Ongoing {
         minutes: i64,
     },
     /// The game last played here. `running` is when it started, while it runs.
@@ -290,7 +292,7 @@ fn others(state: &AppState, resumed: Option<i64>) -> Vec<Slide> {
         .filter(|game| game.data.status == Some(GameStatus::Playing) && Some(game.id) != resumed)
         .map(|game| Slide {
             game: game.clone(),
-            kind: SlideKind::Playing {
+            kind: SlideKind::Ongoing {
                 minutes: state
                     .platform_games_of(game.id)
                     .map(|linked| linked.playtime_minutes)
@@ -401,7 +403,7 @@ fn layer(slide: &Slide, button: Option<AnyElement>, space: Size<Pixels>, cx: &mu
             running: Some(since),
             ..
         } => (
-            "Jogando agora",
+            "Aberto agora",
             theme::SUCCESS,
             details
                 .child(format!(
@@ -422,13 +424,13 @@ fn layer(slide: &Slide, button: Option<AnyElement>, space: Size<Pixels>, cx: &mu
                 .children((*minutes > 0).then(|| format!("{} de jogo", format::minutes(*minutes))))
                 .children(game.platform.clone().map(system_tag)),
         ),
-        SlideKind::Playing { minutes } => (
-            "Jogando agora",
-            theme::SUCCESS,
+        SlideKind::Ongoing { minutes } => (
+            "Em andamento",
+            theme::ACCENT,
             details
                 .children(
                     game.started_on
-                        .map(|date| format!("Desde {}", format::date(date))),
+                        .map(|date| format!("Começou em {}", format::date(date))),
                 )
                 .children((*minutes > 0).then(|| format!("{} de jogo", format::playtime(*minutes))))
                 .children(game.platform.clone().map(system_tag)),
@@ -497,7 +499,7 @@ fn totals(state: &AppState) -> Div {
         (in_year, format!("em {this_year}")),
         (
             state.count_with_status(GameStatus::Playing),
-            "jogando agora".to_owned(),
+            "em andamento".to_owned(),
         ),
     ];
     h_flex().gap_8().children(numbers.map(|(number, label)| {

@@ -45,7 +45,7 @@ pub(super) fn sessions(game_id: i64, cx: &App) -> Option<impl IntoElement + use<
             .text_color(color(theme::SUCCESS))
             .child(div().size_2().rounded_full().bg(color(theme::SUCCESS)))
             .child(format!(
-                "Jogando agora, desde {} ({})",
+                "Aberto agora, desde {} ({})",
                 time(since),
                 format::minutes(minutes)
             ))
