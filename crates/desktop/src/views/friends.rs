@@ -1,11 +1,11 @@
-//! The bar at the right with what the friends are doing on the connected accounts. Closed, it
-//! takes no room: a button at the foot of the window opens it.
+//! The window with what the friends are doing on the connected accounts. It is apart from the main
+//! one, so it can stay beside a game or on another screen.
 
 use chrono::Utc;
-use gamelog_shared::{Friend, FriendsProblem, Platform, Presence};
+use gamelog_shared::{AccountProfile, Friend, FriendsProblem, Platform, Presence};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon, Sizable as _,
+    Icon, Sizable as _, TitleBar,
     button::{Button, ButtonVariants as _},
     h_flex,
     tooltip::Tooltip,
@@ -16,90 +16,35 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     api::ApiError,
     format,
-    state::{AppState, Friends, Loaded, Phase, Route, notify_error},
+    nav::Route,
+    state::{AppState, Friends, Loaded, Phase, in_main_window},
     theme::{self, color},
-    widgets::{ICON_BUTTON, avatar, icon_only, placeholder, platform_icon},
+    tray,
+    widgets::{avatar, placeholder, platform_icon},
 };
 
-const OPEN_WIDTH: Pixels = px(248.);
-/// A narrower window has no room for a screen between two bars, so this one covers part of it.
-const ROOMY_WINDOW: Pixels = px(1180.);
+const WINDOW_SIZE: Size<Pixels> = size(px(300.), px(620.));
+const MIN_SIZE: Size<Pixels> = size(px(240.), px(320.));
+/// Between this window and the corner of the main one, the first time it opens.
+const MARGIN: Pixels = px(24.);
 const AVATAR_SIZE: Pixels = px(32.);
 /// Drawn on a grid of 15 pixels, the size it is shown at.
 const ICON: &[u8] = include_bytes!("../../assets/friends.svg");
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    /// There are no friends to show, or this is no place for them.
-    Absent,
-    Closed,
-    /// Beside the screen.
-    Beside,
-    /// Over the right side of the screen.
-    Over,
-}
+/// The window, while it is open.
+struct OpenWindow(AnyWindowHandle);
 
-pub fn mode(window: &Window, cx: &App) -> Mode {
+impl Global for OpenWindow {}
+
+/// For the foot of the main window: opens the window of the friends. Not there when no account
+/// with friends is connected to the server.
+pub fn open_button(cx: &App) -> Option<Button> {
     let state = AppState::get(cx);
-    // No account with friends is connected to the server.
     let nobody = matches!(&state.friends, Friends::Ready(accounts) if accounts.is_empty());
-    if state.route == Route::Settings
-        || !matches!(state.phase, Phase::Loading | Phase::Ready)
-        || nobody
-    {
-        Mode::Absent
-    } else if is_roomy(window) {
-        if state.config.friends_collapsed {
-            Mode::Closed
-        } else {
-            Mode::Beside
-        }
-    } else if state.friends_over {
-        Mode::Over
-    } else {
-        Mode::Closed
+    if nobody || !matches!(state.phase, Phase::Loading | Phase::Ready) {
+        return None;
     }
-}
-
-fn is_roomy(window: &Window) -> bool {
-    window.viewport_size().width >= ROOMY_WINDOW
-}
-
-/// What the bar takes from the screens.
-pub fn width(window: &Window, cx: &App) -> Pixels {
-    if mode(window, cx) == Mode::Beside {
-        OPEN_WIDTH
-    } else {
-        px(0.)
-    }
-}
-
-/// Opens or closes the bar. Beside the screen, that is remembered. Over it, it would be in the way
-/// the next time the app starts.
-fn set_open(open: bool, window: &mut Window, cx: &mut App) {
-    let is_roomy = is_roomy(window);
-    let saved = AppState::global(cx).update(cx, |state, cx| {
-        cx.notify();
-        if !is_roomy {
-            state.friends_over = open;
-            return Ok(());
-        }
-        state.config.friends_collapsed = !open;
-        state.config.save()
-    });
-    if let Err(error) = saved {
-        notify_error(format!("Não foi possível salvar: {error}"), window, cx);
-    }
-}
-
-/// For the foot of the window: opens the bar, or closes it.
-pub fn toggle_button(window: &Window, cx: &App) -> Option<Button> {
-    let is_open = match mode(window, cx) {
-        Mode::Absent => return None,
-        Mode::Closed => false,
-        Mode::Beside | Mode::Over => true,
-    };
-    let online = match &AppState::get(cx).friends {
+    let online = match &state.friends {
         Friends::Ready(accounts) => accounts
             .iter()
             .flat_map(|account| &account.friends)
@@ -112,16 +57,76 @@ pub fn toggle_button(window: &Window, cx: &App) -> Option<Button> {
         _ => format!("Amigos · {online} online"),
     };
     Some(
-        Button::new("toggle-friends")
+        Button::new("open-friends")
             .small()
             .ghost()
             .icon(Icon::empty().data(ICON))
             .label(label)
-            .on_click(move |_, window, cx| set_open(!is_open, window, cx)),
+            // The main window is being updated, and its place is needed to open the other.
+            .on_click(|_, _, cx| cx.defer(open)),
     )
 }
 
-/// How a friend is listed. In the order of the bar.
+/// Opens the window, or brings the one already open to the front.
+fn open(cx: &mut App) {
+    if let Some(&OpenWindow(handle)) = cx.try_global()
+        && handle
+            .update(cx, |_, window, _| window.activate_window())
+            .is_ok()
+    {
+        return;
+    }
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(place(cx))),
+        window_min_size: Some(MIN_SIZE),
+        ..TitleBar::window_options()
+    };
+    gpui_kit::open_window(options, cx, |window, cx| {
+        window.set_window_title("Amigos");
+        cx.set_global(OpenWindow(window.window_handle()));
+        window.on_window_should_close(cx, |_, cx| {
+            save_place(cx);
+            true
+        });
+        cx.new(|cx| FriendsWindow::new(window, cx))
+    })
+    .detach_and_log_err(cx);
+}
+
+/// Where the window was left, unless that screen is gone. At first, the corner of the main window
+/// beside the button.
+fn place(cx: &mut App) -> Bounds<Pixels> {
+    if let Some([x, y, width, height]) = AppState::get(cx).config.friends_window {
+        let left = Bounds::new(point(px(x), px(y)), size(px(width), px(height)));
+        // By its top, which is what the user drags it by.
+        let handle = left.origin + point(left.size.width / 2., px(10.));
+        if (cx.displays().iter()).any(|display| display.bounds().contains(&handle)) {
+            return left;
+        }
+    }
+    let mut main = None;
+    in_main_window(cx, |window, _| main = Some(window.bounds()));
+    match main {
+        Some(main) => {
+            let corner = main.bottom_right();
+            let origin = point(
+                corner.x - WINDOW_SIZE.width - MARGIN,
+                (corner.y - WINDOW_SIZE.height - MARGIN * 2.).max(main.origin.y),
+            );
+            Bounds::new(origin, WINDOW_SIZE)
+        }
+        None => Bounds::centered(None, WINDOW_SIZE, cx),
+    }
+}
+
+/// Only worth a line in the log: at worst the window opens in its first place.
+fn save_place(cx: &App) {
+    if let Err(error) = AppState::get(cx).config.save() {
+        eprintln!("cannot save the place of the friends window: {error:#}");
+    }
+}
+
+/// How a friend is listed. In the order of the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Group {
     Playing,
@@ -155,15 +160,44 @@ fn members(group: Group, everybody: &[(Platform, Friend)]) -> Vec<(Platform, Fri
     members
 }
 
-#[derive(Default)]
-pub struct FriendsBar {
+pub struct FriendsWindow {
     /// Who is offline is a long list that says little, so it starts closed.
     shows_offline: bool,
+    _subscriptions: [Subscription; 2],
 }
 
-impl Render for FriendsBar {
+impl FriendsWindow {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let moved = cx.observe_window_bounds(window, |_, window, cx| {
+            // A minimised or maximised window says nothing about where it belongs.
+            let WindowBounds::Windowed(bounds) = window.window_bounds() else {
+                return;
+            };
+            let place = [
+                bounds.origin.x,
+                bounds.origin.y,
+                bounds.size.width,
+                bounds.size.height,
+            ];
+            AppState::global(cx).update(cx, |state, _| {
+                state.config.friends_window = Some(place.map(f32::from));
+            });
+        });
+        let quitting = cx.on_app_quit(|_, cx| {
+            save_place(cx);
+            async {}
+        });
+        Self {
+            shows_offline: false,
+            _subscriptions: [moved, quitting],
+        }
+    }
+}
+
+impl Render for FriendsWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let friends = AppState::get(cx).friends.clone();
+        let profiles = AppState::get(cx).profiles.clone();
         let everybody: Vec<(Platform, Friend)> = match &friends {
             Friends::Ready(accounts) => accounts
                 .iter()
@@ -175,36 +209,22 @@ impl Render for FriendsBar {
             Friends::Pending | Friends::Failed(_) => vec![],
         };
         v_flex()
-            .flex_none()
-            .h_full()
-            .border_l_1()
-            .border_color(color(theme::BORDER))
+            .size_full()
             .bg(color(theme::BACKGROUND))
-            .w(OPEN_WIDTH)
+            .text_color(color(theme::TEXT))
             .child(
-                h_flex()
-                    .flex_none()
-                    .h(px(48.))
-                    .pl_4()
-                    .pr_3()
+                TitleBar::new()
+                    .bg(color(theme::SIDEBAR))
+                    .border_color(color(theme::SIDEBAR))
                     .child(
                         div()
-                            .flex_1()
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(color(theme::STRONG))
                             .child("Amigos"),
-                    )
-                    .child(
-                        icon_only(
-                            Button::new("close-friends").ghost(),
-                            IconName::PanelRightClose,
-                            ICON_BUTTON,
-                        )
-                        .tooltip("Fechar amigos")
-                        .on_click(|_, window, cx| set_open(false, window, cx)),
                     ),
             )
+            .children(me(&profiles, cx))
             .child(
                 v_flex()
                     .id("friends")
@@ -223,7 +243,44 @@ impl Render for FriendsBar {
     }
 }
 
-impl FriendsBar {
+/// The user, as the first of the accounts that have friends knows them.
+fn me(profiles: &[AccountProfile], cx: &mut App) -> Option<impl IntoElement + use<>> {
+    let profile = profiles
+        .iter()
+        .find(|profile| matches!(profile.platform, Platform::Steam | Platform::Playstation))?;
+    let face = avatar(profile.avatar_url.as_deref(), &profile.name, cx);
+    Some(
+        h_flex()
+            .flex_none()
+            .px_4()
+            .pt_1()
+            .pb_3()
+            .gap_3()
+            .bg(color(theme::SIDEBAR))
+            .border_b_1()
+            .border_color(color(theme::BORDER))
+            .child(div().flex_none().size(px(40.)).child(face))
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color(theme::STRONG))
+                            .child(profile.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(color(theme::MUTED))
+                            .child(format::platform(profile.platform)),
+                    ),
+            ),
+    )
+}
+
+impl FriendsWindow {
     fn groups(
         &self,
         friends: &Friends,
@@ -454,8 +511,10 @@ fn item(base: Div, platform: Platform, friend: &Friend, cx: &App) -> Stateful<Di
     )))
     .flex_none()
     .when_some(game, |this, id| {
-        this.cursor_pointer()
-            .on_click(move |_, _, cx| AppState::navigate(Route::Game(id), cx))
+        this.cursor_pointer().on_click(move |_, _, cx| {
+            AppState::navigate(Route::Game(id), cx);
+            tray::show(cx);
+        })
     })
 }
 

@@ -2,7 +2,7 @@
 
 Personal game catalogue ("my own Backloggd"). **Single user, forever**: no accounts, no
 multi-tenancy, no social features. Do not add abstractions for users that will never exist.
-The bar of friends only shows what Steam and PlayStation say friends are doing. Nothing is stored
+The window of friends only shows what Steam and PlayStation say friends are doing. Nothing is stored
 or sent.
 
 ## Stack
@@ -41,13 +41,16 @@ crates/
                          shortcut or emulator the user chose (paths kept in the local config).
     src/downloads/       The queue of downloads from JAST Store: `mod.rs` the queue, `transfer.rs` one
                          file with resume, `unpack.rs` its archive and the program in it.
+    src/nav.rs           The pages, the tab each one belongs to and the history of the arrows.
+    src/shell.rs         The window: tabs at the top, sidebar, page and the bar at the foot.
     src/sessions.rs      Play sessions, measured from the processes of the games.
     src/shortcut.rs      Windows shortcuts: those put on the desktop, and those the user chose.
     src/instance.rs      One GameLog at a time; a later one hands over `--play <id>` and quits.
     src/systems.rs       The systems games are played on, and their icons.
     src/theme.rs         Palette and typography. Colours come from here, never inline.
     src/widgets.rs       Covers, stars, chips and other pieces the screens share.
-    src/views/           One module per screen or dialog.
+    src/views/           One module per screen or dialog. `sidebar/` has the bar of each tab, and
+                         `friends.rs` a window of its own.
     assets/              `logo.svg` and the `icon.ico` made from it by `examples/render_icon.rs`.
                          `systems/` has the icons we drew for the consoles, `platforms/` the logos of
                          the accounts (from Simple Icons, CC0), `fonts/` Figtree and its licence.
@@ -64,6 +67,10 @@ and what Steam has installed stay on this computer.
 The files bought on JAST Store are the other exception: the server asks the store for an address,
 signed and short-lived, and the desktop downloads from it. Games are too big to pass through the
 server.
+
+The desktop is divided as Steam is: the tab at the top (Biblioteca, Loja, Diário, Contas) decides
+what the sidebar lists. A new page goes in `nav::Route`, with its tab; `Diário` is where the log is,
+and recording a finished game has to stay one click away from there and from the page of the game.
 
 ## Domain rules
 
@@ -159,9 +166,9 @@ Building needs the MSVC toolchain (Visual Studio Build Tools with the Windows SD
 
 - Server: environment variables, documented in `.env.example`. `API_TOKEN` and `DATABASE_URL` are
   mandatory.
-- Desktop: server URL, how each game opens, the emulators and the folder of the downloads in
-  `%APPDATA%\GameLog\config.json`; sessions still running or not sent yet in `sessions.json` and the
-  queue of downloads in `downloads.json` beside it; the token in Windows
-  Credential Manager. `GAMELOG_CONFIG_DIR` overrides the directory for tests, in which case
+- Desktop: server URL, how each game opens, the emulators, the folder of the downloads, the place of
+  the friends window and the closed shelves in `%APPDATA%\GameLog\config.json`; sessions still
+  running or not sent yet in `sessions.json` and the queue of downloads in `downloads.json` beside
+  it; the token in Windows Credential Manager. `GAMELOG_CONFIG_DIR` overrides the directory for tests, in which case
   the token is read from `GAMELOG_API_TOKEN` and Credential Manager is left alone.
 - Never commit `.env`, tokens or database files.

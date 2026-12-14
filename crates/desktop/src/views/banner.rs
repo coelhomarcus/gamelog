@@ -15,7 +15,8 @@ use gpui_kit::{prelude::*, *};
 
 use crate::{
     format,
-    state::{AppState, Route, play},
+    nav::Route,
+    state::{AppState, play},
     theme::{self, TypeScale as _, color},
     views::tiles,
     widgets::{
@@ -184,7 +185,7 @@ impl Render for Banner {
             self.rotation = None;
         }
 
-        let width = tiles::content_width(window, cx);
+        let width = tiles::content_width(window);
         let height = (width / RATIO).clamp(MIN_HEIGHT, MAX_HEIGHT);
         let below = self
             .previous

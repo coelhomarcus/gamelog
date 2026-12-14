@@ -16,7 +16,9 @@ use gamelog_shared::{
     IntegrationStatus, Library, Platform, PlatformGame, PlaySession, Recommendation, Showcase,
     StorePrice, TranslationRequest, TrendingGame,
 };
-use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task, Window};
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext as _, Context, Entity, Global, SharedString, Task, Window,
+};
 
 use crate::{
     api::{Api, ApiError, ApiResult, Subject, runtime},
@@ -25,6 +27,7 @@ use crate::{
     edit::{self, Edit, IntoEdits},
     format, images, instance,
     launcher::{self, Installed, InstalledGames, Run, Start},
+    nav::{History, Route, Tab},
     sessions::{self, Found, Journal, Watch},
     shortcut, toast,
 };
@@ -36,28 +39,6 @@ const INSTALLED_INTERVAL: Duration = Duration::from_secs(30);
 /// What the friends played lately is asked again after this, at the next reload. The server keeps
 /// it for as long.
 const TRENDING_LIFETIME: Duration = Duration::from_secs(60 * 60);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Route {
-    Home,
-    /// The whole catalogue.
-    Library,
-    Backlog,
-    /// What this computer can start.
-    Installed,
-    /// What is being downloaded, and what was.
-    Downloads,
-    /// What is wished for, in the accounts and in the catalogue.
-    Wishlist,
-    /// The wished games not out yet.
-    Upcoming,
-    /// Results of the search bar.
-    Search,
-    Platform(Platform),
-    Stats,
-    Settings,
-    Game(i64),
-}
 
 /// The parts of the settings, one on screen at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,7 +130,7 @@ pub struct AppState {
     pub config: Config,
     pub phase: Phase,
     pub route: Route,
-    previous_route: Route,
+    pub history: History,
     pub settings_tab: SettingsTab,
     pub library: Library,
     pub integrations: IntegrationStatus,
@@ -163,8 +144,6 @@ pub struct AppState {
     /// The connected accounts as the sidebar shows them.
     pub profiles: Vec<AccountProfile>,
     pub friends: Friends,
-    /// The bar of friends is open over the screen, in a window too narrow for both.
-    pub friends_over: bool,
     /// Achievements of the games opened since the app started.
     pub achievements: HashMap<i64, Achievements>,
     /// Presentations of the games opened since the app started.
@@ -219,7 +198,7 @@ impl AppState {
             config,
             phase,
             route,
-            previous_route: Route::Home,
+            history: History::default(),
             settings_tab,
             library: Library::default(),
             integrations: IntegrationStatus::default(),
@@ -229,7 +208,6 @@ impl AppState {
             prices_pending: false,
             profiles: Vec::new(),
             friends: Friends::Pending,
-            friends_over: false,
             achievements: HashMap::new(),
             presentations: HashMap::new(),
             translations: HashMap::new(),
@@ -262,7 +240,7 @@ impl AppState {
             config: Config::default(),
             phase: Phase::Ready,
             route: Route::Home,
-            previous_route: Route::Home,
+            history: History::default(),
             settings_tab: SettingsTab::General,
             library,
             integrations: IntegrationStatus::default(),
@@ -272,7 +250,6 @@ impl AppState {
             prices_pending: false,
             profiles: Vec::new(),
             friends: Friends::Pending,
-            friends_over: false,
             achievements: HashMap::new(),
             presentations: HashMap::new(),
             translations: HashMap::new(),
@@ -302,19 +279,61 @@ impl AppState {
     pub fn navigate(route: Route, cx: &mut App) {
         Self::global(cx).update(cx, |state, cx| {
             if state.route != route {
-                state.previous_route = state.route;
-                state.route = route;
-                cx.notify();
+                state.history.leave(state.route);
             }
-            if let Route::Game(id) = route {
-                state.look_up_time_to_beat(id, false, cx);
-                state.load_achievements(id, false, cx);
-                state.load_presentation(Subject::Game(id), cx);
-                if let Some(app_id) = state.steam_app_of(id) {
-                    state.load_owners(app_id, cx);
-                }
+            state.show(route, cx);
+        });
+    }
+
+    /// Opens a tab where it was left.
+    pub fn open_tab(tab: Tab, cx: &mut App) {
+        let state = Self::get(cx);
+        let target = state.history.target(tab, state.route);
+        Self::navigate(target, cx);
+    }
+
+    pub fn back(cx: &mut App) {
+        Self::global(cx).update(cx, |state, cx| {
+            if let Some(route) = state.history.back(state.route) {
+                state.show(route, cx);
             }
         });
+    }
+
+    pub fn forward(cx: &mut App) {
+        Self::global(cx).update(cx, |state, cx| {
+            if let Some(route) = state.history.forward(state.route) {
+                state.show(route, cx);
+            }
+        });
+    }
+
+    /// Leaves the page of a game being removed, for good.
+    pub fn leave_game(id: i64, cx: &mut App) {
+        Self::global(cx).update(cx, |state, cx| {
+            let page = Route::Game(id);
+            state.history.forget(page, state.route);
+            if state.route == page {
+                let previous = state.history.back(page).unwrap_or(Route::Library);
+                state.history.forget(page, previous);
+                state.show(previous, cx);
+            }
+        });
+    }
+
+    fn show(&mut self, route: Route, cx: &mut Context<Self>) {
+        if self.route != route {
+            self.route = route;
+            cx.notify();
+        }
+        if let Route::Game(id) = route {
+            self.look_up_time_to_beat(id, false, cx);
+            self.load_achievements(id, false, cx);
+            self.load_presentation(Subject::Game(id), cx);
+            if let Some(app_id) = self.steam_app_of(id) {
+                self.load_owners(app_id, cx);
+            }
+        }
     }
 
     /// Reads what the Steam friends played lately, unless it was read in the last hour.
@@ -589,14 +608,6 @@ impl AppState {
             .ok();
         })
         .detach();
-    }
-
-    pub fn back(cx: &mut App) {
-        let previous = match Self::get(cx).previous_route {
-            Route::Game(_) => Route::Home,
-            route => route,
-        };
-        Self::navigate(previous, cx);
     }
 
     pub fn api(&self) -> Option<Api> {
@@ -1556,9 +1567,14 @@ fn offer_playing(game_id: i64, window: &mut Window, cx: &mut App) {
     );
 }
 
-/// The app has a single window; dialogs and toasts are drawn inside it.
+/// The window of [`crate::shell::Shell`]. The friends have one of their own.
+pub struct MainWindow(pub AnyWindowHandle);
+
+impl Global for MainWindow {}
+
+/// Dialogs and toasts are drawn inside the main window.
 pub fn in_main_window(cx: &mut App, f: impl FnOnce(&mut Window, &mut App)) {
-    if let Some(handle) = cx.windows().first().copied() {
+    if let Some(&MainWindow(handle)) = cx.try_global() {
         handle.update(cx, |_, window, cx| f(window, cx)).ok();
     }
 }

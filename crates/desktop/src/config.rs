@@ -67,8 +67,10 @@ pub enum IconSource {
 pub struct Config {
     pub server_url: String,
     pub layout: Layout,
-    /// The bar of friends is closed.
-    pub friends_collapsed: bool,
+    /// Where the window of the friends was left: its corner, width and height.
+    pub friends_window: Option<[f32; 4]>,
+    /// The shelves closed in the sidebar of the library, by name. `None`: those closed at first.
+    pub closed_shelves: Option<Vec<String>>,
     /// Show covers their source flagged as sexual or violent.
     pub show_explicit_covers: bool,
     /// Closing the window quits instead of leaving the app in the notification area.

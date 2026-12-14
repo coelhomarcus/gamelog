@@ -10,6 +10,7 @@ mod format;
 mod images;
 mod instance;
 mod launcher;
+mod nav;
 mod sessions;
 mod shell;
 mod shortcut;
@@ -24,7 +25,11 @@ mod widgets;
 use gpui_kit::component::TitleBar;
 use gpui_kit::{AppContext as _, Bounds, TaskExt as _, WindowBounds, WindowOptions, px, size};
 
-use crate::{instance::Request, shell::Shell, state::AppState};
+use crate::{
+    instance::Request,
+    shell::Shell,
+    state::{AppState, MainWindow},
+};
 
 fn main() {
     let request = Request::from_args();
@@ -70,8 +75,11 @@ fn main() {
             };
             gpui_kit::open_window(options, cx, |window, cx| {
                 window.set_window_title("GameLog");
+                cx.set_global(MainWindow(window.window_handle()));
                 window.on_window_should_close(cx, |window, cx| {
                     if AppState::get(cx).config.quit_on_close || !tray::is_present(cx) {
+                        // The window of the friends does not keep the app open by itself.
+                        cx.quit();
                         return true;
                     }
                     tray::hide(window);

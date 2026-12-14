@@ -23,7 +23,8 @@ use crate::{
     downloads::{self, Download, HISTORY, Meter, Outcome, Stage, disk},
     format,
     launcher::Installed,
-    state::{AppState, Route, SettingsTab, add_to_catalogue},
+    nav::Route,
+    state::{AppState, SettingsTab, add_to_catalogue},
     theme::{self, TypeScale as _, color},
     views::{launch_dialog::LaunchDialog, tiles::PAGE_PADDING},
     widgets::{

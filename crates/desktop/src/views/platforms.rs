@@ -18,7 +18,8 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     config::Layout,
     format,
-    state::{AppState, Route, SettingsTab, add_to_catalogue, set_hidden, sync_account},
+    nav::Route,
+    state::{AppState, SettingsTab, add_to_catalogue, set_hidden, sync_account},
     theme::{self, color},
     views::{
         download_dialog::Offer,
@@ -225,7 +226,7 @@ impl PlatformView {
                     .collect()
             }),
             Layout::Grid => {
-                let (columns, width) = columns(shape, window, cx);
+                let (columns, width) = columns(shape, window);
                 let lines = rows.len().div_ceil(columns);
                 uniform_list("account-grid", lines, move |range, _, cx| {
                     range

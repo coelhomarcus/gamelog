@@ -12,7 +12,8 @@ use gpui_kit::{prelude::*, *};
 
 use crate::{
     format,
-    state::{AppState, Route},
+    nav::Route,
+    state::AppState,
     theme::{self, color},
     views::{
         add_game::{found_game, typed_game},

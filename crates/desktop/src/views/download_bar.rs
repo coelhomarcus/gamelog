@@ -14,7 +14,8 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     downloads::{Downloads, Stage},
     format,
-    state::{AppState, Phase, Route},
+    nav::Route,
+    state::{AppState, Phase},
     theme::{self, color},
     views::{add_game::AddGame, friends},
 };
@@ -23,7 +24,7 @@ pub const HEIGHT: Pixels = px(42.);
 /// Of the middle, the same whatever it says, so that it does not move as the numbers change.
 const STATUS_WIDTH: Pixels = px(460.);
 
-pub fn render(window: &Window, cx: &App) -> impl IntoElement + use<> {
+pub fn render(cx: &App) -> impl IntoElement + use<> {
     let state = AppState::get(cx);
     let is_ready = state.phase == Phase::Ready;
     let active = state.route == Route::Downloads;
@@ -35,7 +36,7 @@ pub fn render(window: &Window, cx: &App) -> impl IntoElement + use<> {
         .gap_3()
         .border_t_1()
         .border_color(color(theme::BORDER))
-        .bg(color(theme::BACKGROUND))
+        .bg(color(theme::SIDEBAR))
         .child(h_flex().flex_1().when(is_ready, |this| {
             this.child(
                 Button::new("bar-add")
@@ -64,7 +65,7 @@ pub fn render(window: &Window, cx: &App) -> impl IntoElement + use<> {
             h_flex()
                 .flex_1()
                 .justify_end()
-                .children(friends::toggle_button(window, cx)),
+                .children(friends::open_button(cx)),
         )
 }
 

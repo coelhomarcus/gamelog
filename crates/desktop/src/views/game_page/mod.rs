@@ -46,6 +46,7 @@ mod about;
 mod achievements;
 mod playthroughs;
 mod sessions;
+mod strip;
 mod time_to_beat;
 
 use self::{
@@ -53,6 +54,7 @@ use self::{
     achievements::{achievement_columns, achievements_section},
     playthroughs::{activity, playthroughs},
     sessions::sessions,
+    strip::strip,
     time_to_beat::time_to_beat,
 };
 
@@ -73,7 +75,6 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
             "Jogo não encontrado",
             "Ele pode ter sido removido do catálogo.",
         )
-        .child(back_button())
         .into_any_element();
     };
     let finished: Vec<FinishedEntry> = state.finished_of(id).cloned().collect();
@@ -89,11 +90,12 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         Some(Presentation::Ready(showcase)) => showcase.reviews.clone(),
         _ => None,
     };
-    let page_width = page_width(window, cx);
+    let page_width = page_width(window);
     let is_wide = page_width >= WIDE_PAGE;
     let text_width = text_column_width(page_width, is_wide);
     let achievement_columns = achievement_columns(text_width);
 
+    let strip = strip(id, &finished, &accounts, cx);
     let text = v_flex()
         .flex_1()
         .min_w_0()
@@ -150,6 +152,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
                         .min_w_0()
                         .gap_6()
                         .child(heading(&game))
+                        .children(strip)
                         .child(if is_wide {
                             h_flex()
                                 .items_start()
@@ -164,16 +167,9 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         .into_any_element()
 }
 
-fn back_button() -> Button {
-    Button::new("back")
-        .icon(IconName::ArrowLeft)
-        .label("Voltar")
-        .on_click(|_, _, cx| AppState::back(cx))
-}
-
 fn hero(game: &Game, window: &Window, cx: &mut App) -> impl IntoElement + use<> {
     let black = color(theme::BACKGROUND);
-    let width = page_width(window, cx);
+    let width = page_width(window);
     // Only the window decides the height. Taken from the image, the page would jump down as
     // soon as it loaded.
     let height = (window.viewport_size().height * HERO_SHARE).max(HERO_MIN_HEIGHT);
@@ -225,13 +221,6 @@ fn hero(game: &Game, window: &Window, cx: &mut App) -> impl IntoElement + use<> 
             linear_color_stop(black.opacity(0.), 0.3),
             linear_color_stop(black, 1.),
         )))
-        .child(
-            div()
-                .absolute()
-                .top_5()
-                .left(PAGE_PADDING)
-                .child(back_button()),
-        )
 }
 
 fn heading(game: &Game) -> impl IntoElement + use<> {
@@ -532,7 +521,7 @@ fn tools(game: &Game) -> impl IntoElement + use<> {
                         window,
                         cx,
                         move |window, cx| {
-                            AppState::back(cx);
+                            AppState::leave_game(id, cx);
                             change(window, cx, "Jogo removido", move |api| async move {
                                 api.delete_game(id).await.map(|()| Edit::GameRemoved(id))
                             });

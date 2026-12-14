@@ -780,7 +780,7 @@ pub fn rating_badge(rating: u8) -> Div {
         .child(rating.to_string())
 }
 
-pub fn page_header(title: &'static str, subtitle: impl Into<SharedString>) -> Div {
+pub fn page_header(title: impl Into<SharedString>, subtitle: impl Into<SharedString>) -> Div {
     h_flex().flex_none().justify_between().gap_4().child(
         v_flex()
             .gap_0p5()
@@ -789,7 +789,7 @@ pub fn page_header(title: &'static str, subtitle: impl Into<SharedString>) -> Di
                     .text_step(theme::HEADING)
                     .font_weight(FontWeight::BOLD)
                     .text_color(color(theme::STRONG))
-                    .child(title),
+                    .child(title.into()),
             )
             .child(div().text_color(color(theme::MUTED)).child(subtitle.into())),
     )

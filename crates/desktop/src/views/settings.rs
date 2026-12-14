@@ -25,13 +25,13 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     api::Api,
     autostart, config, downloads, format,
-    state::{AppState, Phase, Route, SettingsTab, notify_error, set_hidden, submit},
+    state::{AppState, Phase, SettingsTab, notify_error, set_hidden, submit},
     theme::{self, TypeScale as _, color},
     toast,
     views::{
         emulators::Emulators, game_form::text_input, platforms::NPSSO_PAGE, tiles::PAGE_PADDING,
     },
-    widgets::{choice, choices, field, page_header, panel, section_title, tag},
+    widgets::{field, page_header, panel, section_title, tag},
 };
 
 pub struct SettingsView {
@@ -487,55 +487,20 @@ impl SettingsView {
                     }),
             ))
     }
-
-    fn tabs(&self, cx: &App) -> impl IntoElement + use<> {
-        let state = AppState::get(cx);
-        let hidden = state.library.platform_games.iter();
-        let hidden = hidden.filter(|game| game.hidden).count();
-        let tabs = [
-            (SettingsTab::General, "Geral".to_owned(), false),
-            (SettingsTab::Games, "Jogos".to_owned(), false),
-            (
-                SettingsTab::Server,
-                "Servidor".to_owned(),
-                matches!(state.phase, Phase::Setup | Phase::Failed(_)),
-            ),
-            (
-                SettingsTab::Integrations,
-                "Integrações".to_owned(),
-                state.integrations.playstation_expired,
-            ),
-            (
-                SettingsTab::Hidden,
-                match hidden {
-                    0 => "Jogos ocultos".to_owned(),
-                    count => format!("Jogos ocultos {count}"),
-                },
-                false,
-            ),
-            (SettingsTab::Backup, "Backup".to_owned(), false),
-        ];
-        let current = state.settings_tab;
-        choices(tabs.into_iter().map(|(tab, label, needs_attention)| {
-            choice(("settings-tab", tab as usize), label, tab == current)
-                .gap_1p5()
-                .when(needs_attention, |this| {
-                    this.child(
-                        Icon::new(IconName::TriangleAlert)
-                            .size_3p5()
-                            .text_color(color(theme::GOLD)),
-                    )
-                })
-                .on_click(move |_, _, cx| AppState::open_settings(tab, cx))
-        }))
-    }
 }
 
 impl Render for SettingsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = AppState::get(cx);
-        let connected = state.phase == Phase::Ready;
         let tab = state.settings_tab;
+        let (title, subtitle) = match tab {
+            SettingsTab::General => ("Geral", "Como o aplicativo se comporta"),
+            SettingsTab::Games => ("Jogos", "Para onde vão os downloads e o que abre cada jogo"),
+            SettingsTab::Server => ("Servidor", "Onde fica o seu catálogo"),
+            SettingsTab::Integrations => ("Integrações", "O que o servidor consegue consultar"),
+            SettingsTab::Hidden => ("Jogos ocultos", "O que você não quer ver nas contas"),
+            SettingsTab::Backup => ("Backup", "Uma cópia de tudo, e como voltar a ela"),
+        };
         let parts: Vec<AnyElement> = match tab {
             SettingsTab::General => vec![
                 self.application(cx).into_any_element(),
@@ -556,21 +521,7 @@ impl Render for SettingsView {
             .size_full()
             .pt_6()
             .gap_5()
-            .child(centered(
-                v_flex()
-                    .gap_5()
-                    .child(
-                        page_header("Configurações", "O aplicativo, o servidor e as suas contas")
-                            .when(connected, |this| {
-                                this.child(
-                                    Button::new("to-home")
-                                        .label("Ir para o início")
-                                        .on_click(|_, _, cx| AppState::navigate(Route::Home, cx)),
-                                )
-                            }),
-                    )
-                    .child(self.tabs(cx)),
-            ))
+            .child(centered(v_flex().child(page_header(title, subtitle))))
             .child(
                 v_flex()
                     .flex_1()

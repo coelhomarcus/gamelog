@@ -1,61 +1,63 @@
-//! Window frame: title bar, navigation and the current screen.
+//! Window frame: the tabs at the top, the sidebar of the current one, its page and the bar at the
+//! foot.
 
-use std::sync::{Arc, LazyLock};
+use std::{
+    sync::{Arc, LazyLock},
+    time::Duration,
+};
 
-use chrono::{DateTime, NaiveDate, Utc};
-use gamelog_shared::{GameInput, GameStatus, Platform};
+use gamelog_shared::Platform;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon, Sizable as _, TitleBar, WindowExt as _,
+    Disableable as _, Icon, Selectable as _, Sizable as _, TitleBar, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
+    hover_card::HoverCard,
     input::{Input, InputState},
-    tooltip::Tooltip,
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
 
 use crate::{
-    format, images,
-    state::{AppState, Phase, Route, SettingsTab, notify_error},
+    images,
+    nav::{Route, Shelf, Tab},
+    state::{AppState, Phase, SettingsTab, notify_error},
     theme::{self, TypeScale as _, color},
     toast,
     views::{
+        activity::ActivityView,
         backlog::BacklogView,
         download_bar,
         downloads::DownloadsView,
-        friends::{self, FriendsBar, Mode},
+        finished::FinishedView,
         game_form::text_input,
         game_page,
         home::HomeView,
-        installed::{self, InstalledView},
+        installed::InstalledView,
         library::LibraryView,
-        platforms::{PlatformView, overview},
+        platforms::PlatformView,
         search::SearchView,
         settings::SettingsView,
+        sidebar::{self, Sidebar},
         stats::StatsView,
+        store::StoreView,
         tiles,
-        upcoming::{UpcomingView, today, upcoming},
-        wishlist::{WishlistView, wishes},
+        upcoming::UpcomingView,
+        wishlist::WishlistView,
     },
-    widgets::{
-        ICON_BUTTON, REFRESH_TURN, avatar, cover, empty_state, platform_icon, refresh_button,
-    },
+    widgets::{ICON_BUTTON, REFRESH_TURN, empty_state, icon_only, refresh_button},
 };
 
-const SIDEBAR_WIDTH: Pixels = px(228.);
-const TITLE_BAR_HEIGHT: Pixels = px(44.);
-const SEARCH_WIDTH: Pixels = px(520.);
-/// The others are in the carousel of the home page.
-const MAX_PLAYING: usize = 5;
-const AVATAR_SIZE: Pixels = px(30.);
-/// From one overlapped avatar to the next.
-const AVATAR_STEP: Pixels = px(22.);
+const TITLE_BAR_HEIGHT: Pixels = px(52.);
+const SEARCH_WIDTH: Pixels = px(420.);
+/// Narrower, the name of the app gives its place to the search.
+const ROOMY_WINDOW: Pixels = px(1180.);
+/// Long enough for the pointer to cross a tab without opening its menu.
+const MENU_DELAY: Duration = Duration::from_millis(140);
 
-/// Width of the current screen: what the bars at both sides leave. The screens lay themselves out
-/// from it.
-pub fn page_width(window: &Window, cx: &App) -> Pixels {
-    window.viewport_size().width - SIDEBAR_WIDTH - friends::width(window, cx)
+/// Width of the current screen: what the sidebar leaves. The screens lay themselves out from it.
+pub fn page_width(window: &Window) -> Pixels {
+    window.viewport_size().width - sidebar::WIDTH
 }
 
 static LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
@@ -63,116 +65,76 @@ static LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
     Arc::new(Image::from_bytes(ImageFormat::Svg, svg))
 });
 
-/// What the sidebar counts. The window redraws for every image that arrives, so these are worked
-/// out again only when the library, the prices or the day change.
-#[derive(Default)]
-struct Counts {
-    /// The revision of the state and the day they were counted for.
-    key: Option<(u64, NaiveDate)>,
-    playing: Vec<(i64, GameInput)>,
-    total: usize,
-    backlog: usize,
-    /// What this computer can start.
-    installed: usize,
-    wished: usize,
-    on_sale: usize,
-    coming: usize,
-    accounts: Vec<(Platform, usize)>,
-}
-
-impl Counts {
-    fn of(state: &AppState, key: (u64, NaiveDate)) -> Self {
-        let wishes = wishes(state);
-        Self {
-            key: Some(key),
-            playing: state
-                .library
-                .games
-                .iter()
-                .filter(|game| game.data.status == Some(GameStatus::Playing))
-                .take(MAX_PLAYING)
-                .map(|game| (game.id, game.data.clone()))
-                .collect(),
-            total: state.library.games.len(),
-            backlog: state.count_with_status(GameStatus::Backlog),
-            installed: installed::catalogued(state).len() + installed::outside(state).len(),
-            wished: wishes.len(),
-            on_sale: wishes
-                .iter()
-                .filter(|wish| wish.discount(state).is_some())
-                .count(),
-            coming: upcoming(state, key.1).len(),
-            accounts: Platform::ALL
-                .into_iter()
-                .map(|platform| (platform, overview(platform, state)))
-                .collect(),
-        }
-    }
-
-    fn account(&self, platform: Platform) -> usize {
-        self.accounts
-            .iter()
-            .find_map(|(other, count)| (*other == platform).then_some(*count))
-            .unwrap_or(0)
-    }
-}
-
 pub struct Shell {
     /// Takes the focus on a click outside any field, so the search bar lets go of it.
     focus_handle: FocusHandle,
     search_input: Entity<InputState>,
+    sidebar: Entity<Sidebar>,
     home: Entity<HomeView>,
     library: Entity<LibraryView>,
     backlog: Entity<BacklogView>,
     installed: Entity<InstalledView>,
     downloads: Entity<DownloadsView>,
+    store: Entity<StoreView>,
     wishlist: Entity<WishlistView>,
     upcoming: Entity<UpcomingView>,
     search: Entity<SearchView>,
+    activity: Entity<ActivityView>,
+    finished: Entity<FinishedView>,
+    stats: Entity<StatsView>,
     steam: Entity<PlatformView>,
     playstation: Entity<PlatformView>,
     vndb: Entity<PlatformView>,
     jast: Entity<PlatformView>,
-    stats: Entity<StatsView>,
     settings: Entity<SettingsView>,
-    friends: Entity<FriendsBar>,
     last_route: Route,
-    /// The account whose avatar the pointer is on, named beside the group.
-    hovered_account: Option<Platform>,
+    /// The tab just clicked. Its menu would cover the page it opened, so it waits for the pointer
+    /// to leave and come back.
+    clicked_tab: Option<Tab>,
     /// The user asked to reload the catalogue and the answer has not arrived.
     reloading: bool,
-    counts: Counts,
     _state_changed: Subscription,
     _shortcuts: Subscription,
 }
 
 impl Shell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search_input = text_input("", "Buscar no catálogo ou adicionar um jogo", window, cx);
+        let search_input = text_input("", "Buscar ou adicionar um jogo", window, cx);
         let input = search_input.downgrade();
         let shortcuts = cx.observe_keystrokes(move |_, event, window, cx| {
+            if window.has_active_dialog(cx) {
+                return;
+            }
             let key = &event.keystroke;
-            if key.key == "k" && key.modifiers.control && !window.has_active_dialog(cx) {
-                input.update(cx, |input, cx| input.focus(window, cx)).ok();
+            match key.key.as_str() {
+                "k" if key.modifiers.control => {
+                    input.update(cx, |input, cx| input.focus(window, cx)).ok();
+                }
+                "left" if key.modifiers.alt => AppState::back(cx),
+                "right" if key.modifiers.alt => AppState::forward(cx),
+                _ => {}
             }
         });
         Self {
             focus_handle: cx.focus_handle(),
+            sidebar: cx.new(|cx| Sidebar::new(window, cx)),
             home: cx.new(HomeView::new),
+            library: cx.new(LibraryView::new),
             backlog: cx.new(|_| BacklogView::new()),
             installed: cx.new(|_| InstalledView::new()),
             downloads: cx.new(|_| DownloadsView::new()),
+            store: cx.new(|_| StoreView::new()),
             wishlist: cx.new(|_| WishlistView::new()),
             upcoming: cx.new(|_| UpcomingView::new()),
-            library: cx.new(LibraryView::new),
             search: cx.new(|cx| SearchView::new(search_input.clone(), cx)),
+            activity: cx.new(|_| ActivityView::new()),
+            finished: cx.new(|_| FinishedView::new()),
+            stats: cx.new(|_| StatsView::default()),
             steam: cx.new(|cx| PlatformView::new(Platform::Steam, window, cx)),
             playstation: cx.new(|cx| PlatformView::new(Platform::Playstation, window, cx)),
             vndb: cx.new(|cx| PlatformView::new(Platform::Vndb, window, cx)),
             jast: cx.new(|cx| PlatformView::new(Platform::Jast, window, cx)),
-            stats: cx.new(|_| StatsView::default()),
             settings: cx.new(|cx| SettingsView::new(window, cx)),
-            friends: cx.new(|_| FriendsBar::default()),
             _state_changed: cx.observe_in(
                 &AppState::global(cx),
                 window,
@@ -183,9 +145,8 @@ impl Shell {
                 },
             ),
             last_route: AppState::get(cx).route,
-            hovered_account: None,
+            clicked_tab: None,
             reloading: false,
-            counts: Counts::default(),
             _shortcuts: shortcuts,
             search_input,
         }
@@ -204,12 +165,19 @@ impl Shell {
         if !in_use && !self.search_input.read(cx).value().is_empty() {
             self.search_input
                 .update(cx, |input, cx| input.set_value("", window, cx));
+            // Its results went with it, so there is nothing to go back to.
+            AppState::global(cx).update(cx, |state, _| {
+                state.history.forget(Route::Search, route);
+            });
         }
     }
 
     fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        // The search is centred in the window, not in what the logo and the window buttons leave.
-        let side = ((window.viewport_size().width - SEARCH_WIDTH) / 2.).max(px(0.));
+        let state = AppState::get(cx);
+        let route = state.route;
+        let (can_go_back, can_go_forward) =
+            (state.history.can_go_back(), state.history.can_go_forward());
+        let is_roomy = window.viewport_size().width >= ROOMY_WINDOW;
         let is_empty = self.search_input.read(cx).value().is_empty();
         let shortcut = || {
             div()
@@ -221,43 +189,91 @@ impl Shell {
                 .text_color(color(theme::MUTED))
                 .child("Ctrl K")
         };
+        let brand = h_flex()
+            .flex_none()
+            .pl_4()
+            .pr_2()
+            .gap_2p5()
+            .child(img(LOGO.clone()).size(px(26.)))
+            .when(is_roomy, |this| {
+                this.child(
+                    div()
+                        .text_step(theme::SECTION)
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(color(theme::STRONG))
+                        .child("GameLog"),
+                )
+            });
+        // Without `occlude`, Windows takes the clicks as window dragging.
+        let arrows = h_flex()
+            .occlude()
+            .flex_none()
+            .mr_2()
+            .gap_1()
+            .child(
+                icon_only(
+                    Button::new("go-back").ghost(),
+                    IconName::ArrowLeft,
+                    NAV_BUTTON,
+                )
+                .tooltip("Voltar (Alt ←)")
+                .disabled(!can_go_back)
+                .on_click(|_, _, cx| AppState::back(cx)),
+            )
+            .child(
+                icon_only(
+                    Button::new("go-forward").ghost(),
+                    IconName::ArrowRight,
+                    NAV_BUTTON,
+                )
+                .tooltip("Avançar (Alt →)")
+                .disabled(!can_go_forward)
+                .on_click(|_, _, cx| AppState::forward(cx)),
+            );
+        let settings = icon_only(
+            Button::new("settings")
+                .ghost()
+                .selected(route == Route::Settings),
+            IconName::Settings,
+            ICON_BUTTON,
+        )
+        .tooltip("Configurações")
+        .on_click(|_, _, cx| AppState::navigate(Route::Settings, cx));
+        let reload = refresh_button(Button::new("reload").small(), self.reloading, ICON_BUTTON)
+            .tooltip("Recarregar o catálogo do servidor")
+            .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx)));
         TitleBar::new()
             .h(TITLE_BAR_HEIGHT)
             .pl_0()
-            .bg(color(theme::BACKGROUND))
+            .bg(color(theme::SIDEBAR))
             .border_color(color(theme::BORDER))
+            .child(brand)
+            .child(arrows)
             .child(
                 h_flex()
+                    .occlude()
                     .flex_none()
-                    .w(side)
-                    .pl_6()
-                    .gap_2p5()
-                    .child(img(LOGO.clone()).size(px(26.)))
-                    .child(
-                        div()
-                            .text_step(theme::SECTION)
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(color(theme::STRONG))
-                            .child("GameLog"),
-                    ),
+                    .h_full()
+                    .children(Tab::ALL.map(|tab| self.tab_button(tab, route, cx))),
             )
             .child(
-                // Without this, Windows takes the clicks as window dragging.
-                div().occlude().flex_none().w(SEARCH_WIDTH).child(
-                    Input::new(&self.search_input)
-                        .prefix(Icon::new(IconName::Search).size_4())
-                        .cleanable(true)
-                        .when(is_empty, |this| this.suffix(shortcut())),
+                h_flex().flex_1().min_w_0().px_4().justify_end().child(
+                    div().occlude().w_full().max_w(SEARCH_WIDTH).child(
+                        Input::new(&self.search_input)
+                            .prefix(Icon::new(IconName::Search).size_4())
+                            .cleanable(true)
+                            .when(is_empty && is_roomy, |this| this.suffix(shortcut())),
+                    ),
                 ),
             )
             .child(
-                h_flex().flex_1().justify_end().pr_2().gap_2().child(
-                    div().occlude().child(
-                        refresh_button(Button::new("reload").small(), self.reloading, ICON_BUTTON)
-                            .tooltip("Recarregar o catálogo do servidor")
-                            .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx))),
-                    ),
-                ),
+                h_flex()
+                    .occlude()
+                    .flex_none()
+                    .pr_2()
+                    .gap_2()
+                    .child(reload)
+                    .child(settings),
             )
     }
 
@@ -291,169 +307,6 @@ impl Shell {
         .detach();
     }
 
-    fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let state = AppState::get(cx);
-        let route = state.route;
-        let Counts {
-            total,
-            backlog,
-            installed,
-            wished,
-            on_sale,
-            coming,
-            ..
-        } = self.counts;
-        let current = self.counts.playing.clone();
-        let account = |platform: Platform| {
-            let count = self.counts.account(platform);
-            let expired =
-                platform == Platform::Playstation && state.integrations.playstation_expired;
-            nav_item(
-                Route::Platform(platform),
-                platform_icon(platform),
-                format::platform(platform),
-                (count > 0).then_some(count),
-                route,
-            )
-            .when(expired, |this| {
-                this.child(
-                    Icon::new(IconName::TriangleAlert)
-                        .size_4()
-                        .text_color(color(theme::GOLD)),
-                )
-                .tooltip(|window, cx| {
-                    Tooltip::new("O acesso à PlayStation venceu").build(window, cx)
-                })
-            })
-        };
-
-        let account_items = [
-            account(Platform::Steam),
-            account(Platform::Playstation),
-            account(Platform::Vndb),
-            account(Platform::Jast),
-        ];
-        let collection = [
-            nav_item(
-                Route::Library,
-                IconName::LibraryBig,
-                "Biblioteca",
-                (total > 0).then_some(total),
-                route,
-            ),
-            nav_item(
-                Route::Backlog,
-                IconName::Layers,
-                "Backlog",
-                (backlog > 0).then_some(backlog),
-                route,
-            ),
-            nav_item(
-                Route::Installed,
-                IconName::Gamepad2,
-                "Instalados",
-                (installed > 0).then_some(installed),
-                route,
-            ),
-            // The sales take the place of the count: they are what makes one open the page.
-            nav_item(
-                Route::Wishlist,
-                IconName::Heart,
-                "Desejados",
-                (wished > 0 && on_sale == 0).then_some(wished),
-                route,
-            )
-            .when(on_sale > 0, |this| {
-                this.child(
-                    div()
-                        .flex_none()
-                        .text_xs()
-                        .text_color(color(theme::SUCCESS))
-                        .child(format!("{on_sale} em promo")),
-                )
-            }),
-            nav_item(
-                Route::Upcoming,
-                IconName::CalendarDays,
-                "Lançamentos",
-                (coming > 0).then_some(coming),
-                route,
-            ),
-            nav_item(
-                Route::Stats,
-                IconName::ChartColumn,
-                "Estatísticas",
-                None,
-                route,
-            ),
-        ];
-        // What runs now comes first, whatever its status.
-        let running: Vec<(i64, GameInput, Option<DateTime<Utc>>)> = (state.journal.running.iter())
-            .filter_map(|(id, running)| {
-                let game = state.game(*id)?;
-                Some((*id, game.data.clone(), Some(running.started_at)))
-            })
-            .collect();
-        let current = current
-            .into_iter()
-            .filter(|(id, _)| !state.journal.running.contains_key(id))
-            .map(|(id, game)| (id, game, None));
-        let listed: Vec<_> = running.into_iter().chain(current).collect();
-        let shortcuts: Vec<_> = listed
-            .into_iter()
-            .map(|(id, game, since)| game_shortcut(id, game, since, route, cx))
-            .collect();
-        let has_shortcuts = !shortcuts.is_empty();
-
-        v_flex()
-            .flex_none()
-            .w(SIDEBAR_WIDTH)
-            .h_full()
-            .py_3()
-            .gap_0p5()
-            .border_r_1()
-            .border_color(color(theme::BORDER))
-            .child(
-                // A small window has no room for everything, so this part scrolls.
-                v_flex()
-                    .id("sidebar-nav")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px_3()
-                    .gap_0p5()
-                    .child(nav_item(
-                        Route::Home,
-                        IconName::House,
-                        "Início",
-                        None,
-                        route,
-                    ))
-                    .when(has_shortcuts, |this| {
-                        this.child(nav_heading("Jogando agora").mt_3())
-                    })
-                    .children(shortcuts)
-                    .child(nav_heading("Coleção").mt_3())
-                    .children(collection)
-                    .child(nav_heading("Contas").mt_3())
-                    .children(account_items),
-            )
-            .child(
-                v_flex()
-                    .flex_none()
-                    .px_3()
-                    .gap_0p5()
-                    .child(nav_item(
-                        Route::Settings,
-                        IconName::Settings,
-                        "Configurações",
-                        None,
-                        route,
-                    ))
-                    .children(self.account_group(cx)),
-            )
-    }
-
     fn content(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let state = AppState::get(cx);
         let route = state.route;
@@ -473,7 +326,7 @@ impl Shell {
                     .on_click(|_, _, cx| AppState::open_settings(SettingsTab::Server, cx)),
             )
             .into_any_element(),
-            Phase::Loading => tiles::skeleton(window, cx).into_any_element(),
+            Phase::Loading => tiles::skeleton(window).into_any_element(),
             Phase::Failed(message) => {
                 empty_state(IconName::ServerOff, "Catálogo indisponível", message)
                     .child(
@@ -487,20 +340,23 @@ impl Shell {
             }
             Phase::Ready => match route {
                 Route::Home => self.home.clone().into_any_element(),
-                Route::Library => self.library.clone().into_any_element(),
-                Route::Backlog => self.backlog.clone().into_any_element(),
+                Route::Shelf(Shelf::Backlog) => self.backlog.clone().into_any_element(),
+                Route::Library | Route::Shelf(_) => self.library.clone().into_any_element(),
                 Route::Installed => self.installed.clone().into_any_element(),
                 Route::Downloads => self.downloads.clone().into_any_element(),
+                Route::Store => self.store.clone().into_any_element(),
                 Route::Wishlist => self.wishlist.clone().into_any_element(),
                 Route::Upcoming => self.upcoming.clone().into_any_element(),
                 Route::Search => self.search.clone().into_any_element(),
+                Route::Activity => self.activity.clone().into_any_element(),
+                Route::Finished(_) => self.finished.clone().into_any_element(),
+                Route::Stats => self.stats.clone().into_any_element(),
                 Route::Platform(Platform::Steam) => self.steam.clone().into_any_element(),
                 Route::Platform(Platform::Vndb) => self.vndb.clone().into_any_element(),
                 Route::Platform(Platform::Jast) => self.jast.clone().into_any_element(),
                 Route::Platform(Platform::Playstation) => {
                     self.playstation.clone().into_any_element()
                 }
-                Route::Stats => self.stats.clone().into_any_element(),
                 Route::Settings => self.settings.clone().into_any_element(),
                 Route::Game(id) => game_page::render(id, window, cx),
             },
@@ -508,15 +364,91 @@ impl Shell {
     }
 }
 
+/// Side of the arrows, the easiest of the small buttons to miss.
+const NAV_BUTTON: f32 = 25.;
+
+impl Shell {
+    /// A tab, and the menu of its pages while the pointer is on it.
+    fn tab_button(&self, tab: Tab, current: Route, cx: &mut Context<Self>) -> AnyElement {
+        let button = tab_label(tab, current).on_click(cx.listener(move |this, _, _, cx| {
+            this.clicked_tab = Some(tab);
+            cx.notify();
+            AppState::open_tab(tab, cx);
+        }));
+        if self.clicked_tab != Some(tab) {
+            return tab_menu(tab, current, button).into_any_element();
+        }
+        button
+            .on_hover(cx.listener(|this, is_over: &bool, _, cx| {
+                if !is_over {
+                    this.clicked_tab = None;
+                    cx.notify();
+                }
+            }))
+            .into_any_element()
+    }
+}
+
+fn tab_label(tab: Tab, current: Route) -> Stateful<Div> {
+    let active = current.tab() == Some(tab);
+    h_flex()
+        .id(tab.label())
+        .relative()
+        .h(TITLE_BAR_HEIGHT)
+        .px_3()
+        .cursor_pointer()
+        .text_base()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(color(if active { theme::STRONG } else { theme::MUTED }))
+        .hover(|this| this.text_color(color(theme::STRONG)))
+        .child(tab.label())
+        .when(active, |this| {
+            this.child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_2()
+                    .right_2()
+                    .h(px(3.))
+                    .rounded_t(px(3.))
+                    .bg(color(theme::PRIMARY)),
+            )
+        })
+}
+
+fn tab_menu(tab: Tab, current: Route, button: Stateful<Div>) -> impl IntoElement {
+    // Named after the page as well: choosing one starts a new card, which is closed.
+    HoverCard::new(SharedString::from(format!("menu-{tab:?}-{current:?}")))
+        .anchor(Anchor::TopLeft)
+        .open_delay(MENU_DELAY)
+        .close_delay(MENU_DELAY)
+        .p_1()
+        .min_w(px(190.))
+        .trigger(button)
+        .content(move |_, _, _| {
+            v_flex().children(tab.pages().iter().map(|&(label, page)| {
+                let selected = page == current;
+                h_flex()
+                    .id(label)
+                    .h(px(34.))
+                    .px_3()
+                    .rounded(theme::RADIUS_SM)
+                    .cursor_pointer()
+                    .text_sm()
+                    .text_color(color(if selected { theme::ACCENT } else { theme::TEXT }))
+                    .hover(|this| {
+                        this.bg(color(theme::RAISED))
+                            .text_color(color(theme::STRONG))
+                    })
+                    .on_click(move |_, _, cx| AppState::navigate(page, cx))
+                    .child(label)
+            }))
+        })
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         images::begin_frame(cx);
-        let state = AppState::get(cx);
-        let key = (state.revision, today());
-        if self.counts.key != Some(key) {
-            self.counts = Counts::of(state, key);
-        }
-        let friends = friends::mode(window, cx);
         // GPUI moves the focus only to an element that tracks it, so without this a click on
         // empty space leaves the search bar focused.
         v_flex()
@@ -524,223 +456,38 @@ impl Render for Shell {
             .size_full()
             .bg(color(theme::BACKGROUND))
             .text_color(color(theme::TEXT))
+            // The side buttons of the mouse, as in a browser.
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                |_, window, cx| {
+                    if !window.has_active_dialog(cx) {
+                        AppState::back(cx);
+                    }
+                },
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                |_, window, cx| {
+                    if !window.has_active_dialog(cx) {
+                        AppState::forward(cx);
+                    }
+                },
+            )
             .child(self.title_bar(window, cx))
             .child(
                 h_flex()
-                    .relative()
                     .flex_1()
                     .min_h_0()
                     .items_start()
-                    .child(self.sidebar(cx))
+                    .child(self.sidebar.clone())
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .h_full()
                             .child(self.content(window, cx)),
-                    )
-                    .when(friends == Mode::Beside, |this| {
-                        this.child(self.friends.clone())
-                    })
-                    .when(friends == Mode::Over, |this| {
-                        this.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .right_0()
-                                .h_full()
-                                .occlude()
-                                .shadow_lg()
-                                .child(self.friends.clone()),
-                        )
-                    }),
+                    ),
             )
-            .child(download_bar::render(window, cx))
-    }
-}
-
-fn nav_heading(label: &'static str) -> Div {
-    div()
-        .flex_none()
-        .px_3()
-        .pt_2()
-        .pb_1()
-        .text_xs()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(color(theme::MUTED))
-        .child(label)
-}
-
-/// A game being played, one click away from any screen.
-/// `since` is when it started running, for a game open right now.
-fn game_shortcut(
-    id: i64,
-    game: GameInput,
-    since: Option<DateTime<Utc>>,
-    current: Route,
-    cx: &mut App,
-) -> impl IntoElement + use<> {
-    let active = current == Route::Game(id);
-    h_flex()
-        .id(("playing", id as u64))
-        .flex_none()
-        .px_3()
-        .py_1p5()
-        .gap_3()
-        .rounded(theme::RADIUS)
-        .cursor_pointer()
-        .text_sm()
-        .when(active, |this| {
-            this.bg(color(theme::RAISED))
-                .text_color(color(theme::STRONG))
-        })
-        .hover(|this| {
-            this.bg(color(theme::SURFACE))
-                .text_color(color(theme::STRONG))
-        })
-        .on_click(move |_, _, cx| AppState::navigate(Route::Game(id), cx))
-        .child(cover(&game, px(24.), cx))
-        .child(div().flex_1().min_w_0().truncate().child(game.title))
-        .children(since.map(|since| {
-            let minutes = (Utc::now() - since).num_minutes();
-            h_flex()
-                .flex_none()
-                .gap_1p5()
-                .text_xs()
-                .text_color(color(theme::SUCCESS))
-                .child(div().size_1p5().rounded_full().bg(color(theme::SUCCESS)))
-                .child(format::minutes(minutes))
-        }))
-}
-
-fn nav_item(
-    target: Route,
-    icon: impl Into<Icon>,
-    label: &'static str,
-    count: Option<usize>,
-    current: Route,
-) -> Stateful<Div> {
-    let active = target == current;
-    h_flex()
-        .id(label)
-        .flex_none()
-        .h(px(38.))
-        .px_3()
-        .gap_3()
-        .rounded(theme::RADIUS)
-        .cursor_pointer()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(color(if active { theme::STRONG } else { theme::MUTED }))
-        .when(active, |this| this.bg(color(theme::PRIMARY).opacity(0.22)))
-        // Set even when it changes nothing, or GPUI misses the pointer leaving the active item.
-        .hover(|this| {
-            if active {
-                return this;
-            }
-            this.bg(color(theme::SURFACE))
-                .text_color(color(theme::STRONG))
-        })
-        .on_click(move |_, _, cx| AppState::navigate(target, cx))
-        .child(
-            icon.into()
-                .size_4()
-                .when(active, |this| this.text_color(color(theme::ACCENT))),
-        )
-        .child(div().flex_1().child(label))
-        .children(count.map(|count| {
-            div()
-                .text_xs()
-                .text_color(color(theme::MUTED))
-                .child(count.to_string())
-        }))
-}
-
-impl Shell {
-    /// The avatars of the connected accounts, overlapped, with the name of one beside them: the
-    /// one under the pointer, or the first. A click opens that account.
-    fn account_group(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let profiles = AppState::get(cx).profiles.clone();
-        let named = self
-            .hovered_account
-            .and_then(|platform| profiles.iter().find(|p| p.platform == platform))
-            .or(profiles.first())?
-            .clone();
-        let width = AVATAR_STEP * profiles.len().saturating_sub(1) as f32 + AVATAR_SIZE;
-        let mut avatars: Vec<_> = profiles
-            .iter()
-            .enumerate()
-            .map(|(index, profile)| {
-                let platform = profile.platform;
-                let face = avatar(profile.avatar_url.as_deref(), &profile.name, cx);
-                div()
-                    // Without an id GPUI never reports the pointer leaving.
-                    .id(("account-avatar", index))
-                    .absolute()
-                    .top_0()
-                    .left(AVATAR_STEP * index as f32)
-                    // Where two overlap, the pointer is only on the one in front.
-                    .occlude()
-                    .size(AVATAR_SIZE)
-                    .rounded_full()
-                    .border_2()
-                    .border_color(color(theme::BACKGROUND))
-                    .bg(color(theme::RAISED))
-                    .cursor_pointer()
-                    .child(face)
-                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                        if *hovered {
-                            this.hovered_account = Some(platform);
-                        } else if this.hovered_account == Some(platform) {
-                            this.hovered_account = None;
-                        }
-                        cx.notify();
-                    }))
-                    .on_click(move |_, _, cx| AppState::navigate(Route::Platform(platform), cx))
-            })
-            .collect();
-        // GPUI paints in order, so the last one is in front.
-        if let Some(front) = profiles
-            .iter()
-            .position(|profile| Some(profile.platform) == self.hovered_account)
-        {
-            let avatar = avatars.remove(front);
-            avatars.push(avatar);
-        }
-        Some(
-            h_flex()
-                .flex_none()
-                .mt_2()
-                .px_3()
-                .pt_3()
-                .gap_3()
-                .border_t_1()
-                .border_color(color(theme::BORDER))
-                .child(
-                    div()
-                        .relative()
-                        .flex_none()
-                        .w(width)
-                        .h(AVATAR_SIZE)
-                        .children(avatars),
-                )
-                .child(
-                    v_flex()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .truncate()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(color(theme::STRONG))
-                                .child(named.name),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(color(theme::MUTED))
-                                .child(format::platform(named.platform)),
-                        ),
-                ),
-        )
+            .child(download_bar::render(cx))
     }
 }

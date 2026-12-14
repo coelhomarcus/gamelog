@@ -122,6 +122,21 @@ pub fn date(date: NaiveDate) -> String {
     date.format("%d/%m/%Y").to_string()
 }
 
+/// "Hoje" or "Ontem". None for any other day.
+pub fn recent_day(date: NaiveDate, today: NaiveDate) -> Option<&'static str> {
+    match (today - date).num_days() {
+        0 => Some("Hoje"),
+        1 => Some("Ontem"),
+        _ => None,
+    }
+}
+
+/// "6 de dezembro de 2026".
+pub fn long_date(date: NaiveDate) -> String {
+    let month = FULL_MONTHS[date.month0() as usize];
+    format!("{} de {month} de {}", date.day(), date.year())
+}
+
 pub fn short_date(date: NaiveDate) -> String {
     format!("{:02} {}", date.day(), MONTHS[date.month0() as usize])
 }

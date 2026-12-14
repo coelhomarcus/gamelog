@@ -5,16 +5,20 @@
 A personal game catalogue and launcher: a native Windows app in Rust (GPUI) and a Rust backend meant to
 run on a private server. One user, no accounts.
 
-- **Início**: what is being played, what could come next, wished games on sale and the last
-  finished ones.
-- **Biblioteca**: every game. The finished ones come first, by year, with dates, platform, rating
-  and notes. Those are only edited by hand; no sync ever writes to them.
-- **Backlog**: what is left to play.
-- **Desejados**: the wishlists of Steam, PlayStation and VNDB, and the wished games on none of them.
-- **Amigos**: a bar at the right with who is online on Steam and PlayStation, and what they are playing.
-- **Instalados**: what this computer can start now, from Steam, JAST Store or any program you choose.
-- **Downloads**: the games, patches and extras bought on JAST Store, downloaded one at a time, with
-  pause and resume. The bar at the foot of the window follows them on every screen.
+The tab at the top decides what the sidebar lists:
+
+- **Biblioteca**: every game by shelf (playing, backlog, paused, finished, dropped), what this
+  computer can start now, from Steam, JAST Store or any program you choose, and the downloads.
+- **Loja**: the wishlists of Steam, PlayStation and VNDB, what is on sale, what comes out soon and
+  what friends are playing.
+- **Diário**: the log. What was played, finished and added day by day, every finished game by year
+  with dates, platform, rating and notes, and the statistics. Finished games are only edited by
+  hand; no sync ever writes to them.
+- **Contas**: the games of Steam, PlayStation, VNDB and JAST Store.
+
+The bar at the foot follows the downloads of the games bought on JAST Store and opens **Amigos**, a
+small window with who is online on Steam and PlayStation and what they are playing.
+
 - **Integrations**: IGDB, VNDB, Steam, PlayStation, JAST Store, SteamGridDB, iiDB and HowLongToBeat.
 
 Architecture and conventions are in [CLAUDE.md](CLAUDE.md).

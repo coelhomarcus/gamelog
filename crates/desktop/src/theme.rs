@@ -10,6 +10,8 @@ use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{App, Hsla, Pixels, Styled, px, rgb, rgba};
 
 pub const BACKGROUND: u32 = 0x060305;
+/// The bar at the left, barely apart from the page.
+pub const SIDEBAR: u32 = 0x0b070b;
 pub const SURFACE: u32 = 0x110b11;
 pub const RAISED: u32 = 0x1c141c;
 pub const BORDER: u32 = 0x2a1f2b;

@@ -18,7 +18,8 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     api::ApiError,
     format,
-    state::{AppState, Route, flatten},
+    nav::Route,
+    state::{AppState, flatten},
     theme::{self, color},
     widgets::{choice, choices, cover_image, empty_state, tag},
 };

@@ -17,7 +17,8 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     edit::Edit,
     format,
-    state::{AppState, Route, notify_error, submit},
+    nav::Route,
+    state::{AppState, notify_error, submit},
     theme::{self, color},
     toast,
     views::{

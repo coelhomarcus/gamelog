@@ -26,7 +26,7 @@ use crate::{
     widgets::{Shape, artwork, cover, section_title, stars, system_tag, tag},
 };
 
-const MAX_RESULTS: usize = 30;
+pub(super) const MAX_RESULTS: usize = 30;
 const LIST_HEIGHT: Pixels = px(340.);
 
 fn save_link(link: LinkPlatformGame, window: &mut Window, cx: &mut App) {
@@ -42,7 +42,7 @@ fn save_link(link: LinkPlatformGame, window: &mut Window, cx: &mut App) {
 }
 
 /// How many words the names have in common. Puts the likely answers first.
-fn similarity(names: &[&str], other: &str) -> usize {
+pub(super) fn similarity(names: &[&str], other: &str) -> usize {
     let words = |text: &str| -> HashSet<String> {
         format::fold(text)
             .split(|c: char| !c.is_alphanumeric())
@@ -58,7 +58,10 @@ fn similarity(names: &[&str], other: &str) -> usize {
         .unwrap_or(0)
 }
 
-fn on_typing<V: 'static>(input: &Entity<InputState>, cx: &mut Context<V>) -> Subscription {
+pub(super) fn on_typing<V: 'static>(
+    input: &Entity<InputState>,
+    cx: &mut Context<V>,
+) -> Subscription {
     cx.subscribe(input, |_, _, event, cx| {
         if matches!(event, InputEvent::Change) {
             cx.notify();
@@ -66,7 +69,7 @@ fn on_typing<V: 'static>(input: &Entity<InputState>, cx: &mut Context<V>) -> Sub
     })
 }
 
-fn result_list(rows: Vec<AnyElement>, is_cut: bool) -> impl IntoElement {
+pub(super) fn result_list(rows: Vec<AnyElement>, is_cut: bool) -> impl IntoElement {
     let is_empty = rows.is_empty();
     let hint = |text: &'static str| {
         div()
@@ -87,7 +90,7 @@ fn result_list(rows: Vec<AnyElement>, is_cut: bool) -> impl IntoElement {
         })
 }
 
-fn result_row(id: impl Into<ElementId>) -> Stateful<Div> {
+pub(super) fn result_row(id: impl Into<ElementId>) -> Stateful<Div> {
     h_flex()
         .id(id)
         .flex_none()
@@ -100,7 +103,7 @@ fn result_row(id: impl Into<ElementId>) -> Stateful<Div> {
 }
 
 /// A title over a muted line.
-fn names(title: impl Into<SharedString>, details: impl Into<SharedString>) -> Div {
+pub(super) fn names(title: impl Into<SharedString>, details: impl Into<SharedString>) -> Div {
     v_flex()
         .flex_1()
         .min_w_0()
@@ -132,7 +135,7 @@ fn account_image(item: &PlatformGame, cx: &mut App) -> Div {
     )
 }
 
-fn times_finished(count: usize) -> String {
+pub(super) fn times_finished(count: usize) -> String {
     match count {
         0 => "Ainda não zerado".into(),
         1 => "Zerado 1 vez".into(),

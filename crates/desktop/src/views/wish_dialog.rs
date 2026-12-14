@@ -19,7 +19,8 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     api::Subject,
     format,
-    state::{AppState, Presentation, Route, add_to_catalogue, set_hidden, submit},
+    nav::Route,
+    state::{AppState, Presentation, add_to_catalogue, set_hidden, submit},
     theme::{self, TypeScale as _, color},
     views::{
         add_game::{found_game, typed_game},
