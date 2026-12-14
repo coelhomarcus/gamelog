@@ -14,12 +14,12 @@ use uroboros_backend::{
     http::{Method, Request, StatusCode, header},
 };
 use uroboros_shared::{
-    AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame,
-    ArtworkKind, ArtworkSource, DownloadLink, ErrorBody, FinishedEntry, FinishedInput, FriendOwner,
-    Game, GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport,
-    Platform, PlatformGame, PlaySession, PlaySessionInput, Provider, Recommendation, SearchResult,
-    Showcase, Store, StoreFile, StoreFileId, StorePrice, StoreShelf, SyncReport, Translation,
-    TranslationRequest, TrendingGame,
+    AccountArtwork, AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork,
+    ArtworkGame, ArtworkKind, ArtworkSource, DownloadLink, ErrorBody, FinishedEntry, FinishedInput,
+    FriendOwner, Game, GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
+    MatchReport, Platform, PlatformGame, PlaySession, PlaySessionInput, Provider, Recommendation,
+    SearchResult, Showcase, Store, StoreFile, StoreFileId, StorePrice, StoreShelf, SyncReport,
+    Translation, TranslationRequest, TrendingGame,
 };
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -305,6 +305,11 @@ impl Api {
 
     pub async fn hide_platform_game(&self, request: HidePlatformGame) -> ApiResult<PlatformGame> {
         self.with_body(Method::PUT, "platform-games/hidden", &request)
+            .await
+    }
+
+    pub async fn set_account_artwork(&self, request: AccountArtwork) -> ApiResult<PlatformGame> {
+        self.with_body(Method::PUT, "platform-games/artwork", &request)
             .await
     }
 

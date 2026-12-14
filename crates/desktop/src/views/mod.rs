@@ -22,6 +22,7 @@ pub mod installed;
 pub mod launch_dialog;
 pub mod library;
 pub mod link;
+pub mod manage;
 pub mod platforms;
 pub mod playthrough_fields;
 pub mod search;

@@ -579,7 +579,6 @@ impl LaunchDialog {
                                             .on_click(move |_, window, cx| {
                                                 let view = view.clone();
                                                 ArtworkPicker::open_icons(
-                                                    game_id,
                                                     game.clone(),
                                                     move |url, _, cx| {
                                                         view.update(cx, |this, cx| {

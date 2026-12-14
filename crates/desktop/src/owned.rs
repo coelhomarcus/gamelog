@@ -76,7 +76,7 @@ pub fn entries(state: &AppState) -> Vec<Entry> {
             owned,
             title: game.name.clone(),
             image_url: game.cover().map(str::to_owned),
-            image_explicit: game.image_explicit,
+            image_explicit: game.cover_explicit(),
             is_installed: installed.is_some() || is_downloaded(game, state),
             last_played: installed
                 .and_then(|installed| installed.last_played)

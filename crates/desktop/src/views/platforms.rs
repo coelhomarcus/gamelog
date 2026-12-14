@@ -399,7 +399,7 @@ fn image(game: &PlatformGame, shape: Shape, width: Pixels, cx: &mut App) -> Div 
     artwork(
         &game.name,
         game.cover(),
-        game.image_explicit,
+        game.cover_explicit(),
         shape,
         width,
         cx,

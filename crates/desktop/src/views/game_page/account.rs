@@ -23,12 +23,9 @@ use crate::{
     api::Subject,
     format,
     shell::page_width,
-    state::{AppState, Presentation, add_to_catalogue, set_hidden},
+    state::{AppState, Presentation, add_to_catalogue},
     theme::{self, TypeScale as _, color},
-    views::{
-        finished_form::FinishedForm, friends, link::LinkDialog, sources::Sources,
-        tiles::PAGE_PADDING,
-    },
+    views::{finished_form::FinishedForm, friends, manage, sources::Sources, tiles::PAGE_PADDING},
     widgets::{cover, panel, play_button, tag},
 };
 
@@ -87,7 +84,10 @@ pub fn render(game: &PlatformGame, window: &mut Window, cx: &mut App) -> AnyElem
                         .flex_1()
                         .min_w_0()
                         .gap_6()
-                        .child(heading(&data))
+                        .child(heading(&data, {
+                            let game = game.clone();
+                            manage::gear(move |menu, _| manage::account_items(menu, &game))
+                        }))
                         .child(strip(game))
                         .child(if is_wide {
                             h_flex()
@@ -108,8 +108,9 @@ fn data_of(game: &PlatformGame, showcase: Option<&Showcase>) -> GameInput {
     GameInput {
         title: game.name.clone(),
         cover_url: game.cover().map(str::to_owned),
-        cover_explicit: game.image_explicit,
-        hero_url: showcase.and_then(|showcase| {
+        cover_explicit: game.cover_explicit(),
+        hero_url: (game.artwork.hero_url.clone()).or_else(|| {
+            let showcase = showcase?;
             (showcase.hero_url.clone()).or_else(|| Some(showcase.screenshots.first()?.url.clone()))
         }),
         summary: showcase.and_then(|showcase| showcase.summary.clone()),
@@ -137,7 +138,6 @@ fn strip(game: &PlatformGame) -> impl IntoElement + use<> {
     if game.playtime_minutes > 0 {
         cells.push(("Tempo de jogo", format::minutes(game.playtime_minutes)));
     }
-    cells.push(("No Diário", "Ainda não".to_owned()));
     h_flex()
         .flex_wrap()
         .items_start()
@@ -201,18 +201,7 @@ fn side(game: &PlatformGame, data: &GameInput, cx: &mut App) -> impl IntoElement
                         .child(format::status(status)),
                 )
         }));
-    let (finished, link, hide) = (game.clone(), game.clone(), game.clone());
-    let store_page = match game.platform {
-        Platform::Steam => Some((
-            "Abrir na Steam",
-            format!("https://store.steampowered.com/app/{}", game.external_id),
-        )),
-        Platform::Vndb => Some((
-            "Abrir no VNDB",
-            format!("https://vndb.org/{}", game.external_id),
-        )),
-        Platform::Playstation | Platform::Jast => None,
-    };
+    let finished = game.clone();
     v_flex()
         .flex_none()
         .w(SIDE_WIDTH)
@@ -242,33 +231,6 @@ fn side(game: &PlatformGame, data: &GameInput, cx: &mut App) -> impl IntoElement
                         .on_click(move |_, window, cx| {
                             FinishedForm::open_from_account(&finished, window, cx);
                         }),
-                ),
-        )
-        .child(
-            v_flex()
-                .gap_2()
-                .child(
-                    Button::new("link")
-                        .w_full()
-                        .icon(IconName::Link)
-                        .label("Já está no Diário")
-                        .tooltip("Ligar a um jogo do Diário com outro nome")
-                        .on_click(move |_, window, cx| LinkDialog::open(link.clone(), window, cx)),
-                )
-                .children(store_page.map(|(label, url)| {
-                    Button::new("store-page")
-                        .w_full()
-                        .icon(IconName::ExternalLink)
-                        .label(label)
-                        .on_click(move |_, _, cx| cx.open_url(&url))
-                }))
-                .child(
-                    Button::new("hide")
-                        .ghost()
-                        .w_full()
-                        .icon(IconName::EyeOff)
-                        .label("Ocultar da conta")
-                        .on_click(move |_, window, cx| set_hidden(&hide, true, window, cx)),
                 ),
         )
 }

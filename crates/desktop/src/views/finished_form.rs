@@ -314,7 +314,7 @@ impl FinishedForm {
                 .child(cover_image(
                     &source.name,
                     source.cover(),
-                    source.image_explicit,
+                    source.cover_explicit(),
                     COVER_WIDTH,
                     cx,
                 ))

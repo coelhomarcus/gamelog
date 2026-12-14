@@ -128,7 +128,7 @@ fn account_image(item: &PlatformGame, cx: &mut App) -> Div {
     artwork(
         &item.name,
         item.cover(),
-        item.image_explicit,
+        item.cover_explicit(),
         shape,
         shape.row_width(),
         cx,

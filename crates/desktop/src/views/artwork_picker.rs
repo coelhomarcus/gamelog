@@ -15,7 +15,10 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{Artwork, ArtworkGame, ArtworkKind, ArtworkSource, GameInput};
+use uroboros_shared::{
+    AccountArtwork, Artwork, ArtworkGame, ArtworkKind, ArtworkSource, ChosenArtwork, GameInput,
+    Platform, PlatformGame,
+};
 
 use super::game_form::text_input;
 use crate::{
@@ -60,8 +63,18 @@ impl SearchableListItem for GameOption {
     }
 }
 
+/// Whose images they are, and so where the one chosen is kept.
+#[derive(Clone)]
+enum Target {
+    Game(i64),
+    /// A game of the library that is not in the catalogue.
+    Account(Box<PlatformGame>),
+    /// The shortcut of a game: what is done with the address of the icon chosen.
+    Icon(OnIcon),
+}
+
 pub struct ArtworkPicker {
-    game_id: i64,
+    target: Target,
     game: GameInput,
     source: ArtworkSource,
     kind: ArtworkKind,
@@ -77,42 +90,57 @@ pub struct ArtworkPicker {
     /// `None` while loading.
     images: Option<ApiResult<Vec<Artwork>>>,
     request: Option<Task<()>>,
-    /// Choosing an icon for a shortcut: what is done with the address of the one chosen.
-    on_icon: Option<OnIcon>,
     _typing: Subscription,
 }
 
 type OnIcon = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
+const CHANGED: &str = "Imagem trocada";
+
+fn give(game: &PlatformGame, artwork: ChosenArtwork, window: &mut Window, cx: &mut App) {
+    let request = AccountArtwork {
+        platform: game.platform,
+        external_id: game.external_id.clone(),
+        artwork,
+    };
+    change(window, cx, CHANGED, move |api| async move {
+        api.set_account_artwork(request).await
+    });
+}
+
 impl ArtworkPicker {
     pub fn open(game_id: i64, game: GameInput, window: &mut Window, cx: &mut App) {
-        Self::open_with(game_id, game, None, window, cx);
+        Self::open_with(Target::Game(game_id), game, window, cx);
+    }
+
+    pub fn open_account(account: PlatformGame, window: &mut Window, cx: &mut App) {
+        let game = GameInput {
+            title: account.name.clone(),
+            steam_app_id: (account.platform == Platform::Steam)
+                .then(|| account.external_id.parse().ok())
+                .flatten(),
+            ..GameInput::default()
+        };
+        Self::open_with(Target::Account(Box::new(account)), game, window, cx);
     }
 
     /// The icons of SteamGridDB, for the shortcut of a game: the one chosen goes to `on_icon`.
     pub fn open_icons(
-        game_id: i64,
         game: GameInput,
         on_icon: impl Fn(String, &mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &mut App,
     ) {
-        Self::open_with(game_id, game, Some(Rc::new(on_icon)), window, cx);
+        Self::open_with(Target::Icon(Rc::new(on_icon)), game, window, cx);
     }
 
-    fn open_with(
-        game_id: i64,
-        game: GameInput,
-        on_icon: Option<OnIcon>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let for_icon = on_icon.is_some();
+    fn open_with(target: Target, game: GameInput, window: &mut Window, cx: &mut App) {
+        let for_icon = matches!(target, Target::Icon(_));
         let title = text_input(&game.title, "Nome do jogo", window, cx);
         let status = AppState::get(cx).integrations;
         let picker = cx.new(|cx| {
             let mut picker = Self {
-                game_id,
+                target,
                 game,
                 // Only SteamGridDB has icons.
                 source: if status.iidb && !status.steamgriddb && !for_icon {
@@ -125,7 +153,6 @@ impl ArtworkPicker {
                 } else {
                     ArtworkKind::Cover
                 },
-                on_icon,
                 _typing: cx.subscribe_in(
                     &title,
                     window,
@@ -259,27 +286,58 @@ impl ArtworkPicker {
     }
 
     fn choose(&self, artwork: &Artwork, window: &mut Window, cx: &mut App) {
-        let mut game = self.game.clone();
-        match self.kind {
-            ArtworkKind::Cover => {
-                game.cover_url = Some(artwork.url.clone());
-                game.cover_explicit = artwork.explicit;
-            }
-            ArtworkKind::Hero => game.hero_url = Some(artwork.url.clone()),
+        let url = artwork.url.clone();
+        window.close_dialog(cx);
+        match &self.target {
             // Kept on this computer with the shortcut, not with the game.
-            ArtworkKind::Icon => {
-                if let Some(on_icon) = self.on_icon.clone() {
-                    window.close_dialog(cx);
-                    on_icon(artwork.url.clone(), window, cx);
+            Target::Icon(on_icon) => on_icon.clone()(url, window, cx),
+            Target::Game(id) => {
+                let (id, mut game) = (*id, self.game.clone());
+                if self.kind == ArtworkKind::Hero {
+                    game.hero_url = Some(url);
+                } else {
+                    game.cover_url = Some(url);
+                    game.cover_explicit = artwork.explicit;
                 }
-                return;
+                change(window, cx, CHANGED, move |api| async move {
+                    api.update_game(id, game).await
+                });
+            }
+            Target::Account(account) => {
+                let mut chosen = account.artwork.clone();
+                if self.kind == ArtworkKind::Hero {
+                    chosen.hero_url = Some(url);
+                } else {
+                    chosen.cover_url = Some(url);
+                    chosen.cover_explicit = artwork.explicit;
+                }
+                give(account, chosen, window, cx);
             }
         }
-        let id = self.game_id;
-        window.close_dialog(cx);
-        change(window, cx, "Imagem trocada", move |api| async move {
-            api.update_game(id, game).await
-        });
+    }
+
+    /// Back to the image of the store, where the user chose another.
+    fn reset(&self) -> Option<Button> {
+        let Target::Account(account) = &self.target else {
+            return None;
+        };
+        let mut left = account.artwork.clone();
+        if self.kind == ArtworkKind::Hero {
+            left.hero_url.take()?;
+        } else {
+            left.cover_url.take()?;
+            left.cover_explicit = false;
+        }
+        let account = account.clone();
+        Some(
+            Button::new("reset")
+                .icon(IconName::Undo2)
+                .label("Usar a da loja")
+                .on_click(move |_, window, cx| {
+                    window.close_dialog(cx);
+                    give(&account, left.clone(), window, cx);
+                }),
+        )
     }
 
     fn options(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -290,12 +348,14 @@ impl ArtworkPicker {
         let sources = [ArtworkSource::Steamgriddb, ArtworkSource::Iidb];
         h_flex()
             .flex_none()
-            .justify_between()
+            .gap_3()
             .child(choices(kinds.into_iter().map(|(kind, id, label)| {
                 choice(id, label, self.kind == kind).on_click(
                     cx.listener(move |this, _, window, cx| this.set_kind(kind, window, cx)),
                 )
             })))
+            .children(self.reset())
+            .child(div().flex_1())
             .child(choices(sources.into_iter().map(|source| {
                 choice(
                     source_name(source),
@@ -431,7 +491,7 @@ impl ArtworkPicker {
 impl Render for ArtworkPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Icons come from one source, and are of one kind.
-        let options = self.on_icon.is_none().then(|| self.options(cx));
+        let options = (!matches!(self.target, Target::Icon(_))).then(|| self.options(cx));
         v_flex()
             .h(dialog_body_height(px(580.), false, window))
             .pt_2()

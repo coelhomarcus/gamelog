@@ -369,7 +369,7 @@ impl Tile {
             title: game.name.clone(),
             developer: None,
             cover_url: game.cover().map(str::to_owned),
-            cover_explicit: game.image_explicit,
+            cover_explicit: game.cover_explicit(),
             system: None,
             discount: None,
             details: Details::Installed {

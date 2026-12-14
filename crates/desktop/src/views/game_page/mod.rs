@@ -4,7 +4,7 @@ use std::path::Path;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon, WindowExt as _,
+    Icon,
     button::{Button, ButtonVariants as _},
     h_flex,
     scroll::ScrollableElement as _,
@@ -18,7 +18,6 @@ use uroboros_shared::{
 
 use crate::{
     api::Subject,
-    edit::Edit,
     format,
     launcher::Start,
     playing::Played,
@@ -26,14 +25,12 @@ use crate::{
     state::{AppState, Presentation, change},
     theme::{self, TypeScale as _, color},
     views::{
-        artwork_picker::ArtworkPicker, finished_form::FinishedForm, friends, game_form::GameForm,
-        game_form::text_input, launch_dialog::LaunchDialog, library::show_genre,
-        search_panel::SearchPanel, sources::Sources, tiles::PAGE_PADDING, wish_dialog,
+        finished_form::FinishedForm, friends, library::show_genre, manage, sources::Sources,
+        tiles::PAGE_PADDING, wish_dialog,
     },
     widgets::{
-        Backdrop, aspect_ratio, backdrop, confirm_removal, cover, dialog_body_height,
-        discount_badge, empty_state, no_art, panel, placeholder, play_button, stars, system_tag,
-        tag,
+        Backdrop, aspect_ratio, backdrop, cover, discount_badge, empty_state, no_art, panel,
+        placeholder, play_button, stars, system_tag, tag,
     },
 };
 
@@ -149,7 +146,10 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
                         .flex_1()
                         .min_w_0()
                         .gap_6()
-                        .child(heading(&game.data))
+                        .child(heading(&game.data, {
+                            let game = game.clone();
+                            manage::gear(move |menu, cx| manage::game_items(menu, &game, cx))
+                        }))
                         .children(strip)
                         .child(if is_wide {
                             h_flex()
@@ -221,7 +221,8 @@ fn hero(data: &GameInput, window: &Window, cx: &mut App) -> impl IntoElement + u
         )))
 }
 
-fn heading(data: &GameInput) -> impl IntoElement + use<> {
+/// The name of the game, and the menu of what can be done to it.
+fn heading(data: &GameInput, gear: impl IntoElement) -> impl IntoElement {
     let fact = |label: &'static str, value: String| {
         h_flex().gap_1p5().child(label).child(
             div()
@@ -244,18 +245,25 @@ fn heading(data: &GameInput) -> impl IntoElement + use<> {
         )
         .child(
             h_flex()
-                .flex_wrap()
-                .gap_1p5()
-                .text_base()
-                .children(
-                    data.release_date
-                        .map(|date| fact("Lançado em", format::date(date))),
+                .justify_between()
+                .gap_4()
+                .child(
+                    h_flex()
+                        .min_w_0()
+                        .flex_wrap()
+                        .gap_1p5()
+                        .text_base()
+                        .children(
+                            data.release_date
+                                .map(|date| fact("Lançado em", format::date(date))),
+                        )
+                        .children(
+                            data.developer
+                                .clone()
+                                .map(|developer| fact("por", developer)),
+                        ),
                 )
-                .children(
-                    data.developer
-                        .clone()
-                        .map(|developer| fact("por", developer)),
-                ),
+                .child(div().flex_none().child(gear)),
         )
 }
 
@@ -303,7 +311,6 @@ fn side(game: &Game, finished: &[FinishedEntry], cx: &mut App) -> impl IntoEleme
                 .child(div().h(theme::HAIRLINE).bg(color(theme::BORDER)))
                 .child(status_picker(game)),
         )
-        .child(tools(game))
 }
 
 /// "Jogar" when this computer can start the game. When it cannot, how to bring it here.
@@ -430,75 +437,6 @@ pub fn status_icon(status: GameStatus) -> IconName {
     }
 }
 
-fn tools(game: &Game) -> impl IntoElement + use<> {
-    let id = game.id;
-    let (edit, artwork, metadata) = (game.data.clone(), game.data.clone(), game.clone());
-    let title = game.data.title.clone();
-    v_flex()
-        .gap_2()
-        .child(
-            Button::new("edit")
-                .w_full()
-                .icon(IconName::Pencil)
-                .label("Editar")
-                .on_click(move |_, window, cx| GameForm::open_edit(id, edit.clone(), window, cx)),
-        )
-        .child(
-            Button::new("artwork")
-                .w_full()
-                .icon(IconName::Image)
-                .label("Trocar imagens")
-                .on_click(move |_, window, cx| {
-                    ArtworkPicker::open(id, artwork.clone(), window, cx);
-                }),
-        )
-        .child(
-            Button::new("metadata")
-                .w_full()
-                .icon(IconName::Database)
-                .label("Buscar informações")
-                .on_click(move |_, window, cx| open_metadata_search(metadata.clone(), window, cx)),
-        )
-        .child(
-            Button::new("launch-settings")
-                .w_full()
-                .icon(IconName::Settings)
-                .label("Como abrir")
-                .tooltip("Programa, emulador, inicialização e atalho na área de trabalho")
-                .on_click(move |_, window, cx| LaunchDialog::open(id, window, cx)),
-        )
-        .child(
-            Button::new("delete")
-                .ghost()
-                .w_full()
-                .icon(IconName::Trash)
-                .label("Remover do catálogo")
-                .on_click(move |_, window, cx| {
-                    let finished = AppState::get(cx).finished_of(id).count();
-                    let description = if finished == 0 {
-                        "O jogo sai do catálogo. Não dá para desfazer.".to_owned()
-                    } else {
-                        format!(
-                            "O jogo sai do catálogo, junto com {}. Não dá para desfazer.",
-                            format::count(finished, "registro de zerado", "registros de zerado")
-                        )
-                    };
-                    confirm_removal(
-                        format!("Remover {title}?"),
-                        description,
-                        window,
-                        cx,
-                        move |window, cx| {
-                            AppState::leave_game(id, cx);
-                            change(window, cx, "Jogo removido", move |api| async move {
-                                api.delete_game(id).await.map(|()| Edit::GameRemoved(id))
-                            });
-                        },
-                    );
-                }),
-        )
-}
-
 fn facts(game: &Game) -> Div {
     let data = &game.data;
     let heading =
@@ -531,14 +469,6 @@ fn facts(game: &Game) -> Div {
             .on_click(move |_, _, cx| show_genre(shown.clone(), cx))
             .into_any_element()
     });
-    let pages = [
-        data.steam_app_id
-            .map(|id| ("Steam", format!("https://store.steampowered.com/app/{id}"))),
-        data.vndb_id
-            .as_ref()
-            .map(|id| ("VNDB", format!("https://vndb.org/{id}"))),
-    ];
-    let pages: Vec<_> = pages.into_iter().flatten().collect();
     v_flex()
         .gap_5()
         .children(tags(
@@ -560,23 +490,6 @@ fn facts(game: &Game) -> Div {
                 .collect(),
         ))
         .children(tags("Gêneros", genres.collect()))
-        .children((!pages.is_empty()).then(|| {
-            v_flex()
-                .items_start()
-                .gap_2()
-                .child(heading("Ver em"))
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .children(pages.into_iter().map(|(label, url)| {
-                            Button::new(label)
-                                .icon(IconName::ExternalLink)
-                                .label(label)
-                                .on_click(move |_, _, cx| cx.open_url(&url))
-                        })),
-                )
-                .into_any_element()
-        }))
 }
 
 /// What Steam charges now, with the usual price when it is on sale.
@@ -637,40 +550,4 @@ fn steam_reviews(reviews: Reviews) -> impl IntoElement {
                 .child("Avaliações na Steam"),
         )
         .child(wish_dialog::reviews(reviews))
-}
-
-/// Replaces the metadata of `game` with a result the user picks. The title stays.
-fn open_metadata_search(game: Game, window: &mut Window, cx: &mut App) {
-    let query = game.data.title.clone();
-    let query = text_input(&query, "Título do jogo ou da visual novel", window, cx);
-    let panel = cx.new(|cx| {
-        SearchPanel::new(
-            query,
-            "Usar este",
-            move |result, window, cx| {
-                let mut input = game.data.clone();
-                result.apply_to(&mut input);
-                let id = game.id;
-                window.close_dialog(cx);
-                change(
-                    window,
-                    cx,
-                    "Informações atualizadas",
-                    move |api| async move { api.update_game(id, input).await },
-                );
-            },
-            cx,
-        )
-        .with_input()
-    });
-    crate::widgets::open_dialog(window, cx, move |dialog, window, _| {
-        let height = dialog_body_height(px(540.), false, window);
-        dialog
-            .title("Buscar informações")
-            .w(theme::DIALOG_LG)
-            .centered()
-            // Enter searches, so it must not close the dialog as it does by default.
-            .on_ok(|_, _, _| false)
-            .child(div().h(height).child(panel.clone()))
-    });
 }

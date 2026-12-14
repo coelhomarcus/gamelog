@@ -194,7 +194,7 @@ pub(super) fn activity(
             let image = artwork(
                 &game.name,
                 game.cover(),
-                game.image_explicit,
+                game.cover_explicit(),
                 shape,
                 shape.row_width(),
                 cx,

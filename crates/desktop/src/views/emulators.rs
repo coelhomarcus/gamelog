@@ -151,7 +151,7 @@ impl Render for Emulators {
             .gap_3()
             .child(div().text_sm().text_color(color(theme::MUTED)).child(
                 "O programa que abre os jogos de cada plataforma. Em cada jogo, \
-                         escolha a ROM ou ISO em Editar jogo › Como abrir. Nos argumentos, \
+                         escolha a ROM ou ISO na página do jogo, na engrenagem › Como abrir. Nos argumentos, \
                          {rom} marca onde vai o arquivo; sem ele, o arquivo vai no fim.",
             ))
             .child(

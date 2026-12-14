@@ -9,7 +9,7 @@ use crate::{
     format,
     playing::{self, Played},
     state::{AppState, add_to_catalogue, change, set_hidden},
-    views::sources::Sources,
+    views::{manage, sources::Sources},
 };
 
 /// What a tile stands for, by id. The menu reads the rest from the state when it opens, so that
@@ -102,6 +102,7 @@ impl TileMenu {
             }
             (None, _) => None,
         };
+        let managed = game.clone();
         let sources = match (&game, &account) {
             (Some(game), _) => Some(Sources::of_game(game, state)),
             (None, Some(account)) => Some(Sources::of_account(account, state)),
@@ -197,6 +198,18 @@ impl TileMenu {
                         .item(item(None))
                 },
             );
+        }
+
+        if let Some(game) = managed {
+            menu = menu.submenu_with_icon(
+                Some(IconName::Settings.into()),
+                "Gerenciar",
+                window,
+                cx,
+                move |menu, _, cx| manage::game_items(menu, &game, cx),
+            );
+        } else if let Some(item) = account.as_ref().and_then(manage::artwork_item) {
+            menu = menu.item(item);
         }
 
         if let Some(account) = account {

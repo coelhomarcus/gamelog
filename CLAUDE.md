@@ -62,7 +62,9 @@ crates/
     src/update.rs        Updates from the releases on GitHub, installed when the app closes.
     src/widgets.rs       Covers, stars, chips and other pieces the screens share.
     src/views/           One module per screen or dialog. `sidebar/` has the bar of each tab, and
-                         `friends.rs` a window of its own.
+                         `friends.rs` a window of its own. `manage.rs` is the menu of a game, opened
+                         by the gear of its page and by a right click: what is done now and then
+                         goes there, not on the page.
     assets/              `logo.svg` and `logo_24.svg`, pixel art of 16 and 24 pixels, and the
                          `icon.ico` made from them by `examples/render_icon.rs`.
                          `systems/` has the icons we drew for the consoles, `platforms/` the logos of
@@ -109,6 +111,8 @@ whole width.
 "Jogando" is a shelf of the diary, and never means that the game is open: what is on it is "Em
 andamento" in the banner of the library, and only a game that is running is "Aberto agora".
 An account game has two images: `image_url`, what its store shows it with, and `cover()`, its box art.
+The user may replace its cover and banner in the library (`account_artwork`, which syncs never touch).
+They go with it into the diary, where those of the `Game` count from then on, and follow them.
 The banners of Steam are only for `Loja` (`Shape::in_store`); every other page shows the cover.
 
 A theme is a `Scheme` of the config and its `Palette`, chosen in **Configurações > Geral**; "Carbon
