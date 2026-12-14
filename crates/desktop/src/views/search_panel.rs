@@ -5,7 +5,7 @@ use std::{rc::Rc, time::Duration};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, WindowExt as _,
-    button::Button,
+    button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
     scroll::ScrollableElement as _,
@@ -28,6 +28,14 @@ use crate::{
 const TYPING_PAUSE: Duration = Duration::from_millis(450);
 
 type OnPick = Rc<dyn Fn(&SearchResult, &mut Window, &mut App)>;
+type OnKnown = Rc<dyn Fn(i64, &mut Window, &mut App)>;
+
+/// A button beside each result.
+struct Pick {
+    label: &'static str,
+    icon: Option<IconName>,
+    run: OnPick,
+}
 
 pub struct SearchPanel {
     input: Entity<InputState>,
@@ -36,10 +44,11 @@ pub struct SearchPanel {
     /// `None` until the user picks one; see [`Self::provider`].
     provider: Option<Provider>,
     results: Results,
-    pick_label: &'static str,
-    /// Mark results that are already in the catalogue instead of offering them again.
-    flag_known: bool,
-    on_pick: OnPick,
+    picks: Vec<Pick>,
+    /// Takes the place of the picks in a result that is already in the catalogue.
+    known: Option<(&'static str, OnKnown)>,
+    /// Asked while nothing is typed.
+    question: &'static str,
     /// Replacing the task cancels the previous search.
     search: Option<Task<()>>,
     _input_changed: Subscription,
@@ -56,7 +65,6 @@ impl SearchPanel {
     pub fn new(
         input: Entity<InputState>,
         pick_label: &'static str,
-        flag_known: bool,
         on_pick: impl Fn(&SearchResult, &mut Window, &mut App) + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -70,9 +78,13 @@ impl SearchPanel {
             show_input: false,
             provider: None,
             results: Results::Idle,
-            pick_label,
-            flag_known,
-            on_pick: Rc::new(on_pick),
+            picks: vec![Pick {
+                label: pick_label,
+                icon: None,
+                run: Rc::new(on_pick),
+            }],
+            known: None,
+            question: "Procure um jogo",
             search: None,
         };
         panel.run(cx);
@@ -81,6 +93,36 @@ impl SearchPanel {
 
     pub fn with_input(mut self) -> Self {
         self.show_input = true;
+        self
+    }
+
+    pub fn asking(mut self, question: &'static str) -> Self {
+        self.question = question;
+        self
+    }
+
+    /// Something else to do with a result, less likely than what the panel is for.
+    pub fn or(
+        mut self,
+        label: &'static str,
+        icon: IconName,
+        on_pick: impl Fn(&SearchResult, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.picks.push(Pick {
+            label,
+            icon: Some(icon),
+            run: Rc::new(on_pick),
+        });
+        self
+    }
+
+    /// What to do with a result the catalogue already has, instead of offering it as new.
+    pub fn when_known(
+        mut self,
+        label: &'static str,
+        on_known: impl Fn(i64, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.known = Some((label, Rc::new(on_known)));
         self
     }
 
@@ -106,7 +148,8 @@ impl SearchPanel {
         }));
     }
 
-    fn run(&mut self, cx: &mut Context<Self>) {
+    /// Searches for what the input holds now.
+    pub fn run(&mut self, cx: &mut Context<Self>) {
         let query = self.input.read(cx).value().trim().to_owned();
         if query.is_empty() {
             self.results = Results::Idle;
@@ -137,7 +180,7 @@ impl SearchPanel {
         match &self.results {
             Results::Idle => empty_state(
                 IconName::Search,
-                "Procure um jogo",
+                self.question,
                 "IGDB cobre quase tudo, VNDB é melhor para visual novels e Steam para PC.",
             )
             .into_any_element(),
@@ -181,32 +224,41 @@ impl SearchPanel {
         }
     }
 
+    /// The buttons of a result: what to do with it or, when the catalogue has it, with that game.
+    fn actions(&self, index: usize, result: &SearchResult, cx: &App) -> Vec<Button> {
+        let known = self
+            .known
+            .as_ref()
+            .and_then(|(label, run)| Some((*label, run.clone(), known_game(result, cx)?)));
+        if let Some((label, run, id)) = known {
+            return vec![
+                Button::new(("known", index))
+                    .label(label)
+                    .on_click(move |_, window, cx| run(id, window, cx)),
+            ];
+        }
+        (self.picks.iter().enumerate().rev())
+            .map(|(which, pick)| {
+                let run = pick.run.clone();
+                let result = result.clone();
+                let id = ElementId::NamedInteger(pick.label.into(), index as u64);
+                Button::new(id)
+                    .label(pick.label)
+                    .when(which > 0, |this| this.ghost())
+                    .when_some(pick.icon, |this, icon| this.icon(icon))
+                    .on_click(move |_, window, cx| run(&result, window, cx))
+            })
+            .collect()
+    }
+
     fn row(&self, index: usize, result: SearchResult, cx: &mut App) -> AnyElement {
-        let known = self.flag_known.then(|| known_game(&result, cx)).flatten();
         let details: Vec<String> = result
             .release_date
             .map(format::date)
             .into_iter()
             .chain(result.developer.clone())
             .collect();
-        let action = match known {
-            Some(id) => Button::new(("open", index))
-                .label("Já está no catálogo")
-                .on_click(move |_, window, cx| {
-                    // The search may be in a dialog, which would stay over the page.
-                    if window.has_active_dialog(cx) {
-                        window.close_dialog(cx);
-                    }
-                    AppState::navigate(Route::Game(id), cx);
-                }),
-            None => {
-                let on_pick = self.on_pick.clone();
-                let result = result.clone();
-                Button::new(("pick", index))
-                    .label(self.pick_label)
-                    .on_click(move |_, window, cx| on_pick(&result, window, cx))
-            }
-        };
+        let actions = self.actions(index, &result, cx);
         h_flex()
             .flex_none()
             .items_start()
@@ -242,7 +294,6 @@ impl SearchPanel {
                     )
                     .children(result.summary.map(|summary| {
                         div()
-                            .max_w(px(680.))
                             .text_sm()
                             .text_color(color(theme::MUTED))
                             .line_clamp(2)
@@ -256,7 +307,7 @@ impl SearchPanel {
                             .children(result.platforms.into_iter().take(8).map(tag)),
                     ),
             )
-            .child(div().flex_none().child(action))
+            .child(h_flex().flex_none().gap_2().children(actions))
             .into_any_element()
     }
 }
@@ -275,7 +326,7 @@ impl Render for SearchPanel {
                     .flex_none()
                     .gap_2()
                     .when(self.show_input, |this| {
-                        this.child(div().flex_1().max_w(px(520.)).child(
+                        this.child(div().flex_1().min_w_0().child(
                             Input::new(&self.input).prefix(Icon::new(IconName::Search).size_4()),
                         ))
                     })
@@ -293,6 +344,15 @@ impl Render for SearchPanel {
             )
             .child(self.results(cx))
     }
+}
+
+/// Goes to the page of a game the search found in the catalogue.
+pub fn open_known(id: i64, window: &mut Window, cx: &mut App) {
+    // The search may be in a dialog, which would stay over the page.
+    if window.has_active_dialog(cx) {
+        window.close_dialog(cx);
+    }
+    AppState::navigate(Route::Game(id), cx);
 }
 
 fn known_game(result: &SearchResult, cx: &App) -> Option<i64> {

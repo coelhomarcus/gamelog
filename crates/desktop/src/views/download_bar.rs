@@ -17,7 +17,7 @@ use crate::{
     nav::{Route, Tab},
     state::{AppState, Phase},
     theme::{self, color},
-    views::{add_game::AddGame, friends},
+    views::{add_game::AddGame, add_pc_game::AddPcGame, friends},
 };
 
 pub const HEIGHT: Pixels = px(42.);
@@ -28,7 +28,7 @@ const STATUS_WIDTH: Pixels = px(460.);
 /// store to the wishes. The accounts bring their games by themselves.
 fn add_button(tab: Option<Tab>) -> Option<Button> {
     let (label, add): (&str, fn(&mut Window, &mut App)) = match tab? {
-        Tab::Library => ("Adicionar jogo ao PC", AddGame::open_for_pc),
+        Tab::Library => ("Adicionar jogo ao PC", AddPcGame::open),
         Tab::Diary => ("Adicionar ao Diário", |window, cx| {
             AddGame::open(GameStatus::Backlog, window, cx);
         }),

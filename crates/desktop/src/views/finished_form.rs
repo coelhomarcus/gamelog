@@ -19,14 +19,12 @@ use crate::{
     toast,
     views::{
         date_field::DateField,
-        game_form::date_input,
+        game_form::{COVER_WIDTH, date_input},
         playthrough_fields::{RatingPicker, playthrough_dates},
         system_select::{SystemSelect, chosen_system, system_field, system_select},
     },
     widgets::{cover, cover_image, dialog_title, field, form_footer, open_form_dialog, tag},
 };
-
-const COVER_WIDTH: Pixels = px(184.);
 
 /// The game that was finished.
 enum Subject {
@@ -284,9 +282,14 @@ impl FinishedForm {
 
     /// The buttons, for the foot of the dialog that shows `form`.
     fn footer(form: &Entity<Self>, cx: &App) -> Div {
-        let saving = form.read(cx).saving;
+        let this = form.read(cx);
+        let saving = this.saving;
+        let label = match this.entry_id {
+            Some(_) => "Salvar",
+            None => "Registrar zerado",
+        };
         let form = form.clone();
-        form_footer(None, saving, move |window, cx| {
+        form_footer(None, label, saving, move |window, cx| {
             form.update(cx, |form, cx| form.save(window, cx));
         })
     }

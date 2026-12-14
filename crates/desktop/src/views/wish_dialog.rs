@@ -520,7 +520,9 @@ fn store_actions(game: &StoreItem, known: Option<i64>) -> Vec<Button> {
                 }),
         ],
         None => vec![
-            fill("keep", game, GameStatus::Wishlist).label("Guardar no catálogo"),
+            fill("keep", game, GameStatus::Wishlist)
+                .icon(IconName::Heart)
+                .label("Adicionar aos desejados"),
             fill("backlog", game, GameStatus::Backlog)
                 .primary()
                 .icon(IconName::Layers)

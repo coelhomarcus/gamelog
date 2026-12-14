@@ -420,7 +420,7 @@ fn status_picker(game: &Game) -> impl IntoElement + use<> {
         }))
 }
 
-fn status_icon(status: GameStatus) -> IconName {
+pub fn status_icon(status: GameStatus) -> IconName {
     match status {
         GameStatus::Playing => IconName::Play,
         GameStatus::Backlog => IconName::Layers,
@@ -647,7 +647,6 @@ fn open_metadata_search(game: Game, window: &mut Window, cx: &mut App) {
         SearchPanel::new(
             query,
             "Usar este",
-            false,
             move |result, window, cx| {
                 let mut input = game.data.clone();
                 result.apply_to(&mut input);

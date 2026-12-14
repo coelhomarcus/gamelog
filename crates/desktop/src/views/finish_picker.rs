@@ -39,12 +39,12 @@ impl FinishPicker {
             _search_changed: on_typing(&search, cx),
             search,
         });
-        crate::widgets::open_dialog(window, cx, move |dialog, _, _| {
+        crate::widgets::open_dialog(window, cx, move |dialog, _, cx| {
             dialog
                 .title("Registrar jogo zerado")
                 .w(theme::DIALOG_SM)
                 .centered()
-                .footer(footer())
+                .footer(footer(&view.read(cx).search))
                 .child(view.clone())
         });
         // The dialog takes the focus when it opens.
@@ -54,7 +54,9 @@ impl FinishPicker {
     }
 }
 
-fn footer() -> impl IntoElement {
+/// A game finished away from here, or before the catalogue, is added and recorded in one go.
+fn footer(search: &Entity<InputState>) -> impl IntoElement + use<> {
+    let search = search.clone();
     h_flex()
         .w_full()
         .justify_between()
@@ -62,15 +64,16 @@ fn footer() -> impl IntoElement {
             div()
                 .text_sm()
                 .text_color(color(theme::MUTED))
-                .child("Ainda não está no catálogo?"),
+                .child("O jogo ainda não está no catálogo?"),
         )
         .child(
             Button::new("add-first")
-                .icon(IconName::Plus)
-                .label("Adicionar jogo")
-                .on_click(|_, window, cx| {
+                .icon(IconName::Search)
+                .label("Procurar outro jogo")
+                .on_click(move |_, window, cx| {
+                    let name = search.read(cx).value();
                     window.close_dialog(cx);
-                    AddGame::open(GameStatus::Playing, window, cx);
+                    AddGame::open_finished(&name, window, cx);
                 }),
         )
 }

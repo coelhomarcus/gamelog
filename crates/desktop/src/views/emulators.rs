@@ -69,34 +69,9 @@ impl Emulators {
         }
     }
 
-    /// Asks for the program of `system`, which replaces the one it had.
-    fn choose_program(system: String, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Escolher emulador".into()),
-        });
-        cx.spawn_in(window, async move |_, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else {
-                return;
-            };
-            let Some(program) = paths.into_iter().next() else {
-                return;
-            };
-            cx.update(|_, cx| {
-                update(cx, move |emulators| {
-                    emulators.entry(system).or_default().program = program;
-                });
-            })
-            .ok();
-        })
-        .detach();
-    }
-
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match chosen_system(&self.system, cx) {
-            Some(system) => Self::choose_program(system, window, cx),
+            Some(system) => choose_program(system, window, cx),
             None => notify_error("Escolha a plataforma do emulador.", window, cx),
         }
     }
@@ -142,9 +117,9 @@ impl Emulators {
                         Button::new(SharedString::from(format!("change-{code}")))
                             .small()
                             .label("Trocar…")
-                            .on_click(cx.listener(move |_, _, window, cx| {
-                                Self::choose_program(to_change.clone(), window, cx);
-                            })),
+                            .on_click(move |_, window, cx| {
+                                choose_program(to_change.clone(), window, cx);
+                            }),
                     )
                     .child(
                         Button::new(SharedString::from(format!("remove-{code}")))
@@ -193,6 +168,32 @@ impl Render for Emulators {
             )
             .children(rows)
     }
+}
+
+/// Asks for the program of `system`, which replaces the one it had.
+pub fn choose_program(system: String, window: &mut Window, cx: &mut App) {
+    let paths = cx.prompt_for_paths(PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: Some("Escolher emulador".into()),
+    });
+    window
+        .spawn(cx, async move |cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(program) = paths.into_iter().next() else {
+                return;
+            };
+            cx.update(|_, cx| {
+                update(cx, move |emulators| {
+                    emulators.entry(system).or_default().program = program;
+                });
+            })
+            .ok();
+        })
+        .detach();
 }
 
 /// Changes the emulators and keeps them in the config file.

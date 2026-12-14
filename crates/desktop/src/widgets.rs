@@ -171,9 +171,11 @@ fn confirm_discard(form: DialogId, window: &mut Window, cx: &mut App) {
 }
 
 /// The buttons under a form. Given to [`Dialog::footer`] they stay outside the part that scrolls,
-/// so a short window never hides "Salvar". `leading` goes on the other side, away from them.
+/// so a short window never hides the one that saves, which says what it does in `label`. `leading`
+/// goes on the other side, away from them.
 pub fn form_footer(
     leading: Option<Button>,
+    label: &'static str,
     saving: bool,
     on_save: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Div {
@@ -186,7 +188,7 @@ pub fn form_footer(
         .child(
             Button::new("save")
                 .primary()
-                .label("Salvar")
+                .label(label)
                 .loading(saving)
                 .disabled(saving)
                 .on_click(move |_, window, cx| on_save(window, cx)),

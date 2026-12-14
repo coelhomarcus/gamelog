@@ -99,7 +99,13 @@ as one of Steam with its DLC on JAST Store, offers the two wherever it can be br
 catalogue: the shelves, the log, "Zerados" and the stats. The two are never mixed, and a game opens
 in the tab it was clicked in. The button that adds a game says where it goes (to the PC, to the diary
 or to the wishes), and recording a finished game has to stay one click away from the diary and from
-the page of the game.
+the page of the game. Each of those has a dialog of its own, which asks only what matters there
+(`game_form::Purpose`): the diary where the user stands with the game, "Zerados" how it went, a wish
+neither. The one of the PC (`views/add_pc_game.rs`) starts from the file that opens the game, and
+teaches a game of the catalogue how to open instead of adding it twice. What a dialog shows takes its
+whole width.
+"Jogando" is a shelf of the diary, and never means that the game is open: what is on it is "Em
+andamento" in the banner of the library, and only a game that is running is "Aberto agora".
 An account game has two images: `image_url`, what its store shows it with, and `cover()`, its box art.
 The banners of Steam are only for `Loja` (`Shape::in_store`); every other page shows the cover.
 

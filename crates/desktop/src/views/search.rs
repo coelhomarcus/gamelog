@@ -18,7 +18,7 @@ use crate::{
     views::{
         add_game::{found_game, typed_game},
         game_form::GameForm,
-        search_panel::SearchPanel,
+        search_panel::{SearchPanel, open_known},
         tiles::PAGE_PADDING,
     },
     widgets::{cover, section_title, tag},
@@ -38,14 +38,18 @@ impl SearchView {
         let panel = cx.new(|cx| {
             SearchPanel::new(
                 input.clone(),
-                "Adicionar",
-                true,
+                "Adicionar ao Diário",
                 |result, window, cx| {
                     let game = found_game(result, GameStatus::Backlog);
                     GameForm::open_new(game, window, cx);
                 },
                 cx,
             )
+            .or("Desejar", IconName::Heart, |result, window, cx| {
+                let game = found_game(result, GameStatus::Wishlist);
+                GameForm::open_new(game, window, cx);
+            })
+            .when_known("Já está no catálogo", open_known)
         });
         Self {
             _input_changed: cx.subscribe(&input, |_, input, event, cx| {
@@ -106,7 +110,7 @@ impl Render for SearchView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let type_it = Button::new("type-it")
             .icon(IconName::Pencil)
-            .label("Adicionar manualmente")
+            .label("Preencher à mão")
             .on_click(cx.listener(|this, _, window, cx| {
                 let title = this.input.read(cx).value();
                 GameForm::open_new(typed_game(&title, GameStatus::Backlog), window, cx);

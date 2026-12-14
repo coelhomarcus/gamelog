@@ -1,87 +1,90 @@
-//! Dialog to add a game: found in a search, which fills everything in, or typed by hand. To the
-//! diary, with a status, or to the library, as a game of this computer that the user then says how
-//! to open.
+//! Dialog to add a game to the catalogue: found in a search, which fills everything in, or typed by
+//! hand. What it then asks depends on where the game goes: the diary, "Zerados" or the wishes. A
+//! game of this computer has a dialog of its own, [`super::add_pc_game`].
 
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{button::Button, h_flex, input::InputState, v_flex};
+use gpui_kit::component::{WindowExt as _, button::Button, h_flex, input::InputState, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{GameInput, GameStatus, SearchResult};
 
 use crate::{
-    nav::{Owned, Route},
-    state::AppState,
     systems,
     theme::{self, color},
     views::{
-        game_form::{GameForm, OnSaved, text_input},
-        launch_dialog::LaunchDialog,
-        search_panel::SearchPanel,
+        finished_form::FinishedForm,
+        game_form::{GameForm, Purpose, text_input},
+        search_panel::{SearchPanel, open_known},
     },
     widgets::{dialog_body_height, open_form_dialog},
 };
 
 pub struct AddGame {
+    purpose: Purpose,
     query: Entity<InputState>,
     search: Entity<SearchPanel>,
-    /// What the game starts as, unless the user changes it. A game of the library has none.
+    /// What the game starts as, unless the user changes it. A finished one has none.
     status: Option<GameStatus>,
-    on_saved: Option<OnSaved>,
     /// Takes the place of the search once there is a game to fill in.
     form: Option<Entity<GameForm>>,
 }
 
 impl AddGame {
-    /// To the diary, on the shelf of `status`.
+    /// To the shelf of `status`: one of the diary, or the wishes.
     pub fn open(status: GameStatus, window: &mut Window, cx: &mut App) {
-        let title = match status {
-            GameStatus::Wishlist => "Adicionar aos desejados",
-            _ => "Adicionar ao Diário",
-        };
-        Self::show(title, Some(status), None, window, cx);
+        Self::show(Purpose::of(status), Some(status), "", window, cx);
     }
 
-    /// To the library: a game of this computer, then how it opens. It joins the catalogue with no
-    /// status, so the diary has it only under "Sem situação".
-    pub fn open_for_pc(window: &mut Window, cx: &mut App) {
-        let on_saved: OnSaved = Rc::new(|id, window, cx| {
-            AppState::navigate(Route::Owned(Owned::Game(id)), cx);
-            LaunchDialog::open(id, window, cx);
-        });
-        Self::show("Adicionar jogo ao PC", None, Some(on_saved), window, cx);
+    /// A finished game the catalogue does not have yet, by the name the user already typed.
+    pub fn open_finished(name: &str, window: &mut Window, cx: &mut App) {
+        Self::show(Purpose::Finished, None, name, window, cx);
     }
 
     fn show(
-        title: &'static str,
+        purpose: Purpose,
         status: Option<GameStatus>,
-        on_saved: Option<OnSaved>,
+        name: &str,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let query = text_input("", "Nome do jogo", window, cx);
+        let query = text_input(name, "Nome do jogo", window, cx);
         let focus = query.clone();
         let view = cx.new(|cx| {
             let this = cx.entity().downgrade();
             let search = cx.new(|cx| {
-                SearchPanel::new(
+                let panel = SearchPanel::new(
                     query.clone(),
                     "Escolher",
-                    true,
                     move |result, window, cx| {
-                        let game = starting_as(found_game(result, GameStatus::Backlog), status);
+                        let game = found_game(result, status);
                         this.update(cx, |this: &mut Self, cx| this.fill_in(game, window, cx))
                             .ok();
                     },
                     cx,
                 )
-                .with_input()
+                .with_input();
+                match purpose {
+                    Purpose::Finished => panel.asking("Que jogo você zerou?").when_known(
+                        "Registrar neste",
+                        |id, window, cx| {
+                            window.close_dialog(cx);
+                            FinishedForm::open_new(id, window, cx);
+                        },
+                    ),
+                    Purpose::Wish => panel
+                        .asking("Que jogo você quer ter?")
+                        .when_known("Já está no catálogo", open_known),
+                    Purpose::Diary | Purpose::Edit => panel
+                        .asking("Que jogo entra no Diário?")
+                        .when_known("Já está no catálogo", open_known),
+                }
             });
             Self {
+                purpose,
                 query,
                 search,
                 status,
-                on_saved,
                 form: None,
             }
         });
@@ -94,8 +97,8 @@ impl AddGame {
             let on_enter = view.clone();
             dialog
                 .title(match &view.read(cx).form {
-                    Some(form) => GameForm::title(title, form, cx),
-                    None => title.into_any_element(),
+                    Some(form) => GameForm::title(form, cx),
+                    None => purpose.action().into_any_element(),
                 })
                 .w(theme::DIALOG_MD)
                 .centered()
@@ -122,29 +125,13 @@ impl AddGame {
             return GameForm::footer(form, cx).into_any_element();
         }
         let view = view.clone();
-        h_flex()
-            .w_full()
-            .justify_between()
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(color(theme::MUTED))
-                    .child("Não achou o jogo?"),
-            )
-            .child(
-                Button::new("type-it")
-                    .icon(IconName::Pencil)
-                    .label("Adicionar manualmente")
-                    .on_click(move |_, window, cx| {
-                        view.update(cx, |this, cx| {
-                            let title = this.query.read(cx).value();
-                            let game =
-                                starting_as(typed_game(&title, GameStatus::Backlog), this.status);
-                            this.fill_in(game, window, cx);
-                        });
-                    }),
-            )
-            .into_any_element()
+        type_it_footer("Preencher à mão", move |window, cx| {
+            view.update(cx, |this, cx| {
+                let game = typed_game(&this.query.read(cx).value(), this.status);
+                this.fill_in(game, window, cx);
+            });
+        })
+        .into_any_element()
     }
 
     fn fill_in(&mut self, game: GameInput, window: &mut Window, cx: &mut Context<Self>) {
@@ -156,25 +143,40 @@ impl AddGame {
             })
             .ok();
         });
-        let on_saved = self.on_saved.clone();
+        let purpose = self.purpose;
         self.form =
-            Some(cx.new(|cx| {
-                GameForm::new(None, game, Some(on_back), window, cx).when_saved(on_saved)
-            }));
+            Some(cx.new(|cx| GameForm::new(purpose, None, game, Some(on_back), window, cx)));
         cx.notify();
     }
 }
 
-/// The game with the status it starts as, or none.
-fn starting_as(game: GameInput, status: Option<GameStatus>) -> GameInput {
-    GameInput { status, ..game }
+/// Under a search: the way on for a game nobody has heard of.
+pub fn type_it_footer(
+    label: &'static str,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> Div {
+    h_flex()
+        .w_full()
+        .justify_between()
+        .child(
+            div()
+                .text_sm()
+                .text_color(color(theme::MUTED))
+                .child("Não achou o jogo?"),
+        )
+        .child(
+            Button::new("type-it")
+                .icon(IconName::Pencil)
+                .label(label)
+                .on_click(move |_, window, cx| on_click(window, cx)),
+        )
 }
 
 /// A new game with everything the provider knows about it.
-pub fn found_game(result: &SearchResult, status: GameStatus) -> GameInput {
+pub fn found_game(result: &SearchResult, status: impl Into<Option<GameStatus>>) -> GameInput {
     let mut game = GameInput {
         title: result.title.clone(),
-        status: Some(status),
+        status: status.into(),
         // Where there is more than one system, only the user knows which one is theirs.
         platform: match result.platforms.as_slice() {
             [only] => systems::find(only).map(|system| system.code.to_owned()),
@@ -187,10 +189,10 @@ pub fn found_game(result: &SearchResult, status: GameStatus) -> GameInput {
 }
 
 /// A new game of which only the title is known, if that.
-pub fn typed_game(title: &str, status: GameStatus) -> GameInput {
+pub fn typed_game(title: &str, status: impl Into<Option<GameStatus>>) -> GameInput {
     GameInput {
         title: title.trim().to_owned(),
-        status: Some(status),
+        status: status.into(),
         ..Default::default()
     }
 }

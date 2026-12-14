@@ -1256,6 +1256,23 @@ impl AppState {
         self.config.launches.get(&game_id)?.path.as_ref()
     }
 
+    /// Keeps how this computer opens a game, in the config file.
+    pub fn set_launch(
+        &mut self,
+        game_id: i64,
+        launch: Launch,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        match launch.is_empty() {
+            true => self.config.launches.remove(&game_id),
+            false => self.config.launches.insert(game_id, launch),
+        };
+        // What can be played here changed.
+        self.revision += 1;
+        cx.notify();
+        self.config.save()
+    }
+
     /// How this computer starts a game: what the user set for it first, then Steam.
     pub fn start_of(&self, game_id: i64) -> Option<Start> {
         let Some(path) = self.launch_path(game_id) else {
@@ -1296,12 +1313,16 @@ impl AppState {
         }
     }
 
+    /// The emulator set for a system.
+    pub fn emulator_for(&self, system: &str) -> Option<&Emulator> {
+        (self.config.emulators.iter())
+            .find(|(code, _)| code.eq_ignore_ascii_case(system.trim()))
+            .map(|(_, emulator)| emulator)
+    }
+
     /// The emulator set for the system the game is played on.
     pub fn emulator_of(&self, game_id: i64) -> Option<&Emulator> {
-        let system = self.game(game_id)?.data.platform.as_deref()?.trim();
-        (self.config.emulators.iter())
-            .find(|(code, _)| code.eq_ignore_ascii_case(system))
-            .map(|(_, emulator)| emulator)
+        self.emulator_for(self.game(game_id)?.data.platform.as_deref()?)
     }
 
     /// Steam would install `app_id`: the account owns it, or the Steam family lends it.

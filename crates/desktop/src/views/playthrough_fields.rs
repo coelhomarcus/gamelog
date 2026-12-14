@@ -83,9 +83,13 @@ impl Render for RatingPicker {
             None => div().text_color(color(theme::MUTED)).child("Dê uma nota"),
         };
         h_flex()
-            .h(STAR_SIZE)
-            .gap_5()
+            .px_4()
+            .py_3()
+            .gap_3()
+            .rounded(theme::RADIUS_LG)
+            .bg(color(theme::RAISED))
             .child(picker)
+            .child(div().flex_1())
             .child(label)
             .children(self.rating.map(|_| {
                 Button::new("clear-rating")
@@ -103,19 +107,29 @@ impl Render for RatingPicker {
 }
 
 pub fn playthrough_dates(started_on: &Entity<DateField>, finished_on: &Entity<DateField>) -> Div {
-    let field_to_fill = finished_on.clone();
+    let finish = field("Término", finished_on.clone());
     h_flex()
         .items_end()
         .gap_3()
         .child(field("Início", started_on.clone()).flex_1())
-        .child(field("Término", finished_on.clone()).flex_1())
+        .child(with_today(finish, "Terminei hoje", finished_on).flex_1())
+}
+
+/// The `field` of `date` with the button that fills it in with today.
+pub fn with_today(field: Div, hint: &'static str, date: &Entity<DateField>) -> Div {
+    let date = date.clone();
+    h_flex()
+        .min_w_0()
+        .items_end()
+        .gap_2()
+        .child(field.flex_1().min_w_0())
         .child(
             Button::new("today")
                 .label("Hoje")
-                .tooltip("Terminei hoje")
+                .tooltip(hint)
                 .on_click(move |_, window, cx| {
                     let today = Local::now().date_naive();
-                    field_to_fill.update(cx, |field, cx| field.set(today, window, cx));
+                    date.update(cx, |date, cx| date.set(today, window, cx));
                 }),
         )
 }

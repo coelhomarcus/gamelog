@@ -16,7 +16,7 @@ use crate::{
     state::AppState,
     theme::{self, color},
     views::{
-        add_game::AddGame,
+        add_pc_game::AddPcGame,
         tiles::{self, PAGE_PADDING, Tile},
     },
     widgets::{
@@ -154,7 +154,7 @@ impl Render for InstalledView {
                             .primary()
                             .icon(IconName::Plus)
                             .label("Adicionar jogo ao PC")
-                            .on_click(|_, window, cx| AddGame::open_for_pc(window, cx)),
+                            .on_click(|_, window, cx| AddPcGame::open(window, cx)),
                     ),
             )
             .child(

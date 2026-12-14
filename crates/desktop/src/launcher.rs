@@ -46,6 +46,27 @@ const PROGRAMS: [&str; 6] = ["exe", "bat", "cmd", "lnk", "url", "appref-ms"];
 /// Of [`PROGRAMS`], those only the shell can open: a process started for them would not be the game.
 const SHORTCUTS: [&str; 3] = ["lnk", "url", "appref-ms"];
 
+/// What Windows adds to the name of a shortcut.
+const SHORTCUT_SUFFIXES: [&str; 2] = [" - Atalho", " - Shortcut"];
+/// Folders inside that of a game, where its program may be.
+const INNER_FOLDERS: [&str; 12] = [
+    "bin", "bin32", "bin64", "binaries", "build", "game", "release", "win32", "win64", "windows",
+    "x64", "x86",
+];
+/// Folders that hold many games, or anything at all.
+const SHARED_FOLDERS: [&str; 10] = [
+    "desktop",
+    "documents",
+    "downloads",
+    "games",
+    "jogos",
+    "program files",
+    "program files (x86)",
+    "programs",
+    "área de trabalho",
+    "onedrive",
+];
+
 /// How a game starts on this computer.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Start {
@@ -70,6 +91,55 @@ pub fn is_shortcut(path: &Path) -> bool {
 /// A file Windows draws as an icon by itself: an icon, or a program with one inside.
 pub fn is_icon(path: &Path) -> bool {
     has_extension(path, &["ico", "exe"])
+}
+
+/// What the file of a game says it is called, to search for it. A program is often "game.exe" or
+/// "launcher.exe", and the folder it was put in has the name.
+pub fn title_of(path: &Path) -> String {
+    let stem = (path.file_stem())
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let is_in_own_folder = is_program(path) && !is_shortcut(path);
+    let folder = is_in_own_folder.then(|| folder_of_game(path)).flatten();
+    let name = folder.as_deref().unwrap_or(&stem);
+    let name = (SHORTCUT_SUFFIXES.iter())
+        .find_map(|suffix| name.strip_suffix(suffix))
+        .unwrap_or(name);
+    // "Okami (USA) [v1.1]": the region and the version of a dump are no part of the name.
+    let mut depth = 0_usize;
+    let plain: String = name
+        .chars()
+        .filter_map(|c| match c {
+            '(' | '[' => {
+                depth += 1;
+                None
+            }
+            ')' | ']' => {
+                depth = depth.saturating_sub(1);
+                None
+            }
+            _ if depth > 0 => None,
+            '_' => Some(' '),
+            _ => Some(c),
+        })
+        .collect();
+    let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    if plain.is_empty() { stem } else { plain }
+}
+
+/// The closest folder around a program that is named after the game.
+fn folder_of_game(path: &Path) -> Option<String> {
+    for folder in path.ancestors().skip(1) {
+        let name = folder.file_name()?.to_string_lossy().into_owned();
+        let plain = name.to_lowercase();
+        if SHARED_FOLDERS.contains(&plain.as_str()) {
+            return None;
+        }
+        if !INNER_FOLDERS.contains(&plain.as_str()) {
+            return Some(name);
+        }
+    }
+    None
 }
 
 fn has_extension(path: &Path, extensions: &[&str]) -> bool {
@@ -310,7 +380,9 @@ fn quoted(line: &str) -> impl Iterator<Item = String> + '_ {
 mod tests {
     use std::{fs, path::Path};
 
-    use super::{arguments, is_program, is_shortcut, libraries, manifest, manifests, values};
+    use super::{
+        arguments, is_program, is_shortcut, libraries, manifest, manifests, title_of, values,
+    };
 
     const MANIFEST: &str = r#""AppState"
 {
@@ -363,6 +435,25 @@ mod tests {
         assert!(!is_shortcut(Path::new(r"C:\Games\Max Payne\MaxPayne.exe")));
         assert!(!is_program(Path::new(r"D:\ROMs\PS2\Okami.iso")));
         assert!(!is_program(Path::new(r"D:\ROMs\no extension")));
+    }
+
+    #[test]
+    fn names_a_game_after_its_folder_or_its_file() {
+        let title = |path: &str| title_of(Path::new(path));
+        assert_eq!(
+            title(r"C:\Jogos\Hollow Knight\hollow_knight.exe"),
+            "Hollow Knight"
+        );
+        assert_eq!(
+            title(r"D:\Dark Souls III\Game\DarkSoulsIII.exe"),
+            "Dark Souls III"
+        );
+        assert_eq!(title(r"C:\Jogos\undertale.exe"), "undertale");
+        assert_eq!(title(r"D:\celeste.exe"), "celeste");
+        assert_eq!(title(r"C:\Users\a\Desktop\OMORI - Atalho.lnk"), "OMORI");
+        assert_eq!(title(r"D:\Roms\PS2\Okami (USA) [v1.1].iso"), "Okami");
+        assert_eq!(title(r"D:\Roms\Shadow_Hearts.chd"), "Shadow Hearts");
+        assert_eq!(title(r"D:\Roms\(demo).iso"), "(demo)");
     }
 
     #[test]

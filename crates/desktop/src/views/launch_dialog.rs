@@ -90,7 +90,7 @@ impl LaunchDialog {
                     .w(theme::DIALOG_MD)
                     .centered()
                     .child(view.clone())
-                    .footer(form_footer(None, false, move |window, cx| {
+                    .footer(form_footer(None, "Salvar", false, move |window, cx| {
                         save.update(cx, |dialog, cx| dialog.save(window, cx));
                     }))
             },
@@ -209,15 +209,7 @@ impl LaunchDialog {
         }
         let id = self.game_id;
         let kept = launch.clone();
-        let saved = AppState::global(cx).update(cx, move |state, cx| {
-            match kept.is_empty() {
-                true => state.config.launches.remove(&id),
-                false => state.config.launches.insert(id, kept),
-            };
-            state.revision += 1;
-            cx.notify();
-            state.config.save()
-        });
+        let saved = AppState::global(cx).update(cx, |state, cx| state.set_launch(id, kept, cx));
         match saved {
             Ok(()) => {
                 self.opened = launch;

@@ -1,5 +1,6 @@
 pub mod activity;
 pub mod add_game;
+pub mod add_pc_game;
 pub mod artwork_picker;
 pub mod backlog;
 pub mod banner;
