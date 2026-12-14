@@ -1,15 +1,16 @@
-//! Copies of the catalogue the app makes by itself, once a day and before a restore. The catalogue
+//! Copies of the catalogue the app makes by itself, once a day and around a restore. The catalogue
 //! lives only on this computer now, so a damaged disk or a wrong restore must not take it along.
 //!
 //! They are the same JSON as the backups the user saves, so **Restaurar** reads them back.
+//!
+//! An empty catalogue is never copied. There is nothing in it to lose, and its copies would count as
+//! the one of the day and push out those that hold something.
 
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{path::Path, time::Duration};
 
 use anyhow::{Context as _, Result};
 use chrono::Local;
+use uroboros_shared::Backup;
 
 use crate::{api::Api, config};
 
@@ -33,23 +34,38 @@ pub async fn run_daily(api: Api) {
 async fn daily(api: &Api) -> Result<()> {
     let dir = config::backup_dir()?;
     let today = Local::now().format("%Y-%m-%d").to_string();
-    if names(&dir)
-        .await?
-        .iter()
-        .any(|name| is_of_day(name, &today))
-    {
+    if has_copy_of(&dir, &today).await? {
         return Ok(());
     }
-    write(api, None).await.map(drop)
+    write(api, None).await
 }
 
-/// Saves a copy now. `reason` ends the name of the file, to tell it from the daily ones.
-pub async fn write(api: &Api, reason: Option<&str>) -> Result<PathBuf> {
+/// Whether the copy of `day` was made. An empty one, as earlier versions left, is not a copy.
+async fn has_copy_of(dir: &Path, day: &str) -> Result<bool> {
+    for name in names(dir).await? {
+        if is_of_day(&name, day) && !is_empty(&tokio::fs::read(dir.join(name)).await?) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether `content` is the backup of an empty catalogue. What cannot be read is not: when in
+/// doubt, a copy is made or kept.
+fn is_empty(content: &[u8]) -> bool {
+    serde_json::from_slice::<Backup>(content).is_ok_and(|backup| backup.is_empty())
+}
+
+/// Saves a copy now, unless the catalogue is empty. `reason` ends the name of the file, to tell it from the daily ones.
+pub async fn write(api: &Api, reason: Option<&str>) -> Result<()> {
     let content = api
         .clone()
         .backup()
         .await
         .context("cannot read the catalogue")?;
+    if is_empty(content.as_bytes()) {
+        return Ok(());
+    }
     let dir = config::backup_dir()?;
     tokio::fs::create_dir_all(&dir).await?;
     let mut name = format!("{PREFIX}{}", Local::now().format("%Y-%m-%d-%H%M%S"));
@@ -59,8 +75,7 @@ pub async fn write(api: &Api, reason: Option<&str>) -> Result<PathBuf> {
     }
     let path = dir.join(format!("{name}.json"));
     tokio::fs::write(&path, content).await?;
-    prune(&dir).await?;
-    Ok(path)
+    prune(&dir).await
 }
 
 /// Deletes all but the newest [`KEPT`]. The names start with the time, so they sort by it.
@@ -114,5 +129,37 @@ mod tests {
             "2026-12-14"
         ));
         assert!(!is_of_day("meu-backup-2026-12-14.json", "2026-12-14"));
+    }
+
+    #[tokio::test]
+    async fn an_empty_copy_is_not_the_one_of_the_day() {
+        let dir = std::env::temp_dir().join(format!("uroboros-backups-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let empty = r#"{"version":2,"created_at":"2026-12-14T06:08:34Z","games":[],"finished":[],
+            "platform_games":[],"hidden_platform_games":[]}"#;
+        let copy = |time: &str, content: &str| {
+            std::fs::write(
+                dir.join(format!("uroboros-2026-12-14-{time}.json")),
+                content,
+            )
+            .unwrap();
+        };
+        copy("030834", empty);
+        assert!(!has_copy_of(&dir, "2026-12-14").await.unwrap());
+
+        let hidden = r#""hidden_platform_games":[{"platform":"steam","external_id":"10",
+            "hidden_at":"2026-12-14T06:08:34Z"}]"#;
+        let filled = empty.replace(r#""hidden_platform_games":[]"#, hidden);
+        assert!(serde_json::from_str::<Backup>(&filled).is_ok());
+        copy("040000", &filled);
+        let found = has_copy_of(&dir, "2026-12-14").await.unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(found);
+    }
+
+    #[test]
+    fn a_copy_that_cannot_be_read_is_not_taken_for_empty() {
+        assert!(!is_empty(b"{}"));
+        assert!(!is_empty(b""));
     }
 }

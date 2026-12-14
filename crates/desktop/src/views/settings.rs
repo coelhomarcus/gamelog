@@ -920,7 +920,7 @@ fn automatic_backups() -> impl IntoElement {
         .child(setting_row(
             "Uma por dia",
             format!(
-                "O Uroboros salva uma cópia do catálogo por dia, e outra antes de restaurar um backup. Ficam as últimas {}. Para restaurar uma delas, use Escolher arquivo acima.",
+                "O Uroboros salva uma cópia do catálogo por dia, e outras antes e depois de restaurar um backup. Ficam as últimas {}. Para restaurar uma delas, use Escolher arquivo acima.",
                 backup::KEPT
             ),
             folder("backups-folder", config::backup_dir),
@@ -1081,7 +1081,13 @@ fn restore(view: WeakEntity<SettingsView>, content: String, window: &mut Window,
                         "não foi possível guardar uma cópia antes: {error:#}"
                     ))
                 })?;
-            api.restore(content).await
+            api.clone().restore(content).await?;
+            // The copy of the day may be of what was just replaced. The restore is done: without
+            // this copy there is still the file it came from.
+            if let Err(error) = backup::write(&api, None).await {
+                eprintln!("cannot copy the restored catalogue: {error:#}");
+            }
+            Ok(())
         },
         move |result, window, cx| {
             view.update(cx, |view, cx| {

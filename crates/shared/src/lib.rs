@@ -909,6 +909,17 @@ pub struct Backup {
     pub play_sessions: Vec<PlaySession>,
 }
 
+impl Backup {
+    /// Whether it is of a catalogue with nothing in it, as on the first run of the app.
+    pub fn is_empty(&self) -> bool {
+        self.games.is_empty()
+            && self.finished.is_empty()
+            && self.platform_games.is_empty()
+            && self.hidden_platform_games.is_empty()
+            && self.play_sessions.is_empty()
+    }
+}
+
 /// A stretch of time a game ran on the user's computer, as the desktop app measured it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlaySession {

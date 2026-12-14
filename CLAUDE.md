@@ -222,8 +222,8 @@ Building needs the MSVC toolchain (Visual Studio Build Tools with the Windows SD
 - In `%APPDATA%\Uroboros`: `config.json` with the theme, how each game opens, the emulators, the
   folder of the downloads, the place of the friends window and the closed shelves; `sessions.json`
   with the sessions still running or not recorded yet; `downloads.json` with the queue of downloads;
-  `uroboros.db`, the catalogue; and `backups\`, the copies the app makes once a day and before a
-  restore (`backup.rs`, the last 14 kept).
+  `uroboros.db`, the catalogue; and `backups\`, the copies the app makes once a day and around a
+  restore (`backup.rs`, the last 14 kept), never of an empty catalogue.
 - The keys of the providers, `ProviderSettings`, are one JSON in Windows Credential Manager
   (`Uroboros`, `providers`), edited in **Configurações > Integrações**, which can also import the
   `.env` the keys used to live in. They are never in a backup.
