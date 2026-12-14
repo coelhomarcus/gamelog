@@ -23,6 +23,15 @@ tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal
 [profile.dev.package."*"]
 opt-level = 2
 
+# Lint and tests in CI, which build far longer than they run: dependencies unoptimised and no
+# debug info, which nobody reads there and which doubles the cache.
+[profile.ci]
+inherits = "dev"
+debug = false
+
+[profile.ci.package."*"]
+opt-level = 0
+
 [profile.release]
 lto = "thin"
 strip = true
