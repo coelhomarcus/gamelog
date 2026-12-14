@@ -171,7 +171,7 @@ fn pick(title: &str, system: &str, results: Vec<SearchResult>) -> Option<SearchR
     }
     // Providers spell systems differently, so this only breaks ties.
     if candidates.len() > 1 {
-        let on_system = |c: &SearchResult| c.platforms.iter().any(|p| p == system);
+        let on_system = |c: &SearchResult| c.platforms.iter().any(|p| is_system(p, system));
         if candidates.iter().any(on_system) {
             candidates.retain(on_system);
         }
@@ -184,6 +184,28 @@ fn pick(title: &str, system: &str, results: Vec<SearchResult>) -> Option<SearchR
         }
     }
     (candidates.len() == 1).then(|| candidates.remove(0))
+}
+
+/// Whether `name`, as a provider writes it, is one of our systems.
+fn is_system(name: &str, system: &str) -> bool {
+    /// Those IGDB abbreviates in some other way.
+    const OTHER_NAMES: &[(&str, &[&str])] = &[
+        ("NS", &["Switch"]),
+        ("NS2", &["Switch 2"]),
+        ("PSVITA", &["Vita", "PS Vita"]),
+        ("DS", &["NDS"]),
+        ("GC", &["NGC"]),
+        ("GB", &["Game Boy"]),
+        ("XSX", &["Series X|S", "Series X"]),
+        ("DC", &["Dreamcast"]),
+        ("SAT", &["Saturn", "Sega Saturn"]),
+        ("MD", &["Genesis", "Genesis/MegaDrive", "Mega Drive"]),
+    ];
+    name.eq_ignore_ascii_case(system)
+        || OTHER_NAMES.iter().any(|(code, names)| {
+            code.eq_ignore_ascii_case(system)
+                && names.iter().any(|known| known.eq_ignore_ascii_case(name))
+        })
 }
 
 /// Finds the games of the catalogue that an account reports: by id, or else by a title that
@@ -376,6 +398,18 @@ mod tests {
         ];
         let found = pick("God of War", "PS2", results).unwrap();
         assert_eq!(found.external_id, "God of War-2005");
+    }
+
+    #[test]
+    fn a_system_goes_by_the_names_providers_give_it() {
+        let results = vec![
+            result("Sonic the Hedgehog", 1991, &["Genesis"]),
+            result("Sonic the Hedgehog", 2006, &["X360", "PS3"]),
+        ];
+        let found = pick("Sonic the Hedgehog", "MD", results).unwrap();
+        assert_eq!(found.external_id, "Sonic the Hedgehog-1991");
+        assert!(is_system("Wii", "WII"));
+        assert!(!is_system("Switch 2", "NS"));
     }
 
     #[test]
