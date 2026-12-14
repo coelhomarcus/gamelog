@@ -187,11 +187,16 @@ impl Shell {
                 .text_color(color(theme::MUTED))
                 .child("Ctrl K")
         };
+        // Without `occlude`, Windows takes the clicks as window dragging.
         let brand = h_flex()
+            .id("brand")
+            .occlude()
             .flex_none()
             .pl_4()
             .pr_2()
             .gap_2p5()
+            .cursor_pointer()
+            .on_click(|_, _, cx| AppState::navigate(Route::Catalogue, cx))
             .child(img(LOGO.clone()).size(LOGO_SIZE))
             .when(is_roomy, |this| {
                 this.child(
@@ -202,7 +207,6 @@ impl Shell {
                         .child("Uroboros"),
                 )
             });
-        // Without `occlude`, Windows takes the clicks as window dragging.
         let arrows = h_flex()
             .occlude()
             .flex_none()
