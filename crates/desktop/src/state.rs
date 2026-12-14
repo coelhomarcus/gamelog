@@ -29,7 +29,8 @@ use crate::{
     edit::{self, Edit, IntoEdits},
     format, images, instance,
     launcher::{self, Installed, InstalledGames, Run, Start},
-    nav::{History, Route, Tab},
+    nav::{History, Owned, Route, Tab},
+    owned::{self, Resolved},
     sessions::{self, Found, Journal, Watch},
     shortcut, toast,
 };
@@ -300,12 +301,14 @@ impl AppState {
     /// Leaves the page of a game being removed, for good.
     pub fn leave_game(id: i64, cx: &mut App) {
         Self::global(cx).update(cx, |state, cx| {
-            let page = Route::Game(id);
-            state.history.forget(page, state.route);
-            if state.route == page {
-                let previous = state.history.back(page).unwrap_or(Route::Library);
-                state.history.forget(page, previous);
-                state.show(previous, cx);
+            for page in [Route::Game(id), Route::Owned(Owned::Game(id))] {
+                state.history.forget(page, state.route);
+                if state.route == page {
+                    let fallback = page.tab().map_or(Route::Activity, Tab::start);
+                    let previous = state.history.back(page).unwrap_or(fallback);
+                    state.history.forget(page, previous);
+                    state.show(previous, cx);
+                }
             }
         });
     }
@@ -315,13 +318,31 @@ impl AppState {
             self.route = route;
             cx.notify();
         }
-        if let Route::Game(id) = route {
-            self.look_up_time_to_beat(id, false, cx);
-            self.load_achievements(id, false, cx);
-            self.load_presentation(Subject::Game(id), cx);
-            if let Some(app_id) = self.steam_app_of(id) {
-                self.load_owners(app_id, cx);
-            }
+        if let Some(id) = self.page_game(route) {
+            self.load_game_page(id, cx);
+        }
+    }
+
+    /// The catalogue game whose page a route shows: in the diary, or in the library once the game
+    /// of an account joined the catalogue.
+    fn page_game(&self, route: Route) -> Option<i64> {
+        match route {
+            Route::Game(id) => Some(id),
+            Route::Owned(owned) => match owned::resolve(owned, self)? {
+                Resolved::Game(id) => Some(id),
+                Resolved::Account(_) => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// What the page of a game shows besides the catalogue. Each is read once.
+    fn load_game_page(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.look_up_time_to_beat(id, false, cx);
+        self.load_achievements(id, false, cx);
+        self.load_presentation(Subject::Game(id), cx);
+        if let Some(app_id) = self.steam_app_of(id) {
+            self.load_owners(app_id, cx);
         }
     }
 
@@ -502,8 +523,9 @@ impl AppState {
             Subject::Game(id) => pages(before, *id) == pages(library, *id),
             Subject::Account(..) | Subject::SteamApp(..) => true,
         });
-        if let Route::Game(id) = self.route {
-            self.load_presentation(Subject::Game(id), cx);
+        // A game of an account the user just added to the diary has its page now.
+        if let Some(id) = self.page_game(self.route) {
+            self.load_game_page(id, cx);
         }
     }
 

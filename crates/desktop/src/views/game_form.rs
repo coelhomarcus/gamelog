@@ -30,6 +30,8 @@ use crate::{
 };
 
 type OnBack = Rc<dyn Fn(&mut App)>;
+/// Runs with the id of a game once it is saved.
+pub type OnSaved = Rc<dyn Fn(i64, &mut Window, &mut App)>;
 
 /// Everything the user can change in the form.
 type Fields = (
@@ -58,6 +60,7 @@ pub struct GameForm {
     notes: Entity<TextareaState>,
     /// Offered beside the other buttons when there is somewhere to go back to.
     on_back: Option<OnBack>,
+    on_saved: Option<OnSaved>,
     saving: bool,
     /// The fields as the form opened, to tell whether anything was changed.
     opened: Option<Fields>,
@@ -147,12 +150,19 @@ impl GameForm {
             }),
             game,
             on_back,
+            on_saved: None,
             saving: false,
             opened: None,
             _subscriptions: subscriptions,
         };
         form.opened = Some(form.fields(cx));
         form
+    }
+
+    /// What else to do once the game is saved, such as choose how it opens.
+    pub fn when_saved(mut self, on_saved: Option<OnSaved>) -> Self {
+        self.on_saved = on_saved;
+        self
     }
 
     fn fields(&self, cx: &App) -> Fields {
@@ -272,18 +282,24 @@ impl GameForm {
                 Ok((game, recorded))
             },
             move |result, window, cx| {
-                form.update(cx, |form, cx| {
-                    form.saving = false;
-                    if let Ok((game, _)) = &result {
-                        // If only the playthrough failed, trying again must not add a second game.
-                        form.id = Some(game.id);
-                    }
-                    cx.notify();
-                })
-                .ok();
+                let on_saved = form
+                    .update(cx, |form, cx| {
+                        form.saving = false;
+                        if let Ok((game, _)) = &result {
+                            // If only the playthrough failed, trying again must not add a second game.
+                            form.id = Some(game.id);
+                        }
+                        cx.notify();
+                        form.on_saved.clone()
+                    })
+                    .ok()
+                    .flatten();
                 let Ok((game, recorded)) = result else { return };
                 let title = game.data.title.clone();
+                let game_id = game.id;
                 let mut edits = vec![Edit::Game(game)];
+                // The dialog stays open while the playthrough is left to save.
+                let is_done = recorded.is_ok();
                 match recorded {
                     Ok(entry) => {
                         edits.extend(entry.map(Edit::FinishedCreated));
@@ -293,6 +309,9 @@ impl GameForm {
                     Err(error) => notify_error(error.to_string(), window, cx),
                 }
                 AppState::global(cx).update(cx, |state, cx| state.apply(edits, cx));
+                if let Some(on_saved) = on_saved.filter(|_| is_done) {
+                    on_saved(game_id, window, cx);
+                }
             },
         );
     }

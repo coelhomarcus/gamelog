@@ -12,6 +12,7 @@ mod images;
 mod instance;
 mod launcher;
 mod nav;
+mod owned;
 mod sessions;
 mod shell;
 mod shortcut;

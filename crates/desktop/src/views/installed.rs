@@ -3,7 +3,10 @@
 use std::{cmp::Reverse, collections::HashSet};
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{
+    button::{Button, ButtonVariants as _},
+    h_flex, v_flex,
+};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{Game, Platform, PlatformGame};
 
@@ -12,7 +15,10 @@ use crate::{
     launcher::Installed,
     state::AppState,
     theme::{self, color},
-    views::tiles::{self, PAGE_PADDING, Tile},
+    views::{
+        add_game::AddGame,
+        tiles::{self, PAGE_PADDING, Tile},
+    },
     widgets::{
         empty_state, layout_toggle, page_header, scroll_area, section_title, sort_menu, toolbar,
     },
@@ -111,8 +117,8 @@ impl Render for InstalledView {
             empty_state(
                 IconName::Gamepad2,
                 "Nada para jogar neste computador",
-                "Os jogos que a Steam instala aparecem aqui sozinhos. Para os outros, escolha como \
-                 abrir na página do jogo.",
+                "Os jogos que a Steam instala aparecem aqui sozinhos. Para outro jogo deste \
+                 computador, use Adicionar jogo ao PC, na barra de baixo.",
             )
             .into_any_element()
         } else {
@@ -140,7 +146,17 @@ impl Render for InstalledView {
             .size_full()
             .pt_6()
             .gap_5()
-            .child(page_header("Instalados", "O que este computador abre agora").px(PAGE_PADDING))
+            .child(
+                page_header("Instalados", "O que este computador abre agora")
+                    .px(PAGE_PADDING)
+                    .child(
+                        Button::new("add-pc-game")
+                            .primary()
+                            .icon(IconName::Plus)
+                            .label("Adicionar jogo ao PC")
+                            .on_click(|_, window, cx| AddGame::open_for_pc(window, cx)),
+                    ),
+            )
             .child(
                 toolbar(
                     h_flex()

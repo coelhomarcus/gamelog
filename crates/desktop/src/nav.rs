@@ -7,16 +7,14 @@ use crate::format;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
-    // Library.
+    // Library: what this computer plays.
     Home,
-    /// The whole catalogue, but for what is only wished for.
-    Library,
-    Shelf(Shelf),
+    /// A game of the library, beside the list of them.
+    Owned(Owned),
     /// What this computer can start.
     Installed,
     /// What is being downloaded, and what was.
     Downloads,
-    Game(i64),
     // Store.
     /// What is on sale, coming out and being played by friends.
     Store,
@@ -26,9 +24,13 @@ pub enum Route {
     Upcoming,
     /// Results of the search bar.
     Search,
-    // Diary.
+    // Diary: what the user plays, wants to play and finished.
     /// What happened, day by day.
     Activity,
+    /// The whole catalogue, but for what is only wished for.
+    Catalogue,
+    Shelf(Shelf),
+    Game(i64),
     /// The finished games.
     Finished(Period),
     Stats,
@@ -38,7 +40,18 @@ pub enum Route {
     Settings,
 }
 
-/// Where a game of the library stands. In the order they are listed.
+/// A game of the library: this computer has it, or an account it can be installed from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Owned {
+    /// One of the catalogue, with its page.
+    Game(i64),
+    /// An app of the Steam account that is not in the catalogue.
+    Steam(i64),
+    /// A game bought on JAST Store that is not in the catalogue, by the store's id.
+    Jast(i64),
+}
+
+/// Where a game of the diary stands. In the order they are listed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Shelf {
     Playing,
@@ -133,8 +146,6 @@ impl Tab {
         match self {
             Self::Library => &[
                 ("Página inicial", Route::Home),
-                ("Todos os jogos", Route::Library),
-                ("Backlog", Route::Shelf(Shelf::Backlog)),
                 ("Instalados", Route::Installed),
                 ("Downloads", Route::Downloads),
             ],
@@ -145,6 +156,8 @@ impl Tab {
             ],
             Self::Diary => &[
                 ("Atividade", Route::Activity),
+                ("Todos os jogos", Route::Catalogue),
+                ("Backlog", Route::Shelf(Shelf::Backlog)),
                 ("Zerados", Route::Finished(Period::Every)),
                 ("Estatísticas", Route::Stats),
             ],
@@ -165,14 +178,14 @@ impl Tab {
 impl Route {
     pub fn tab(self) -> Option<Tab> {
         Some(match self {
-            Self::Home
-            | Self::Library
-            | Self::Shelf(_)
-            | Self::Installed
-            | Self::Downloads
-            | Self::Game(_) => Tab::Library,
+            Self::Home | Self::Owned(_) | Self::Installed | Self::Downloads => Tab::Library,
             Self::Store | Self::Wishlist | Self::Upcoming | Self::Search => Tab::Store,
-            Self::Activity | Self::Finished(_) | Self::Stats => Tab::Diary,
+            Self::Activity
+            | Self::Catalogue
+            | Self::Shelf(_)
+            | Self::Game(_)
+            | Self::Finished(_)
+            | Self::Stats => Tab::Diary,
             Self::Platform(_) => Tab::Accounts,
             Self::Settings => return None,
         })
@@ -268,14 +281,14 @@ mod tests {
         let mut history = History::default();
         assert_eq!(history.back(Route::Home), None);
         history.leave(Route::Home);
-        history.leave(Route::Library);
+        history.leave(Route::Catalogue);
         // Now at a game.
-        assert_eq!(history.back(Route::Game(1)), Some(Route::Library));
-        assert_eq!(history.forward(Route::Library), Some(Route::Game(1)));
-        assert_eq!(history.back(Route::Game(1)), Some(Route::Library));
-        history.leave(Route::Library);
+        assert_eq!(history.back(Route::Game(1)), Some(Route::Catalogue));
+        assert_eq!(history.forward(Route::Catalogue), Some(Route::Game(1)));
+        assert_eq!(history.back(Route::Game(1)), Some(Route::Catalogue));
+        history.leave(Route::Catalogue);
         assert!(!history.can_go_forward());
-        assert_eq!(history.back(Route::Stats), Some(Route::Library));
+        assert_eq!(history.back(Route::Stats), Some(Route::Catalogue));
     }
 
     #[test]
@@ -290,16 +303,16 @@ mod tests {
     #[test]
     fn forgets_a_removed_game_and_the_steps_it_joined() {
         let mut history = History::default();
-        history.leave(Route::Library);
+        history.leave(Route::Catalogue);
         history.leave(Route::Game(1));
-        history.leave(Route::Library);
+        history.leave(Route::Catalogue);
         // At the game, which was then removed.
         history.forget(Route::Game(1), Route::Game(1));
-        assert_eq!(history.back(Route::Game(1)), Some(Route::Library));
-        history.forget(Route::Game(1), Route::Library);
+        assert_eq!(history.back(Route::Game(1)), Some(Route::Catalogue));
+        history.forget(Route::Game(1), Route::Catalogue);
         assert!(!history.can_go_forward());
-        assert_eq!(history.back(Route::Library), None);
-        assert_eq!(history.target(Tab::Library, Route::Store), Route::Home);
+        assert_eq!(history.back(Route::Catalogue), None);
+        assert_eq!(history.target(Tab::Diary, Route::Store), Route::Activity);
     }
 
     #[test]

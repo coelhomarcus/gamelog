@@ -71,7 +71,7 @@ impl EventEmitter<ShowGenre> for AppState {}
 /// Opens the library on the games of `genre`, with no other filter in the way.
 pub fn show_genre(genre: SharedString, cx: &mut App) {
     AppState::global(cx).update(cx, |_, cx| cx.emit(ShowGenre(genre)));
-    AppState::navigate(Route::Library, cx);
+    AppState::navigate(Route::Catalogue, cx);
 }
 
 impl LibraryView {
@@ -234,7 +234,7 @@ impl Render for LibraryView {
             } else {
                 (
                     "Nenhum jogo ainda",
-                    "Use a busca no topo para achar um jogo ou clique em Adicionar jogo.",
+                    "Use a busca no topo para achar um jogo ou clique em Adicionar ao Diário.",
                 )
             };
             empty_state(IconName::LibraryBig, title, text).into_any_element()
@@ -269,7 +269,7 @@ impl Render for LibraryView {
             Button::new("add-game")
                 .primary()
                 .icon(IconName::Plus)
-                .label("Adicionar jogo")
+                .label("Adicionar ao Diário")
                 .on_click(move |_, window, cx| AddGame::open(status, window, cx))
         };
         v_flex()

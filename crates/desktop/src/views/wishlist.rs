@@ -349,7 +349,7 @@ impl Render for WishlistView {
             empty_state(
                 IconName::Heart,
                 "Nenhum jogo aqui",
-                "As wishlists das suas contas aparecem aqui depois de sincronizar. Jogos de fora delas entram por Adicionar jogo.",
+                "As wishlists das suas contas aparecem aqui depois de sincronizar. Jogos de fora delas entram por Adicionar aos desejados, na barra de baixo.",
             )
             .into_any_element()
         } else if self.source.is_some() {
@@ -374,7 +374,7 @@ impl Render for WishlistView {
                     Button::new("add-game")
                         .primary()
                         .icon(IconName::Plus)
-                        .label("Adicionar jogo")
+                        .label("Adicionar aos desejados")
                         .on_click(|_, window, cx| {
                             AddGame::open(GameStatus::Wishlist, window, cx);
                         }),

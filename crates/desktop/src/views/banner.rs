@@ -16,6 +16,7 @@ use uroboros_shared::{FinishedEntry, Game, GameStatus};
 use crate::{
     format,
     nav::Route,
+    owned,
     state::{AppState, play},
     theme::{self, TypeScale as _, color},
     views::tiles,
@@ -222,7 +223,9 @@ impl Render for Banner {
                     this.rotation = None;
                     cx.notify();
                 }))
-                .on_click(move |_, _, cx| AppState::navigate(Route::Game(game_id), cx))
+                .on_click(move |_, _, cx| {
+                    AppState::navigate(owned::game_route(game_id, AppState::get(cx)), cx);
+                })
                 .children(below)
                 .child(front)
                 .child(totals(AppState::get(cx)).absolute().left_6().bottom_6())

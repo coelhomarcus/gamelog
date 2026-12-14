@@ -130,7 +130,7 @@ impl Render for BacklogView {
             empty_state(
                 IconName::Layers,
                 "Nenhum jogo aqui",
-                "Clique em Adicionar jogo, ou use a busca no topo.",
+                "Clique em Adicionar ao Diário, ou use a busca no topo.",
             )
             .into_any_element()
         } else {
@@ -153,7 +153,7 @@ impl Render for BacklogView {
                         Button::new("add-game")
                             .primary()
                             .icon(IconName::Plus)
-                            .label("Adicionar jogo")
+                            .label("Adicionar ao Diário")
                             .on_click(|_, window, cx| {
                                 AddGame::open(GameStatus::Backlog, window, cx);
                             }),

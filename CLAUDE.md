@@ -48,6 +48,7 @@ crates/
     src/downloads/       The queue of downloads from JAST Store: `mod.rs` the queue, `transfer.rs` one
                          file with resume, `unpack.rs` its archive and the program in it.
     src/nav.rs           The pages, the tab each one belongs to and the history of the arrows.
+    src/owned.rs         The library: what this computer starts and what its PC accounts can install.
     src/shell.rs         The window: tabs at the top, sidebar, page and the bar at the foot.
     src/sessions.rs      Play sessions, measured from the processes of the games.
     src/shortcut.rs      Windows shortcuts: those put on the desktop, and those the user chose.
@@ -80,8 +81,12 @@ The files bought on JAST Store are the other exception: the backend asks the sto
 signed and short-lived, and the desktop downloads from it with resume, as its own queue.
 
 The desktop is divided as Steam is: the tab at the top (Biblioteca, Loja, Diário, Contas) decides
-what the sidebar lists. A new page goes in `nav::Route`, with its tab; `Diário` is where the log is,
-and recording a finished game has to stay one click away from there and from the page of the game.
+what the sidebar lists. A new page goes in `nav::Route`, with its tab. `Biblioteca` is only what this
+computer plays: the games it starts and those the Steam and JAST Store accounts can install, listed
+beside the page of the one chosen (`Route::Owned`). `Diário` is the catalogue: the shelves, the log,
+"Zerados" and the stats. The two are never mixed, and a game opens in the tab it was clicked in. The
+button that adds a game says where it goes (to the PC, to the diary or to the wishes), and recording a
+finished game has to stay one click away from the diary and from the page of the game.
 
 ## Domain rules
 

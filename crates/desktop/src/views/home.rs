@@ -1,19 +1,19 @@
-//! The first page of the library: what is being played and what could come next.
+//! The first page of the library: what was played last on this computer and what is ready to play.
 
 use std::cmp::Reverse;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::v_flex;
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{Game, GameStatus};
 
 use crate::{
-    nav::{Period, Route, Shelf},
+    format,
+    nav::Route,
+    owned,
     state::AppState,
     views::{
-        backlog::shortest_first,
         banner::Banner,
-        finished::latest,
+        installed,
         section::{Section, sections},
         tiles::{self, Tile},
     },
@@ -37,17 +37,19 @@ impl HomeView {
 impl Render for HomeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = AppState::get(cx);
-        if state.library.games.is_empty() {
+        if owned::entries(state).is_empty() {
             return v_flex().size_full().child(empty_state(
                 IconName::House,
                 "Nada por aqui ainda",
-                "Use a busca no topo para achar um jogo e colocar no backlog ou registrar como zerado.",
+                "Os jogos das contas Steam e JAST Store aparecem aqui depois de sincronizar. Para \
+                 outro jogo deste computador, use Adicionar jogo ao PC, na barra de baixo.",
             ));
         }
         // Only a line of each is shown, however many there are.
         let (count, _) = tiles::columns(Shape::Portrait, window);
 
         let mut played: Vec<_> = (state.library.games.iter())
+            .filter(|game| owned::is_in_library(game.id, state))
             .filter_map(|game| Some((state.last_played(game.id)?, game)))
             .collect();
         played.sort_by_key(|(when, _)| Reverse(*when));
@@ -63,38 +65,34 @@ impl Render for HomeView {
             })
             .collect();
 
-        let mut backlog: Vec<&Game> = state.with_status(GameStatus::Backlog).collect();
-        backlog.sort_by_key(|game| Reverse((game.created_at, game.id)));
-        shortest_first(&mut backlog);
-        let backlog: Vec<Tile> = backlog
+        let mut ready: Vec<(String, Tile)> = (installed::catalogued(state).into_iter())
+            .map(|game| (game.data.title.clone(), Tile::installed(game, state)))
+            .chain(
+                (installed::outside(state).into_iter())
+                    .map(|(game, app)| (game.name.clone(), Tile::installed_app(game, app))),
+            )
+            .collect();
+        ready.sort_by_cached_key(|(title, _)| format::fold(title));
+        let ready: Vec<Tile> = ready
             .into_iter()
             .take(count)
-            .map(|game| Tile::to_play(game, state))
+            .map(|(_, tile)| tile)
             .collect();
-
-        let finished: Vec<Tile> = latest(state).take(count).map(|(.., tile)| tile).collect();
 
         let lines = [
             Section {
                 id: "home-played",
                 title: "Jogados por último",
                 subtitle: Some("Neste computador"),
-                link: Some(("Ver instalados", Route::Installed)),
+                link: None,
                 tiles: played,
             },
             Section {
-                id: "home-backlog",
-                title: "Próximos do backlog",
-                subtitle: Some("Os mais curtos primeiro"),
-                link: Some(("Ver backlog", Route::Shelf(Shelf::Backlog))),
-                tiles: backlog,
-            },
-            Section {
-                id: "home-finished",
-                title: "Zerados recentemente",
-                subtitle: None,
-                link: Some(("Ver no diário", Route::Finished(Period::Every))),
-                tiles: finished,
+                id: "home-installed",
+                title: "Instalados",
+                subtitle: Some("Prontos para jogar"),
+                link: Some(("Ver todos", Route::Installed)),
+                tiles: ready,
             },
         ];
         sections(

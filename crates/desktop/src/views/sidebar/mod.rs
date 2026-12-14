@@ -1,29 +1,25 @@
 //! The bar at the left. What it lists depends on the tab the user is in.
 
+mod diary;
 mod library;
 
 use std::cmp::Reverse;
 
-use chrono::{Datelike as _, NaiveDate};
+use chrono::NaiveDate;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Icon,
-    button::{Button, ButtonVariants as _},
-    h_flex,
-    tooltip::Tooltip,
-    v_flex,
+    Disableable as _, Icon, button::Button, h_flex, tooltip::Tooltip, v_flex,
 };
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::Platform;
 
-use self::library::LibrarySidebar;
+use self::{diary::DiarySidebar, library::LibrarySidebar};
 use crate::{
     format,
-    nav::{Period, Route, Tab},
+    nav::{Route, Tab},
     state::{AppState, Phase, SettingsTab, sync_accounts},
     theme::{self, color},
     views::{
-        finish_picker::FinishPicker,
         platforms::overview,
         tiles::Opens,
         upcoming::{today, upcoming},
@@ -51,8 +47,6 @@ struct Counts {
     deals: Vec<Listed>,
     /// The next to come out, soonest first.
     releases: Vec<Listed>,
-    /// Finished games by year, the latest first, and then those nobody knows when.
-    years: Vec<(Period, usize)>,
     accounts: Vec<(Platform, usize)>,
 }
 
@@ -111,7 +105,6 @@ impl Counts {
             (Reverse(*discount), price)
         });
         let coming = upcoming(state, key.1);
-        let dates = (state.library.finished.iter()).map(|entry| entry.data.finished_on);
         Self {
             key: Some(key),
             wished: wishes.len(),
@@ -128,7 +121,6 @@ impl Counts {
                 .take(MAX_LISTED)
                 .map(|(wish, release)| Listed::new(wish, Note::Release(format::release(*release))))
                 .collect(),
-            years: years(dates),
             accounts: Platform::ALL
                 .into_iter()
                 .map(|platform| (platform, overview(platform, state)))
@@ -137,29 +129,9 @@ impl Counts {
     }
 }
 
-fn years(dates: impl Iterator<Item = Option<NaiveDate>>) -> Vec<(Period, usize)> {
-    let mut years: Vec<(i32, usize)> = Vec::new();
-    let mut undated = 0;
-    for date in dates {
-        let Some(year) = date.map(|date| date.year()) else {
-            undated += 1;
-            continue;
-        };
-        match years.iter_mut().find(|(other, _)| *other == year) {
-            Some((_, count)) => *count += 1,
-            None => years.push((year, 1)),
-        }
-    }
-    years.sort_by_key(|(year, _)| Reverse(*year));
-    years
-        .into_iter()
-        .map(|(year, count)| (Period::Year(year), count))
-        .chain((undated > 0).then_some((Period::Undated, undated)))
-        .collect()
-}
-
 pub struct Sidebar {
     library: Entity<LibrarySidebar>,
+    diary: Entity<DiarySidebar>,
     counts: Counts,
 }
 
@@ -167,6 +139,7 @@ impl Sidebar {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
             library: cx.new(|cx| LibrarySidebar::new(window, cx)),
+            diary: cx.new(|cx| DiarySidebar::new(window, cx)),
             counts: Counts::default(),
         }
     }
@@ -200,60 +173,6 @@ impl Sidebar {
             .when(!releases.is_empty(), |this| {
                 this.child(heading("Saindo em breve", None))
                     .children(releases)
-            })
-            .into_any_element()
-    }
-
-    fn diary(&self, cx: &mut App) -> AnyElement {
-        let state = AppState::get(cx);
-        let route = state.route;
-        let finished = state.library.finished.len();
-        let is_ready = state.phase == Phase::Ready;
-        let years = self.counts.years.iter().map(|&(period, number)| {
-            let target = Route::Finished(period);
-            let label = match period {
-                Period::Year(year) => year.to_string(),
-                _ => "Sem data".to_owned(),
-            };
-            row(SharedString::from(format!("year-{label}")), route == target)
-                .on_click(move |_, _, cx| AppState::navigate(target, cx))
-                .child(div().flex_1().child(label))
-                .child(count(number))
-        });
-        scrolled("diary-sidebar")
-            .child(
-                Button::new("record-finish")
-                    .primary()
-                    .w_full()
-                    .mb_2()
-                    .icon(IconName::Trophy)
-                    .label("Registrar zerado")
-                    .disabled(!is_ready)
-                    .on_click(|_, window, cx| FinishPicker::open(window, cx)),
-            )
-            .child(item(
-                Route::Activity,
-                IconName::NotebookText,
-                "Atividade",
-                route,
-            ))
-            .child(
-                item(
-                    Route::Finished(Period::Every),
-                    IconName::Trophy,
-                    "Zerados",
-                    route,
-                )
-                .child(count(finished)),
-            )
-            .child(item(
-                Route::Stats,
-                IconName::ChartColumn,
-                "Estatísticas",
-                route,
-            ))
-            .when(finished > 0, |this| {
-                this.child(heading("Zerados por ano", None)).children(years)
             })
             .into_any_element()
     }
@@ -378,7 +297,7 @@ impl Render for Sidebar {
         let content = match state.route.tab() {
             Some(Tab::Library) => self.library.clone().into_any_element(),
             Some(Tab::Store) => self.store(cx),
-            Some(Tab::Diary) => self.diary(cx),
+            Some(Tab::Diary) => self.diary.clone().into_any_element(),
             Some(Tab::Accounts) => self.accounts(cx),
             None => self.settings(cx),
         };
@@ -511,25 +430,4 @@ fn listed(id: &'static str, games: &[Listed], cx: &mut App) -> Vec<AnyElement> {
                 .into_any_element()
         })
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use chrono::NaiveDate;
-
-    use super::{Period, years};
-
-    #[test]
-    fn counts_the_years_from_the_latest_and_leaves_the_undated_for_last() {
-        let on = |year| NaiveDate::from_ymd_opt(year, 5, 1);
-        let counted = years([None, on(2024), on(2026), on(2024), None].into_iter());
-        assert_eq!(
-            counted,
-            [
-                (Period::Year(2026), 1),
-                (Period::Year(2024), 2),
-                (Period::Undated, 2),
-            ]
-        );
-    }
 }

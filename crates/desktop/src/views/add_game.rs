@@ -1,4 +1,6 @@
-//! Dialog to add a game: found in a search, which fills everything in, or typed by hand.
+//! Dialog to add a game: found in a search, which fills everything in, or typed by hand. To the
+//! diary, with a status, or to the library, as a game of this computer that the user then says how
+//! to open.
 
 use std::rc::Rc;
 
@@ -8,10 +10,13 @@ use gpui_kit::{prelude::*, *};
 use uroboros_shared::{GameInput, GameStatus, SearchResult};
 
 use crate::{
+    nav::{Owned, Route},
+    state::AppState,
     systems,
     theme::{self, color},
     views::{
-        game_form::{GameForm, text_input},
+        game_form::{GameForm, OnSaved, text_input},
+        launch_dialog::LaunchDialog,
         search_panel::SearchPanel,
     },
     widgets::{dialog_body_height, open_form_dialog},
@@ -20,14 +25,40 @@ use crate::{
 pub struct AddGame {
     query: Entity<InputState>,
     search: Entity<SearchPanel>,
-    /// What the game starts as, unless the user changes it.
-    status: GameStatus,
+    /// What the game starts as, unless the user changes it. A game of the library has none.
+    status: Option<GameStatus>,
+    on_saved: Option<OnSaved>,
     /// Takes the place of the search once there is a game to fill in.
     form: Option<Entity<GameForm>>,
 }
 
 impl AddGame {
+    /// To the diary, on the shelf of `status`.
     pub fn open(status: GameStatus, window: &mut Window, cx: &mut App) {
+        let title = match status {
+            GameStatus::Wishlist => "Adicionar aos desejados",
+            _ => "Adicionar ao Diário",
+        };
+        Self::show(title, Some(status), None, window, cx);
+    }
+
+    /// To the library: a game of this computer, then how it opens. It joins the catalogue with no
+    /// status, so the diary has it only under "Sem situação".
+    pub fn open_for_pc(window: &mut Window, cx: &mut App) {
+        let on_saved: OnSaved = Rc::new(|id, window, cx| {
+            AppState::navigate(Route::Owned(Owned::Game(id)), cx);
+            LaunchDialog::open(id, window, cx);
+        });
+        Self::show("Adicionar jogo ao PC", None, Some(on_saved), window, cx);
+    }
+
+    fn show(
+        title: &'static str,
+        status: Option<GameStatus>,
+        on_saved: Option<OnSaved>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let query = text_input("", "Nome do jogo", window, cx);
         let focus = query.clone();
         let view = cx.new(|cx| {
@@ -38,7 +69,7 @@ impl AddGame {
                     "Escolher",
                     true,
                     move |result, window, cx| {
-                        let game = found_game(result, status);
+                        let game = starting_as(found_game(result, GameStatus::Backlog), status);
                         this.update(cx, |this: &mut Self, cx| this.fill_in(game, window, cx))
                             .ok();
                     },
@@ -50,6 +81,7 @@ impl AddGame {
                 query,
                 search,
                 status,
+                on_saved,
                 form: None,
             }
         });
@@ -62,8 +94,8 @@ impl AddGame {
             let on_enter = view.clone();
             dialog
                 .title(match &view.read(cx).form {
-                    Some(form) => GameForm::title("Adicionar jogo", form, cx),
-                    None => "Adicionar jogo".into_any_element(),
+                    Some(form) => GameForm::title(title, form, cx),
+                    None => title.into_any_element(),
                 })
                 .w(theme::DIALOG_MD)
                 .centered()
@@ -106,7 +138,9 @@ impl AddGame {
                     .on_click(move |_, window, cx| {
                         view.update(cx, |this, cx| {
                             let title = this.query.read(cx).value();
-                            this.fill_in(typed_game(&title, this.status), window, cx);
+                            let game =
+                                starting_as(typed_game(&title, GameStatus::Backlog), this.status);
+                            this.fill_in(game, window, cx);
                         });
                     }),
             )
@@ -122,9 +156,18 @@ impl AddGame {
             })
             .ok();
         });
-        self.form = Some(cx.new(|cx| GameForm::new(None, game, Some(on_back), window, cx)));
+        let on_saved = self.on_saved.clone();
+        self.form =
+            Some(cx.new(|cx| {
+                GameForm::new(None, game, Some(on_back), window, cx).when_saved(on_saved)
+            }));
         cx.notify();
     }
+}
+
+/// The game with the status it starts as, or none.
+fn starting_as(game: GameInput, status: Option<GameStatus>) -> GameInput {
+    GameInput { status, ..game }
 }
 
 /// A new game with everything the provider knows about it.

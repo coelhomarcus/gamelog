@@ -1,6 +1,7 @@
-//! A game not in the catalogue, so it has no page: one of an account, wished or played there, or a
-//! Steam game the friends are playing. Laid out like the page of a store: the screenshots, what the game is, and what to do
-//! about it.
+//! A game not in the catalogue, so it has no page of its own: one of an account, wished or played
+//! there, or a Steam game the friends are playing. Laid out like the page of a store: the
+//! screenshots, what the game is, and what to do about it. In the library it is the page of a game
+//! an account owns and the diary does not have.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -20,7 +21,11 @@ use crate::{
     api::Subject,
     format,
     nav::Route,
-    state::{AppState, Presentation, add_to_catalogue, set_hidden, submit},
+    shell::page_width,
+    state::{
+        AppState, Presentation, add_to_catalogue, install_on_steam, play_on_steam, set_hidden,
+        submit,
+    },
     theme::{self, TypeScale as _, color},
     views::{
         add_game::{found_game, typed_game},
@@ -31,6 +36,7 @@ use crate::{
         game_form::GameForm,
         link::LinkDialog,
         platforms::account_details,
+        tiles::PAGE_PADDING,
         translation,
         wishlist::account_price,
     },
@@ -42,6 +48,8 @@ const SIDE_WIDTH: Pixels = px(310.);
 const GAP: Pixels = px(22.);
 /// What the price and the buttons under the screenshots take, with their gaps.
 const BELOW: Pixels = px(150.);
+/// Above and below the page of a game of the library: the bars of the window and its title.
+const PAGE_CHROME: Pixels = px(210.);
 /// Kept free on the right of the side column, where its scrollbar shows.
 const SCROLL_ROOM: Pixels = px(10.);
 
@@ -76,7 +84,29 @@ pub fn open_store(game: StoreGame, window: &mut Window, cx: &mut App) {
     show(Shown::Store(game), window, cx);
 }
 
+/// A game of an account that the catalogue does not have, as a page of the library.
+pub fn page(game: PlatformGame, cx: &mut App) -> Entity<Storefront> {
+    view(Shown::Account(game), true, cx)
+}
+
 fn show(shown: Shown, window: &mut Window, cx: &mut App) {
+    let title = SharedString::from(shown.name().to_owned());
+    let view = view(shown, false, cx);
+    let focus = view.read(cx).gallery.read(cx).focus_handle();
+    crate::widgets::open_dialog(window, cx, move |dialog, window, _| {
+        dialog
+            .title(title.clone())
+            .w(content_width(window) + theme::DIALOG_FRAME)
+            .centered()
+            // Enter would close it, as if something had been confirmed.
+            .on_ok(|_, _, _| false)
+            .child(view.clone())
+    });
+    // The dialog takes the focus when it opens, and the arrow keys need it on the screenshots.
+    window.defer(cx, move |window, cx| window.focus(&focus, cx));
+}
+
+fn view(shown: Shown, in_page: bool, cx: &mut App) -> Entity<Storefront> {
     let (subject, steam_app) = match &shown {
         Shown::Account(game) => (
             Subject::Account(game.platform, game.external_id.clone()),
@@ -101,26 +131,14 @@ fn show(shown: Shown, window: &mut Window, cx: &mut App) {
             state.load_price(app_id, cx);
         }
     });
-    let title = SharedString::from(shown.name().to_owned());
-    let view = cx.new(|cx| WishDialog {
+    cx.new(|cx| Storefront {
         steam_app,
         gallery: cx.new(|cx| Gallery::new(subject.clone(), 0, false, cx)),
         _state_changed: cx.observe(&AppState::global(cx), |_, _, cx| cx.notify()),
         subject,
         shown,
-    });
-    let focus = view.read(cx).gallery.read(cx).focus_handle();
-    crate::widgets::open_dialog(window, cx, move |dialog, window, _| {
-        dialog
-            .title(title.clone())
-            .w(content_width(window) + theme::DIALOG_FRAME)
-            .centered()
-            // Enter would close it, as if something had been confirmed.
-            .on_ok(|_, _, _| false)
-            .child(view.clone())
-    });
-    // The dialog takes the focus when it opens, and the arrow keys need it on the screenshots.
-    window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        in_page,
+    })
 }
 
 /// The Steam app of an account game: its own on Steam, or that of the catalogue game it is linked to.
@@ -140,16 +158,55 @@ fn content_width(window: &Window) -> Pixels {
         - theme::DIALOG_FRAME
 }
 
-struct WishDialog {
+/// What a store would show about a game: in a dialog, or as a page of the library.
+pub struct Storefront {
     subject: Subject,
     shown: Shown,
     /// The Steam app it is, to tell which friends own it.
     steam_app: Option<i64>,
     gallery: Entity<Gallery>,
+    /// A page of the library rather than a dialog: it has its title and the width of the page.
+    in_page: bool,
     _state_changed: Subscription,
 }
 
-impl WishDialog {
+impl Storefront {
+    /// The account game it shows, if it is one.
+    pub fn account_game(&self) -> Option<&PlatformGame> {
+        match &self.shown {
+            Shown::Account(game) => Some(game),
+            Shown::Store(_) => None,
+        }
+    }
+
+    /// The name and what the account says of it, at the top of the page.
+    fn heading(&self) -> impl IntoElement + use<> {
+        let details = match &self.shown {
+            Shown::Account(game) => {
+                let mut details = vec![format::platform(game.platform).to_owned()];
+                details.extend(account_details(game));
+                details.push("Fora do Diário".to_owned());
+                details.join(" · ")
+            }
+            Shown::Store(_) => "Steam".to_owned(),
+        };
+        v_flex()
+            .gap_1()
+            .child(
+                div()
+                    .text_step(theme::TITLE)
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(color(theme::STRONG))
+                    .child(self.shown.name().to_owned()),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(color(theme::MUTED))
+                    .child(details),
+            )
+    }
+
     /// What the game is, beside the screenshots.
     /// As tall as the screenshots: what does not fit scrolls, so the dialog keeps its size
     /// however much the store and the friends have to say.
@@ -275,7 +332,8 @@ impl WishDialog {
                 let wished = game.list == AccountList::Wishlist;
                 (
                     account_price(game, state).filter(|_| wished).cloned(),
-                    (download(game, state).into_iter())
+                    (launch(game, state).into_iter())
+                        .chain(download(game, state))
                         .chain(account_actions(game, same_title.is_some()))
                         .collect(),
                     match game.platform {
@@ -359,6 +417,35 @@ impl WishDialog {
     }
 }
 
+/// A Steam game the account owns starts, or installs, through Steam.
+fn launch(game: &PlatformGame, state: &AppState) -> Option<Button> {
+    if game.platform != Platform::Steam || game.list == AccountList::Wishlist {
+        return None;
+    }
+    let app_id: i64 = game.external_id.parse().ok()?;
+    let name = game.name.clone();
+    let button = if state.installed.contains_key(&app_id) {
+        Button::new("play")
+            .primary()
+            .icon(IconName::Play)
+            .label("Jogar")
+            .on_click(move |_, window, cx| {
+                window.close_dialog(cx);
+                play_on_steam(app_id, &name, window, cx);
+            })
+    } else {
+        Button::new("install")
+            .primary()
+            .icon(IconName::Download)
+            .label("Instalar na Steam")
+            .on_click(move |_, window, cx| {
+                window.close_dialog(cx);
+                install_on_steam(app_id, &name, window, cx);
+            })
+    };
+    Some(button)
+}
+
 /// The way to the files of a game of JAST Store.
 fn download(game: &PlatformGame, state: &AppState) -> Option<Button> {
     let offer = Offer::of(game, state)?;
@@ -384,7 +471,7 @@ fn account_actions(game: &PlatformGame, same_title: bool) -> Vec<Button> {
     };
     if same_title {
         // Adding it would make a second copy of that game.
-        return vec![link.primary().label("Vincular ao catálogo")];
+        return vec![link.primary().label("Vincular ao Diário")];
     }
     let backlog = || {
         add("backlog", game, Some(GameStatus::Backlog))
@@ -406,10 +493,10 @@ fn account_actions(game: &PlatformGame, same_title: bool) -> Vec<Button> {
                 AccountList::Dropped => with_status(game, GameStatus::Dropped, "Pôr em largados"),
                 AccountList::Library | AccountList::Wishlist => backlog(),
             };
-            (add("keep", game, None).label("Só catalogar"), main)
+            (add("keep", game, None).label("Adicionar ao Diário"), main)
         }
     };
-    vec![link.ghost().label("Já está no catálogo"), keep, main]
+    vec![link.ghost().label("Já está no Diário"), keep, main]
 }
 
 fn with_status(game: &PlatformGame, status: GameStatus, label: &'static str) -> Button {
@@ -435,7 +522,7 @@ fn store_actions(game: &StoreGame, known: Option<i64>) -> Vec<Button> {
         Some(id) => vec![
             Button::new("open")
                 .primary()
-                .label("Abrir no catálogo")
+                .label("Abrir no Diário")
                 .on_click(move |_, window, cx| {
                     window.close_dialog(cx);
                     AppState::navigate(Route::Game(id), cx);
@@ -481,15 +568,21 @@ fn fill(id: &'static str, game: &StoreGame, status: GameStatus) -> Button {
     })
 }
 
-impl Render for WishDialog {
+impl Render for Storefront {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The screenshots take the width left, or less on a short window, so that it all fits.
-        let room = window.viewport_size().height - theme::DIALOG_CHROME - BELOW;
-        let width = (content_width(window) - SIDE_WIDTH - GAP).min(gallery::width_within(room));
+        let (available, chrome) = if self.in_page {
+            let width = (page_width(window) - PAGE_PADDING * 2.).min(MAX_WIDTH);
+            (width, PAGE_CHROME)
+        } else {
+            (content_width(window), theme::DIALOG_CHROME)
+        };
+        let room = window.viewport_size().height - chrome - BELOW;
+        let width = (available - SIDE_WIDTH - GAP).min(gallery::width_within(room));
         let height = gallery::height(width);
         self.gallery
             .update(cx, |gallery, cx| gallery.set_width(width, cx));
-        v_flex()
+        let body = v_flex()
             .pt_2()
             .gap_5()
             .child(
@@ -501,7 +594,25 @@ impl Render for WishDialog {
                     .child(self.side(height, window, cx)),
             )
             .child(self.offer(cx))
-            .child(self.footer())
+            .child(self.footer());
+        if !self.in_page {
+            return body.into_any_element();
+        }
+        v_flex()
+            .id(SharedString::from(format!("store-page-{:?}", self.subject)))
+            .size_full()
+            .overflow_y_scroll()
+            .child(
+                v_flex()
+                    .w(available)
+                    .px(PAGE_PADDING)
+                    .pt_6()
+                    .pb_8()
+                    .gap_3()
+                    .child(self.heading())
+                    .child(body),
+            )
+            .into_any_element()
     }
 }
 

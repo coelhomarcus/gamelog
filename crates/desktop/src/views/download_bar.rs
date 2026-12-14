@@ -1,5 +1,5 @@
-//! The bar at the foot of the window, on every screen: add a game, how the downloads are going and
-//! the friends. A click in the middle opens the page of the downloads.
+//! The bar at the foot of the window, on every screen: add a game where the tab keeps them, how the
+//! downloads are going and the friends. A click in the middle opens the page of the downloads.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -14,7 +14,7 @@ use uroboros_shared::GameStatus;
 use crate::{
     downloads::{Downloads, Stage},
     format,
-    nav::Route,
+    nav::{Route, Tab},
     state::{AppState, Phase},
     theme::{self, color},
     views::{add_game::AddGame, friends},
@@ -23,6 +23,28 @@ use crate::{
 pub const HEIGHT: Pixels = px(42.);
 /// Of the middle, the same whatever it says, so that it does not move as the numbers change.
 const STATUS_WIDTH: Pixels = px(460.);
+
+/// Each tab adds a game to what it shows: the library to this computer, the diary to a shelf and the
+/// store to the wishes. The accounts bring their games by themselves.
+fn add_button(tab: Option<Tab>) -> Option<Button> {
+    let (label, add): (&str, fn(&mut Window, &mut App)) = match tab? {
+        Tab::Library => ("Adicionar jogo ao PC", AddGame::open_for_pc),
+        Tab::Diary => ("Adicionar ao Diário", |window, cx| {
+            AddGame::open(GameStatus::Backlog, window, cx);
+        }),
+        Tab::Store => ("Adicionar aos desejados", |window, cx| {
+            AddGame::open(GameStatus::Wishlist, window, cx);
+        }),
+        Tab::Accounts => return None,
+    };
+    let button = Button::new("bar-add")
+        .small()
+        .ghost()
+        .icon(IconName::Plus)
+        .label(label)
+        .on_click(move |_, window, cx| add(window, cx));
+    Some(button)
+}
 
 pub fn render(cx: &App) -> impl IntoElement + use<> {
     let state = AppState::get(cx);
@@ -37,16 +59,11 @@ pub fn render(cx: &App) -> impl IntoElement + use<> {
         .border_t_1()
         .border_color(color(theme::BORDER))
         .bg(color(theme::SIDEBAR))
-        .child(h_flex().flex_1().when(is_ready, |this| {
-            this.child(
-                Button::new("bar-add")
-                    .small()
-                    .ghost()
-                    .icon(IconName::Plus)
-                    .label("Adicionar jogo")
-                    .on_click(|_, window, cx| AddGame::open(GameStatus::Backlog, window, cx)),
-            )
-        }))
+        .child(
+            h_flex()
+                .flex_1()
+                .children(add_button(state.route.tab()).filter(|_| is_ready)),
+        )
         .child(
             div()
                 .id("bar-downloads")

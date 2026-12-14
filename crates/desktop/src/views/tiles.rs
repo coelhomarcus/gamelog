@@ -17,7 +17,8 @@ use crate::{
     config::Layout,
     format,
     launcher::Installed,
-    nav::Route,
+    nav::{Route, Tab},
+    owned,
     shell::page_width,
     state::{AppState, play, play_on_steam},
     theme::{self, color},
@@ -70,8 +71,14 @@ impl Play {
 impl Opens {
     pub fn open(&self, window: &mut Window, cx: &mut App) {
         match self {
-            Self::Game(id) => AppState::navigate(Route::Game(*id), cx),
-            Self::Wish(game) => wish_dialog::open((**game).clone(), window, cx),
+            Self::Game(id) => AppState::navigate(owned::game_route(*id, AppState::get(cx)), cx),
+            // The library has the account games it lists as pages of their own.
+            Self::Wish(game) => match owned::owned_of(game) {
+                Some(owned) if AppState::get(cx).route.tab() == Some(Tab::Library) => {
+                    AppState::navigate(Route::Owned(owned), cx);
+                }
+                _ => wish_dialog::open((**game).clone(), window, cx),
+            },
             Self::Found(result) => {
                 GameForm::open_new(found_game(result, GameStatus::Wishlist), window, cx);
             }
