@@ -18,7 +18,7 @@ use uroboros_shared::{
 
 use crate::{
     api::Subject,
-    format,
+    emulators, format,
     launcher::Start,
     playing::Played,
     shell::page_width,
@@ -371,8 +371,11 @@ pub fn file_name(path: &Path) -> String {
     )
 }
 
-/// "pcsx2-qt", for the program of an emulator.
+/// "PCSX2", for the program of an emulator, or its file for one that is not known.
 pub fn program_name(path: &Path) -> String {
+    if let Some(name) = emulators::name_of(path) {
+        return name.to_owned();
+    }
     path.file_stem().map_or_else(
         || file_name(path),
         |name| name.to_string_lossy().into_owned(),

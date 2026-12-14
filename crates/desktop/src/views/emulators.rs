@@ -2,12 +2,12 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon, Sizable as _,
+    Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -17,39 +17,41 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::*, *};
 
 use crate::{
+    api::runtime,
     config::Emulator,
+    emulators, format,
     state::{AppState, notify_error},
     systems,
     theme::{self, color},
+    toast,
     views::{
         game_form::text_input,
-        game_page::file_name,
+        game_page::{file_name, program_name},
         system_select::{SystemSelect, chosen_system, system_field, system_select},
     },
+    widgets::{dialog_title, form_footer, open_dialog, system_icon, toggle},
 };
 
+#[derive(Default)]
 pub struct Emulators {
-    /// The system of the next emulator to add.
-    system: Entity<SystemSelect>,
     /// What each emulator is given, by the code of its system.
     arguments: HashMap<String, (Entity<InputState>, Subscription)>,
 }
 
 impl Emulators {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self {
-            system: system_select(None, window, cx),
-            arguments: HashMap::new(),
-        }
-    }
-
     /// One field for each emulator set, made as they appear.
     fn keep_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let emulators = AppState::get(cx).config.emulators.clone();
         self.arguments
             .retain(|code, _| emulators.contains_key(code));
         for (code, emulator) in emulators {
-            if self.arguments.contains_key(&code) {
+            if let Some((input, _)) = self.arguments.get(&code) {
+                // Another program was chosen, and brought arguments of its own.
+                if input.read(cx).value().trim() != emulator.arguments {
+                    input.update(cx, |input, cx| {
+                        input.set_value(emulator.arguments, window, cx);
+                    });
+                }
                 continue;
             }
             let input = text_input(&emulator.arguments, "Argumentos (opcional)", window, cx);
@@ -66,13 +68,6 @@ impl Emulators {
                 }
             });
             self.arguments.insert(code, (input, changed));
-        }
-    }
-
-    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match chosen_system(&self.system, cx) {
-            Some(system) => choose_program(system, window, cx),
-            None => notify_error("Escolha a plataforma do emulador.", window, cx),
         }
     }
 
@@ -150,28 +145,194 @@ impl Render for Emulators {
         v_flex()
             .gap_3()
             .child(div().text_sm().text_color(color(theme::MUTED)).child(
-                "O programa que abre os jogos de cada plataforma. Em cada jogo, \
-                         escolha a ROM ou ISO na página do jogo, na engrenagem › Como abrir. Nos argumentos, \
-                         {rom} marca onde vai o arquivo; sem ele, o arquivo vai no fim.",
+                "O programa que abre os jogos de cada plataforma. Escolha o .exe: dos emuladores \
+                 conhecidos, o Uroboros já sabe a plataforma e os argumentos. Neles, {rom} marca \
+                 onde vai o arquivo do jogo; sem ele, o arquivo vai no fim.",
             ))
             .child(
-                h_flex()
-                    .items_end()
-                    .gap_2()
-                    .child(system_field(&self.system).flex_1())
-                    .child(
-                        Button::new("add-emulator")
-                            .icon(Icon::new(IconName::Plus))
-                            .label("Escolher emulador…")
-                            .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
-                    ),
+                h_flex().child(
+                    Button::new("add-emulator")
+                        .icon(IconName::Plus)
+                        .label("Adicionar emulador…")
+                        .on_click(|_, window, cx| add_program(window, cx)),
+                ),
             )
             .children(rows)
     }
 }
 
+/// Asks for an emulator, and then for its systems when its program does not say which.
+fn add_program(window: &mut Window, cx: &mut App) {
+    ask_program(window, cx, |program, window, cx| {
+        let of = program.clone();
+        let known = runtime().spawn_blocking(move || emulators::systems_of(&of));
+        window
+            .spawn(cx, async move |cx| {
+                let known = known.await.unwrap_or_default();
+                cx.update(|window, cx| match known.as_slice() {
+                    [only] => give(program, vec![(*only).to_owned()], window, cx),
+                    _ => Setup::open(program, known, window, cx),
+                })
+                .ok();
+            })
+            .detach();
+    });
+}
+
 /// Asks for the program of `system`, which replaces the one it had.
 pub fn choose_program(system: String, window: &mut Window, cx: &mut App) {
+    ask_program(window, cx, move |program, window, cx| {
+        give(program, vec![system], window, cx);
+    });
+}
+
+/// Makes `program` the emulator of `systems`, with the arguments it is known to need.
+fn give(program: PathBuf, systems: Vec<String>, window: &mut Window, cx: &mut App) {
+    let of = program.clone();
+    let known = runtime().spawn_blocking(move || {
+        (systems.into_iter())
+            .map(|system| {
+                let arguments = emulators::arguments_for(&of, &system);
+                (system, arguments)
+            })
+            .collect::<Vec<_>>()
+    });
+    window
+        .spawn(cx, async move |cx| {
+            let known = known.await.unwrap_or_default();
+            cx.update(|window, cx| {
+                let name = program_name(&program);
+                let message = match known.as_slice() {
+                    [(system, _)] => format!("{name} abre os jogos de {system}"),
+                    systems => format!(
+                        "{name} abre os jogos de {}",
+                        format::count(systems.len(), "plataforma", "plataformas")
+                    ),
+                };
+                update(cx, move |emulators| {
+                    for (system, arguments) in known {
+                        set_program(emulators.entry(system).or_default(), &program, arguments);
+                    }
+                });
+                toast::success(message, window, cx);
+            })
+            .ok();
+        })
+        .detach();
+}
+
+/// The arguments of another program would mean nothing to this one. Those typed for the same one,
+/// maybe an older version in another folder, are the user's, and stay.
+fn set_program(emulator: &mut Emulator, program: &Path, known: Option<String>) {
+    let is_same = emulator.program.file_name() == program.file_name();
+    if !is_same || emulator.arguments.is_empty() {
+        emulator.arguments = known.unwrap_or_default();
+    }
+    emulator.program = program.to_path_buf();
+}
+
+/// Asks what systems a program opens: some of those it is known for, or any for one not known.
+struct Setup {
+    program: PathBuf,
+    /// Each system it is known for, and whether it will open it.
+    known: Vec<(&'static str, bool)>,
+    other: Option<Entity<SystemSelect>>,
+}
+
+impl Setup {
+    fn open(program: PathBuf, known: Vec<&'static str>, window: &mut Window, cx: &mut App) {
+        let name = SharedString::from(program_name(&program));
+        let known: Vec<_> = (known.into_iter())
+            // One that already has an emulator only changes when the user says so.
+            .map(|system| (system, AppState::get(cx).emulator_for(system).is_none()))
+            .collect();
+        let other = (known.is_empty()).then(|| system_select(None, window, cx));
+        let view = cx.new(|_| Self {
+            program,
+            known,
+            other,
+        });
+        open_dialog(window, cx, move |dialog, _, _| {
+            let save = view.clone();
+            dialog
+                .title(dialog_title("Adicionar emulador", Some(name.clone())))
+                .w(theme::DIALOG_SM)
+                .centered()
+                .child(view.clone())
+                .footer(form_footer(None, "Adicionar", false, move |window, cx| {
+                    save.update(cx, |this, cx| this.save(window, cx));
+                }))
+        });
+    }
+
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let systems: Vec<String> = match &self.other {
+            Some(other) => chosen_system(other, cx).into_iter().collect(),
+            None => (self.known.iter())
+                .filter(|(_, is_chosen)| *is_chosen)
+                .map(|(system, _)| (*system).to_owned())
+                .collect(),
+        };
+        if systems.is_empty() {
+            return notify_error("Escolha a plataforma do emulador.", window, cx);
+        }
+        window.close_dialog(cx);
+        give(self.program.clone(), systems, window, cx);
+    }
+}
+
+impl Render for Setup {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let about = match &self.other {
+            Some(_) if emulators::name_of(&self.program).is_some() => {
+                "O RetroArch não tem nenhum núcleo conhecido instalado. Baixe um nele, ou escolha a \
+                 plataforma e preencha os argumentos na lista."
+            }
+            Some(_) => {
+                "O Uroboros não conhece este programa. Escolha a plataforma que ele abre; os \
+                 argumentos, se precisar, ficam na lista de emuladores."
+            }
+            None => "Que plataformas ele vai abrir neste computador?",
+        };
+        let rows = (self.known.iter().enumerate()).map(|(at, &(code, is_chosen))| {
+            let name = systems::find(code).map_or(code, |system| system.name);
+            let current = (AppState::get(cx).emulator_for(code))
+                .filter(|emulator| emulator.program != self.program)
+                .map(|emulator| format!("Hoje: {}", program_name(&emulator.program)));
+            h_flex()
+                .justify_between()
+                .gap_3()
+                .child(
+                    toggle(code, "", is_chosen)
+                        .children(system_icon(code))
+                        .child(name)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.known[at].1 = !is_chosen;
+                            cx.notify();
+                        })),
+                )
+                .children(current.map(|current| {
+                    div()
+                        .truncate()
+                        .text_xs()
+                        .text_color(color(theme::MUTED))
+                        .child(current)
+                }))
+        });
+        v_flex()
+            .pt_2()
+            .gap_4()
+            .child(div().text_sm().text_color(color(theme::MUTED)).child(about))
+            .children(self.other.as_ref().map(system_field))
+            .child(v_flex().gap_1().children(rows))
+    }
+}
+
+fn ask_program(
+    window: &mut Window,
+    cx: &mut App,
+    then: impl FnOnce(PathBuf, &mut Window, &mut App) + 'static,
+) {
     let paths = cx.prompt_for_paths(PathPromptOptions {
         files: true,
         directories: false,
@@ -186,12 +347,7 @@ pub fn choose_program(system: String, window: &mut Window, cx: &mut App) {
             let Some(program) = paths.into_iter().next() else {
                 return;
             };
-            cx.update(|_, cx| {
-                update(cx, move |emulators| {
-                    emulators.entry(system).or_default().program = program;
-                });
-            })
-            .ok();
+            cx.update(|window, cx| then(program, window, cx)).ok();
         })
         .detach();
 }
@@ -207,5 +363,28 @@ fn update(cx: &mut App, change: impl FnOnce(&mut BTreeMap<String, Emulator>)) {
     });
     if let Err(error) = saved {
         eprintln!("cannot save the emulators: {error:#}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::set_program;
+    use crate::config::Emulator;
+
+    #[test]
+    fn another_program_brings_its_own_arguments() {
+        let known = || Some("-fullscreen".to_owned());
+        let mut emulator = Emulator::default();
+        set_program(&mut emulator, Path::new(r"C:\1.6\pcsx2.exe"), known());
+        assert_eq!(emulator.arguments, "-fullscreen");
+        emulator.arguments = "-meus".into();
+        set_program(&mut emulator, Path::new(r"C:\1.7\pcsx2.exe"), known());
+        assert_eq!(emulator.arguments, "-meus", "typed for this program");
+        set_program(&mut emulator, Path::new(r"C:\2\pcsx2-qt.exe"), known());
+        assert_eq!(emulator.arguments, "-fullscreen");
+        set_program(&mut emulator, Path::new(r"C:\novo.exe"), None);
+        assert_eq!(emulator.arguments, "");
     }
 }

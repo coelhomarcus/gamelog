@@ -741,7 +741,7 @@ pub fn page_icon(page: Route) -> Icon {
 }
 
 /// Drawn on a grid of 16 pixels, so this is the size it is sharp at.
-fn system_icon(system: &str) -> Option<Icon> {
+pub fn system_icon(system: &str) -> Option<Icon> {
     Some(systems::find(system)?.icon().size(px(16.)))
 }
 

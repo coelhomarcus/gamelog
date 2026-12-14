@@ -7,6 +7,7 @@ mod backup;
 mod config;
 mod downloads;
 mod edit;
+mod emulators;
 mod format;
 mod images;
 mod index;

@@ -46,6 +46,7 @@ crates/
     src/images.rs        Cover download, downscale and disk cache. What stays in memory is limited by
                          size, and all of it goes when the window is out of sight.
     src/index.rs         Where each game and what belongs to it is in the library, by id.
+    src/emulators.rs     The emulators known by their program: systems, arguments and files.
     src/launcher.rs      How this computer starts each game: Steam's own files, or a program,
                          shortcut or emulator the user chose (paths kept in the local config).
     src/downloads/       The queue of downloads from JAST Store: `mod.rs` the queue, `transfer.rs` one
@@ -69,7 +70,8 @@ crates/
                          `icon.ico` made from them by `examples/render_icon.rs`.
                          `systems/` has the icons we drew for the consoles, `platforms/` the logos of
                          the accounts (from Simple Icons, CC0, and that of JAST Store from its site),
-                         `fonts/` Figtree and its licence.
+                         `fonts/` Figtree and its licence, `licences/` that of Playnite, whose
+                         definitions of emulators `emulators.rs` follows.
 packaging/   `package.ps1` builds the app as it is distributed and packs its installer with Velopack;
              `test-installer.ps1` installs and uninstalls it, only in the CI.
 .github/     `workflows/build.yml`: checks every push to `main`, and publishes the tags `vX.Y.Z`. Lint

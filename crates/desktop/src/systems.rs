@@ -31,7 +31,7 @@ macro_rules! system {
 }
 
 /// Systems offered when registering a game.
-pub static SYSTEMS: [System; 21] = [
+pub static SYSTEMS: [System; 29] = [
     system!("PC", "PC", "pc"),
     system!("PS5", "PlayStation 5", "ps5"),
     system!("PS4", "PlayStation 4", "ps4"),
@@ -48,10 +48,18 @@ pub static SYSTEMS: [System; 21] = [
     system!("DS", "Nintendo DS", "ds"),
     system!("GC", "GameCube", "gc"),
     system!("N64", "Nintendo 64", "n64"),
+    system!("SNES", "Super Nintendo", "snes"),
+    system!("NES", "Nintendo (NES)", "nes"),
     system!("GBA", "Game Boy Advance", "gba"),
+    system!("GBC", "Game Boy Color", "gbc"),
+    system!("GB", "Game Boy", "gb"),
     system!("XSX", "Xbox Series X|S", "xsx"),
     system!("XONE", "Xbox One", "xone"),
     system!("X360", "Xbox 360", "x360"),
+    system!("XBOX", "Xbox", "xbox"),
+    system!("DC", "Dreamcast", "dc"),
+    system!("SAT", "Sega Saturn", "sat"),
+    system!("MD", "Mega Drive", "md"),
     system!("MOBILE", "Celular", "mobile"),
 ];
 
@@ -64,7 +72,13 @@ pub fn of_file(path: &Path) -> Option<&'static str> {
         "wbfs" => "WII",
         "gcm" => "GC",
         "n64" | "z64" | "v64" => "N64",
+        "sfc" | "smc" => "SNES",
+        "nes" | "fds" => "NES",
         "gba" => "GBA",
+        "gbc" => "GBC",
+        "gb" => "GB",
+        "gdi" | "cdi" => "DC",
+        "gen" | "smd" => "MD",
         "nds" => "DS",
         "3ds" | "cci" | "cia" => "3DS",
         "cso" | "pbp" => "PSP",
@@ -92,7 +106,7 @@ mod tests {
     #[test]
     fn finds_a_system_by_its_code() {
         assert_eq!(find(" ps5 ").map(|system| system.code), Some("PS5"));
-        assert!(find("Dreamcast").is_none());
+        assert!(find("Atari").is_none());
     }
 
     #[test]
@@ -100,7 +114,8 @@ mod tests {
         assert_eq!(of_file(Path::new(r"D:\Roms\Ys.NDS")), Some("DS"));
         assert_eq!(of_file(Path::new(r"D:\Roms\Okami.iso")), None);
         for extension in [
-            "nsp", "wux", "wbfs", "gcm", "z64", "gba", "3ds", "cso", "vpk", "xex",
+            "nsp", "wux", "wbfs", "gcm", "z64", "gba", "3ds", "cso", "vpk", "xex", "sfc", "nes",
+            "gbc", "gb", "gdi", "smd",
         ] {
             let file = format!("game.{extension}");
             let system = of_file(Path::new(&file)).expect(extension);

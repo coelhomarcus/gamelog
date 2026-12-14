@@ -43,7 +43,7 @@ impl Scheme {
 #[serde(default)]
 pub struct Emulator {
     pub program: PathBuf,
-    /// What it is given. `{rom}` stands for the file of the game; without it, the file goes last.
+    /// What it is given, as in [`crate::launcher::arguments`].
     pub arguments: String,
 }
 

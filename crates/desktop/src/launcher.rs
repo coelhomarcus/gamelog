@@ -151,8 +151,6 @@ fn has_extension(path: &Path, extensions: &[&str]) -> bool {
     })
 }
 
-/// Starts a program or an emulator, from its own folder as its shortcuts would. Answers the id of
-/// the process. Blocks: run it off the main thread. Steam and shortcuts are opened by the shell.
 /// A program to start: what it is given, where it starts, and with which rights.
 #[derive(Debug, Clone, Default)]
 pub struct Run {
@@ -164,7 +162,8 @@ pub struct Run {
     pub as_admin: bool,
 }
 
-/// Starts a program and answers the id of its process.
+/// Starts a program or an emulator, from its own folder as its shortcuts would. Answers the id of
+/// the process. Blocks: run it off the main thread. Steam and shortcuts are opened by the shell.
 pub fn run(run: &Run) -> io::Result<u32> {
     if !run.program.is_file() {
         return Err(io::Error::new(
@@ -241,10 +240,15 @@ fn run_as_admin(program: &Path, arguments: Option<&str>, folder: Option<&Path>) 
     }
 }
 
-/// What the emulator is given to open `file`.
+/// What the emulator is given to open `file`: `{rom}` is the file, `{folder}` the name of the folder
+/// it is in, which is how an emulator with its games installed calls each. Without any, the file goes
+/// last.
 pub fn arguments(template: &str, file: &Path) -> String {
     let quoted = format!("\"{}\"", file.display());
-    if template.contains("{rom}") {
+    let folder = (file.parent().and_then(Path::file_name)).map(|name| name.to_string_lossy());
+    let has_folder = template.contains("{folder}");
+    let template = &template.replace("{folder}", folder.as_deref().unwrap_or_default());
+    if has_folder || template.contains("{rom}") {
         // Quotes the user put around it already would be doubled.
         return template
             .replace("\"{rom}\"", &quoted)
@@ -470,6 +474,11 @@ mod tests {
             format!("-batch {quoted} -fullscreen")
         );
         assert_eq!(arguments(r#"-e "{rom}""#, file), format!("-e {quoted}"));
+        let installed = Path::new(r"D:\Vita3K\ux0\app\PCSA00150\eboot.bin");
+        assert_eq!(
+            arguments("--installed-path {folder} --fullscreen", installed),
+            "--installed-path PCSA00150 --fullscreen"
+        );
     }
 
     #[test]

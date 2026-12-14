@@ -230,7 +230,7 @@ impl SettingsView {
                 }
             }),
             hide_search,
-            emulators: cx.new(|cx| Emulators::new(window, cx)),
+            emulators: cx.new(|_| Emulators::default()),
         }
     }
 
