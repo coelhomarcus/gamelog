@@ -183,7 +183,9 @@ Building needs the MSVC toolchain (Visual Studio Build Tools with the Windows SD
 - The installed app looks for the latest release of this repository when it opens and every 6
   hours, downloads it and installs it when it closes. A build run from anywhere else never updates.
 - To publish one: set `version` in the root `Cargo.toml`, run any cargo command to update
-  `Cargo.lock`, commit, and push an annotated tag `vX.Y.Z`. Its message becomes the release notes.
+  `Cargo.lock`, commit, and push an annotated tag `vX.Y.Z`. Its message becomes the release notes:
+  write it to a file and tag with `git tag -a vX.Y.Z --cleanup=verbatim -F notes.md`, or git drops
+  every line that starts with `#`, the Markdown headings with them.
   **Release notes, the release title and everything else in a release are in English only.** Only
   tag when the user asks.
 - A release holds only what installing and updating need: `Uroboros.App-win-Setup.exe`, the

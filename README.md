@@ -97,8 +97,8 @@ number. GitHub Actions lints and tests on one runner while another builds and pa
 then publishes the release with the message of the tag, in English, as its notes:
 
 ```powershell
-git tag -a v0.2.0 -m "What changed"
-git push origin main v0.2.0
+git tag -a v0.3.0 --cleanup=verbatim -F notes.md   # keeps the Markdown headings
+git push origin main v0.3.0
 ```
 
 A release has the installer and the update packages the installed apps read: `Setup.exe`, the
