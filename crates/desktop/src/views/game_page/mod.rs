@@ -23,9 +23,17 @@ use crate::{
     state::{AppState, Presentation, change, install_on_steam, play},
     theme::{self, TypeScale as _, color},
     views::{
-        artwork_picker::ArtworkPicker, finished_form::FinishedForm, friends, game_form::GameForm,
-        game_form::text_input, launch_dialog::LaunchDialog, library::show_genre,
-        search_panel::SearchPanel, tiles::PAGE_PADDING, wish_dialog,
+        artwork_picker::ArtworkPicker,
+        download_dialog::{DownloadDialog, Offer},
+        finished_form::FinishedForm,
+        friends,
+        game_form::GameForm,
+        game_form::text_input,
+        launch_dialog::LaunchDialog,
+        library::show_genre,
+        search_panel::SearchPanel,
+        tiles::PAGE_PADDING,
+        wish_dialog,
     },
     widgets::{
         Backdrop, aspect_ratio, backdrop, confirm_removal, cover, dialog_body_height,
@@ -312,7 +320,8 @@ fn side(game: &Game, finished: &[FinishedEntry], cx: &mut App) -> impl IntoEleme
         .child(tools(game))
 }
 
-/// "Jogar" when this computer can start the game, "Instalar" when Steam could install it.
+/// "Jogar" when this computer can start the game. When it cannot, how to bring it here: from JAST
+/// Store, or through Steam.
 fn launch(game: &Game, cx: &App) -> Option<AnyElement> {
     let state = AppState::get(cx);
     let name = game.data.title.clone();
@@ -342,6 +351,17 @@ fn launch(game: &Game, cx: &App) -> Option<AnyElement> {
                 .gap_1p5()
                 .child(play)
                 .children(details)
+                // The patches and extras come apart from the game.
+                .children(state.jast_game_of(id).cloned().map(|store| {
+                    Button::new("store-files")
+                        .ghost()
+                        .w_full()
+                        .icon(IconName::Download)
+                        .label("Arquivos da JAST Store")
+                        .on_click(move |_, window, cx| {
+                            DownloadDialog::open(store.clone(), window, cx);
+                        })
+                }))
                 .into_any_element(),
         );
     }
@@ -357,6 +377,16 @@ fn launch(game: &Game, cx: &App) -> Option<AnyElement> {
                 ))
                 .into_any_element(),
         );
+    }
+    if let Some(store) = state.jast_game_of(id).cloned()
+        && let Some(offer) = Offer::of(&store, state)
+    {
+        let button = Button::new("download")
+            .w_full()
+            .icon(offer.icon())
+            .label(offer.label())
+            .on_click(move |_, window, cx| offer.act(&store, window, cx));
+        return Some(button.into_any_element());
     }
     let app_id = state
         .steam_app_of(game.id)

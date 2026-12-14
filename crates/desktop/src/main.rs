@@ -4,6 +4,7 @@
 mod api;
 mod autostart;
 mod config;
+mod downloads;
 mod edit;
 mod format;
 mod images;

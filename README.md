@@ -2,7 +2,7 @@
 
 # GameLog
 
-A personal game catalogue: a native Windows app in Rust (GPUI) and a Rust backend meant to
+A personal game catalogue and launcher: a native Windows app in Rust (GPUI) and a Rust backend meant to
 run on a private server. One user, no accounts.
 
 - **Início**: what is being played, what could come next, wished games on sale and the last
@@ -12,6 +12,9 @@ run on a private server. One user, no accounts.
 - **Backlog**: what is left to play.
 - **Desejados**: the wishlists of Steam, PlayStation and VNDB, and the wished games on none of them.
 - **Amigos**: a bar at the right with who is online on Steam and PlayStation, and what they are playing.
+- **Instalados**: what this computer can start now, from Steam, JAST Store or any program you choose.
+- **Downloads**: the games, patches and extras bought on JAST Store, downloaded one at a time, with
+  pause and resume. The bar at the foot of the window follows them on every screen.
 - **Integrations**: IGDB, VNDB, Steam, PlayStation, JAST Store, SteamGridDB, iiDB and HowLongToBeat.
 
 Architecture and conventions are in [CLAUDE.md](CLAUDE.md).

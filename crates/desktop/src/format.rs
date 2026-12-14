@@ -183,6 +183,19 @@ pub fn bytes(bytes: u64) -> String {
     format!("{shown} {}", UNITS[unit])
 }
 
+/// The part of something already done, as a whole number. Never 100 before the end.
+pub fn percent(share: f32) -> u32 {
+    (share * 100.) as u32
+}
+
+/// How long until a download ends: "40 s", "12 min", "2 h 5 min".
+pub fn remaining(seconds: u64) -> String {
+    match seconds {
+        0..60 => format!("{seconds} s"),
+        _ => minutes((seconds / 60) as i64),
+    }
+}
+
 pub fn count(count: usize, singular: &str, plural: &str) -> String {
     format!("{count} {}", if count == 1 { singular } else { plural })
 }

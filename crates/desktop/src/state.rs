@@ -21,6 +21,7 @@ use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task
 use crate::{
     api::{Api, ApiError, ApiResult, Subject, runtime},
     config::{self, Config, Emulator, IconSource, Launch},
+    downloads::Downloads,
     edit::{self, Edit, IntoEdits},
     format, images, instance,
     launcher::{self, Installed, InstalledGames, Run, Start},
@@ -44,6 +45,8 @@ pub enum Route {
     Backlog,
     /// What this computer can start.
     Installed,
+    /// What is being downloaded, and what was.
+    Downloads,
     /// What is wished for, in the accounts and in the catalogue.
     Wishlist,
     /// The wished games not out yet.
@@ -62,6 +65,8 @@ pub enum SettingsTab {
     General,
     Server,
     Integrations,
+    /// Where downloads go and what opens the games.
+    Games,
     Hidden,
     Backup,
 }
@@ -177,6 +182,7 @@ pub struct AppState {
     pub installed: InstalledGames,
     /// The games running now and the sessions the server has not taken yet.
     pub journal: Journal,
+    pub downloads: Downloads,
     /// Processes GameLog started, by game, so that games with no folder to watch are found too.
     launched: Vec<(i64, u32)>,
     sending_sessions: bool,
@@ -232,6 +238,7 @@ impl AppState {
             trending: None,
             installed: InstalledGames::new(),
             journal: Journal::load(),
+            downloads: Downloads::load(),
             launched: Vec::new(),
             sending_sessions: false,
             pending_play: None,
@@ -274,6 +281,7 @@ impl AppState {
             trending: None,
             installed: InstalledGames::new(),
             journal: Journal::default(),
+            downloads: Downloads::default(),
             launched: Vec::new(),
             sending_sessions: false,
             pending_play: None,
@@ -626,6 +634,7 @@ impl AppState {
         }
         self.revision += 1;
         self.forget_old_presentations(&before, cx);
+        self.review_downloads(cx);
         cx.notify();
     }
 
@@ -656,6 +665,7 @@ impl AppState {
                         this.forget_old_presentations(&before, cx);
                         this.phase = Phase::Ready;
                         this.play_pending(cx);
+                        this.review_downloads(cx);
                         this.load_prices(cx);
                         this.load_profiles(cx);
                         this.load_friends(cx).detach();
@@ -746,6 +756,10 @@ impl AppState {
             match self.launch_path(game.id) {
                 Some(path) if launcher::is_program(path) && !launcher::is_shortcut(path) => {
                     watch.program(game.id, path);
+                    // Ours, so every process in it is the game, wherever the user keeps it.
+                    if let Some(dir) = self.downloads.folder_with(path) {
+                        watch.dirs.push((game.id, dir.clone()));
+                    }
                 }
                 Some(path) if launcher::is_shortcut(path) => {
                     watch.shortcuts.push((game.id, path.clone()));

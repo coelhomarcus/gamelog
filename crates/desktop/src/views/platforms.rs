@@ -21,6 +21,7 @@ use crate::{
     state::{AppState, Route, SettingsTab, add_to_catalogue, set_hidden, sync_account},
     theme::{self, color},
     views::{
+        download_dialog::Offer,
         finished_form::FinishedForm,
         link::LinkDialog,
         tiles::{GRID_GAP, PAGE_PADDING, columns},
@@ -302,10 +303,14 @@ impl Render for PlatformView {
             .child(
                 page_header(
                     format::platform(self.platform),
-                    if self.platform == Platform::Vndb {
-                        "Sua lista de visual novels. Só entra no catálogo o que você adicionar."
-                    } else {
-                        "Jogos da sua conta. Só entra no catálogo o que você adicionar."
+                    match self.platform {
+                        Platform::Vndb => {
+                            "Sua lista de visual novels. Só entra no catálogo o que você adicionar."
+                        }
+                        Platform::Jast => "O que você comprou, para baixar e jogar por aqui.",
+                        Platform::Steam | Platform::Playstation => {
+                            "Jogos da sua conta. Só entra no catálogo o que você adicionar."
+                        }
                     },
                 )
                 .px(PAGE_PADDING)
@@ -452,7 +457,7 @@ fn render_card(
                 .h(px(28.))
                 .gap_1()
                 .on_click(keep_click)
-                .children(row_actions(index, row, true)),
+                .children(row_actions(index, row, true, cx)),
         )
 }
 
@@ -509,7 +514,7 @@ fn render_row(index: usize, row: &Row, cx: &mut App) -> AnyElement {
                         .flex_none()
                         .gap_4()
                         .on_click(keep_click)
-                        .children(row_actions(index, row, false)),
+                        .children(row_actions(index, row, false, cx)),
                 ),
         )
         .into_any_element()
@@ -578,7 +583,7 @@ pub fn account_details(game: &PlatformGame) -> Vec<String> {
 }
 
 /// The buttons of a game, with the one that hides it at the far end from the main action.
-fn row_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
+fn row_actions(index: usize, row: &Row, on_card: bool, cx: &App) -> Vec<Button> {
     let game = row.game.clone();
     let hide = Button::new(("hide", index))
         .tooltip("Ocultar desta conta")
@@ -588,13 +593,57 @@ fn row_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
     } else {
         hide.ghost().icon(IconName::EyeOff)
     };
-    let mut actions = catalogue_actions(index, row, on_card);
+    let mut actions = match Offer::of(&row.game, AppState::get(cx)) {
+        Some(offer) => store_actions(index, row, offer, on_card),
+        None => catalogue_actions(index, row, on_card),
+    };
     if on_card {
         actions.push(hide);
     } else {
         actions.insert(0, hide);
     }
     actions
+}
+
+/// Here the games are to be downloaded and played, so that is the main action, and the catalogue
+/// comes second.
+fn store_actions(index: usize, row: &Row, offer: Offer, on_card: bool) -> Vec<Button> {
+    let store = row.game.clone();
+    let main = Button::new(("download", index))
+        .icon(offer.icon())
+        .label(offer.label())
+        .on_click(move |_, window, cx| offer.act(&store, window, cx));
+    let link = row.game.clone();
+    let (icon, tooltip) = match (row.game.game_id, row.same_title) {
+        (Some(_), _) => (IconName::ArrowRight, "Ver no catálogo"),
+        (None, true) => (IconName::Link, "Vincular ao catálogo"),
+        (None, false) => (IconName::Plus, "Pôr no backlog"),
+    };
+    let button = Button::new(("catalogue", index)).tooltip(tooltip);
+    let button = if on_card {
+        icon_only(button.small(), icon, ICON_BUTTON)
+    } else {
+        button.ghost().icon(icon)
+    };
+    let same_title = row.same_title;
+    let catalogue = button.on_click(move |_, window, cx| match link.game_id {
+        Some(id) => AppState::navigate(Route::Game(id), cx),
+        None if same_title => LinkDialog::open(link.clone(), window, cx),
+        None => {
+            let request = AddPlatformGame {
+                platform: link.platform,
+                external_id: link.external_id.clone(),
+                game_id: None,
+                status: Some(GameStatus::Backlog),
+            };
+            add_to_catalogue(request, window, cx);
+        }
+    });
+    if on_card {
+        vec![main.small().compact().flex_1(), catalogue]
+    } else {
+        vec![catalogue, main]
+    }
 }
 
 /// The buttons that bring a game into the catalogue. On a card there is room for one label, so

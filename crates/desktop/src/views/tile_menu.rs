@@ -10,6 +10,7 @@ use crate::{
     state::{
         AppState, add_to_catalogue, change, install_on_steam, play, play_on_steam, set_hidden,
     },
+    views::download_dialog::Offer,
 };
 
 /// What a tile stands for, by id. The menu reads the rest from the state when it opens, so that
@@ -81,6 +82,11 @@ impl TileMenu {
                 let account = account.as_ref().filter(|a| a.platform == Platform::Steam)?;
                 Some((account.external_id.parse().ok()?, account.name.clone()))
             });
+        let store = match &game {
+            Some(game) => state.jast_game_of(game.id).cloned(),
+            None => account.clone(),
+        };
+        let offer = store.and_then(|store| Some((Offer::of(&store, state)?, store)));
         if let Some(id) = game
             .as_ref()
             .map(|game| game.id)
@@ -91,6 +97,14 @@ impl TileMenu {
                     PopupMenuItem::new("Jogar")
                         .icon(IconName::Play)
                         .on_click(move |_, window, cx| play(id, window, cx)),
+                )
+                .separator();
+        } else if let Some((offer, store)) = offer {
+            menu = menu
+                .item(
+                    PopupMenuItem::new(offer.label())
+                        .icon(offer.icon())
+                        .on_click(move |_, window, cx| offer.act(&store, window, cx)),
                 )
                 .separator();
         } else if let Some((app_id, name)) = steam {

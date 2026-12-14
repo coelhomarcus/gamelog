@@ -22,6 +22,8 @@ use crate::{
     toast,
     views::{
         backlog::BacklogView,
+        download_bar,
+        downloads::DownloadsView,
         friends::{self, FriendsBar, Mode},
         game_form::text_input,
         game_page,
@@ -123,6 +125,7 @@ pub struct Shell {
     library: Entity<LibraryView>,
     backlog: Entity<BacklogView>,
     installed: Entity<InstalledView>,
+    downloads: Entity<DownloadsView>,
     wishlist: Entity<WishlistView>,
     upcoming: Entity<UpcomingView>,
     search: Entity<SearchView>,
@@ -158,6 +161,7 @@ impl Shell {
             home: cx.new(HomeView::new),
             backlog: cx.new(|_| BacklogView::new()),
             installed: cx.new(|_| InstalledView::new()),
+            downloads: cx.new(|_| DownloadsView::new()),
             wishlist: cx.new(|_| WishlistView::new()),
             upcoming: cx.new(|_| UpcomingView::new()),
             library: cx.new(LibraryView::new),
@@ -247,26 +251,13 @@ impl Shell {
                 ),
             )
             .child(
-                h_flex()
-                    .flex_1()
-                    .justify_end()
-                    .pr_2()
-                    .gap_2()
-                    .children(
-                        friends::open_button(window, cx)
-                            .map(|button| div().occlude().child(button)),
-                    )
-                    .child(
-                        div().occlude().child(
-                            refresh_button(
-                                Button::new("reload").small(),
-                                self.reloading,
-                                ICON_BUTTON,
-                            )
+                h_flex().flex_1().justify_end().pr_2().gap_2().child(
+                    div().occlude().child(
+                        refresh_button(Button::new("reload").small(), self.reloading, ICON_BUTTON)
                             .tooltip("Recarregar o catálogo do servidor")
                             .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx))),
-                        ),
                     ),
+                ),
             )
     }
 
@@ -499,6 +490,7 @@ impl Shell {
                 Route::Library => self.library.clone().into_any_element(),
                 Route::Backlog => self.backlog.clone().into_any_element(),
                 Route::Installed => self.installed.clone().into_any_element(),
+                Route::Downloads => self.downloads.clone().into_any_element(),
                 Route::Wishlist => self.wishlist.clone().into_any_element(),
                 Route::Upcoming => self.upcoming.clone().into_any_element(),
                 Route::Search => self.search.clone().into_any_element(),
@@ -563,6 +555,7 @@ impl Render for Shell {
                         )
                     }),
             )
+            .child(download_bar::render(window, cx))
     }
 }
 

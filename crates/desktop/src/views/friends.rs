@@ -1,5 +1,5 @@
 //! The bar at the right with what the friends are doing on the connected accounts. Closed, it
-//! takes no room: a button in the title bar opens it.
+//! takes no room: a button at the foot of the window opens it.
 
 use chrono::Utc;
 use gamelog_shared::{Friend, FriendsProblem, Platform, Presence};
@@ -92,11 +92,13 @@ fn set_open(open: bool, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// For the title bar, while the bar is closed.
-pub fn open_button(window: &Window, cx: &App) -> Option<Button> {
-    if mode(window, cx) != Mode::Closed {
-        return None;
-    }
+/// For the foot of the window: opens the bar, or closes it.
+pub fn toggle_button(window: &Window, cx: &App) -> Option<Button> {
+    let is_open = match mode(window, cx) {
+        Mode::Absent => return None,
+        Mode::Closed => false,
+        Mode::Beside | Mode::Over => true,
+    };
     let online = match &AppState::get(cx).friends {
         Friends::Ready(accounts) => accounts
             .iter()
@@ -105,19 +107,17 @@ pub fn open_button(window: &Window, cx: &App) -> Option<Button> {
             .count(),
         Friends::Pending | Friends::Failed(_) => 0,
     };
-    let tooltip = match online {
-        0 => "Abrir amigos".to_owned(),
-        _ => format!("Abrir amigos, {online} online"),
+    let label = match online {
+        0 => "Amigos".to_owned(),
+        _ => format!("Amigos · {online} online"),
     };
     Some(
-        Button::new("open-friends")
+        Button::new("toggle-friends")
             .small()
             .ghost()
-            .size(px(ICON_BUTTON))
-            .p_0()
-            .child(Icon::empty().data(ICON).size(px(15.)))
-            .tooltip(tooltip)
-            .on_click(|_, window, cx| set_open(true, window, cx)),
+            .icon(Icon::empty().data(ICON))
+            .label(label)
+            .on_click(move |_, window, cx| set_open(!is_open, window, cx)),
     )
 }
 

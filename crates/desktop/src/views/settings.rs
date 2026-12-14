@@ -24,7 +24,7 @@ use gpui_kit::{prelude::*, *};
 
 use crate::{
     api::Api,
-    autostart, config, format,
+    autostart, config, downloads, format,
     state::{AppState, Phase, Route, SettingsTab, notify_error, set_hidden, submit},
     theme::{self, TypeScale as _, color},
     toast,
@@ -494,6 +494,7 @@ impl SettingsView {
         let hidden = hidden.filter(|game| game.hidden).count();
         let tabs = [
             (SettingsTab::General, "Geral".to_owned(), false),
+            (SettingsTab::Games, "Jogos".to_owned(), false),
             (
                 SettingsTab::Server,
                 "Servidor".to_owned(),
@@ -539,6 +540,9 @@ impl Render for SettingsView {
             SettingsTab::General => vec![
                 self.application(cx).into_any_element(),
                 self.covers(cx).into_any_element(),
+            ],
+            SettingsTab::Games => vec![
+                download_settings(cx).into_any_element(),
                 section("Emuladores")
                     .child(self.emulators.clone())
                     .into_any_element(),
@@ -579,6 +583,77 @@ impl Render for SettingsView {
     }
 }
 
+/// Changes the settings kept on this computer and saves them.
+fn configure(window: &mut Window, cx: &mut App, change: impl FnOnce(&mut config::Config)) {
+    let saved = AppState::global(cx).update(cx, |state, cx| {
+        change(&mut state.config);
+        cx.notify();
+        state.config.save()
+    });
+    if let Err(error) = saved {
+        notify_error(format!("Não foi possível salvar: {error}"), window, cx);
+    }
+}
+
+fn download_settings(cx: &App) -> impl IntoElement + use<> {
+    let config = &AppState::get(cx).config;
+    let root = downloads::root(config).display().to_string();
+    let is_chosen = config.downloads_dir.is_some();
+    section("Downloads")
+        .child(setting_row(
+            "Pasta dos jogos",
+            format!("{root}. Cada jogo fica numa pasta com o nome dele. Os que já estão aí não mudam de lugar."),
+            h_flex()
+                .gap_2()
+                .when(is_chosen, |this| {
+                    this.child(Button::new("default-folder").ghost().label("Usar a padrão").on_click(
+                        |_, window, cx| {
+                            configure(window, cx, |config| config.downloads_dir = None);
+                        },
+                    ))
+                })
+                .child(
+                    Button::new("downloads-folder")
+                        .icon(IconName::Folder)
+                        .label("Escolher")
+                        .on_click(|_, window, cx| choose_downloads_folder(window, cx)),
+                ),
+        ))
+        .child(setting_row(
+            "Guardar o arquivo baixado",
+            "Os jogos vêm compactados. Depois de extrair, o original só ocupa espaço.",
+            Switch::new("keep-archives")
+                .checked(config.keep_archives)
+                .on_click(|checked, window, cx| {
+                    let keep = *checked;
+                    configure(window, cx, |config| config.keep_archives = keep);
+                }),
+        ))
+}
+
+fn choose_downloads_folder(window: &mut Window, cx: &mut App) {
+    let paths = cx.prompt_for_paths(PathPromptOptions {
+        files: false,
+        directories: true,
+        multiple: false,
+        prompt: Some("Escolher pasta".into()),
+    });
+    window
+        .spawn(cx, async move |cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(folder) = paths.into_iter().next() else {
+                return;
+            };
+            cx.update(|window, cx| {
+                configure(window, cx, |config| config.downloads_dir = Some(folder));
+            })
+            .ok();
+        })
+        .detach();
+}
+
 fn integrations(cx: &App) -> impl IntoElement + use<> {
     let status = AppState::get(cx).integrations;
     let items = [
@@ -616,7 +691,7 @@ fn integrations(cx: &App) -> impl IntoElement + use<> {
         },
         Integration {
             name: "JAST Store",
-            purpose: "Os jogos que você comprou",
+            purpose: "Os jogos que você comprou, para baixar e jogar por aqui",
             setup: "Defina JAST_EMAIL e JAST_PASSWORD, os mesmos com que você entra na loja. Ela não oferece outra forma de acesso.",
             link: Some(("Abrir a JAST Store", "https://jaststore.com")),
             active: status.jast,

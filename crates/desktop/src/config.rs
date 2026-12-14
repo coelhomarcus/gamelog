@@ -78,6 +78,10 @@ pub struct Config {
     pub launches: BTreeMap<i64, Launch>,
     /// By the code of the system.
     pub emulators: BTreeMap<String, Emulator>,
+    /// Where downloaded games go, each in its own folder. `None`: "Games", in the user's folder.
+    pub downloads_dir: Option<PathBuf>,
+    /// Keep the archive of a game after opening it, which takes its space twice.
+    pub keep_archives: bool,
 }
 
 impl Config {

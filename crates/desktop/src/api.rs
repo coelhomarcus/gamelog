@@ -12,10 +12,11 @@ use std::{
 
 use gamelog_shared::{
     AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame,
-    ArtworkKind, ArtworkSource, ErrorBody, FinishedEntry, FinishedInput, FriendOwner, Game,
-    GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport,
+    ArtworkKind, ArtworkSource, DownloadLink, ErrorBody, FinishedEntry, FinishedInput, FriendOwner,
+    Game, GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport,
     Platform, PlatformGame, PlaySession, PlaySessionInput, Provider, Recommendation, SearchResult,
-    Showcase, StorePrice, SyncReport, Translation, TranslationRequest, TrendingGame,
+    Showcase, StoreFile, StoreFileId, StorePrice, SyncReport, Translation, TranslationRequest,
+    TrendingGame,
 };
 use reqwest::{Client, Method, RequestBuilder, StatusCode, Url};
 use serde::{Serialize, de::DeserializeOwned};
@@ -147,6 +148,16 @@ impl Api {
 
     pub async fn delete_session(&self, id: i64) -> ApiResult<()> {
         self.delete(&format!("sessions/{id}")).await
+    }
+
+    /// The files of a game bought on JAST Store.
+    pub async fn store_files(self, game_id: String) -> ApiResult<Vec<StoreFile>> {
+        self.get(&format!("jast/games/{game_id}/files")).await
+    }
+
+    /// Where to download a file from. The store counts it as downloaded.
+    pub async fn store_link(&self, file: StoreFileId) -> ApiResult<DownloadLink> {
+        self.with_body(Method::POST, "jast/link", &file).await
     }
 
     /// The backup as the server wrote it, so that fields this build does not know survive.

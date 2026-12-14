@@ -39,6 +39,8 @@ crates/
     src/images.rs        Cover download, downscale and disk cache.
     src/launcher.rs      How this computer starts each game: Steam's own files, or a program,
                          shortcut or emulator the user chose (paths kept in the local config).
+    src/downloads/       The queue of downloads from JAST Store: `mod.rs` the queue, `transfer.rs` one
+                         file with resume, `unpack.rs` its archive and the program in it.
     src/sessions.rs      Play sessions, measured from the processes of the games.
     src/shortcut.rs      Windows shortcuts: those put on the desktop, and those the user chose.
     src/instance.rs      One GameLog at a time; a later one hands over `--play <id>` and quits.
@@ -59,6 +61,9 @@ Steam keeps on disk, starts or installs games through `steam://` addresses, whic
 handles, starts the programs and emulators the user chose, and reads which processes run to measure
 play sessions. Only the sessions (a game, a start and an end) reach the server; paths, processes
 and what Steam has installed stay on this computer.
+The files bought on JAST Store are the other exception: the server asks the store for an address,
+signed and short-lived, and the desktop downloads from it. Games are too big to pass through the
+server.
 
 ## Domain rules
 
@@ -154,8 +159,9 @@ Building needs the MSVC toolchain (Visual Studio Build Tools with the Windows SD
 
 - Server: environment variables, documented in `.env.example`. `API_TOKEN` and `DATABASE_URL` are
   mandatory.
-- Desktop: server URL, how each game opens and the emulators in `%APPDATA%\GameLog\config.json`;
-  sessions still running or not sent yet in `sessions.json` beside it; the token in Windows
+- Desktop: server URL, how each game opens, the emulators and the folder of the downloads in
+  `%APPDATA%\GameLog\config.json`; sessions still running or not sent yet in `sessions.json` and the
+  queue of downloads in `downloads.json` beside it; the token in Windows
   Credential Manager. `GAMELOG_CONFIG_DIR` overrides the directory for tests, in which case
   the token is read from `GAMELOG_API_TOKEN` and Credential Manager is left alone.
 - Never commit `.env`, tokens or database files.

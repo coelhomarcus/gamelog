@@ -23,6 +23,7 @@ use crate::{
     theme::{self, TypeScale as _, color},
     views::{
         add_game::{found_game, typed_game},
+        download_dialog::Offer,
         finished_form::FinishedForm,
         friends,
         gallery::{self, Gallery},
@@ -273,7 +274,9 @@ impl WishDialog {
                 let wished = game.list == AccountList::Wishlist;
                 (
                     account_price(game, state).filter(|_| wished).cloned(),
-                    account_actions(game, same_title.is_some()),
+                    (download(game, state).into_iter())
+                        .chain(account_actions(game, same_title.is_some()))
+                        .collect(),
                     match game.platform {
                         _ if !wished => account_details(game).join(" · "),
                         Platform::Steam => "Sem preço na Steam agora".to_owned(),
@@ -353,6 +356,20 @@ impl WishDialog {
                     })
             }))
     }
+}
+
+/// The way to the files of a game of JAST Store.
+fn download(game: &PlatformGame, state: &AppState) -> Option<Button> {
+    let offer = Offer::of(game, state)?;
+    let game = game.clone();
+    let button = Button::new("download")
+        .icon(offer.icon())
+        .label(offer.label())
+        .on_click(move |_, window, cx| {
+            window.close_dialog(cx);
+            offer.act(&game, window, cx);
+        });
+    Some(button)
 }
 
 /// An account game joins the catalogue linked to the account, or is linked to a game already there.

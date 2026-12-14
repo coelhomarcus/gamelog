@@ -1,0 +1,170 @@
+//! The bar at the foot of the window, on every screen: add a game, how the downloads are going and
+//! the friends. A click in the middle opens the page of the downloads.
+
+use gamelog_shared::GameStatus;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{
+    Icon, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    progress::Progress,
+};
+use gpui_kit::{prelude::*, *};
+
+use crate::{
+    downloads::{Downloads, Stage},
+    format,
+    state::{AppState, Phase, Route},
+    theme::{self, color},
+    views::{add_game::AddGame, friends},
+};
+
+pub const HEIGHT: Pixels = px(42.);
+/// Of the middle, the same whatever it says, so that it does not move as the numbers change.
+const STATUS_WIDTH: Pixels = px(460.);
+
+pub fn render(window: &Window, cx: &App) -> impl IntoElement + use<> {
+    let state = AppState::get(cx);
+    let is_ready = state.phase == Phase::Ready;
+    let active = state.route == Route::Downloads;
+    h_flex()
+        .flex_none()
+        .w_full()
+        .h(HEIGHT)
+        .px_3()
+        .gap_3()
+        .border_t_1()
+        .border_color(color(theme::BORDER))
+        .bg(color(theme::BACKGROUND))
+        .child(h_flex().flex_1().when(is_ready, |this| {
+            this.child(
+                Button::new("bar-add")
+                    .small()
+                    .ghost()
+                    .icon(IconName::Plus)
+                    .label("Adicionar jogo")
+                    .on_click(|_, window, cx| AddGame::open(GameStatus::Backlog, window, cx)),
+            )
+        }))
+        .child(
+            div()
+                .id("bar-downloads")
+                .flex_none()
+                .w(STATUS_WIDTH)
+                .h(px(32.))
+                .px_3()
+                .rounded(theme::RADIUS)
+                .cursor_pointer()
+                .when(active, |this| this.bg(color(theme::RAISED)))
+                .hover(|this| this.bg(color(theme::SURFACE)))
+                .on_click(|_, _, cx| AppState::navigate(Route::Downloads, cx))
+                .child(status(&state.downloads)),
+        )
+        .child(
+            h_flex()
+                .flex_1()
+                .justify_end()
+                .children(friends::toggle_button(window, cx)),
+        )
+}
+
+fn status(downloads: &Downloads) -> AnyElement {
+    let muted = |text: String| {
+        div()
+            .flex_none()
+            .text_xs()
+            .text_color(color(theme::MUTED))
+            .child(text)
+    };
+    let Some(item) = downloads.current() else {
+        let (icon, tint, text) = idle(downloads);
+        return h_flex()
+            .size_full()
+            .justify_center()
+            .gap_2()
+            .text_sm()
+            .text_color(color(tint))
+            .child(Icon::new(icon).size_4())
+            .child(text)
+            .into_any_element();
+    };
+    let is_unpacking = item.stage == Stage::Unpacking;
+    let numbers = if is_unpacking {
+        "Extraindo".to_owned()
+    } else if item.is_connecting() {
+        "Conectando".to_owned()
+    } else {
+        [
+            item.share()
+                .map(|share| format!("{}%", format::percent(share))),
+            Some(format!("{}/s", format::bytes(downloads.meter.speed()))),
+            downloads.seconds_left().map(format::remaining),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ")
+    };
+    let others = downloads
+        .waiting()
+        .filter(|item| item.stage == Stage::Queued)
+        .count();
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .justify_center()
+        .gap_1()
+        .child(
+            h_flex()
+                .gap_2()
+                .text_sm()
+                .child(
+                    Icon::new(IconName::Download)
+                        .size_3p5()
+                        .flex_none()
+                        .text_color(color(theme::ACCENT)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(color(theme::STRONG))
+                        .child(item.game.clone()),
+                )
+                .when(others > 0, |this| this.child(muted(format!("+{others}"))))
+                .child(muted(numbers)),
+        )
+        .child(
+            Progress::new("bar-progress")
+                .value(item.share().unwrap_or(0.) * 100.)
+                .loading(is_unpacking || item.share().is_none())
+                .with_size(px(3.)),
+        )
+        .into_any_element()
+}
+
+/// What the bar says when nothing is coming.
+fn idle(downloads: &Downloads) -> (IconName, u32, String) {
+    let failed = downloads
+        .waiting()
+        .filter(|item| matches!(item.stage, Stage::Failed(_)))
+        .count();
+    if failed > 0 {
+        let text = format::count(failed, "download parou", "downloads pararam");
+        return (IconName::TriangleAlert, theme::GOLD, text);
+    }
+    match downloads.waiting().count() {
+        0 => (
+            IconName::Download,
+            theme::MUTED,
+            "Gerenciar downloads".into(),
+        ),
+        count => (
+            IconName::Pause,
+            theme::MUTED,
+            format::count(count, "download pausado", "downloads pausados"),
+        ),
+    }
+}
