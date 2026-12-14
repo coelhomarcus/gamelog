@@ -448,8 +448,10 @@ fn render_card(
         )
         .child(
             h_flex()
+                .id(("card-actions", index))
                 .h(px(28.))
                 .gap_1()
+                .on_click(keep_click)
                 .children(row_actions(index, row, true)),
         )
 }
@@ -501,9 +503,21 @@ fn render_row(index: usize, row: &Row, cx: &mut App) -> AnyElement {
                                 .children(account_details(game)),
                         ),
                 )
-                .children(row_actions(index, row, false)),
+                .child(
+                    h_flex()
+                        .id(("row-actions", index))
+                        .flex_none()
+                        .gap_4()
+                        .on_click(keep_click)
+                        .children(row_actions(index, row, false)),
+                ),
         )
         .into_any_element()
+}
+
+/// The buttons let their clicks through, and what is under them opens the game.
+fn keep_click(_: &ClickEvent, _: &mut Window, cx: &mut App) {
+    cx.stop_propagation();
 }
 
 /// A click on a game of the account: the page of the catalogue game it is linked to, or, for one
