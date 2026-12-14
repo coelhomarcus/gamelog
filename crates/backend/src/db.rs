@@ -157,6 +157,7 @@ struct PlatformGameRow {
     name: String,
     list: String,
     image_url: Option<String>,
+    cover_url: Option<String>,
     image_explicit: bool,
     playtime_minutes: i64,
     last_played_at: Option<DateTime<Utc>>,
@@ -184,6 +185,7 @@ impl PlatformGameRow {
             name: self.name,
             list: AccountList::parse(&self.list)?,
             image_url: self.image_url,
+            cover_url: self.cover_url,
             image_explicit: self.image_explicit,
             playtime_minutes: self.playtime_minutes,
             last_played_at: self.last_played_at,
@@ -563,8 +565,8 @@ impl Db {
         for chunk in games.chunks(INSERT_CHUNK) {
             let mut insert = QueryBuilder::new(
                 "INSERT INTO platform_games (platform, external_id, name, list, image_url,
-                     image_explicit, playtime_minutes, last_played_at, trophy_progress, system,
-                     added_at, started_on, finished_on, rating, alternative_titles, game_id,
+                     cover_url, image_explicit, playtime_minutes, last_played_at, trophy_progress,
+                     system, added_at, started_on, finished_on, rating, alternative_titles, game_id,
                      finished_id, unlinked, shared, trophy_id, release) ",
             );
             insert.push_values(chunk, |mut row, game| {
@@ -575,6 +577,7 @@ impl Db {
                     .push_bind(&game.name)
                     .push_bind(game.list.as_str())
                     .push_bind(&game.image_url)
+                    .push_bind(&game.cover_url)
                     .push_bind(game.image_explicit)
                     .push_bind(game.playtime_minutes)
                     .push_bind(game.last_played_at)
@@ -850,8 +853,8 @@ impl Db {
         for chunk in backup.platform_games.chunks(INSERT_CHUNK) {
             let mut insert = QueryBuilder::new(
                 "INSERT INTO platform_games (platform, external_id, name, list, image_url,
-                     image_explicit, playtime_minutes, last_played_at, trophy_progress, system,
-                     added_at, started_on, finished_on, rating, alternative_titles, game_id,
+                     cover_url, image_explicit, playtime_minutes, last_played_at, trophy_progress,
+                     system, added_at, started_on, finished_on, rating, alternative_titles, game_id,
                      finished_id, unlinked, shared, trophy_id, release) ",
             );
             insert.push_values(chunk, |mut row, game| {
@@ -860,6 +863,7 @@ impl Db {
                     .push_bind(&game.name)
                     .push_bind(game.list.as_str())
                     .push_bind(&game.image_url)
+                    .push_bind(&game.cover_url)
                     .push_bind(game.image_explicit)
                     .push_bind(game.playtime_minutes)
                     .push_bind(game.last_played_at)

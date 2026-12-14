@@ -15,7 +15,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{
-    AccountList, FinishedEntry, Game, GameInput, LinkPlatformGame, Platform, PlatformGame,
+    AccountList, FinishedEntry, Game, GameInput, LinkPlatformGame, PlatformGame,
 };
 
 use crate::{
@@ -127,7 +127,7 @@ fn account_image(item: &PlatformGame, cx: &mut App) -> Div {
     let shape = Shape::of(item.platform);
     artwork(
         &item.name,
-        item.image_url.as_deref(),
+        item.cover(),
         item.image_explicit,
         shape,
         shape.row_width(),
@@ -508,7 +508,7 @@ impl Render for AccountPicker {
                 result_row(("account-game", index))
                     .child(
                         div()
-                            .w(Shape::of(Platform::Steam).row_width())
+                            .w(Shape::Square.row_width())
                             .child(account_image(&item, cx)),
                     )
                     .child(names(item.name.clone(), account_details(&item).join(" · ")))

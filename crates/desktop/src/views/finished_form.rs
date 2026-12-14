@@ -310,7 +310,7 @@ impl FinishedForm {
             Subject::Account(source) => column
                 .child(cover_image(
                     &source.name,
-                    source.image_url.as_deref(),
+                    source.cover(),
                     source.image_explicit,
                     COVER_WIDTH,
                     cx,

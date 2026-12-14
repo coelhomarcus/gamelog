@@ -82,7 +82,7 @@ impl Source {
 
     fn shape(self) -> Shape {
         match self {
-            Self::Account(platform) => Shape::of(platform),
+            Self::Account(platform) => Shape::in_store(platform),
             Self::Catalogue => Shape::Portrait,
         }
     }

@@ -1670,7 +1670,11 @@ async fn trophies_are_found_by_title_id_when_the_names_differ() {
 async fn steam_images_follow_the_store_paths() {
     let app = TestApp::new().await;
     app.mock_steam(
-        json!([{ "appid": 10, "name": "PEAK" }, { "appid": 20, "name": "Old" }]),
+        json!([
+            { "appid": 10, "name": "PEAK" },
+            { "appid": 20, "name": "Old" },
+            { "appid": 30, "name": "No Box" },
+        ]),
         json!({}),
     )
     .await;
@@ -1679,6 +1683,11 @@ async fn steam_images_follow_the_store_paths() {
         "/steam_api/IStoreBrowseService/GetItems/v1",
         json!({ "response": { "store_items": [{ "appid": 10, "assets": {
             "asset_url_format": "steam/apps/10/abc123/${FILENAME}?t=7",
+            "header": "header.jpg",
+            "library_capsule": "box.jpg",
+            "library_capsule_2x": "box_2x.jpg"
+        } }, { "appid": 30, "assets": {
+            "asset_url_format": "steam/apps/30/${FILENAME}",
             "header": "header.jpg"
         } }] } }),
     )
@@ -1686,21 +1695,35 @@ async fn steam_images_follow_the_store_paths() {
     let _: Value = app
         .ok(Method::POST, "/api/platform-games/sync/steam", Value::Null)
         .await;
-    let images: HashMap<String, Option<String>> = app
+    let games: HashMap<String, PlatformGame> = app
         .library()
         .await
         .platform_games
         .into_iter()
-        .map(|game| (game.external_id, game.image_url))
+        .map(|game| (game.external_id.clone(), game))
         .collect();
-    let base = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps";
+    let art = |id: &str| {
+        let game = &games[id];
+        let file = |url: &str| url.rsplit_once("/steam/apps/").unwrap().1.to_owned();
+        (
+            file(game.image_url.as_deref().unwrap()),
+            file(game.cover().unwrap()),
+        )
+    };
+    let pair = |banner: &str, cover: &str| (banner.to_owned(), cover.to_owned());
     assert_eq!(
-        images["10"].as_deref(),
-        Some(format!("{base}/10/abc123/header.jpg?t=7").as_str())
+        art("10"),
+        pair("10/abc123/header.jpg?t=7", "10/abc123/box_2x.jpg?t=7")
     );
     assert_eq!(
-        images["20"].as_deref(),
-        Some(format!("{base}/20/header.jpg").as_str())
+        art("20"),
+        pair("20/header.jpg", "20/library_600x900_2x.jpg"),
+        "the plain addresses, when the store says nothing"
+    );
+    assert_eq!(
+        art("30"),
+        pair("30/header.jpg", "30/header.jpg"),
+        "the banner, when there is no box art"
     );
 }
 

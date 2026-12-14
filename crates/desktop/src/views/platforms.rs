@@ -398,7 +398,7 @@ fn expired_notice() -> impl IntoElement {
 fn image(game: &PlatformGame, shape: Shape, width: Pixels, cx: &mut App) -> Div {
     artwork(
         &game.name,
-        game.image_url.as_deref(),
+        game.cover(),
         game.image_explicit,
         shape,
         width,

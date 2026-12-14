@@ -94,6 +94,8 @@ catalogue: the shelves, the log, "Zerados" and the stats. The two are never mixe
 in the tab it was clicked in. The button that adds a game says where it goes (to the PC, to the diary
 or to the wishes), and recording a finished game has to stay one click away from the diary and from
 the page of the game.
+An account game has two images: `image_url`, what its store shows it with, and `cover()`, its box art.
+The banners of Steam are only for `Loja` (`Shape::in_store`); every other page shows the cover.
 
 ## Domain rules
 

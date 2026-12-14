@@ -135,10 +135,10 @@ impl Steam {
             .filter(StoreItem::is_game)
             .filter_map(|item| {
                 let id = item.appid?;
-                let header = item.assets.as_ref().and_then(|a| a.header.as_ref());
                 Some(PlatformGame {
                     list: AccountList::Wishlist,
-                    image_url: item.asset(header),
+                    image_url: item.banner(),
+                    cover_url: item.cover(),
                     release: item.release(),
                     added_at: added
                         .get(&id)
@@ -193,6 +193,10 @@ impl Steam {
             .into_iter()
             .map(|game| PlatformGame {
                 image_url: Some(format!("{ASSET_BASE}/steam/apps/{}/header.jpg", game.appid)),
+                cover_url: Some(format!(
+                    "{ASSET_BASE}/steam/apps/{}/library_600x900_2x.jpg",
+                    game.appid
+                )),
                 playtime_minutes: game.playtime_forever,
                 last_played_at: (game.rtime_last_played > 0)
                     .then(|| DateTime::from_timestamp(game.rtime_last_played, 0))

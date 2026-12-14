@@ -203,7 +203,11 @@ pub struct PlatformGame {
     pub external_id: String,
     pub name: String,
     pub list: AccountList,
+    /// What its store shows it with: a banner on Steam, the only art there is elsewhere.
     pub image_url: Option<String>,
+    /// The box art, where the account has it apart from the image.
+    #[serde(default)]
+    pub cover_url: Option<String>,
     /// The image was flagged as sexual or violent by its source.
     pub image_explicit: bool,
     pub playtime_minutes: i64,
@@ -326,6 +330,7 @@ impl PlatformGame {
             name,
             list: AccountList::default(),
             image_url: None,
+            cover_url: None,
             image_explicit: false,
             playtime_minutes: 0,
             last_played_at: None,
@@ -344,6 +349,11 @@ impl PlatformGame {
             trophy_id: None,
             release: None,
         }
+    }
+
+    /// What to show where a cover goes.
+    pub fn cover(&self) -> Option<&str> {
+        self.cover_url.as_deref().or(self.image_url.as_deref())
     }
 }
 

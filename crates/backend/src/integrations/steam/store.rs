@@ -233,7 +233,8 @@ impl Steam {
             .filter(|game| game.list != AccountList::Wishlist)
             .filter_map(|game| game.external_id.parse().ok())
             .collect();
-        let mut headers: HashMap<String, String> = HashMap::new();
+        // The banner and the box art of each.
+        let mut art: HashMap<String, (String, Option<String>)> = HashMap::new();
         let mut not_games: HashSet<String> = HashSet::new();
         for chunk in ids.chunks(DETAILS_CHUNK) {
             let Ok(items) = self.store_items(chunk).await else {
@@ -244,14 +245,15 @@ impl Steam {
                     .filter(|item| !item.is_game())
                     .filter_map(|item| Some(item.appid?.to_string())),
             );
-            headers.extend(items.into_iter().filter_map(|item| {
-                let header = item.assets.as_ref().and_then(|a| a.header.as_ref());
-                Some((item.appid?.to_string(), item.asset(header)?))
+            art.extend(items.into_iter().filter_map(|item| {
+                Some((item.appid?.to_string(), (item.banner()?, item.cover())))
             }));
         }
         for game in games.iter_mut() {
-            if let Some(url) = headers.remove(&game.external_id) {
-                game.image_url = Some(url);
+            if let Some((banner, cover)) = art.remove(&game.external_id) {
+                game.image_url = Some(banner);
+                // `None` where the store has no box art: the banner is shown, not a missing image.
+                game.cover_url = cover;
             }
         }
         games.retain(|game| !not_games.contains(&game.external_id));
@@ -534,18 +536,30 @@ impl StoreItem {
         }
     }
 
+    /// The wide art, which the store shows the game with.
+    pub(super) fn banner(&self) -> Option<String> {
+        self.asset(self.assets.as_ref()?.header.as_ref())
+    }
+
+    /// The box art.
+    pub(super) fn cover(&self) -> Option<String> {
+        let assets = self.assets.as_ref()?;
+        self.asset(
+            assets
+                .library_capsule_2x
+                .as_ref()
+                .or(assets.library_capsule.as_ref()),
+        )
+    }
+
     fn into_result(self) -> Option<SearchResult> {
-        let cover = self
-            .assets
-            .as_ref()
-            .and_then(|a| a.library_capsule_2x.as_ref().or(a.library_capsule.as_ref()));
         let hero = self.assets.as_ref().and_then(|a| a.library_hero.as_ref());
         let release_date = self.release_date();
         Some(SearchResult {
             provider: Provider::Steam,
             external_id: self.appid?.to_string(),
             alternative_titles: vec![],
-            cover_url: self.asset(cover),
+            cover_url: self.cover(),
             cover_explicit: false,
             hero_url: self.asset(hero),
             release_date,

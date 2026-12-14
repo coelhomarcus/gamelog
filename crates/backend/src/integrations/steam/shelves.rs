@@ -164,7 +164,7 @@ impl store::StoreItem {
             store: Store::Steam,
             id: app.to_string(),
             name: self.name.clone().filter(|name| !name.is_empty())?,
-            image_url: self.asset(self.assets.as_ref().and_then(|a| a.header.as_ref())),
+            image_url: self.banner(),
             image_explicit: self.is_explicit(),
             offer: self.offer().filter(|_| !self.is_free),
             is_free: self.is_free,

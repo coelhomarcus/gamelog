@@ -29,22 +29,31 @@ use crate::{
 /// shape of what it shows instead of cropping everything into one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shape {
-    /// Box art, used by the catalogue, VNDB and JAST Store. 3:4, like the covers of IGDB.
+    /// Box art, used by the catalogue and by every account but PlayStation. 3:4, like the
+    /// covers of IGDB.
     Portrait,
     /// PlayStation.
     Square,
-    /// The banners of the Steam library.
+    /// The banners of the Steam store.
     Wide,
     /// The wide art of JAST Store, less so than that of Steam.
     Capsule,
 }
 
 impl Shape {
+    /// The cover of an account game, as [`uroboros_shared::PlatformGame::cover`] gives it.
     pub fn of(platform: Platform) -> Self {
         match platform {
-            Platform::Steam => Self::Wide,
             Platform::Playstation => Self::Square,
-            Platform::Vndb | Platform::Jast => Self::Portrait,
+            Platform::Steam | Platform::Vndb | Platform::Jast => Self::Portrait,
+        }
+    }
+
+    /// The image of an account game in the store tab, the only place for the banners of Steam.
+    pub fn in_store(platform: Platform) -> Self {
+        match platform {
+            Platform::Steam => Self::Wide,
+            other => Self::of(other),
         }
     }
 

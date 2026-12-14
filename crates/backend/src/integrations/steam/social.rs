@@ -359,10 +359,11 @@ impl Steam {
                 .filter(|item| !item.is_game())
                 .filter_map(|item| item.appid)
                 .collect();
-            headers.extend(items.into_iter().filter_map(|item| {
-                let header = item.assets.as_ref().and_then(|a| a.header.as_ref());
-                Some((item.appid?, item.asset(header)?))
-            }));
+            headers.extend(
+                items
+                    .into_iter()
+                    .filter_map(|item| Some((item.appid?, item.banner()?))),
+            );
             kept.extend(part.into_iter().filter(|(app, _)| !not_games.contains(app)));
         }
         kept.truncate(MAX_TRENDING);

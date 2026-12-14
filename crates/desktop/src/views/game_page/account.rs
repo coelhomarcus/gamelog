@@ -109,7 +109,7 @@ pub fn render(game: &PlatformGame, window: &mut Window, cx: &mut App) -> AnyElem
 fn data_of(game: &PlatformGame, showcase: Option<&Showcase>) -> GameInput {
     GameInput {
         title: game.name.clone(),
-        cover_url: game.image_url.clone(),
+        cover_url: game.cover().map(str::to_owned),
         cover_explicit: game.image_explicit,
         hero_url: showcase.and_then(|showcase| {
             (showcase.hero_url.clone()).or_else(|| Some(showcase.screenshots.first()?.url.clone()))

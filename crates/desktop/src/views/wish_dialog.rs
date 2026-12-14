@@ -179,7 +179,7 @@ impl WishDialog {
         };
         let (shape, image_url, explicit, wished_since) = match &self.shown {
             Shown::Account(game) => (
-                Shape::of(game.platform),
+                Shape::in_store(game.platform),
                 game.image_url.as_deref(),
                 game.image_explicit,
                 game.added_at.filter(|_| game.list == AccountList::Wishlist),

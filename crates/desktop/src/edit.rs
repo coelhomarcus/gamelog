@@ -227,6 +227,7 @@ mod tests {
             name: external_id.into(),
             list: AccountList::Library,
             image_url: None,
+            cover_url: None,
             image_explicit: false,
             playtime_minutes: 0,
             last_played_at: None,

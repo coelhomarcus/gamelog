@@ -193,7 +193,7 @@ pub(super) fn activity(
             let shape = Shape::of(game.platform);
             let image = artwork(
                 &game.name,
-                game.image_url.as_deref(),
+                game.cover(),
                 game.image_explicit,
                 shape,
                 shape.row_width(),
