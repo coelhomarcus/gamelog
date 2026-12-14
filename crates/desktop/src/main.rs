@@ -36,8 +36,9 @@ use crate::{
 fn main() {
     // The installer and the updates run the app with a task of their own, which ends it here.
     let just_updated = update::startup();
+    config::adopt_legacy_folders();
     let request = Request::from_args();
-    // A GameLog is already open: it does what was asked, and this one is not needed.
+    // A Uroboros is already open: it does what was asked, and this one is not needed.
     if instance::hand_over(request) {
         return;
     }
@@ -83,7 +84,7 @@ fn main() {
                 ..TitleBar::window_options()
             };
             gpui_kit::open_window(options, cx, |window, cx| {
-                window.set_window_title("GameLog");
+                window.set_window_title("Uroboros");
                 cx.set_global(MainWindow(window.window_handle()));
                 window.on_window_should_close(cx, |window, cx| {
                     if AppState::get(cx).config.quit_on_close || !tray::is_present(cx) {

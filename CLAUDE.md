@@ -1,7 +1,8 @@
 # CLAUDE.md
 
-Personal game catalogue ("my own Backloggd"). **Single user, forever**: no accounts, no
-multi-tenancy, no social features. Do not add abstractions for users that will never exist.
+**Uroboros**: a personal game catalogue and launcher ("my own Backloggd"). **Single user,
+forever**: no accounts, no multi-tenancy, no social features. Do not add abstractions for users
+that will never exist.
 The window of friends only shows what Steam and PlayStation say friends are doing. Nothing is stored
 or sent.
 
@@ -50,7 +51,7 @@ crates/
     src/shell.rs         The window: tabs at the top, sidebar, page and the bar at the foot.
     src/sessions.rs      Play sessions, measured from the processes of the games.
     src/shortcut.rs      Windows shortcuts: those put on the desktop, and those the user chose.
-    src/instance.rs      One GameLog at a time; a later one hands over `--play <id>` and quits.
+    src/instance.rs      One Uroboros at a time; a later one hands over `--play <id>` and quits.
     src/systems.rs       The systems games are played on, and their icons.
     src/theme.rs         Palette and typography. Colours come from here, never inline.
     src/update.rs        Updates from the releases on GitHub, installed when the app closes.
@@ -108,7 +109,7 @@ and recording a finished game has to stay one click away from there and from the
 
 ## Database
 
-- A SQLite file, `%APPDATA%\GameLog\gamelog.db`, in WAL mode. Only this app opens it.
+- A SQLite file, `%APPDATA%\Uroboros\uroboros.db`, in WAL mode. Only this app opens it.
 - Migrations are embedded in the binary and run every time the app opens the file. A failed
   migration leaves the catalogue unopened, with the error on screen.
 - To change the schema, add `crates/backend/migrations/NNNN_description.sql` with the next
@@ -118,7 +119,7 @@ and recording a finished game has to stay one click away from there and from the
   fail, not wait, when a sync wrote in between. Timestamps are RFC 3339 text in UTC, so they compare
   as text.
 - Data comes and goes as backups (`GET /api/backup`, `POST /api/restore`), JSON in the shape of
-  `gamelog_shared::Backup`. That is also how the catalogue of the old server came over.
+  `uroboros_shared::Backup`. That is also how the catalogue of GameLog, its old server, came over.
 - `tests/api.rs` drives the routes against a database in memory, one per test: no setup needed.
 
 ## Integrations
@@ -168,10 +169,10 @@ Examples: `feat(desktop): add cover picker`, `fix(backend): reject finish date b
 ## Commands
 
 ```powershell
-cargo run -p gamelog-desktop         # The app, with its backend and catalogue
+cargo run -p uroboros-desktop         # The app, with its backend and catalogue
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
-cargo build --release -p gamelog-desktop   # target/release/gamelog-desktop.exe
+cargo build --release -p uroboros-desktop   # target/release/uroboros-desktop.exe
 ./packaging/package.ps1 -Installer   # target/dist/velopack, needs the vpk of .NET
 ```
 
@@ -182,23 +183,25 @@ Building needs the MSVC toolchain (Visual Studio Build Tools with the Windows SD
 - The installed app looks for the latest release of this repository when it opens and every 6
   hours, downloads it and installs it when it closes. A build run from anywhere else never updates.
 - To publish one: set `version` in the root `Cargo.toml`, run any cargo command to update
-  `Cargo.lock`, commit, and push an annotated tag `vX.Y.Z`. Its message becomes the release notes,
-  in Portuguese, since they are for the user. Only tag when the user asks.
-- The package is `GameLog.App` because uninstalling removes `%LOCALAPPDATA%\GameLog.App`, and
-  `%LOCALAPPDATA%\GameLog` already holds the covers. Never rename it: installed apps would not
-  find their updates.
+  `Cargo.lock`, commit, and push an annotated tag `vX.Y.Z`. Its message becomes the release notes.
+  **Release notes, the release title and everything else in a release are in English only.** Only
+  tag when the user asks.
+- The package is `Uroboros.App` because uninstalling removes `%LOCALAPPDATA%\Uroboros.App`, and
+  `%LOCALAPPDATA%\Uroboros` already holds the covers. Never rename it: installed apps would not
+  find their updates. The app was called GameLog; `config::adopt_legacy_folders`
+  moves its `GameLog` folders over once.
 - The `velopack` crate and the `vpk` tool (`package.ps1`, `build.yml`) have the same version.
 
 ## Configuration and secrets
 
-- In `%APPDATA%\GameLog`: `config.json` with how each game opens, the emulators, the folder of the
+- In `%APPDATA%\Uroboros`: `config.json` with how each game opens, the emulators, the folder of the
   downloads, the place of the friends window and the closed shelves; `sessions.json` with the
   sessions still running or not recorded yet; `downloads.json` with the queue of downloads;
-  `gamelog.db`, the catalogue; and `backups\`, the copies the app makes once a day and before a
+  `uroboros.db`, the catalogue; and `backups\`, the copies the app makes once a day and before a
   restore (`backup.rs`, the last 14 kept).
 - The keys of the providers, `ProviderSettings`, are one JSON in Windows Credential Manager
-  (`GameLog`, `providers`), edited in **Configurações > Integrações**, which can also import the
-  `.env` of the old server. They are never in a backup.
-- `GAMELOG_CONFIG_DIR` overrides the directory for tests, in which case the keys are read from
+  (`Uroboros`, `providers`), edited in **Configurações > Integrações**, which can also import the
+  `.env` the keys used to live in. They are never in a backup.
+- `UROBOROS_CONFIG_DIR` overrides the directory for tests, in which case the keys are read from
   `providers.json` there and Credential Manager is left alone.
 - Never commit `.env`, keys or database files.

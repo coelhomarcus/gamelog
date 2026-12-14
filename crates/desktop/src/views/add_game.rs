@@ -2,10 +2,10 @@
 
 use std::rc::Rc;
 
-use gamelog_shared::{GameInput, GameStatus, SearchResult};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{button::Button, h_flex, input::InputState, v_flex};
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{GameInput, GameStatus, SearchResult};
 
 use crate::{
     systems,
@@ -166,7 +166,7 @@ impl Render for AddGame {
 
 #[cfg(test)]
 mod tests {
-    use gamelog_shared::{GameStatus, Provider, SearchResult};
+    use uroboros_shared::{GameStatus, Provider, SearchResult};
 
     use super::found_game;
 

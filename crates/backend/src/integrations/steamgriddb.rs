@@ -1,7 +1,7 @@
 use chrono::{DateTime, Datelike};
-use gamelog_shared::{Artwork, ArtworkGame, ArtworkKind};
 use reqwest::{Client, RequestBuilder, Url};
 use serde::{Deserialize, de::DeserializeOwned};
+use uroboros_shared::{Artwork, ArtworkGame, ArtworkKind};
 
 use super::fetch_known;
 use crate::error::{Error, Result};

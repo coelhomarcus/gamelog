@@ -1,8 +1,8 @@
-//! One GameLog at a time. The first one listens on a port of this computer only; a later one,
+//! One Uroboros at a time. The first one listens on a port of this computer only; a later one,
 //! opened by a shortcut on the desktop or by hand, hands it what it was asked and quits.
 //!
 //! The port is written to a file beside the config. The first instance greets each caller, so
-//! that a port taken by another program after a crash is never mistaken for GameLog.
+//! that a port taken by another program after a crash is never mistaken for Uroboros.
 
 use std::{
     env, fs,
@@ -17,10 +17,10 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use crate::config;
 
 const FILE: &str = "instance.port";
-const GREETING: &str = "gamelog";
+const GREETING: &str = "uroboros";
 /// Passed by the shortcuts on the desktop: `--play <id of the game>`.
 pub const PLAY: &str = "--play";
-/// A GameLog that does not answer this soon is taken for gone.
+/// A Uroboros that does not answer this soon is taken for gone.
 const TIMEOUT: Duration = Duration::from_millis(800);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,7 +64,7 @@ impl Request {
     }
 }
 
-/// Hands `request` to the GameLog already running. False when there is none.
+/// Hands `request` to the Uroboros already running. False when there is none.
 pub fn hand_over(request: Request) -> bool {
     let port = config::data_dir()
         .and_then(|dir| fs::read_to_string(dir.join(FILE)).ok())

@@ -3,15 +3,15 @@
 use std::rc::Rc;
 
 use chrono::{DateTime, Local, NaiveDate, Utc};
-use gamelog_shared::{
-    FinishedEntry, Game, GameStatus, Platform, PlatformGame, Recommendation, Release, SearchResult,
-    TrendingGame,
-};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, h_flex, menu::ContextMenuExt as _, scroll::ScrollableElement as _, v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{
+    FinishedEntry, Game, GameStatus, Platform, PlatformGame, Recommendation, Release, SearchResult,
+    TrendingGame,
+};
 
 use crate::{
     config::Layout,

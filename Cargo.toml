@@ -8,8 +8,8 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
-gamelog-backend = { path = "crates/backend" }
-gamelog-shared = { path = "crates/shared" }
+uroboros-backend = { path = "crates/backend" }
+uroboros-shared = { path = "crates/shared" }
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 jiff = "1"

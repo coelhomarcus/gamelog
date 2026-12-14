@@ -6,7 +6,6 @@ use std::{
     time::Duration,
 };
 
-use gamelog_shared::Platform;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, Icon, Selectable as _, Sizable as _, TitleBar, WindowExt as _,
@@ -17,6 +16,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::Platform;
 
 use crate::{
     images,
@@ -201,7 +201,7 @@ impl Shell {
                         .text_step(theme::SECTION)
                         .font_weight(FontWeight::BOLD)
                         .text_color(color(theme::STRONG))
-                        .child("GameLog"),
+                        .child("Uroboros"),
                 )
             });
         // Without `occlude`, Windows takes the clicks as window dragging.

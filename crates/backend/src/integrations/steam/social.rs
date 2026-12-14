@@ -7,9 +7,9 @@ use std::{
 
 use chrono::DateTime;
 use futures_util::future::join_all;
-use gamelog_shared::{Friend, FriendGame, FriendOwner, Presence, TrendingGame};
 use reqwest::StatusCode;
 use serde::Deserialize;
+use uroboros_shared::{Friend, FriendGame, FriendOwner, Presence, TrendingGame};
 
 use super::{
     ASSET_BASE, DETAILS_CHUNK, Envelope, Library, NAME, Played, Recent, Steam, account::OwnedGames,

@@ -402,7 +402,7 @@ mod tests {
 
     impl Scratch {
         fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("gamelog-{name}-{}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("uroboros-{name}-{}", std::process::id()));
             std::fs::remove_dir_all(&dir).ok();
             std::fs::create_dir_all(&dir).unwrap();
             Self(dir)

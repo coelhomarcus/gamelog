@@ -1,7 +1,7 @@
 //! Text shown to the user, in Brazilian Portuguese.
 
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
-use gamelog_shared::{
+use uroboros_shared::{
     AccountList, DatePrecision, FinishedInput, GameStatus, Platform, Provider, Release,
 };
 

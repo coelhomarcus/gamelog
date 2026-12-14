@@ -3,8 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::DateTime;
-use gamelog_shared::{AccountList, Achievement, Platform, PlatformGame};
 use serde::Deserialize;
+use uroboros_shared::{AccountList, Achievement, Platform, PlatformGame};
 
 use super::{ASSET_BASE, DETAILS_CHUNK, Envelope, NAME, Steam, store::StoreItem};
 use crate::{

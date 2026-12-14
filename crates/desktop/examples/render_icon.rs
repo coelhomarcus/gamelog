@@ -1,5 +1,5 @@
 //! Renders `assets/logo.svg` into `assets/icon.ico`, at every size Windows asks for.
-//! Run it after changing the logo: `cargo run -p gamelog-desktop --example render_icon`.
+//! Run it after changing the logo: `cargo run -p uroboros-desktop --example render_icon`.
 
 use std::{fs, path::Path};
 

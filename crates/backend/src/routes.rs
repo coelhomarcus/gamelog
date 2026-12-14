@@ -12,7 +12,8 @@ use axum::{
     http::StatusCode,
     routing::{delete, get, post, put},
 };
-use gamelog_shared::{
+use serde::Deserialize;
+use uroboros_shared::{
     AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame,
     ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, DownloadLink, FinishedEntry, FinishedInput,
     FriendOwner, Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library,
@@ -20,7 +21,6 @@ use gamelog_shared::{
     Recommendation, SearchResult, Showcase, SimilarGame, StoreFile, StoreFileId, StorePrice,
     SyncReport, Translation, TranslationRequest, TrendingGame,
 };
-use serde::Deserialize;
 
 use crate::{
     config::Credentials,

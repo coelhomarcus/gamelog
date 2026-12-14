@@ -15,27 +15,27 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 # The installer names the folder of the app after this, in %LOCALAPPDATA%, and removes all of it
-# when uninstalling. `GameLog` is the folder of the covers the app already keeps there.
-$packId = 'GameLog.App'
+# when uninstalling. `Uroboros` is the folder of the covers the app already keeps there.
+$packId = 'Uroboros.App'
 $target = 'x86_64-pc-windows-msvc'
 
 Push-Location $root
 $flags = $env:RUSTFLAGS
 try {
     $metadata = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
-    $version = ($metadata.packages | Where-Object name -eq 'gamelog-desktop').version
+    $version = ($metadata.packages | Where-Object name -eq 'uroboros-desktop').version
 
     # With the C runtime inside, the app opens on a Windows that never had Visual C++ installed.
     # The target is named so that build scripts are left without the flag.
     $env:RUSTFLAGS = '-C target-feature=+crt-static'
-    cargo build --release --locked -p gamelog-desktop --target $target
+    cargo build --release --locked -p uroboros-desktop --target $target
     if ($LASTEXITCODE -ne 0) { throw 'The build failed.' }
 
     $publish = Join-Path $root 'target\dist\publish'
     if (Test-Path -LiteralPath $publish) { Remove-Item -LiteralPath $publish -Recurse -Force }
     New-Item -ItemType Directory -Path $publish | Out-Null
-    $executable = Join-Path $publish 'GameLog.exe'
-    Copy-Item "target\$target\release\gamelog-desktop.exe" $executable
+    $executable = Join-Path $publish 'Uroboros.exe'
+    Copy-Item "target\$target\release\uroboros-desktop.exe" $executable
     Write-Output "Built $executable ($version)"
 
     if ($Installer) {
@@ -49,9 +49,9 @@ try {
             '--packId', $packId
             '--packVersion', $version
             '--packDir', $publish
-            '--mainExe', 'GameLog.exe'
-            '--packTitle', 'GameLog'
-            '--packAuthors', 'GameLog'
+            '--mainExe', 'Uroboros.exe'
+            '--packTitle', 'Uroboros'
+            '--packAuthors', 'Uroboros'
             '--icon', (Join-Path $root 'crates\desktop\assets\icon.ico')
             '--channel', 'win'
             '--outputDir', $output

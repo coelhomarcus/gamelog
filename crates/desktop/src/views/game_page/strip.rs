@@ -2,9 +2,9 @@
 //! long, its achievements and when it was finished.
 
 use chrono::Local;
-use gamelog_shared::{FinishedEntry, PlatformGame};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{FinishedEntry, PlatformGame};
 
 use crate::{
     format,

@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, NaiveDate};
-use gamelog_shared::{
-    AccountList, DatePrecision, Platform, PlatformGame, Provider, Release, Screenshot,
-    SearchResult, Showcase,
-};
 use reqwest::{Client, RequestBuilder, header};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use uroboros_shared::{
+    AccountList, DatePrecision, Platform, PlatformGame, Provider, Release, Screenshot,
+    SearchResult, Showcase,
+};
 
 use super::fetch_json;
 use crate::{

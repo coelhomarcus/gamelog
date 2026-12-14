@@ -2,10 +2,10 @@
 
 use std::{cmp::Reverse, collections::HashSet};
 
-use gamelog_shared::{Game, Platform, PlatformGame};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{Game, Platform, PlatformGame};
 
 use crate::{
     format,

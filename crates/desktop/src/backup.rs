@@ -17,7 +17,7 @@ use crate::{api::Api, config};
 pub const KEPT: usize = 14;
 /// How often an open app checks whether today's copy was made.
 const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
-const PREFIX: &str = "gamelog-";
+const PREFIX: &str = "uroboros-";
 
 /// Makes the copy of the day when it is missing, and then checks again every hour, for as long as
 /// the app runs: it may stay in the tray for days.
@@ -107,10 +107,10 @@ mod tests {
 
     #[test]
     fn tells_the_daily_copy_from_the_others() {
-        assert!(is_of_day("gamelog-2026-12-14-101010.json", "2026-12-14"));
-        assert!(!is_of_day("gamelog-2026-12-13-235959.json", "2026-12-14"));
+        assert!(is_of_day("uroboros-2026-12-14-101010.json", "2026-12-14"));
+        assert!(!is_of_day("uroboros-2026-12-13-235959.json", "2026-12-14"));
         assert!(!is_of_day(
-            "gamelog-2026-12-14-101010-antes-de-restaurar.json",
+            "uroboros-2026-12-14-101010-antes-de-restaurar.json",
             "2026-12-14"
         ));
         assert!(!is_of_day("meu-backup-2026-12-14.json", "2026-12-14"));

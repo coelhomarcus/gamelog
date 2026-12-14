@@ -2,7 +2,6 @@
 
 use std::rc::Rc;
 
-use gamelog_shared::{Artwork, ArtworkGame, ArtworkKind, ArtworkSource, GameInput};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, IndexPath, WindowExt as _,
@@ -16,6 +15,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{Artwork, ArtworkGame, ArtworkKind, ArtworkSource, GameInput};
 
 use super::game_form::text_input;
 use crate::{

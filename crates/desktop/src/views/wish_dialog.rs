@@ -2,10 +2,6 @@
 //! Steam game the friends are playing. Laid out like the page of a store: the screenshots, what the game is, and what to do
 //! about it.
 
-use gamelog_shared::{
-    AccountList, AddPlatformGame, GameInput, GameStatus, Platform, PlatformGame, Provider, Reviews,
-    StorePrice,
-};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     WindowExt as _,
@@ -15,6 +11,10 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{
+    AccountList, AddPlatformGame, GameInput, GameStatus, Platform, PlatformGame, Provider, Reviews,
+    StorePrice,
+};
 
 use crate::{
     api::Subject,

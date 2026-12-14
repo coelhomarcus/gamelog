@@ -4,7 +4,6 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Datelike, Local, Utc};
-use gamelog_shared::{FinishedEntry, Game, GameStatus};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Sizable as _,
@@ -12,6 +11,7 @@ use gpui_kit::component::{
     h_flex, v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{FinishedEntry, Game, GameStatus};
 
 use crate::{
     format,

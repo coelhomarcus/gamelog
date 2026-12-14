@@ -403,7 +403,7 @@ mod tests {
 
     #[test]
     fn trims_the_disk_cache_from_the_least_used() {
-        let dir = std::env::temp_dir().join(format!("gamelog-trim-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("uroboros-trim-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let now = SystemTime::now();
         for (index, days) in [3, 1, 2, 0].into_iter().enumerate() {
@@ -432,7 +432,7 @@ mod tests {
 
     #[test]
     fn a_missing_disk_cache_is_not_an_error() {
-        let dir = std::env::temp_dir().join("gamelog-no-such-cache");
+        let dir = std::env::temp_dir().join("uroboros-no-such-cache");
         assert!(trim_disk_cache(&dir, 1).is_ok());
     }
 }

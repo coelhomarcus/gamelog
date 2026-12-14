@@ -14,10 +14,10 @@ use std::{
 
 use anyhow::{Context as _, Result};
 use chrono::{DateTime, Utc};
-use gamelog_shared::{AccountList, Platform, PlatformGame, StoreFile, StoreFileId, StoreFileKind};
 use gpui_kit::{App, Context, Window};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, watch};
+use uroboros_shared::{AccountList, Platform, PlatformGame, StoreFile, StoreFileId, StoreFileKind};
 
 use crate::{
     api::{Api, runtime},
@@ -1024,7 +1024,7 @@ mod tests {
 
     #[test]
     fn what_was_running_goes_on_when_the_app_opens() {
-        let dir = env::temp_dir().join(format!("gamelog-queue-{}", std::process::id()));
+        let dir = env::temp_dir().join(format!("uroboros-queue-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("game.zip.part"), [0; 42]).unwrap();
         let running = Download {
@@ -1058,7 +1058,7 @@ mod tests {
     #[test]
     fn opens_an_archive_and_removes_it() {
         use std::io::Write as _;
-        let dir = env::temp_dir().join(format!("gamelog-settle-{}", std::process::id()));
+        let dir = env::temp_dir().join(format!("uroboros-settle-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let archive = dir.join("Yumi 1.0.zip");
         let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());

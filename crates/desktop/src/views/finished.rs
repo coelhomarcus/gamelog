@@ -3,10 +3,10 @@
 use std::{cmp::Reverse, collections::HashMap};
 
 use chrono::Datelike as _;
-use gamelog_shared::{FinishedEntry, Game};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{FinishedEntry, Game};
 
 use crate::{
     format,

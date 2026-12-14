@@ -400,7 +400,7 @@ mod tests {
 
     #[test]
     fn finds_the_games_of_every_library() {
-        let root = std::env::temp_dir().join(format!("gamelog-steam-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("uroboros-steam-{}", std::process::id()));
         let (steam, other) = (root.join("Steam"), root.join("Other"));
         for dir in [&steam, &other] {
             fs::create_dir_all(dir.join("steamapps")).unwrap();

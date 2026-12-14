@@ -5,7 +5,7 @@
 
 use std::cmp::Reverse;
 
-use gamelog_shared::{FinishedEntry, Game, Library, Platform, PlatformGame, PlaySession};
+use uroboros_shared::{FinishedEntry, Game, Library, Platform, PlatformGame, PlaySession};
 
 #[derive(Debug, Clone)]
 pub enum Edit {
@@ -190,7 +190,7 @@ fn put_finished(library: &mut Library, entry: FinishedEntry) {
 #[cfg(test)]
 mod tests {
     use chrono::{DateTime, NaiveDate};
-    use gamelog_shared::{AccountList, FinishedInput, GameInput, GameStatus};
+    use uroboros_shared::{AccountList, FinishedInput, GameInput, GameStatus};
 
     use super::*;
 

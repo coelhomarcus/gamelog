@@ -6,7 +6,6 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
-use gamelog_shared::{FinishedEntry, Game, GameStatus};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon,
@@ -16,6 +15,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{FinishedEntry, Game, GameStatus};
 
 use crate::{
     format,

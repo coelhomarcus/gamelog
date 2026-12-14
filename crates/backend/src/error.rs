@@ -3,7 +3,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use gamelog_shared::ErrorBody;
+use uroboros_shared::ErrorBody;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 

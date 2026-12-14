@@ -14,7 +14,7 @@ const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Where Windows settings ("Startup apps") and Task Manager record that an entry is turned off.
 const APPROVED_KEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-const VALUE: &str = "GameLog";
+const VALUE: &str = "Uroboros";
 
 pub fn is_enabled() -> bool {
     if config::is_overridden() {
@@ -29,7 +29,7 @@ pub fn is_enabled() -> bool {
 
 pub fn set_enabled(enabled: bool) -> Result<()> {
     if config::is_overridden() {
-        bail!("autostart is left alone while GAMELOG_CONFIG_DIR is set");
+        bail!("autostart is left alone while UROBOROS_CONFIG_DIR is set");
     }
     let key = CURRENT_USER
         .create(RUN_KEY)

@@ -4,10 +4,10 @@ use std::{
 };
 
 use chrono::{DateTime, NaiveDate, Utc};
-use gamelog_shared::{Provider, Screenshot, SearchResult, Showcase, TimeSource, TimeToBeat};
 use reqwest::Client;
 use serde::{Deserialize, de::DeserializeOwned};
 use tokio::sync::Mutex;
+use uroboros_shared::{Provider, Screenshot, SearchResult, Showcase, TimeSource, TimeToBeat};
 
 use super::{fetch_json, seconds};
 use crate::{

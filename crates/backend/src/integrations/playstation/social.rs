@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use futures_util::future::join_all;
-use gamelog_shared::{Friend, FriendGame, Presence};
 use serde::Deserialize;
+use uroboros_shared::{Friend, FriendGame, Presence};
 
 use super::{NAME, PlayStation, SESSION_LIFETIME, Social};
 use crate::{

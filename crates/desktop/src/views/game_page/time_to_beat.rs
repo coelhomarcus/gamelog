@@ -1,6 +1,5 @@
 //! How long the game takes, as players report it.
 
-use gamelog_shared::{Game, TimeSource};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Sizable as _,
@@ -10,6 +9,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{Game, TimeSource};
 
 use crate::{
     format,

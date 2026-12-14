@@ -1,4 +1,4 @@
-//! "Destaques": the first page of the store. GameLog sells nothing: this is what the stores and the
+//! "Destaques": the first page of the store. Uroboros sells nothing: this is what the stores and the
 //! friends say about games the user does not have.
 
 use std::{cmp::Reverse, collections::HashSet};

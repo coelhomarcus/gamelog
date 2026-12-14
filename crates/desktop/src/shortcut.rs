@@ -1,4 +1,4 @@
-//! Windows shortcuts: those GameLog puts on the desktop to start a game through it, so that its
+//! Windows shortcuts: those Uroboros puts on the desktop to start a game through it, so that its
 //! session is measured, and those the user chose to start a game, read to know what they open.
 
 use std::{
@@ -181,7 +181,7 @@ mod tests {
 
     #[test]
     fn a_shortcut_opens_what_it_was_made_for() {
-        let dir = std::env::temp_dir().join(format!("gamelog-lnk-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("uroboros-lnk-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let program = std::env::current_exe().unwrap();
         let path = dir.join("Game.lnk");
@@ -202,7 +202,7 @@ mod tests {
 
     #[test]
     fn writes_an_icon_windows_reads() {
-        let dir = std::env::temp_dir().join(format!("gamelog-icon-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("uroboros-icon-{}", std::process::id()));
         let path = dir.join("cover.ico");
         let cover = DynamicImage::ImageRgba8(RgbaImage::new(300, 450));
         write_icon(&cover, &path).unwrap();

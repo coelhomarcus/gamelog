@@ -1,8 +1,8 @@
 //! iiDB, the game database of iiSU. <https://iisu.network/wiki/iidb-developers/introduction>
 
-use gamelog_shared::{Artwork, ArtworkGame, ArtworkKind};
 use reqwest::{Client, RequestBuilder};
 use serde::{Deserialize, de::DeserializeOwned};
+use uroboros_shared::{Artwork, ArtworkGame, ArtworkKind};
 
 use super::fetch_json;
 use crate::error::{Error, Result};

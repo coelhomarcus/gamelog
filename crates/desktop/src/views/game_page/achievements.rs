@@ -1,6 +1,5 @@
 //! Steam achievements and PlayStation trophies of the game.
 
-use gamelog_shared::{Achievement, AchievementSet, Platform, TrophyGrade};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, Sizable as _,
@@ -10,6 +9,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{Achievement, AchievementSet, Platform, TrophyGrade};
 
 use crate::{
     format,

@@ -1,9 +1,9 @@
 use std::{collections::HashMap, time::Instant};
 
-use gamelog_shared::StorePrice;
 use reqwest::Client;
 use serde::Deserialize;
 use tokio::sync::Mutex;
+use uroboros_shared::StorePrice;
 
 use crate::config::SteamCredentials;
 

@@ -1,9 +1,9 @@
 //! The screenshots of a game: one large, and all of them in a strip to choose from.
 
-use gamelog_shared::Screenshot;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::Screenshot;
 
 use crate::{
     api::Subject,

@@ -4,9 +4,6 @@
 use std::{cmp::Reverse, collections::HashSet};
 
 use chrono::NaiveDate;
-use gamelog_shared::{
-    AccountList, Game, GameStatus, Library, Platform, PlatformGame, Release, StorePrice,
-};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, Sizable as _,
@@ -14,6 +11,9 @@ use gpui_kit::component::{
     h_flex, v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{
+    AccountList, Game, GameStatus, Library, Platform, PlatformGame, Release, StorePrice,
+};
 
 use crate::{
     format,
@@ -404,7 +404,7 @@ impl Render for WishlistView {
 #[cfg(test)]
 mod tests {
     use chrono::DateTime;
-    use gamelog_shared::{
+    use uroboros_shared::{
         AccountList, Game, GameInput, GameStatus, Library, Platform, PlatformGame,
     };
 

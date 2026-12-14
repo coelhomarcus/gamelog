@@ -10,15 +10,15 @@ use std::{
 use anyhow::Context as _;
 
 use chrono::{DateTime, Local, Utc};
-use gamelog_backend::{Backend, config::ProviderSettings};
-use gamelog_shared::{
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext as _, Context, Entity, Global, SharedString, Task, Window,
+};
+use uroboros_backend::{Backend, config::ProviderSettings};
+use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, AddPlatformGame, ArtworkKind,
     ArtworkSource, FinishedEntry, FriendOwner, Game, GameStatus, HidePlatformGame,
     IntegrationStatus, Library, Platform, PlatformGame, PlaySession, Recommendation, Showcase,
     StorePrice, TranslationRequest, TrendingGame,
-};
-use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, Global, SharedString, Task, Window,
 };
 
 use crate::{
@@ -162,7 +162,7 @@ pub struct AppState {
     /// The games running now and the sessions the server has not taken yet.
     pub journal: Journal,
     pub downloads: Downloads,
-    /// Processes GameLog started, by game, so that games with no folder to watch are found too.
+    /// Processes Uroboros started, by game, so that games with no folder to watch are found too.
     launched: Vec<(i64, u32)>,
     sending_sessions: bool,
     /// A game to start once the library and the Steam games are read, for a shortcut that opened
@@ -814,7 +814,7 @@ impl AppState {
                 Some(path) if launcher::is_shortcut(path) => {
                     watch.shortcuts.push((game.id, path.clone()));
                 }
-                // The file of an emulator: only what GameLog starts for it.
+                // The file of an emulator: only what Uroboros starts for it.
                 Some(_) => {}
                 None => {
                     if let Some(installed) = self.installed_of(game.id) {
@@ -908,7 +908,7 @@ impl AppState {
         }
     }
 
-    /// Remembers a process GameLog started for a game.
+    /// Remembers a process Uroboros started for a game.
     pub fn launched(&mut self, game_id: i64, pid: u32) {
         self.launched.push((game_id, pid));
     }
@@ -1442,14 +1442,14 @@ pub fn play(game_id: i64, window: &mut Window, cx: &mut App) {
         .detach();
 }
 
-/// The game takes the screen, when the user asked GameLog to step aside for it.
+/// The game takes the screen, when the user asked Uroboros to step aside for it.
 fn leave_screen(launch: &Launch, window: &mut Window) {
     if launch.minimize {
         window.minimize_window();
     }
 }
 
-/// Puts on the desktop a shortcut that starts the game through GameLog, so that its sessions are
+/// Puts on the desktop a shortcut that starts the game through Uroboros, so that its sessions are
 /// measured. Its icon is the one the user chose or, without one, the first of SteamGridDB or the
 /// cover.
 pub fn put_on_desktop(game_id: i64, window: &mut Window, cx: &mut App) {
@@ -1475,7 +1475,7 @@ pub fn put_on_desktop(game_id: i64, window: &mut Window, cx: &mut App) {
                         path: desktop.join(format!("{}.lnk", shortcut::file_name(&title))),
                         program,
                         arguments: format!("{} {game_id}", instance::PLAY),
-                        description: format!("Jogar {title} pelo GameLog"),
+                        description: format!("Jogar {title} pelo Uroboros"),
                         icon,
                     })
                 })
@@ -1503,7 +1503,7 @@ pub fn put_on_desktop(game_id: i64, window: &mut Window, cx: &mut App) {
         .detach();
 }
 
-/// The icon file of a game's shortcut. `None` leaves it with the icon of GameLog.
+/// The icon file of a game's shortcut. `None` leaves it with the icon of Uroboros.
 async fn make_icon(
     (game_id, title, cover, steam_app_id): (i64, String, Option<String>, Option<i64>),
     source: Option<IconSource>,

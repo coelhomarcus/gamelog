@@ -6,11 +6,14 @@
 
 use std::{future::Future, sync::OnceLock};
 
-use gamelog_backend::{
+use reqwest::Url;
+use serde::{Serialize, de::DeserializeOwned};
+use tokio::{runtime::Runtime, task::JoinHandle};
+use uroboros_backend::{
     Backend,
     http::{Method, Request, StatusCode, header},
 };
-use gamelog_shared::{
+use uroboros_shared::{
     AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame,
     ArtworkKind, ArtworkSource, DownloadLink, ErrorBody, FinishedEntry, FinishedInput, FriendOwner,
     Game, GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport,
@@ -18,9 +21,6 @@ use gamelog_shared::{
     Showcase, StoreFile, StoreFileId, StorePrice, SyncReport, Translation, TranslationRequest,
     TrendingGame,
 };
-use reqwest::Url;
-use serde::{Serialize, de::DeserializeOwned};
-use tokio::{runtime::Runtime, task::JoinHandle};
 
 pub type ApiResult<T> = Result<T, ApiError>;
 
@@ -305,7 +305,7 @@ impl Api {
 
     fn request(&self, method: Method, path: &str) -> ApiResult<Call> {
         // Only the path and the query reach the routes; the host is a placeholder.
-        let url = Url::parse("http://gamelog.invalid/api/")
+        let url = Url::parse("http://uroboros.invalid/api/")
             .and_then(|base| base.join(path))
             .map_err(|e| ApiError::Other(e.to_string()))?;
         Ok(Call {

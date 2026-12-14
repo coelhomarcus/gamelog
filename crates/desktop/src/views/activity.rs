@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, Local, NaiveDate, Utc};
-use gamelog_shared::{FinishedEntry, Library};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon,
@@ -11,6 +10,7 @@ use gpui_kit::component::{
     h_flex, v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{FinishedEntry, Library};
 
 use crate::{
     format,
@@ -367,7 +367,7 @@ fn line(key: (NaiveDate, usize), event: Event, cx: &mut App) -> Option<AnyElemen
 #[cfg(test)]
 mod tests {
     use chrono::{DateTime, NaiveDate, Utc};
-    use gamelog_shared::{
+    use uroboros_shared::{
         FinishedEntry, FinishedInput, Game, GameInput, Library, PlaySession, PlaySessionInput,
     };
 

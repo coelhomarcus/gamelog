@@ -1,6 +1,6 @@
 //! Puts together the pictures and the description of a game from the stores that know it.
 
-use gamelog_shared::{AccountList, GameInput, Platform, PlatformGame, Provider, Showcase};
+use uroboros_shared::{AccountList, GameInput, Platform, PlatformGame, Provider, Showcase};
 
 use crate::{
     error::Result,

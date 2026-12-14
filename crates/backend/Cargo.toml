@@ -1,5 +1,5 @@
 [package]
-name = "gamelog-backend"
+name = "uroboros-backend"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -8,7 +8,7 @@ publish.workspace = true
 anyhow.workspace = true
 # The routes are served in memory to the desktop, never on a socket.
 axum = { version = "0.8", default-features = false, features = ["json", "query"] }
-gamelog-shared.workspace = true
+uroboros-shared.workspace = true
 chrono.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 reqwest.workspace = true

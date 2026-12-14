@@ -2,11 +2,11 @@
 
 use std::{sync::Arc, time::Duration};
 
-use gamelog_shared::{AccountList, Platform, SyncReport};
 use tokio::{
     sync::Mutex,
     time::{MissedTickBehavior, interval},
 };
+use uroboros_shared::{AccountList, Platform, SyncReport};
 
 use crate::{error::Result, integrations::AccountGames, matching, routes::AppState};
 

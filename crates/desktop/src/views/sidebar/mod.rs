@@ -5,7 +5,6 @@ mod library;
 use std::cmp::Reverse;
 
 use chrono::{Datelike as _, NaiveDate};
-use gamelog_shared::Platform;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, Icon,
@@ -15,6 +14,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::Platform;
 
 use self::library::LibrarySidebar;
 use crate::{

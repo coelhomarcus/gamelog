@@ -4,11 +4,13 @@
 use std::{collections::BTreeMap, env, fs, path::PathBuf};
 
 use anyhow::{Context, Result, bail};
-use gamelog_backend::config::ProviderSettings;
 use serde::{Deserialize, Deserializer, Serialize};
+use uroboros_backend::config::ProviderSettings;
 
-const APP_DIR: &str = "GameLog";
-const CONFIG_DIR_VAR: &str = "GAMELOG_CONFIG_DIR";
+const APP_DIR: &str = "Uroboros";
+/// The folder of the app when it was called GameLog, taken over the first time it opens.
+const LEGACY_DIR: &str = "GameLog";
+const CONFIG_DIR_VAR: &str = "UROBOROS_CONFIG_DIR";
 /// Where tests keep the settings of the integrations, in the folder they chose.
 const PROVIDERS_FILE: &str = "providers.json";
 /// The most a Windows credential holds.
@@ -45,7 +47,7 @@ pub struct Launch {
     pub folder: Option<PathBuf>,
     /// Windows asks before it starts, every time.
     pub as_admin: bool,
-    /// GameLog leaves the screen to the game.
+    /// Uroboros leaves the screen to the game.
     pub minimize: bool,
     /// What the shortcut on the desktop shows. `None`: the first icon of SteamGridDB, or the cover.
     pub icon: Option<IconSource>,
@@ -166,7 +168,7 @@ pub fn save_providers(settings: &ProviderSettings) -> Result<()> {
 
 /// The catalogue: games, playthroughs, accounts and sessions.
 pub fn database_path() -> Result<PathBuf> {
-    Ok(config_dir()?.join("gamelog.db"))
+    Ok(config_dir()?.join("uroboros.db"))
 }
 
 /// The copies of the catalogue the app makes by itself.
@@ -200,6 +202,24 @@ pub fn is_overridden() -> bool {
 /// Where the app keeps its own files, beside the config.
 pub fn data_dir() -> Option<PathBuf> {
     config_dir().ok()
+}
+
+/// Brings over what the app kept as GameLog: how each game opens, the emulators, the sessions not
+/// recorded yet and the queue of downloads, beside the covers and icons. Only while the new folders
+/// do not exist, so it happens once; whatever cannot be moved stays, and the app starts without it.
+pub fn adopt_legacy_folders() {
+    if is_overridden() {
+        return;
+    }
+    for var in ["APPDATA", "LOCALAPPDATA"] {
+        let Some(base) = env::var_os(var).map(PathBuf::from) else {
+            continue;
+        };
+        let (old, new) = (base.join(LEGACY_DIR), base.join(APP_DIR));
+        if old.is_dir() && !new.exists() {
+            fs::rename(&old, &new).ok();
+        }
+    }
 }
 
 fn config_dir() -> Result<PathBuf> {

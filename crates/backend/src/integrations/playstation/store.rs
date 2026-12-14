@@ -1,11 +1,11 @@
 //! The PlayStation Store: the wishlist and the pictures of a game.
 
 use futures_util::future::join_all;
-use gamelog_shared::{AccountList, Platform, PlatformGame, Screenshot, Showcase};
 use reqwest::header;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
+use uroboros_shared::{AccountList, Platform, PlatformGame, Screenshot, Showcase};
 
 use super::{NAME, PlayStation};
 use crate::{

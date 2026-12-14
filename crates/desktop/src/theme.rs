@@ -5,9 +5,9 @@
 
 use std::borrow::Cow;
 
-use gamelog_shared::GameStatus;
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{App, Hsla, Pixels, Styled, px, rgb, rgba};
+use uroboros_shared::GameStatus;
 
 pub const BACKGROUND: u32 = 0x060305;
 /// The bar at the left, barely apart from the page.

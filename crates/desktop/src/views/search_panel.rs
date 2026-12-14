@@ -2,7 +2,6 @@
 
 use std::{rc::Rc, time::Duration};
 
-use gamelog_shared::{Provider, SearchResult};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, WindowExt as _,
@@ -14,6 +13,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{Provider, SearchResult};
 
 use crate::{
     api::ApiError,

@@ -3,9 +3,9 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
-use gamelog_shared::{Achievement, PlatformGame, TrophyGrade};
 use reqwest::header;
 use serde::Deserialize;
+use uroboros_shared::{Achievement, PlatformGame, TrophyGrade};
 
 use super::{NAME, PlayStation};
 use crate::{

@@ -15,15 +15,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gamelog_shared::{
+use reqwest::{Client, RequestBuilder, Response, StatusCode, redirect};
+use serde::de::DeserializeOwned;
+use tokio::sync::Mutex;
+use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, AchievementSet, Artwork,
     ArtworkGame, ArtworkKind, ArtworkSource, DownloadLink, FriendOwner, FriendsProblem,
     IntegrationStatus, Platform, PlatformGame, Provider, SearchResult, Showcase, StoreFile,
     StoreFileId, StorePrice, TimeToBeat, TrendingGame,
 };
-use reqwest::{Client, RequestBuilder, Response, StatusCode, redirect};
-use serde::de::DeserializeOwned;
-use tokio::sync::Mutex;
 
 use crate::{
     config::Credentials,
@@ -170,7 +170,7 @@ impl Integrations {
         let builder = || {
             Client::builder()
                 .timeout(Duration::from_secs(20))
-                .user_agent(concat!("gamelog/", env!("CARGO_PKG_VERSION")))
+                .user_agent(concat!("uroboros/", env!("CARGO_PKG_VERSION")))
         };
         let http = builder().build().map_err(|e| Error::http("HTTP", e))?;
         // The PSN sign-in answers with a redirect to an app URL that must be read, not followed.

@@ -3,7 +3,6 @@
 
 use std::{collections::HashSet, path::PathBuf};
 
-use gamelog_shared::{PlatformGame, StoreFile, StoreFileId, StoreFileKind};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, WindowExt as _,
@@ -14,6 +13,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{PlatformGame, StoreFile, StoreFileId, StoreFileKind};
 
 use crate::{
     api::runtime,

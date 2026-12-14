@@ -2,7 +2,6 @@
 
 use std::path::Path;
 
-use gamelog_shared::{FinishedEntry, Game, GameStatus, PlatformGame, Reviews, StorePrice};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, WindowExt as _,
@@ -13,6 +12,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{FinishedEntry, Game, GameStatus, PlatformGame, Reviews, StorePrice};
 
 use crate::{
     api::Subject,

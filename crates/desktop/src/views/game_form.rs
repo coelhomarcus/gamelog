@@ -3,7 +3,6 @@
 use std::rc::Rc;
 
 use chrono::{Datelike, Local, NaiveDate};
-use gamelog_shared::{FinishedInput, GameInput, GameStatus};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, Sizable as _, WindowExt as _,
@@ -13,6 +12,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{FinishedInput, GameInput, GameStatus};
 
 use crate::{
     edit::Edit,

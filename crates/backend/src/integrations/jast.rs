@@ -3,13 +3,13 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use gamelog_shared::{
-    AccountList, DownloadLink, Platform, PlatformGame, StoreFile, StoreFileId, StoreFileKind,
-};
 use reqwest::{Client, RequestBuilder, StatusCode};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
+use uroboros_shared::{
+    AccountList, DownloadLink, Platform, PlatformGame, StoreFile, StoreFileId, StoreFileKind,
+};
 
 use super::read_known;
 use crate::{

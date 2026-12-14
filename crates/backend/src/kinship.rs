@@ -5,7 +5,7 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
-use gamelog_shared::{Game, GameStatus, Kinship, Recommendation, SearchResult, SimilarGame};
+use uroboros_shared::{Game, GameStatus, Kinship, Recommendation, SearchResult, SimilarGame};
 
 use crate::{
     error::Result,

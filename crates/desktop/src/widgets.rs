@@ -2,7 +2,6 @@
 
 use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
 
-use gamelog_shared::{GameInput, GameStatus, Platform};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, Icon, WindowExt as _,
@@ -15,6 +14,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{GameInput, GameStatus, Platform};
 
 use crate::{
     config::Layout,

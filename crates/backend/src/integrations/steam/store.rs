@@ -6,11 +6,11 @@ use std::{
 };
 
 use chrono::{DateTime, NaiveDate};
-use gamelog_shared::{
-    AccountList, PlatformGame, Provider, Reviews, Screenshot, SearchResult, Showcase, StorePrice,
-};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use uroboros_shared::{
+    AccountList, PlatformGame, Provider, Reviews, Screenshot, SearchResult, Showcase, StorePrice,
+};
 
 use super::{ASSET_BASE, DETAILS_CHUNK, Envelope, NAME, Steam};
 use crate::{error::Result, integrations::fetch_json};
@@ -417,8 +417,8 @@ impl StoreItem {
 
     /// When the game comes out, no more precise than the store shows it. A game not out yet keeps
     /// only the part of its date the store displays; one shown as "coming soon" has none.
-    pub(super) fn release(&self) -> Option<gamelog_shared::Release> {
-        use gamelog_shared::{DatePrecision, Release};
+    pub(super) fn release(&self) -> Option<uroboros_shared::Release> {
+        use uroboros_shared::{DatePrecision, Release};
         let release = self.release.as_ref()?;
         if !release.is_coming_soon {
             return self.release_date().map(Release::on);

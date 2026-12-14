@@ -27,7 +27,9 @@ mod tests {
 
     #[test]
     fn measures_the_disk_of_a_folder_not_made_yet() {
-        let folder = std::env::temp_dir().join("gamelog-never-made").join("game");
+        let folder = std::env::temp_dir()
+            .join("uroboros-never-made")
+            .join("game");
         assert!(free_space(&folder).is_some_and(|free| free > 0));
     }
 }

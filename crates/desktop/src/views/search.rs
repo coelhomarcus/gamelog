@@ -1,6 +1,5 @@
 //! Results of the search bar: games already in the catalogue first, then new ones to add.
 
-use gamelog_shared::{GameInput, GameStatus};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::Button,
@@ -9,6 +8,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{GameInput, GameStatus};
 
 use crate::{
     format,

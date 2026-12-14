@@ -2,7 +2,6 @@
 //! one, so it can stay beside a game or on another screen.
 
 use chrono::Utc;
-use gamelog_shared::{AccountProfile, Friend, FriendsProblem, Platform, Presence};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, Sizable as _, TitleBar,
@@ -12,6 +11,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{AccountProfile, Friend, FriendsProblem, Platform, Presence};
 
 use crate::{
     format,
@@ -637,7 +637,7 @@ pub fn owners(app_id: Option<i64>, cx: &mut App) -> Option<Div> {
 }
 #[cfg(test)]
 mod tests {
-    use gamelog_shared::{Friend, FriendGame, Platform, Presence};
+    use uroboros_shared::{Friend, FriendGame, Platform, Presence};
 
     use super::{Group, members};
 

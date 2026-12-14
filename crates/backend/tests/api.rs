@@ -6,7 +6,9 @@ use axum::{
     body::Body,
     http::{Method, Request, StatusCode, header},
 };
-use gamelog_backend::{
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use uroboros_backend::{
     Backend,
     config::{
         Credentials, IgdbCredentials, JastAccount, PlayStationCredentials, ProviderSettings,
@@ -17,15 +19,13 @@ use gamelog_backend::{
     routes::{AppState, Providers},
     sync,
 };
-use gamelog_shared::{
+use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, Artwork, ArtworkGame, Backup,
     DatePrecision, DownloadLink, FinishedEntry, FriendOwner, FriendsProblem, Game, GameStatus,
     IntegrationStatus, Kinship, Library, MatchReport, Platform, PlatformGame, PlaySession,
     Presence, Recommendation, SearchResult, Showcase, SimilarGame, StoreFile, StoreFileKind,
     StorePrice, SyncReport, TimeSource, TimeToBeat, Translation, TrendingGame, TrophyGrade,
 };
-use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
     matchers::{
@@ -1958,7 +1958,7 @@ async fn rejects_a_broken_backup_and_keeps_the_catalogue() {
     let mut orphan_session = backup.clone();
     orphan_session.play_sessions.push(PlaySession {
         id: 1,
-        data: gamelog_shared::PlaySessionInput {
+        data: uroboros_shared::PlaySessionInput {
             game_id: 999_999,
             started_at: "2026-12-01T10:00:00Z".parse().unwrap(),
             ended_at: "2026-12-01T11:00:00Z".parse().unwrap(),

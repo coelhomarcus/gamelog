@@ -10,10 +10,10 @@ use std::{
 };
 
 use chrono::{DateTime, Utc};
-use gamelog_shared::{Platform, PlatformGame};
 use reqwest::{Client, Url, header};
 use serde::Deserialize;
 use tokio::sync::Mutex;
+use uroboros_shared::{Platform, PlatformGame};
 
 use super::{AccountGames, Profile, fetch_json};
 use crate::{

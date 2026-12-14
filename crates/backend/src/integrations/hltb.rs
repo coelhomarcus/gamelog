@@ -5,11 +5,11 @@
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
-use gamelog_shared::{TimeSource, TimeToBeat};
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
+use uroboros_shared::{TimeSource, TimeToBeat};
 
 use super::seconds;
 use crate::error::{Error, Result};

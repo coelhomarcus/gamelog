@@ -3,10 +3,10 @@
 use std::collections::HashSet;
 
 use chrono::{Local, NaiveDate};
-use gamelog_shared::Release;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::v_flex;
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::Release;
 
 use crate::{
     format,
@@ -122,7 +122,7 @@ impl Render for UpcomingView {
 #[cfg(test)]
 mod tests {
     use chrono::DateTime;
-    use gamelog_shared::{
+    use uroboros_shared::{
         AccountList, DatePrecision, Game, GameInput, GameStatus, Library, Platform, PlatformGame,
         Release,
     };

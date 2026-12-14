@@ -7,7 +7,6 @@ use std::{
 };
 
 use chrono::Utc;
-use gamelog_shared::{AddPlatformGame, GameStatus, Platform, StoreFileKind};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, Sizable as _,
@@ -17,6 +16,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{AddPlatformGame, GameStatus, Platform, StoreFileKind};
 
 use crate::{
     api::runtime,

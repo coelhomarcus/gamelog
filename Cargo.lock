@@ -2145,67 +2145,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gamelog-backend"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "chrono",
- "futures-util",
- "gamelog-shared",
- "reqwest",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "sqlx",
- "thiserror 2.0.21",
- "tokio",
- "tower",
- "tracing",
- "wiremock",
-]
-
-[[package]]
-name = "gamelog-desktop"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chrono",
- "encoding_rs",
- "gamelog-backend",
- "gamelog-shared",
- "gpui-kit",
- "image",
- "jiff 1.1.1",
- "keyring",
- "raw-window-handle",
- "reqwest",
- "resvg",
- "serde",
- "serde_json",
- "sysinfo",
- "thiserror 2.0.21",
- "tokio",
- "tray-icon",
- "velopack",
- "windows 0.62.2",
- "windows-registry 0.6.1",
- "windows-sys 0.61.2",
- "winresource",
- "wiremock",
- "zip 9.9.0",
-]
-
-[[package]]
-name = "gamelog-shared"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7971,6 +7910,67 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
+]
+
+[[package]]
+name = "uroboros-backend"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "chrono",
+ "futures-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tracing",
+ "uroboros-shared",
+ "wiremock",
+]
+
+[[package]]
+name = "uroboros-desktop"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "encoding_rs",
+ "gpui-kit",
+ "image",
+ "jiff 1.1.1",
+ "keyring",
+ "raw-window-handle",
+ "reqwest",
+ "resvg",
+ "serde",
+ "serde_json",
+ "sysinfo",
+ "thiserror 2.0.21",
+ "tokio",
+ "tray-icon",
+ "uroboros-backend",
+ "uroboros-shared",
+ "velopack",
+ "windows 0.62.2",
+ "windows-registry 0.6.1",
+ "windows-sys 0.61.2",
+ "winresource",
+ "wiremock",
+ "zip 9.9.0",
+]
+
+[[package]]
+name = "uroboros-shared"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

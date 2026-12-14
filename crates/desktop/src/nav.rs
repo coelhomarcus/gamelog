@@ -1,7 +1,7 @@
 //! Where the user is: the pages, the tabs at the top of the window that group them, and the way
 //! back through them.
 
-use gamelog_shared::{Game, GameStatus, Platform};
+use uroboros_shared::{Game, GameStatus, Platform};
 
 use crate::format;
 

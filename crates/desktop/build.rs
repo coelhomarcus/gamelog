@@ -8,8 +8,8 @@ fn main() {
     // GPUI uses the icon with resource id 1 for its windows.
     winresource::WindowsResource::new()
         .set_icon_with_id("assets/icon.ico", "1")
-        .set("ProductName", "GameLog")
-        .set("FileDescription", "GameLog")
+        .set("ProductName", "Uroboros")
+        .set("FileDescription", "Uroboros")
         .compile()
         .expect("the Windows SDK resource compiler is available");
 }

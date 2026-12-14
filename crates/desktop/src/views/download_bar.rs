@@ -1,7 +1,6 @@
 //! The bar at the foot of the window, on every screen: add a game, how the downloads are going and
 //! the friends. A click in the middle opens the page of the downloads.
 
-use gamelog_shared::GameStatus;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, Sizable as _,
@@ -10,6 +9,7 @@ use gpui_kit::component::{
     progress::Progress,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::GameStatus;
 
 use crate::{
     downloads::{Downloads, Stage},

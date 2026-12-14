@@ -1,9 +1,9 @@
 //! How long the games of the catalogue run on this computer.
 //!
 //! Every few seconds the processes of the computer are compared with what each game runs from: the
-//! folder Steam installed it in, the program the user chose for it, and the processes GameLog
+//! folder Steam installed it in, the program the user chose for it, and the processes Uroboros
 //! started, with those they start in turn. A game with a process running is being played; once
-//! none is left, the session goes to the server. A game started outside GameLog, from Steam itself
+//! none is left, the session goes to the server. A game started outside Uroboros, from Steam itself
 //! or from a shortcut, is measured the same way, since only its processes count.
 //!
 //! What is running and what the server has not taken yet is kept in a file, so that closing the
@@ -19,9 +19,9 @@ use std::{
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use gamelog_shared::PlaySessionInput;
 use serde::{Deserialize, Serialize};
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+use uroboros_shared::PlaySessionInput;
 
 use crate::{config, launcher, shortcut};
 
@@ -106,7 +106,7 @@ pub struct Watch {
     pub dirs: Vec<(i64, PathBuf)>,
     /// These programs, wherever they are, for a folder other programs share.
     pub programs: Vec<(i64, PathBuf)>,
-    /// Processes GameLog started, and those they started.
+    /// Processes Uroboros started, and those they started.
     pub pids: Vec<(i64, u32)>,
     /// Shortcuts the user chose, watched as the programs they open.
     pub shortcuts: Vec<(i64, PathBuf)>,
@@ -305,7 +305,7 @@ mod tests {
                     r"D:\SteamLibrary\steamapps\common\Hades 2\Hades2.exe",
                 ),
                 process(3, None, r"C:\Jogos\Max Payne\MaxPayne.EXE"),
-                // The emulator GameLog started quit, leaving the game it opened.
+                // The emulator Uroboros started quit, leaving the game it opened.
                 process(500, Some(400), r"C:\Emuladores\pcsx2\pcsx2-qt.exe"),
             ],
         );

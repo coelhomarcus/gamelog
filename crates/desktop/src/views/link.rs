@@ -3,9 +3,6 @@
 
 use std::{cmp::Reverse, collections::HashSet};
 
-use gamelog_shared::{
-    AccountList, FinishedEntry, Game, GameInput, LinkPlatformGame, Platform, PlatformGame,
-};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, WindowExt as _,
@@ -17,6 +14,9 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{
+    AccountList, FinishedEntry, Game, GameInput, LinkPlatformGame, Platform, PlatformGame,
+};
 
 use crate::{
     format,

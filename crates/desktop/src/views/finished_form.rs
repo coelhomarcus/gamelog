@@ -1,15 +1,15 @@
 //! Dialog to record or edit a finished playthrough.
 
 use chrono::Local;
-use gamelog_shared::{
-    AddPlatformGame, FinishedEntry, FinishedInput, LinkPlatformGame, Platform, PlatformGame,
-};
 use gpui_kit::component::{
     WindowExt as _, h_flex,
     input::{Textarea, TextareaState},
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{
+    AddPlatformGame, FinishedEntry, FinishedInput, LinkPlatformGame, Platform, PlatformGame,
+};
 
 use crate::{
     edit::Edit,

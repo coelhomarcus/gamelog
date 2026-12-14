@@ -1,13 +1,13 @@
 //! The time the game ran on this computer, session by session.
 
 use chrono::{DateTime, Local, Utc};
-use gamelog_shared::PlaySession;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::PlaySession;
 
 use crate::{
     edit::Edit,
@@ -57,7 +57,7 @@ pub(super) fn sessions(game_id: i64, cx: &App) -> Option<impl IntoElement + use<
             .children(now)
             .children(sessions.into_iter().take(SHOWN).map(session))
             .child(div().text_xs().text_color(color(theme::MUTED)).child(
-                "Medido enquanto o jogo roda neste computador, aberto pelo GameLog ou não.",
+                "Medido enquanto o jogo roda neste computador, aberto pelo Uroboros ou não.",
             )),
     )
 }

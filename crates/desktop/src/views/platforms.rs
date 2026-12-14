@@ -3,7 +3,6 @@
 
 use std::rc::Rc;
 
-use gamelog_shared::{AccountList, AddPlatformGame, GameStatus, Platform, PlatformGame};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, Icon, Sizable as _,
@@ -14,6 +13,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{AccountList, AddPlatformGame, GameStatus, Platform, PlatformGame};
 
 use crate::{
     config::Layout,
@@ -349,7 +349,7 @@ fn expired_notice() -> impl IntoElement {
     const STEPS: [&str; 3] = [
         "1. Entre na sua conta em playstation.com, no navegador.",
         "2. Abra a página do npsso e copie o valor. Ele vale como uma senha.",
-        "3. No Dokploy, troque o PSN_NPSSO por ele e faça o deploy.",
+        "3. Em Configurações > Integrações, cole no campo NPSSO da PlayStation e salve.",
     ];
     panel()
         .border_color(color(theme::GOLD).opacity(0.5))

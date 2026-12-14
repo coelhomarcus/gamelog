@@ -48,7 +48,7 @@ jobs:
         id: version
         run: |
           version=$(cargo metadata --no-deps --format-version 1 \
-            | jq -r '.packages[] | select(.name == "gamelog-desktop").version')
+            | jq -r '.packages[] | select(.name == "uroboros-desktop").version')
           if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
             echo "::error::The tag $GITHUB_REF_NAME does not match the version $version in Cargo.toml."
             exit 1
@@ -144,7 +144,7 @@ jobs:
         run: ./packaging/test-installer.ps1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: gamelog-${{ needs.version.outputs.version }}
+          name: uroboros-${{ needs.version.outputs.version }}
           path: |
             ${{ env.DEV_DRIVE_WORKSPACE }}/target/dist/velopack/
             ${{ env.DEV_DRIVE_WORKSPACE }}/target/dist/notes.md
@@ -164,7 +164,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: gamelog-${{ needs.version.outputs.version }}
+          name: uroboros-${{ needs.version.outputs.version }}
           path: dist
       - name: Install vpk
         run: |
@@ -176,7 +176,7 @@ jobs:
         run: |
           vpk upload github --outputDir dist/velopack --channel win \
             --repoUrl "https://github.com/$GITHUB_REPOSITORY" --token "$GH_TOKEN" \
-            --tag "$GITHUB_REF_NAME" --releaseName "GameLog $VERSION"
+            --tag "$GITHUB_REF_NAME" --releaseName "Uroboros $VERSION"
       - name: Publish it with its notes and checksums
         run: |
           (cd dist/velopack && sha256sum -- *-Setup.exe *-Portable.zip *"-$VERSION-"*.nupkg) > SHA256SUMS

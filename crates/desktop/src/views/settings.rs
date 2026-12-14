@@ -7,8 +7,6 @@ use std::{
 
 use anyhow::{Context as _, Result, bail};
 use chrono::Local;
-use gamelog_backend::config::ProviderSettings;
-use gamelog_shared::{BACKUP_VERSION, Backup, IntegrationStatus, PlatformGame};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, Icon, Sizable as _, WindowExt as _,
@@ -22,6 +20,8 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_backend::config::ProviderSettings;
+use uroboros_shared::{BACKUP_VERSION, Backup, IntegrationStatus, PlatformGame};
 
 use crate::{
     api::{Api, ApiError, runtime},
@@ -334,7 +334,7 @@ impl SettingsView {
         let Some(api) = AppState::get(cx).api() else {
             return notify_error("O catálogo ainda não abriu.", window, cx);
         };
-        let name = format!("gamelog-backup-{}.json", Local::now().format("%Y-%m-%d"));
+        let name = format!("uroboros-backup-{}.json", Local::now().format("%Y-%m-%d"));
         let path = cx.prompt_for_new_path(&documents(), Some(&name));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(path))) = path.await else {
@@ -408,7 +408,7 @@ impl SettingsView {
         let created = backup.created_at.with_timezone(&Local);
         let description: SharedString = format!(
             "O catálogo será apagado e trocado pelo backup de {} às {}: {}, {} e {}. \
-             Antes, o GameLog guarda uma cópia do catálogo de agora entre as cópias automáticas, \
+             Antes, o Uroboros guarda uma cópia do catálogo de agora entre as cópias automáticas, \
              para você poder voltar atrás.",
             created.format("%d/%m/%Y"),
             created.format("%H:%M"),
@@ -710,7 +710,7 @@ impl SettingsView {
         section("Aplicativo")
             .child(setting_row(
                 "Iniciar com o Windows",
-                "Abre o GameLog quando você entra no Windows.",
+                "Abre o Uroboros quando você entra no Windows.",
                 Switch::new("autostart")
                     .checked(self.autostart)
                     .on_click(cx.listener(|this, checked: &bool, window, cx| {
@@ -719,7 +719,7 @@ impl SettingsView {
             ))
             .child(setting_row(
                 "Fechar para a bandeja",
-                "Fechar a janela deixa o GameLog na área de notificação. Para sair, use Sair no menu do ícone.",
+                "Fechar a janela deixa o Uroboros na área de notificação. Para sair, use Sair no menu do ícone.",
                 Switch::new("close-to-tray")
                     .checked(!quit_on_close)
                     .on_click(|checked, window, cx| {
@@ -874,7 +874,7 @@ fn automatic_backups() -> impl IntoElement {
         .child(setting_row(
             "Uma por dia",
             format!(
-                "O GameLog salva uma cópia do catálogo por dia, e outra antes de restaurar um backup. Ficam as últimas {}. Para restaurar uma delas, use Escolher arquivo acima.",
+                "O Uroboros salva uma cópia do catálogo por dia, e outra antes de restaurar um backup. Ficam as últimas {}. Para restaurar uma delas, use Escolher arquivo acima.",
                 backup::KEPT
             ),
             folder("backups-folder", config::backup_dir),
@@ -934,7 +934,7 @@ fn updates(cx: &App) -> Div {
             "{version} Esta cópia não foi instalada, então não se atualiza sozinha. O instalador está nas versões publicadas."
         );
         return section("Atualizações").child(setting_row(
-            "GameLog",
+            "Uroboros",
             description,
             Link::new("releases")
                 .href(update::RELEASES)
@@ -949,7 +949,7 @@ fn updates(cx: &App) -> Div {
         }
         update::Phase::UpToDate => format!("{version} É a mais nova."),
         update::Phase::Ready(new) => {
-            format!("{version} A {new} já foi baixada e entra quando o GameLog fechar.")
+            format!("{version} A {new} já foi baixada e entra quando o Uroboros fechar.")
         }
         update::Phase::Failed(error) => format!("{version} Não deu para atualizar: {error}"),
     };
@@ -969,10 +969,10 @@ fn updates(cx: &App) -> Div {
             .on_click(|_, _, cx| update::check_now(cx))
     };
     section("Atualizações")
-        .child(setting_row("GameLog", status, action))
+        .child(setting_row("Uroboros", status, action))
         .child(setting_row(
             "Atualizar sozinho",
-            "Baixa a versão nova enquanto o GameLog está aberto e instala quando ele fecha.",
+            "Baixa a versão nova enquanto o Uroboros está aberto e instala quando ele fecha.",
             Switch::new("automatic-updates")
                 .checked(!AppState::get(cx).config.manual_updates)
                 .on_click(|checked, window, cx| {
@@ -1061,9 +1061,9 @@ fn read_backup(path: &Path) -> Result<(String, Backup)> {
     }
     let content = std::fs::read_to_string(path).context("Não foi possível ler o arquivo.")?;
     let backup: Backup =
-        serde_json::from_str(&content).context("Esse arquivo não é um backup do GameLog.")?;
+        serde_json::from_str(&content).context("Esse arquivo não é um backup do Uroboros.")?;
     if backup.version > BACKUP_VERSION {
-        bail!("Esse backup é de uma versão mais nova do GameLog. Atualize o app.");
+        bail!("Esse backup é de uma versão mais nova do Uroboros. Atualize o app.");
     }
     Ok((content, backup))
 }

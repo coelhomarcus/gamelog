@@ -50,7 +50,7 @@ impl Global for Tray {}
 pub fn init(cx: &mut App) -> Result<()> {
     let recent = Submenu::new("Jogar", false);
     let menu = Menu::with_items(&[
-        &MenuItem::with_id(OPEN, "Abrir GameLog", true, None),
+        &MenuItem::with_id(OPEN, "Abrir Uroboros", true, None),
         &recent,
         &MenuItem::with_id(SYNC, "Sincronizar contas", true, None),
         &PredefinedMenuItem::separator(),
@@ -58,7 +58,7 @@ pub fn init(cx: &mut App) -> Result<()> {
     ])?;
     let icon = TrayIconBuilder::new()
         .with_icon(Icon::from_resource(ICON_RESOURCE, None)?)
-        .with_tooltip("GameLog")
+        .with_tooltip("Uroboros")
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false)
         .build()?;

@@ -3,7 +3,6 @@
 
 use std::path::{Path, PathBuf};
 
-use gamelog_shared::{GameInput, Platform};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, Icon, Sizable as _, WindowExt as _,
@@ -14,6 +13,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{GameInput, Platform};
 
 use crate::{
     config::{IconSource, Launch},
@@ -374,7 +374,7 @@ impl LaunchDialog {
             Mode::Steam => return None,
             Mode::Program => (
                 "Programa ou atalho",
-                Some("O GameLog abre esse programa e mede o tempo enquanto ele roda.".to_owned()),
+                Some("O Uroboros abre esse programa e mede o tempo enquanto ele roda.".to_owned()),
             ),
             Mode::File => ("Arquivo do jogo", None),
         };
@@ -511,7 +511,7 @@ impl LaunchDialog {
 
     fn playing(&self, cx: &mut Context<Self>) -> Div {
         block("Ao jogar").child(switch_row(
-            "Minimizar o GameLog",
+            "Minimizar o Uroboros",
             "A janela sai da frente quando o jogo abre. O tempo jogado continua sendo medido.",
             Switch::new("minimize")
                 .checked(self.minimize)
@@ -560,7 +560,7 @@ impl LaunchDialog {
         let can_play = AppState::get(cx).can_play(game_id);
         block("Atalho na área de trabalho")
             .child(note(
-                "Abre o jogo pelo GameLog, que mede o tempo jogado. Fica com o ícone escolhido aqui.",
+                "Abre o jogo pelo Uroboros, que mede o tempo jogado. Fica com o ícone escolhido aqui.",
             ))
             .child(
                 h_flex()

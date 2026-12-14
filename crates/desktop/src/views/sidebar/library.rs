@@ -7,7 +7,6 @@ use std::{
 };
 
 use chrono::Utc;
-use gamelog_shared::Game;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, Sizable as _, h_flex,
@@ -18,6 +17,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::Game;
 
 use super::{THUMB, count, item, row};
 use crate::{
@@ -386,7 +386,7 @@ mod tests {
     use std::collections::HashSet;
 
     use chrono::DateTime;
-    use gamelog_shared::{Game, GameInput, GameStatus};
+    use uroboros_shared::{Game, GameInput, GameStatus};
 
     use super::{is_open, key, shelve};
     use crate::nav::Shelf;

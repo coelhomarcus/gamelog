@@ -2,10 +2,10 @@
 
 use std::cmp::Reverse;
 
-use gamelog_shared::{Game, GameStatus};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::v_flex;
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{Game, GameStatus};
 
 use crate::{
     nav::{Period, Route, Shelf},

@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::Datelike;
-use gamelog_shared::{
+use uroboros_shared::{
     AccountList, Game, GameInput, Library, LinkPlatformGame, Platform, PlatformGame, Provider,
     SearchResult, TimeToBeat,
 };

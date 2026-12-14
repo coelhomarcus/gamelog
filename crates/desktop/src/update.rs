@@ -18,8 +18,8 @@ use velopack::{UpdateCheck, UpdateManager, VelopackApp, VelopackAsset, sources::
 
 use crate::{autostart, config, state::AppState};
 
-const REPOSITORY: &str = "https://github.com/coelhomarcus/gamelog";
-pub const RELEASES: &str = "https://github.com/coelhomarcus/gamelog/releases/latest";
+const REPOSITORY: &str = "https://github.com/coelhomarcus/uroboros";
+pub const RELEASES: &str = "https://github.com/coelhomarcus/uroboros/releases/latest";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The app spends days in the notification area, so looking only when it starts is not enough.
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
@@ -55,7 +55,7 @@ impl Global for GlobalUpdates {}
 pub fn startup() -> bool {
     let mut updated = false;
     VelopackApp::build()
-        // A shortcut of a game opens a second GameLog for a moment, and updating from that one
+        // A shortcut of a game opens a second Uroboros for a moment, and updating from that one
         // would close the first. See `install_pending`.
         .set_auto_apply_on_startup(false)
         .on_restarted(|_| updated = true)
@@ -67,7 +67,7 @@ pub fn startup() -> bool {
 }
 
 /// Installs an update that was downloaded but not installed, as when Windows shuts down with the
-/// app open, and opens the app again. Only for when no other GameLog is open.
+/// app open, and opens the app again. Only for when no other Uroboros is open.
 pub fn install_pending() {
     let Some(manager) = manager() else { return };
     if let Some(update) = manager.get_update_pending_restart() {
@@ -164,7 +164,7 @@ pub fn ready_button(cx: &App) -> Option<Button> {
             .icon(IconName::CircleArrowUp)
             .label("Atualizar")
             .tooltip(format!(
-                "O GameLog {version} já foi baixado. Clique para reiniciar nele."
+                "O Uroboros {version} já foi baixado. Clique para reiniciar nele."
             ))
             .on_click(|_, _, cx| restart(cx)),
     )

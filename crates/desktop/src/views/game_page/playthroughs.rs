@@ -1,6 +1,5 @@
 //! The times the game was finished, and what the accounts say of it.
 
-use gamelog_shared::{FinishedEntry, Game, PlatformGame};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon,
@@ -8,6 +7,7 @@ use gpui_kit::component::{
     h_flex, v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use uroboros_shared::{FinishedEntry, Game, PlatformGame};
 
 use crate::{
     edit::Edit,
