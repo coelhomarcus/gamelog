@@ -20,6 +20,7 @@ use crate::{
     config::Layout,
     format,
     images::{self, ImageSize, Picture},
+    nav::Route,
     state::{AppState, notify_error},
     systems,
     theme::{self, TypeScale as _, color},
@@ -691,6 +692,27 @@ pub fn platform_icon(platform: Platform) -> Icon {
         Platform::Jast => return Icon::new(IconName::ShoppingBag),
     };
     Icon::empty().data(logo)
+}
+
+/// The icon of a page, the same in the sidebar and in the menu of its tab.
+pub fn page_icon(page: Route) -> Icon {
+    Icon::new(match page {
+        Route::Shop(store) => return platform_icon(store.platform()),
+        Route::Platform(platform) => return platform_icon(platform),
+        Route::Home => IconName::House,
+        Route::Installed | Route::Owned(_) | Route::Game(_) => IconName::Gamepad2,
+        Route::Downloads => IconName::Download,
+        Route::ForYou => IconName::Sparkles,
+        Route::Wishlist => IconName::Heart,
+        Route::Upcoming => IconName::CalendarDays,
+        Route::Search => IconName::Search,
+        Route::Activity => IconName::NotebookText,
+        Route::Catalogue => IconName::LayoutGrid,
+        Route::Shelf(_) => IconName::Layers,
+        Route::Finished(_) => IconName::Trophy,
+        Route::Stats => IconName::ChartColumn,
+        Route::Settings => IconName::Settings,
+    })
 }
 
 /// Drawn on a grid of 16 pixels, so this is the size it is sharp at.

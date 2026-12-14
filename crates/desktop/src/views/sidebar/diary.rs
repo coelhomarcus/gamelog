@@ -277,36 +277,13 @@ impl Render for DiarySidebar {
                     .disabled(state.phase != Phase::Ready)
                     .on_click(|_, window, cx| FinishPicker::open(window, cx)),
             )
-            .child(item(
-                Route::Activity,
-                IconName::NotebookText,
-                "Atividade",
-                route,
-            ))
+            .child(item(Route::Activity, "Atividade", route))
             .child(
-                item(
-                    Route::Catalogue,
-                    IconName::LayoutGrid,
-                    "Todos os jogos",
-                    route,
-                )
-                .child(count(state.library.games.len())),
+                item(Route::Catalogue, "Todos os jogos", route)
+                    .child(count(state.library.games.len())),
             )
-            .child(
-                item(
-                    Route::Finished(Period::Every),
-                    IconName::Trophy,
-                    "Zerados",
-                    route,
-                )
-                .child(count(finished)),
-            )
-            .child(item(
-                Route::Stats,
-                IconName::ChartColumn,
-                "Estatísticas",
-                route,
-            ));
+            .child(item(Route::Finished(Period::Every), "Zerados", route).child(count(finished)))
+            .child(item(Route::Stats, "Estatísticas", route));
         let filters = h_flex()
             .flex_none()
             .px_3()

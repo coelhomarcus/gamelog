@@ -47,7 +47,7 @@ use crate::{
         upcoming::UpcomingView,
         wishlist::WishlistView,
     },
-    widgets::{ICON_BUTTON, REFRESH_TURN, empty_state, icon_only, refresh_button},
+    widgets::{ICON_BUTTON, REFRESH_TURN, empty_state, icon_only, page_icon, refresh_button},
 };
 
 const TITLE_BAR_HEIGHT: Pixels = px(40.);
@@ -56,6 +56,10 @@ const SEARCH_WIDTH: Pixels = px(420.);
 const ROOMY_WINDOW: Pixels = px(1180.);
 /// Long enough for the pointer to cross from a tab to its menu. A menu opens at once, as in Steam.
 const MENU_CLOSE_DELAY: Duration = Duration::from_millis(140);
+
+/// Over the edge of the title bar instead of under it, so that the menu is close to its tab and the
+/// pointer finds no gap on the way.
+const MENU_OFFSET: Pixels = px(-4.);
 
 /// Width of the current screen: what the sidebar leaves. The screens lay themselves out from it.
 pub fn page_width(window: &Window) -> Pixels {
@@ -464,8 +468,9 @@ fn tab_menu(tab: Tab, current: Route, closings: u32, button: Stateful<Div>) -> H
     .anchor(Anchor::TopLeft)
     .open_delay(Duration::ZERO)
     .close_delay(MENU_CLOSE_DELAY)
+    .top(MENU_OFFSET)
     .p_1()
-    .min_w(px(190.))
+    .min_w(px(200.))
     .trigger(button)
     .content(move |_, _, _| {
         v_flex().children(tab.pages().iter().map(|&(label, page)| {
@@ -474,15 +479,23 @@ fn tab_menu(tab: Tab, current: Route, closings: u32, button: Stateful<Div>) -> H
                 .id(label)
                 .h(px(34.))
                 .px_3()
+                .gap_2p5()
                 .rounded(theme::RADIUS_SM)
                 .cursor_pointer()
                 .text_sm()
-                .text_color(color(if selected { theme::ACCENT } else { theme::TEXT }))
+                .text_color(color(if selected { theme::STRONG } else { theme::TEXT }))
+                // White text alone would not tell the current page in a theme without colour.
+                .when(selected, |this| this.bg(color(theme::SELECTED)))
                 .hover(|this| {
                     this.bg(color(theme::RAISED))
                         .text_color(color(theme::STRONG))
                 })
                 .on_click(move |_, _, cx| AppState::navigate(page, cx))
+                .child(page_icon(page).size_4().text_color(color(if selected {
+                    theme::ACCENT
+                } else {
+                    theme::MUTED
+                })))
                 .child(label)
         }))
     })

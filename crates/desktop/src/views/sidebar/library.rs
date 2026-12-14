@@ -173,11 +173,8 @@ impl Render for LibrarySidebar {
             .px_3()
             .pt_3()
             .gap_0p5()
-            .child(item(Route::Home, IconName::House, "Página inicial", route))
-            .child(
-                item(Route::Installed, IconName::Gamepad2, "Instalados", route)
-                    .child(count(self.installed)),
-            );
+            .child(item(Route::Home, "Página inicial", route))
+            .child(item(Route::Installed, "Instalados", route).child(count(self.installed)));
         let filters = h_flex()
             .flex_none()
             .px_3()

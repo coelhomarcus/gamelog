@@ -25,7 +25,7 @@ use crate::{
         upcoming::{today, upcoming},
         wishlist::{Wish, wishes},
     },
-    widgets::{Shape, artwork, avatar, discount_badge, platform_icon},
+    widgets::{Shape, artwork, avatar, discount_badge, page_icon, platform_icon},
 };
 
 pub const WIDTH: Pixels = px(256.);
@@ -158,25 +158,12 @@ impl Sidebar {
             .child(heading("Lojas", None).mt_0())
             .children(Store::ALL.map(|store| {
                 let platform = store.platform();
-                item(
-                    Route::Shop(store),
-                    platform_icon(platform),
-                    format::platform(platform),
-                    route,
-                )
+                item(Route::Shop(store), format::platform(platform), route)
             }))
             .child(heading("Suas listas", None))
-            .child(item(Route::ForYou, IconName::Sparkles, "Para você", route))
-            .child(item(Route::Wishlist, IconName::Heart, "Desejados", route).child(count(wished)))
-            .child(
-                item(
-                    Route::Upcoming,
-                    IconName::CalendarDays,
-                    "Lançamentos",
-                    route,
-                )
-                .child(count(coming)),
-            )
+            .child(item(Route::ForYou, "Para você", route))
+            .child(item(Route::Wishlist, "Desejados", route).child(count(wished)))
+            .child(item(Route::Upcoming, "Lançamentos", route).child(count(coming)))
             .when(!deals.is_empty(), |this| {
                 this.child(heading("Em promoção", Some(on_sale)))
                     .children(deals)
@@ -371,14 +358,9 @@ fn labelled(
 }
 
 /// A page of the tab.
-fn item(
-    target: Route,
-    icon: impl Into<Icon>,
-    label: &'static str,
-    current: Route,
-) -> Stateful<Div> {
+fn item(target: Route, label: &'static str, current: Route) -> Stateful<Div> {
     let active = target == current;
-    labelled(row(label, active), icon, label, active)
+    labelled(row(label, active), page_icon(target), label, active)
         .on_click(move |_, _, cx| AppState::navigate(target, cx))
 }
 
