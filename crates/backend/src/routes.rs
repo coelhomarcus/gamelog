@@ -18,8 +18,8 @@ use uroboros_shared::{
     ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, DownloadLink, FinishedEntry, FinishedInput,
     FriendOwner, Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library,
     LinkPlatformGame, MatchReport, Platform, PlatformGame, PlaySession, PlaySessionInput, Provider,
-    Recommendation, SearchResult, Showcase, SimilarGame, StoreFile, StoreFileId, StorePrice,
-    SyncReport, Translation, TranslationRequest, TrendingGame,
+    Recommendation, SearchResult, Showcase, SimilarGame, Store, StoreFile, StoreFileId, StorePrice,
+    StoreShelf, SyncReport, Translation, TranslationRequest, TrendingGame,
 };
 
 use crate::{
@@ -27,7 +27,7 @@ use crate::{
     db::Db,
     error::{Error, Result},
     integrations::{Endpoints, Integrations},
-    kinship, matching, showcase, sync,
+    kinship, matching, showcase, storefront, sync,
 };
 
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
@@ -106,8 +106,12 @@ pub fn router(state: AppState) -> Router {
         .route("/accounts/profiles", get(account_profiles))
         .route("/accounts/friends", get(account_friends))
         .route("/steam/apps/{app_id}/friends", get(friends_owning))
-        .route("/steam/apps/{app_id}/showcase", get(steam_app_showcase))
         .route("/steam/friends/trending", get(friends_trending))
+        .route("/stores/{store}", get(store_shelves))
+        .route(
+            "/stores/{store}/items/{id}/showcase",
+            get(store_item_showcase),
+        )
         .route("/platform-games/sync/{platform}", post(sync_platform))
         .route("/platform-games/add", post(add_platform_game))
         .route("/platform-games/link", put(link_platform_game))
@@ -378,24 +382,33 @@ async fn friends_owning(
     Ok(Json(state.integrations().friends_owning(app_id).await?))
 }
 
+/// The shelves of a store, without the games the user already has in an account.
+async fn store_shelves(
+    State(state): State<AppState>,
+    Path(store): Path<Store>,
+) -> Result<Json<Vec<StoreShelf>>> {
+    Ok(Json(storefront::shelves(&state, store).await?))
+}
+
 #[derive(Deserialize)]
-struct SteamAppParams {
+struct StoreItemParams {
     name: String,
 }
 
-/// A Steam game in no account, such as one the friends are playing.
-async fn steam_app_showcase(
+/// A game of a store that is in no account.
+async fn store_item_showcase(
     State(state): State<AppState>,
-    Path(app_id): Path<i64>,
-    Query(params): Query<SteamAppParams>,
+    Path((store, id)): Path<(Store, String)>,
+    Query(params): Query<StoreItemParams>,
 ) -> Result<Json<Showcase>> {
-    let found = showcase::of_steam_app(&state.integrations(), app_id, &params.name).await?;
+    let found = showcase::of_store_item(&state.integrations(), store, &id, &params.name).await?;
     Ok(Json(found))
 }
 
-/// What the Steam friends played most in the last two weeks. Kept only in memory.
+/// What the Steam friends played most in the last two weeks, without the games the user already has.
+/// Kept only in memory.
 async fn friends_trending(State(state): State<AppState>) -> Result<Json<Vec<TrendingGame>>> {
-    Ok(Json(state.integrations().friends_trending().await?))
+    Ok(Json(storefront::trending(&state).await?))
 }
 
 /// Longer than any description, and well under what the translator takes at once.

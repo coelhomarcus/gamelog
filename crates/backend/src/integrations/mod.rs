@@ -6,12 +6,13 @@ mod igdb;
 mod iidb;
 mod jast;
 mod playstation;
+mod shelves;
 mod steam;
 mod steamgriddb;
 mod vndb;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
 
@@ -21,8 +22,8 @@ use tokio::sync::Mutex;
 use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, AchievementSet, Artwork,
     ArtworkGame, ArtworkKind, ArtworkSource, DownloadLink, FriendOwner, FriendsProblem,
-    IntegrationStatus, Platform, PlatformGame, Provider, SearchResult, Showcase, StoreFile,
-    StoreFileId, StorePrice, TimeToBeat, TrendingGame,
+    IntegrationStatus, Platform, PlatformGame, Provider, SearchResult, Showcase, Store, StoreFile,
+    StoreFileId, StorePrice, StoreShelf, TimeToBeat, TrendingGame,
 };
 
 use crate::{
@@ -62,6 +63,8 @@ pub struct Endpoints {
     pub twitch: String,
     pub vndb: String,
     pub steam_store: String,
+    /// The site itself, whose search gives the lists of the store.
+    pub steam_site: String,
     pub steam_api: String,
     pub psn_auth: String,
     pub psn_api: String,
@@ -83,6 +86,7 @@ impl Default for Endpoints {
             twitch: "https://id.twitch.tv/oauth2".into(),
             vndb: "https://api.vndb.org/kana".into(),
             steam_store: "https://store.steampowered.com/api".into(),
+            steam_site: "https://store.steampowered.com".into(),
             steam_api: "https://api.steampowered.com".into(),
             psn_auth: "https://ca.account.sony.com/api/authz/v3/oauth".into(),
             psn_api: "https://m.np.playstation.com/api".into(),
@@ -105,6 +109,7 @@ impl Endpoints {
             twitch: format!("{base}/twitch"),
             vndb: format!("{base}/vndb"),
             steam_store: format!("{base}/steam_store"),
+            steam_site: format!("{base}/steam_site"),
             steam_api: format!("{base}/steam_api"),
             psn_auth: format!("{base}/psn_auth"),
             psn_api: format!("{base}/psn_api"),
@@ -150,6 +155,8 @@ pub enum ShowcaseSource {
     Playstation(String),
     /// By the id of a game bought there.
     Jast(i64),
+    /// By the code of a product, bought or not.
+    JastProduct(String),
 }
 
 pub struct Integrations {
@@ -191,6 +198,7 @@ impl Integrations {
             steam: steam::Steam::new(
                 http.clone(),
                 endpoints.steam_store,
+                endpoints.steam_site,
                 endpoints.steam_api,
                 credentials.steam,
                 credentials.steam_country.unwrap_or_else(|| "br".into()),
@@ -450,9 +458,27 @@ impl Integrations {
         Ok(self.steam.friends_owning(app_id).await?.unwrap_or_default())
     }
 
-    /// The games the Steam friends played most in the last two weeks.
-    pub async fn friends_trending(&self) -> Result<Vec<TrendingGame>> {
-        self.steam.trending().await
+    /// The games the Steam friends played most in the last two weeks, but for those `is_owned`
+    /// says the user has.
+    pub async fn friends_trending(
+        &self,
+        is_owned: impl Fn(i64, &str) -> bool,
+    ) -> Result<Vec<TrendingGame>> {
+        self.steam.trending(is_owned).await
+    }
+
+    /// The shelves of a store, with everything it lists, owned or not.
+    pub async fn store_shelves(&self, store: Store) -> Result<Vec<StoreShelf>> {
+        match store {
+            Store::Steam => self.steam.shelves().await,
+            Store::Jast => self.jast.shelves().await,
+        }
+    }
+
+    /// The codes of the products bought on JAST Store. Empty until the account is read, which
+    /// happens soon after the app opens.
+    pub async fn jast_products(&self) -> HashSet<String> {
+        self.jast.owned_products().await
     }
 
     /// Achievements and trophies of the account games linked to one catalogue game. An account
@@ -499,6 +525,7 @@ impl Integrations {
             ShowcaseSource::Igdb(id) => self.igdb.showcase(*id).await,
             ShowcaseSource::Playstation(id) => self.playstation.showcase(id).await.map(Some),
             ShowcaseSource::Jast(id) => self.jast.showcase(*id).await,
+            ShowcaseSource::JastProduct(code) => self.jast.product_showcase(code).await,
         }
     }
 

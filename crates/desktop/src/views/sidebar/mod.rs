@@ -11,7 +11,7 @@ use gpui_kit::component::{
     Disableable as _, Icon, button::Button, h_flex, tooltip::Tooltip, v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::Platform;
+use uroboros_shared::{Platform, Store};
 
 use self::{diary::DiarySidebar, library::LibrarySidebar};
 use crate::{
@@ -155,7 +155,18 @@ impl Sidebar {
         let deals = listed("deal", &self.counts.deals, cx);
         let releases = listed("release", &self.counts.releases, cx);
         scrolled("store-sidebar")
-            .child(item(Route::Store, IconName::Store, "Destaques", route))
+            .child(heading("Lojas", None).mt_0())
+            .children(Store::ALL.map(|store| {
+                let platform = store.platform();
+                item(
+                    Route::Shop(store),
+                    platform_icon(platform),
+                    format::platform(platform),
+                    route,
+                )
+            }))
+            .child(heading("Suas listas", None))
+            .child(item(Route::ForYou, IconName::Sparkles, "Para você", route))
             .child(item(Route::Wishlist, IconName::Heart, "Desejados", route).child(count(wished)))
             .child(
                 item(
@@ -349,7 +360,7 @@ fn row(id: impl Into<ElementId>, active: bool) -> Stateful<Div> {
 
 fn labelled(
     row: Stateful<Div>,
-    icon: IconName,
+    icon: impl Into<Icon>,
     label: &'static str,
     active: bool,
 ) -> Stateful<Div> {
@@ -360,7 +371,12 @@ fn labelled(
 }
 
 /// A page of the tab.
-fn item(target: Route, icon: IconName, label: &'static str, current: Route) -> Stateful<Div> {
+fn item(
+    target: Route,
+    icon: impl Into<Icon>,
+    label: &'static str,
+    current: Route,
+) -> Stateful<Div> {
     let active = target == current;
     labelled(row(label, active), icon, label, active)
         .on_click(move |_, _, cx| AppState::navigate(target, cx))

@@ -35,6 +35,7 @@ crates/
     src/routes.rs        API handlers. Thin: validate, call db/integrations, reply.
     src/matching.rs      Title normalisation and conservative auto-matching.
     src/showcase.rs      Screenshots and description of a game, read from the stores when it is opened.
+    src/storefront.rs    The shelves of the stores, without what the user already has in an account.
     src/sync.rs          Account syncs: on request and, for every configured account, every 2 hours
                          while the app runs.
     src/integrations/    One module per provider, each with an overridable base URL.
@@ -80,13 +81,19 @@ and what Steam has installed stay in the local config.
 The files bought on JAST Store are the other exception: the backend asks the store for an address,
 signed and short-lived, and the desktop downloads from it with resume, as its own queue.
 
-The desktop is divided as Steam is: the tab at the top (Biblioteca, Loja, Diário, Contas) decides
-what the sidebar lists. A new page goes in `nav::Route`, with its tab. `Biblioteca` is only what this
-computer plays: the games it starts and those the Steam and JAST Store accounts can install, listed
-beside the page of the one chosen (`Route::Owned`). `Diário` is the catalogue: the shelves, the log,
-"Zerados" and the stats. The two are never mixed, and a game opens in the tab it was clicked in. The
-button that adds a game says where it goes (to the PC, to the diary or to the wishes), and recording a
-finished game has to stay one click away from the diary and from the page of the game.
+The desktop is divided as Steam is: the tab at the top (Loja, Biblioteca, Diário, Contas) decides
+what the sidebar lists. A new page goes in `nav::Route`, with its tab. `Loja` has a page for each
+store (`Route::Shop(Store)`), whose name never leaves the screen, and what matters to the user
+wherever it is sold: "Para você", the wishes and their releases. Two stores never share a page, and
+no shelf shows a game the user already has in any account (`storefront.rs`; on Steam by app id,
+across accounts by title). A new store is a variant of `Store`, a `shelves()` in its integration that
+answers in the kinds of `ShelfKind`, and what the compiler then asks for.
+`Biblioteca` is only what this computer plays: the games it starts and those the Steam and JAST Store
+accounts can install, listed beside the page of the one chosen (`Route::Owned`). `Diário` is the
+catalogue: the shelves, the log, "Zerados" and the stats. The two are never mixed, and a game opens
+in the tab it was clicked in. The button that adds a game says where it goes (to the PC, to the diary
+or to the wishes), and recording a finished game has to stay one click away from the diary and from
+the page of the game.
 
 ## Domain rules
 
@@ -133,9 +140,9 @@ finished game has to stay one click away from the diary and from the page of the
 | ------------ | ------------------------------ | -------------------------------------------- |
 | IGDB         | Metadata, covers, screenshots, time to beat | `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET`       |
 | VNDB         | Metadata, covers, screenshots, user's list | `VNDB_USER`, `VNDB_TOKEN` (list only)        |
-| Steam        | Store search, prices, screenshots, reviews, games, family, wishlist, achievements, friends | `STEAM_API_KEY`, `STEAM_ID` (sync only) |
+| Steam        | Store shelves, search, prices, screenshots, reviews, games, family, wishlist, achievements, friends | `STEAM_API_KEY`, `STEAM_ID` (sync only) |
 | PlayStation  | Games, trophies, wishlist, friends | `PSN_NPSSO` (unofficial API, expires ~60 d)  |
-| JAST Store   | Games bought there, their files and store pages | `JAST_EMAIL`, `JAST_PASSWORD` (unofficial API) |
+| JAST Store   | Store shelves and pages (public), games bought there and their files | `JAST_EMAIL`, `JAST_PASSWORD` (games only, unofficial API) |
 | SteamGridDB  | Alternative covers, heroes and the icons of desktop shortcuts | `STEAMGRIDDB_API_KEY`                        |
 | iiDB         | Alternative covers and heroes  | `IIDB_API_KEY`                               |
 | HowLongToBeat | Time to beat when IGDB has none | None (private site API, renamed at times)   |

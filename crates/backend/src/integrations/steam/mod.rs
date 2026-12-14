@@ -5,9 +5,11 @@ use serde::Deserialize;
 use tokio::sync::Mutex;
 use uroboros_shared::StorePrice;
 
+use super::shelves::Shelves;
 use crate::config::SteamCredentials;
 
 mod account;
+mod shelves;
 mod social;
 mod store;
 
@@ -21,7 +23,10 @@ const DETAILS_CHUNK: usize = 50;
 /// Store search and app details are public; only the account needs credentials.
 pub struct Steam {
     http: Client,
+    /// The API of the store.
     store: String,
+    /// The site of the store, for the lists its API does not give.
+    site: String,
     api: String,
     credentials: Option<SteamCredentials>,
     /// Two letters, such as `br`. Prices come in the currency of that store.
@@ -38,6 +43,7 @@ pub struct Steam {
     /// What each friend played in the last two weeks, by Steam id, or `None` when the profile hides
     /// it. Only in memory, like the libraries.
     recent: Mutex<HashMap<String, (Instant, Option<Recent>)>>,
+    shelves: Shelves,
 }
 
 /// Minutes played by Steam app.
@@ -52,6 +58,7 @@ impl Steam {
     pub fn new(
         http: Client,
         store: String,
+        site: String,
         api: String,
         credentials: Option<SteamCredentials>,
         country: String,
@@ -59,6 +66,7 @@ impl Steam {
         Self {
             http,
             store,
+            site,
             api,
             credentials,
             country,
@@ -67,6 +75,7 @@ impl Steam {
             friends: Mutex::new(None),
             libraries: Mutex::new(HashMap::new()),
             recent: Mutex::new(HashMap::new()),
+            shelves: Shelves::default(),
         }
     }
 

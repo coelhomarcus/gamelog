@@ -1,6 +1,6 @@
-//! A game not in the catalogue, so it has no page: one of an account, wished or played there, or a
-//! Steam game the friends are playing. Laid out like the page of a store: the screenshots, what the game is, and what to do
-//! about it.
+//! A game not in the catalogue, so it has no page: one of an account, wished or played there, or one
+//! a store sells. Laid out like the page of a store: the screenshots, what the game is, and what to
+//! do about it.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -13,7 +13,7 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{
     AccountList, AddPlatformGame, GameInput, GameStatus, Platform, PlatformGame, Provider, Reviews,
-    StorePrice,
+    SearchResult, Store, StoreItem, StoreOffer, TrendingGame,
 };
 
 use crate::{
@@ -37,7 +37,7 @@ use crate::{
         translation,
         wishlist::account_price,
     },
-    widgets::{Shape, artwork, discount_badge, placeholder, tag},
+    widgets::{Shape, artwork, discount_badge, placeholder, platform_icon, tag},
 };
 
 const MAX_WIDTH: Pixels = px(1140.);
@@ -48,18 +48,25 @@ const BELOW: Pixels = px(150.);
 /// Kept free on the right of the side column, where its scrollbar shows.
 const SCROLL_ROOM: Pixels = px(10.);
 
-/// A Steam game in none of the accounts, such as one the friends are playing.
-#[derive(Debug, Clone)]
-pub struct StoreGame {
-    pub app_id: i64,
-    pub name: String,
-    pub image_url: Option<String>,
+/// A game the friends are playing, as the store of Steam would list it. Its price is asked apart.
+pub fn on_steam(game: &TrendingGame) -> StoreItem {
+    StoreItem {
+        store: Store::Steam,
+        id: game.steam_app_id.to_string(),
+        name: game.name.clone(),
+        image_url: game.image_url.clone(),
+        image_explicit: false,
+        offer: None,
+        is_free: false,
+        upcoming: None,
+        url: format!("https://store.steampowered.com/app/{}", game.steam_app_id),
+    }
 }
 
 /// What the dialog is about.
 enum Shown {
     Account(PlatformGame),
-    Store(StoreGame),
+    Store(StoreItem),
 }
 
 impl Shown {
@@ -75,7 +82,7 @@ pub fn open(game: PlatformGame, window: &mut Window, cx: &mut App) {
     show(Shown::Account(game), window, cx);
 }
 
-pub fn open_store(game: StoreGame, window: &mut Window, cx: &mut App) {
+pub fn open_store(game: StoreItem, window: &mut Window, cx: &mut App) {
     show(Shown::Store(game), window, cx);
 }
 
@@ -86,21 +93,22 @@ fn show(shown: Shown, window: &mut Window, cx: &mut App) {
             steam_app_of(game, AppState::get(cx)),
         ),
         Shown::Store(game) => (
-            Subject::SteamApp(game.app_id, game.name.clone()),
-            Some(game.app_id),
+            Subject::Store(game.store, game.id.clone(), game.name.clone()),
+            game.steam_app_id(),
         ),
     };
-    let store_app = match &shown {
-        Shown::Store(game) => Some(game.app_id),
-        Shown::Account(_) => None,
+    let unpriced_app = match &shown {
+        Shown::Store(game) if game.offer.is_none() && !game.is_free => game.steam_app_id(),
+        Shown::Store(_) | Shown::Account(_) => None,
     };
     AppState::global(cx).update(cx, |state, cx| {
         state.load_presentation(subject.clone(), cx);
         if let Some(app_id) = steam_app {
             state.load_owners(app_id, cx);
         }
-        // The wishlist's prices are already known; this one was never asked for.
-        if let Some(app_id) = store_app {
+        // The prices of the wishlist and of the shelves are already known; this one was never asked
+        // for.
+        if let Some(app_id) = unpriced_app {
             state.load_price(app_id, cx);
         }
     });
@@ -176,17 +184,36 @@ impl WishDialog {
                 game.image_explicit,
                 game.added_at.filter(|_| game.list == AccountList::Wishlist),
             ),
-            // The friends' list gives the wide art of the store page.
-            Shown::Store(game) => (Shape::Wide, game.image_url.as_deref(), false, None),
+            Shown::Store(game) => (
+                Shape::of_store(game.store),
+                game.image_url.as_deref(),
+                game.image_explicit,
+                None,
+            ),
         };
         let width = match shape {
-            Shape::Wide => column,
+            Shape::Wide | Shape::Capsule => column,
             Shape::Square | Shape::Portrait => px(150.),
         };
         let image = artwork(self.shown.name(), image_url, explicit, shape, width, cx);
         let text = |value: String| div().child(value).into_any_element();
         let names = |names: Vec<String>| (!names.is_empty()).then(|| text(names.join(", ")));
+        // Which of the stores this is, for one that looks the same whichever it is.
+        let store = match &self.shown {
+            Shown::Store(game) => Some(game.store.platform()),
+            Shown::Account(_) => None,
+        };
         let facts = [
+            (
+                "Loja",
+                store.map(|platform| {
+                    h_flex()
+                        .gap_1p5()
+                        .child(platform_icon(platform).size_4())
+                        .child(format::platform(platform))
+                        .into_any_element()
+                }),
+            ),
             ("Avaliações", showcase.reviews.map(reviews)),
             (
                 "Lançamento",
@@ -277,7 +304,10 @@ impl WishDialog {
                 // What a game the user has already costs does not matter; what they did with it does.
                 let wished = game.list == AccountList::Wishlist;
                 (
-                    account_price(game, state).filter(|_| wished).cloned(),
+                    account_price(game, state)
+                        .filter(|_| wished)
+                        .cloned()
+                        .map(StoreOffer::from),
                     (launch(game, state).into_iter())
                         .chain(download(game, state))
                         .chain(account_actions(game, same_title.is_some()))
@@ -292,9 +322,21 @@ impl WishDialog {
                 )
             }
             Shown::Store(game) => (
-                state.prices.get(&game.app_id).cloned(),
+                game.offer.clone().or_else(|| {
+                    let price = state.prices.get(&game.steam_app_id()?)?;
+                    Some(StoreOffer::from(price.clone()))
+                }),
                 store_actions(game, same_title),
-                "Sem preço na Steam agora".to_owned(),
+                {
+                    let store = format::platform(game.store.platform());
+                    if game.is_free {
+                        format!("Gratuito na {store}")
+                    } else if game.upcoming.is_some() {
+                        format!("Ainda sem preço na {store}")
+                    } else {
+                        format!("Sem preço na {store} agora")
+                    }
+                },
             ),
         };
         h_flex()
@@ -335,8 +377,11 @@ impl WishDialog {
             // Only a game of an account can be hidden from it.
             Shown::Store(game) => (
                 Some((
-                    "Abrir na Steam",
-                    format!("https://store.steampowered.com/app/{}", game.app_id),
+                    match game.store {
+                        Store::Steam => "Abrir na Steam",
+                        Store::Jast => "Abrir na JAST Store",
+                    },
+                    game.url.clone(),
                 )),
                 None,
             ),
@@ -462,7 +507,7 @@ fn finished(game: &PlatformGame) -> Button {
 }
 
 /// A game in no account has nothing to link: it joins the catalogue through the form.
-fn store_actions(game: &StoreGame, known: Option<i64>) -> Vec<Button> {
+fn store_actions(game: &StoreItem, known: Option<i64>) -> Vec<Button> {
     match known {
         Some(id) => vec![
             Button::new("open")
@@ -483,34 +528,59 @@ fn store_actions(game: &StoreGame, known: Option<i64>) -> Vec<Button> {
     }
 }
 
-/// Opens the form for a new game, filled in from the Steam store as the search would.
-fn fill(id: &'static str, game: &StoreGame, status: GameStatus) -> Button {
+/// Opens the form for a new game, filled in from who knows the games of its store best, as the
+/// search would.
+fn fill(id: &'static str, game: &StoreItem, status: GameStatus) -> Button {
     let game = game.clone();
+    let provider = match game.store {
+        Store::Steam => Provider::Steam,
+        // It sells visual novels, and says nothing of them that a catalogue needs.
+        Store::Jast => Provider::Vndb,
+    };
     Button::new(id).on_click(move |_, window, cx| {
         window.close_dialog(cx);
-        let StoreGame { app_id, name, .. } = game.clone();
-        let query = name.clone();
+        let game = game.clone();
+        let query = game.name.clone();
         submit(
             window,
             cx,
-            move |api| api.search(Provider::Steam, query),
+            move |api| api.search(provider, query),
             move |result, window, cx| {
-                let app = app_id.to_string();
-                let found = result
-                    .ok()
-                    .and_then(|found| found.into_iter().find(|found| found.external_id == app));
-                let input = match found {
-                    Some(found) => found_game(&found, status),
-                    // Not found by its name: what is known is enough to start from.
-                    None => GameInput {
-                        steam_app_id: Some(app_id),
-                        ..typed_game(&name, status)
-                    },
-                };
-                GameForm::open_new(input, window, cx);
+                let found = result.unwrap_or_default();
+                GameForm::open_new(new_game(&game, &found, status), window, cx);
             },
         );
     })
+}
+
+/// What the form for a game of a store starts with: what was `found` of it or, without that, the
+/// little the store said.
+fn new_game(game: &StoreItem, found: &[SearchResult], status: GameStatus) -> GameInput {
+    let known = match game.store {
+        Store::Steam => found.iter().find(|found| found.external_id == game.id),
+        // Only the name says which one it is, so two of the same name are none.
+        Store::Jast => {
+            let name = format::fold(&game.name);
+            let mut same = found.iter().filter(|found| {
+                std::iter::once(&found.title)
+                    .chain(&found.alternative_titles)
+                    .any(|title| format::fold(title) == name)
+            });
+            same.next().filter(|_| same.next().is_none())
+        }
+    };
+    let input = match known {
+        Some(found) => found_game(found, status),
+        None => GameInput {
+            steam_app_id: game.steam_app_id(),
+            ..typed_game(&game.name, status)
+        },
+    };
+    GameInput {
+        // Both stores sell for the PC, whatever else the game came out for.
+        platform: Some("PC".into()),
+        ..input
+    }
 }
 
 impl Render for WishDialog {
@@ -551,7 +621,7 @@ fn add(id: &'static str, game: &PlatformGame, status: Option<GameStatus>) -> But
 }
 
 /// The discount, the usual price crossed out and what it costs now.
-fn price_tag(price: StorePrice) -> impl IntoElement {
+fn price_tag(price: StoreOffer) -> impl IntoElement {
     let on_sale = price.discount_percent > 0;
     h_flex()
         .gap_3()
@@ -605,4 +675,68 @@ pub fn reviews(reviews: Reviews) -> AnyElement {
                 )),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use uroboros_shared::{GameStatus, Provider, SearchResult, Store, StoreItem};
+
+    use super::new_game;
+
+    fn item(store: Store, id: &str, name: &str) -> StoreItem {
+        StoreItem {
+            store,
+            id: id.into(),
+            name: name.into(),
+            image_url: None,
+            image_explicit: false,
+            offer: None,
+            is_free: false,
+            upcoming: None,
+            url: String::new(),
+        }
+    }
+
+    fn found(provider: Provider, id: &str, title: &str, alias: &str) -> SearchResult {
+        SearchResult {
+            provider,
+            external_id: id.into(),
+            title: title.into(),
+            alternative_titles: vec![alias.into()],
+            summary: None,
+            cover_url: None,
+            cover_explicit: false,
+            hero_url: None,
+            release_date: None,
+            developer: None,
+            genres: vec![],
+            platforms: vec!["PS4".into(), "PC".into()],
+        }
+    }
+
+    #[test]
+    fn a_steam_game_is_the_one_with_its_id() {
+        let game = item(Store::Steam, "32", "Harbor Town");
+        let other = found(Provider::Steam, "31", "Harbor Town", "");
+        let input = new_game(&game, &[other], GameStatus::Wishlist);
+        assert_eq!(input.title, "Harbor Town");
+        assert_eq!(
+            input.steam_app_id,
+            Some(32),
+            "not the one found by its name"
+        );
+        assert_eq!(input.platform.as_deref(), Some("PC"));
+    }
+
+    #[test]
+    fn a_game_of_jast_store_is_the_only_one_with_its_name() {
+        let game = item(Store::Jast, "srvn1", "Song of Snow");
+        let novel = |id| found(Provider::Vndb, id, "Yuki no Uta", "Song of Snow");
+        let known = new_game(&game, &[novel("v1")], GameStatus::Backlog);
+        assert_eq!(known.vndb_id.as_deref(), Some("v1"));
+        assert_eq!(known.steam_app_id, None);
+        let doubtful = new_game(&game, &[novel("v1"), novel("v2")], GameStatus::Backlog);
+        assert_eq!(doubtful.vndb_id, None);
+        assert_eq!(doubtful.title, "Song of Snow");
+    }
 }

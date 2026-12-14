@@ -18,8 +18,8 @@ use uroboros_shared::{
     ArtworkKind, ArtworkSource, DownloadLink, ErrorBody, FinishedEntry, FinishedInput, FriendOwner,
     Game, GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport,
     Platform, PlatformGame, PlaySession, PlaySessionInput, Provider, Recommendation, SearchResult,
-    Showcase, StoreFile, StoreFileId, StorePrice, SyncReport, Translation, TranslationRequest,
-    TrendingGame,
+    Showcase, Store, StoreFile, StoreFileId, StorePrice, StoreShelf, SyncReport, Translation,
+    TranslationRequest, TrendingGame,
 };
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -55,8 +55,9 @@ pub fn runtime() -> &'static Runtime {
 pub enum Subject {
     Game(i64),
     Account(Platform, String),
-    /// A Steam game in no account. The name stands in for the store page when it says too little.
-    SteamApp(i64, String),
+    /// A game of a store in no account: its id there, and the name, which stands in for the page of
+    /// the store when it says too little.
+    Store(Store, String, String),
 }
 
 #[derive(Clone)]
@@ -254,10 +255,9 @@ impl Api {
                     ]);
                 self.decode(request).await
             }
-            Subject::SteamApp(app_id, name) => {
-                let request = self
-                    .request(Method::GET, &format!("steam/apps/{app_id}/showcase"))?
-                    .query(&[("name", &name)]);
+            Subject::Store(store, id, name) => {
+                let path = format!("stores/{}/items/{id}/showcase", store.as_str());
+                let request = self.request(Method::GET, &path)?.query(&[("name", &name)]);
                 self.decode(request).await
             }
         }
@@ -276,6 +276,11 @@ impl Api {
     /// The games the Steam friends played most in the last two weeks.
     pub async fn friends_trending(self) -> ApiResult<Vec<TrendingGame>> {
         self.get("steam/friends/trending").await
+    }
+
+    /// What a store shows, without the games the user already has.
+    pub async fn store_shelves(self, store: Store) -> ApiResult<Vec<StoreShelf>> {
+        self.get(&format!("stores/{}", store.as_str())).await
     }
 
     /// Name and avatar of the connected accounts that have them.

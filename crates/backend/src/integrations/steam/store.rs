@@ -9,14 +9,15 @@ use chrono::{DateTime, NaiveDate};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uroboros_shared::{
-    AccountList, PlatformGame, Provider, Reviews, Screenshot, SearchResult, Showcase, StorePrice,
+    AccountList, PlatformGame, Provider, Reviews, Screenshot, SearchResult, Showcase, StoreOffer,
+    StorePrice,
 };
 
 use super::{ASSET_BASE, DETAILS_CHUNK, Envelope, NAME, Steam};
 use crate::{error::Result, integrations::fetch_json};
 
 /// What the user reads is in Portuguese, as Steam calls it.
-const STORE_LANGUAGE: &str = "brazilian";
+pub(super) const STORE_LANGUAGE: &str = "brazilian";
 const SHOWN_TAGS: usize = 8;
 /// Ids per price request. The store answers for this many at once.
 const PRICE_CHUNK: usize = 100;
@@ -54,6 +55,22 @@ pub(super) struct StoreItem {
     reviews: Option<ReviewSummaries>,
     #[serde(default)]
     tags: Vec<TagWeight>,
+    #[serde(default)]
+    pub(super) is_free: bool,
+    /// What the store warns about, as ids of its own.
+    #[serde(default)]
+    content_descriptorids: Vec<i64>,
+    /// The game by itself, without extras. Absent when it is free or has no price yet.
+    best_purchase_option: Option<PurchaseOption>,
+}
+
+#[derive(Deserialize)]
+struct PurchaseOption {
+    formatted_final_price: Option<String>,
+    /// Only while there is a discount.
+    formatted_original_price: Option<String>,
+    #[serde(default)]
+    discount_pct: u8,
 }
 
 #[derive(Deserialize)]
@@ -256,7 +273,7 @@ impl Steam {
         .await
     }
 
-    async fn browse(&self, input: Value) -> Result<Vec<StoreItem>> {
+    pub(super) async fn browse(&self, input: Value) -> Result<Vec<StoreItem>> {
         let reply: Envelope<StoreItems> = fetch_json(
             NAME,
             self.http
@@ -404,6 +421,30 @@ impl StoreItem {
             "{ASSET_BASE}/{}",
             format.replace("${FILENAME}", file?)
         ))
+    }
+
+    pub(super) fn is_coming_soon(&self) -> bool {
+        (self.release.as_ref()).is_some_and(|release| release.is_coming_soon)
+    }
+
+    /// Whether the store says its art may be sexual.
+    pub(super) fn is_explicit(&self) -> bool {
+        // "Adult Only Sexual Content" and "Frequent Nudity or Sexual Content".
+        const SEXUAL: [i64; 2] = [3, 4];
+        self.content_descriptorids
+            .iter()
+            .any(|id| SEXUAL.contains(id))
+    }
+
+    pub(super) fn offer(&self) -> Option<StoreOffer> {
+        let option = self.best_purchase_option.as_ref()?;
+        let current = option.formatted_final_price.clone()?;
+        Some(StoreOffer {
+            discount_percent: option.discount_pct,
+            initial_formatted: (option.formatted_original_price.clone())
+                .unwrap_or_else(|| current.clone()),
+            current_formatted: current,
+        })
     }
 
     fn release_date(&self) -> Option<NaiveDate> {

@@ -1,7 +1,7 @@
 //! Where the user is: the pages, the tabs at the top of the window that group them, and the way
 //! back through them.
 
-use uroboros_shared::{Game, GameStatus, Platform};
+use uroboros_shared::{Game, GameStatus, Platform, Store};
 
 use crate::format;
 
@@ -16,8 +16,11 @@ pub enum Route {
     /// What is being downloaded, and what was.
     Downloads,
     // Store.
-    /// What is on sale, coming out and being played by friends.
-    Store,
+    /// The page of a store: what it sells, and only that store.
+    Shop(Store),
+    /// What the stores and the ratings have for this user: deals and releases among the wishes, and
+    /// games like those rated well.
+    ForYou,
     /// What is wished for, in the accounts and in the catalogue.
     Wishlist,
     /// The wished games not out yet.
@@ -150,7 +153,9 @@ impl Tab {
                 ("Downloads", Route::Downloads),
             ],
             Self::Store => &[
-                ("Destaques", Route::Store),
+                ("Steam", Route::Shop(Store::Steam)),
+                ("JAST Store", Route::Shop(Store::Jast)),
+                ("Para você", Route::ForYou),
                 ("Desejados", Route::Wishlist),
                 ("Lançamentos", Route::Upcoming),
             ],
@@ -179,7 +184,9 @@ impl Route {
     pub fn tab(self) -> Option<Tab> {
         Some(match self {
             Self::Home | Self::Owned(_) | Self::Installed | Self::Downloads => Tab::Library,
-            Self::Store | Self::Wishlist | Self::Upcoming | Self::Search => Tab::Store,
+            Self::Shop(_) | Self::ForYou | Self::Wishlist | Self::Upcoming | Self::Search => {
+                Tab::Store
+            }
             Self::Activity
             | Self::Catalogue
             | Self::Shelf(_)
@@ -274,6 +281,8 @@ impl History {
 
 #[cfg(test)]
 mod tests {
+    use uroboros_shared::Store;
+
     use super::{History, Route, Tab};
 
     #[test]
@@ -294,10 +303,11 @@ mod tests {
     #[test]
     fn returns_to_the_page_a_tab_was_left_at() {
         let mut history = History::default();
-        assert_eq!(history.target(Tab::Store, Route::Home), Route::Store);
+        let first = Route::Shop(Store::Steam);
+        assert_eq!(history.target(Tab::Store, Route::Home), first);
         history.leave(Route::Wishlist);
         assert_eq!(history.target(Tab::Store, Route::Home), Route::Wishlist);
-        assert_eq!(history.target(Tab::Store, Route::Wishlist), Route::Store);
+        assert_eq!(history.target(Tab::Store, Route::Wishlist), first);
     }
 
     #[test]
@@ -312,13 +322,21 @@ mod tests {
         history.forget(Route::Game(1), Route::Catalogue);
         assert!(!history.can_go_forward());
         assert_eq!(history.back(Route::Catalogue), None);
-        assert_eq!(history.target(Tab::Diary, Route::Store), Route::Activity);
+        assert_eq!(history.target(Tab::Diary, Route::ForYou), Route::Activity);
     }
 
     #[test]
     fn every_page_of_a_menu_belongs_to_its_tab() {
         for tab in Tab::ALL {
             assert!(tab.pages().iter().all(|(_, page)| page.tab() == Some(tab)));
+        }
+    }
+
+    #[test]
+    fn the_menu_of_the_store_tab_has_every_store() {
+        for store in Store::ALL {
+            let pages = Tab::Store.pages();
+            assert!(pages.iter().any(|(_, page)| *page == Route::Shop(store)));
         }
     }
 }

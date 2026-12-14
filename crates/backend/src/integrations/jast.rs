@@ -1,19 +1,23 @@
 //! JAST Store (once JAST USA) through the API its own site uses, which is not documented. It has no
 //! keys for programs, so the app signs in as the user.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::NaiveDate;
+use futures_util::future::join_all;
 use reqwest::{Client, RequestBuilder, StatusCode};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 use uroboros_shared::{
-    AccountList, DownloadLink, Platform, PlatformGame, Screenshot, Showcase, StoreFile,
-    StoreFileId, StoreFileKind,
+    AccountList, DownloadLink, Platform, PlatformGame, Release, Screenshot, ShelfKind, Showcase,
+    Store, StoreFile, StoreFileId, StoreFileKind, StoreItem, StoreOffer, StoreShelf,
 };
 
-use super::{fetch_known, read_known};
+use super::{
+    fetch_json, fetch_known, read_known,
+    shelves::{Shelves, gather},
+};
 use crate::{
     config::JastAccount,
     error::{Error, Result},
@@ -34,6 +38,23 @@ const COVERS: [&str; 3] = [
     "PRODUCT_VERTICAL_CAPSULE",
     "PRODUCT_MAIN_CAPSULE",
 ];
+/// The same for a place that takes a wide picture.
+const WIDE: [&str; 2] = ["PRODUCT_MAIN_CAPSULE", "PRODUCT_BACKGROUND"];
+/// The lists of the first page of the store, by how its catalogue is asked for them, in the order
+/// they are shown.
+const SHELVES: [(ShelfKind, &[(&str, &str)]); 7] = [
+    (ShelfKind::Featured, &[("catalogCode", "featured")]),
+    (ShelfKind::Deals, &[("sale", "true"), ("sort", "featured")]),
+    (ShelfKind::Hot, &[("catalogCode", "hot-this-week")]),
+    (ShelfKind::TopSellers, &[("catalogCode", "bestsellers")]),
+    (ShelfKind::NewReleases, &[("catalogCode", "newly-released")]),
+    (ShelfKind::Upcoming, &[("catalogCode", "upcoming")]),
+    (ShelfKind::HighlyRated, &[("catalogCode", "highly-rated")]),
+];
+/// Products asked of each list. More than are shown, for the user may have many of them.
+const LISTED: &str = "40";
+/// The site of the store, for the pages of its products.
+const SITE: &str = "https://jaststore.com/en/games";
 /// Where the pictures of a product page are, by their path. Their cuts in `media/cache` are WebP
 /// sent as JPEG, and smaller than the screen.
 const IMAGES: &str = "https://miyuki.jast.moe/media/image/";
@@ -45,6 +66,7 @@ pub struct Jast {
     token: Mutex<Option<String>>,
     /// What only the list of games tells of each, by game id.
     owned: Mutex<HashMap<i64, Owned>>,
+    shelves: Shelves,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -63,6 +85,7 @@ impl Jast {
             account,
             token: Mutex::default(),
             owned: Mutex::default(),
+            shelves: Shelves::default(),
         }
     }
 
@@ -124,12 +147,59 @@ impl Jast {
         else {
             return Ok(None);
         };
+        self.product_showcase(&code).await
+    }
+
+    /// The same, of any product by its code.
+    pub async fn product_showcase(&self, code: &str) -> Result<Option<Showcase>> {
         let request = self
             .http
             .get(format!("{}/shop/products/{code}", self.base))
             .query(&[("localeCode", "en_US")]);
         let product: Option<StoreProduct> = fetch_known(PROVIDER, request).await?;
         Ok(product.map(StoreProduct::into_showcase))
+    }
+
+    /// The codes of the products bought, as far as the list of games was read.
+    pub async fn owned_products(&self) -> HashSet<String> {
+        let owned = self.owned.lock().await;
+        let codes = owned.values().filter_map(|game| game.product_code.clone());
+        codes.collect()
+    }
+
+    /// The shelves of the store, in reais. Read again after a while, and public: they need no
+    /// sign-in.
+    pub async fn shelves(&self) -> Result<Vec<StoreShelf>> {
+        let read = || async {
+            let lists = SHELVES.map(|(kind, filters)| self.shelf(kind, filters));
+            gather(PROVIDER, join_all(lists).await)
+        };
+        self.shelves.get_or_read(read).await
+    }
+
+    async fn shelf(&self, kind: ShelfKind, filters: &[(&str, &str)]) -> Result<StoreShelf> {
+        let found: Catalogue = fetch_json(
+            PROVIDER,
+            self.http
+                .get(format!("{}/shop/es", self.base))
+                .query(&[
+                    ("page", "1"),
+                    ("limit", LISTED),
+                    ("locale", "en_US"),
+                    ("localeCode", "en_US"),
+                    ("zone", "BRA"),
+                    ("channelCode", "JASTUSA"),
+                    ("currency", "BRL"),
+                ])
+                .query(filters),
+        )
+        .await?;
+        Ok(StoreShelf {
+            kind,
+            items: (found.products.into_iter())
+                .filter_map(Listed::into_item)
+                .collect(),
+        })
     }
 
     /// The files of a game that run on Windows: the game first, then patches and extras.
@@ -326,25 +396,30 @@ impl Variant {
         game
     }
 
-    /// The box art, and whether it was flagged: the best kind of [`COVERS`], in English when it
-    /// has more than one language, whole rather than in one of the cuts the store also keeps.
+    /// The box art, and whether it was flagged.
     fn image(&self) -> Option<(String, bool)> {
-        let rank = |key: &str| {
-            let kind = COVERS
-                .iter()
-                .position(|kind| key.starts_with(kind))
-                .unwrap_or(COVERS.len());
-            (kind, !key.ends_with("_en_US"))
-        };
-        let (_, image, url) = self
-            .product_images
-            .as_object()?
-            .iter()
-            .filter_map(|(key, image)| Some((key, image, whole_image(image)?)))
-            .min_by_key(|(key, _, _)| rank(key))?;
-        let is_explicit = image["matureContent"].as_bool().unwrap_or(false);
-        Some((url.to_owned(), is_explicit))
+        best_image(&self.product_images, &COVERS)
     }
+}
+
+/// The best picture of a product, and whether it was flagged: of the first of `kinds` it has, in
+/// English when there is more than one language, whole rather than in one of the cuts the store also
+/// keeps.
+fn best_image(images: &Value, kinds: &[&str]) -> Option<(String, bool)> {
+    let rank = |key: &str| {
+        let kind = kinds
+            .iter()
+            .position(|kind| key.starts_with(kind))
+            .unwrap_or(kinds.len());
+        (kind, !key.ends_with("_en_US"))
+    };
+    let (_, image, url) = images
+        .as_object()?
+        .iter()
+        .filter_map(|(key, image)| Some((key, image, whole_image(image)?)))
+        .min_by_key(|(key, _, _)| rank(key))?;
+    let is_explicit = image["matureContent"].as_bool().unwrap_or(false);
+    Some((url.to_owned(), is_explicit))
 }
 
 /// The picture as it was sent to the store, or the largest cut when it is missing.
@@ -356,6 +431,75 @@ fn whole_image(image: &Value) -> Option<&str> {
     ]
     .into_iter()
     .find_map(|url| url.as_str().filter(|url| url.starts_with("https://")))
+}
+
+/// A list of the store.
+#[derive(Deserialize)]
+struct Catalogue {
+    #[serde(default)]
+    products: Vec<Listed>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Listed {
+    code: Option<String>,
+    name: Option<String>,
+    /// `released`, `pre_order`, or `preview` when it is only announced.
+    state: Option<String>,
+    /// In cents, like the original one.
+    price: Option<i64>,
+    original_price: Option<i64>,
+    /// In percent, with decimals.
+    discount: Option<f64>,
+    is_free: Option<bool>,
+    app_id: Option<i64>,
+    /// By language. An empty one comes as a list, so it is read by hand, as are the images.
+    #[serde(default)]
+    url_slugs: Value,
+    #[serde(default)]
+    product_images: Value,
+}
+
+impl Listed {
+    /// `None` for a product the store does not say enough of to have a page.
+    fn into_item(self) -> Option<StoreItem> {
+        let app = self.app_id?;
+        let url = match self.url_slugs["en_US"].as_str() {
+            Some(slug) => format!("{SITE}/{app}/{slug}"),
+            None => format!("{SITE}/{app}"),
+        };
+        let is_free = self.is_free.unwrap_or(false);
+        // What is only announced has a price that stands in for the real one, and no date.
+        let is_announced = self.state.as_deref() == Some("preview");
+        let is_coming = is_announced || self.state.as_deref() == Some("pre_order");
+        let price = self.price.filter(|_| !is_free && !is_announced);
+        let offer = price.map(|price| StoreOffer {
+            discount_percent: self.discount.unwrap_or(0.).round().clamp(0., 100.) as u8,
+            initial_formatted: in_reais(self.original_price.unwrap_or(price)),
+            current_formatted: in_reais(price),
+        });
+        let (image_url, image_explicit) = match best_image(&self.product_images, &WIDE) {
+            Some((url, is_explicit)) => (Some(url), is_explicit),
+            None => (None, false),
+        };
+        Some(StoreItem {
+            store: Store::Jast,
+            id: self.code?,
+            name: clean_title(&self.name?),
+            image_url,
+            image_explicit,
+            offer,
+            is_free,
+            upcoming: is_coming.then(Release::coming),
+            url,
+        })
+    }
+}
+
+/// The store gives only the number, and the other prices of the app come written.
+fn in_reais(cents: i64) -> String {
+    format!("R$ {},{:02}", cents / 100, cents % 100)
 }
 
 /// The public page of a product.

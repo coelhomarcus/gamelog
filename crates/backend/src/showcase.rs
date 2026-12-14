@@ -1,6 +1,6 @@
 //! Puts together the pictures and the description of a game from the stores that know it.
 
-use uroboros_shared::{AccountList, GameInput, Platform, PlatformGame, Provider, Showcase};
+use uroboros_shared::{AccountList, GameInput, Platform, PlatformGame, Provider, Showcase, Store};
 
 use crate::{
     error::Result,
@@ -40,19 +40,24 @@ pub async fn of_account_game(integrations: &Integrations, game: &PlatformGame) -
     gather(integrations, source_of(game).into_iter().collect(), &named).await
 }
 
-/// A game of the Steam store that is in no account, such as one the friends are playing. The name
-/// stands in for the catalogue entry when the store page is not enough.
-pub async fn of_steam_app(
+/// A game of a store that is in no account. The name stands in for the catalogue entry when the
+/// store page is not enough.
+pub async fn of_store_item(
     integrations: &Integrations,
-    app_id: i64,
+    store: Store,
+    id: &str,
     name: &str,
 ) -> Result<Showcase> {
+    let source = match store {
+        Store::Steam => id.parse().ok().map(ShowcaseSource::Steam),
+        Store::Jast => Some(ShowcaseSource::JastProduct(id.to_owned())),
+    };
     let named = GameInput {
         title: name.to_owned(),
         platform: Some("PC".into()),
         ..GameInput::default()
     };
-    gather(integrations, vec![ShowcaseSource::Steam(app_id)], &named).await
+    gather(integrations, source.into_iter().collect(), &named).await
 }
 
 fn source_of(game: &PlatformGame) -> Option<ShowcaseSource> {

@@ -1,5 +1,5 @@
-//! "Destaques": the first page of the store. Uroboros sells nothing: this is what the stores and the
-//! friends say about games the user does not have.
+//! "Para você": what matters to this user, wherever it is sold: the wished games on sale or about to
+//! come out, and games like those they rated well. What each store sells has its own page.
 
 use std::{cmp::Reverse, collections::HashSet};
 
@@ -19,11 +19,11 @@ use crate::{
     widgets::{Shape, empty_state, page_header},
 };
 
-pub struct StoreView {
+pub struct ForYouView {
     scroll: ScrollHandle,
 }
 
-impl StoreView {
+impl ForYouView {
     pub fn new() -> Self {
         Self {
             scroll: ScrollHandle::new(),
@@ -31,7 +31,7 @@ impl StoreView {
     }
 }
 
-impl Render for StoreView {
+impl Render for ForYouView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = AppState::get(cx);
         // Only a line of each is shown, however many there are. Nearly all come from Steam, whose
@@ -52,15 +52,6 @@ impl Render for StoreView {
             )
         } else {
             ("Desejados em promoção", None)
-        };
-
-        let trending: Vec<Tile> = match &state.trending {
-            Some((_, Loaded::Ready(games))) => games
-                .iter()
-                .take(wide_count)
-                .map(|game| Tile::trending(game, state))
-                .collect(),
-            _ => vec![],
         };
 
         let coming: Vec<Tile> = upcoming(state, today())
@@ -88,49 +79,30 @@ impl Render for StoreView {
         };
 
         let lines = [
-            Section {
-                id: "store-on-sale",
-                title: sale_title,
-                subtitle: sale_subtitle,
-                link: Some(("Ver desejados", Route::Wishlist)),
-                tiles: on_sale,
-            },
-            Section {
-                id: "store-trending",
-                title: "Em alta entre amigos",
-                subtitle: Some("O que seus amigos da Steam mais jogaram nas últimas duas semanas"),
-                link: None,
-                tiles: trending,
-            },
-            Section {
-                id: "store-coming",
-                title: "Saindo em breve",
-                subtitle: Some("Da sua lista de desejados"),
-                link: Some(("Ver lançamentos", Route::Upcoming)),
-                tiles: coming,
-            },
-            Section {
-                id: "store-recommended",
-                title: "Recomendados para você",
-                subtitle: Some("Parecidos com os que você deu nota alta"),
-                link: None,
-                tiles: recommended,
-            },
+            Section::new("for-you-on-sale", sale_title, on_sale)
+                .subtitle(sale_subtitle)
+                .link("Ver desejados", Route::Wishlist),
+            Section::new("for-you-coming", "Saindo em breve", coming)
+                .subtitle(Some("Da sua lista de desejados"))
+                .link("Ver lançamentos", Route::Upcoming),
+            Section::new("for-you-recommended", "Recomendados para você", recommended)
+                .subtitle(Some("Parecidos com os que você deu nota alta")),
         ];
-        if lines.iter().all(|line| line.tiles.is_empty()) {
+        if lines.iter().all(Section::is_empty) {
             return v_flex().size_full().child(empty_state(
-                IconName::Store,
-                "Nenhum destaque por enquanto",
-                "Promoções e lançamentos vêm dos seus desejados, e as recomendações, das suas notas. Para achar um jogo, use a busca no topo.",
+                IconName::Sparkles,
+                "Nada para você por enquanto",
+                "Promoções e lançamentos vêm dos seus desejados, e as recomendações, das suas notas. O que cada loja vende está na página dela.",
             ));
         }
+        let header = page_header(
+            "Para você",
+            "Seus desejados em promoção ou perto de sair, e o que combina com você",
+        );
         sections(
-            "store-scroll",
+            "for-you-scroll",
             &self.scroll,
-            page_header(
-                "Destaques",
-                "Promoções, lançamentos e o que combina com você",
-            ),
+            Some(header.into_any_element()),
             lines,
             window,
             cx,

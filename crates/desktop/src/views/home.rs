@@ -80,25 +80,16 @@ impl Render for HomeView {
             .collect();
 
         let lines = [
-            Section {
-                id: "home-played",
-                title: "Jogados por último",
-                subtitle: Some("Neste computador"),
-                link: None,
-                tiles: played,
-            },
-            Section {
-                id: "home-installed",
-                title: "Instalados",
-                subtitle: Some("Prontos para jogar"),
-                link: Some(("Ver todos", Route::Installed)),
-                tiles: ready,
-            },
+            Section::new("home-played", "Jogados por último", played)
+                .subtitle(Some("Neste computador")),
+            Section::new("home-installed", "Instalados", ready)
+                .subtitle(Some("Prontos para jogar"))
+                .link("Ver todos", Route::Installed),
         ];
         sections(
             "home-scroll",
             &self.scroll,
-            self.banner.clone(),
+            Some(self.banner.clone().into_any_element()),
             lines,
             window,
             cx,

@@ -18,7 +18,7 @@ use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, AddPlatformGame, ArtworkKind,
     ArtworkSource, FinishedEntry, FriendOwner, Game, GameStatus, HidePlatformGame,
     IntegrationStatus, Library, Platform, PlatformGame, PlaySession, Recommendation, Showcase,
-    StorePrice, TranslationRequest, TrendingGame,
+    Store, StorePrice, StoreShelf, TranslationRequest, TrendingGame,
 };
 
 use crate::{
@@ -39,9 +39,9 @@ use crate::{
 const FRIENDS_INTERVAL: Duration = Duration::from_secs(60);
 /// How often the Steam libraries are read again, to see games installed or removed meanwhile.
 const INSTALLED_INTERVAL: Duration = Duration::from_secs(30);
-/// What the friends played lately is asked again after this, at the next reload. The server keeps
-/// it for as long.
-const TRENDING_LIFETIME: Duration = Duration::from_secs(60 * 60);
+/// The shelves of a store are asked for again after this, when its page is opened. The backend
+/// keeps them for as long.
+const SHELVES_LIFETIME: Duration = Duration::from_secs(30 * 60);
 
 /// The parts of the settings, one on screen at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,8 +155,10 @@ pub struct AppState {
     pub recommendations: Option<Loaded<Vec<Recommendation>>>,
     /// The Steam friends who own each app looked at since the app started. Only in memory.
     pub owners: HashMap<i64, Loaded<Vec<FriendOwner>>>,
-    /// What the Steam friends played lately, and when it was asked. Only in memory.
-    pub trending: Option<(Instant, Loaded<Vec<TrendingGame>>)>,
+    /// What the Steam friends played lately, without what the user has. Only in memory.
+    pub trending: Option<Loaded<Vec<TrendingGame>>>,
+    /// The shelves of the stores opened since the app started, and when they were asked for.
+    pub shelves: HashMap<Store, (Instant, Loaded<Vec<StoreShelf>>)>,
     /// The Steam games on this computer, by app id. Empty until the first reading, and on a
     /// computer without Steam.
     pub installed: InstalledGames,
@@ -204,6 +206,7 @@ impl AppState {
             recommendations: None,
             owners: HashMap::new(),
             trending: None,
+            shelves: HashMap::new(),
             installed: InstalledGames::new(),
             journal: Journal::load(),
             downloads: Downloads::load(),
@@ -246,6 +249,7 @@ impl AppState {
             recommendations: None,
             owners: HashMap::new(),
             trending: None,
+            shelves: HashMap::new(),
             installed: InstalledGames::new(),
             journal: Journal::default(),
             downloads: Downloads::default(),
@@ -318,7 +322,9 @@ impl AppState {
             self.route = route;
             cx.notify();
         }
-        if let Some(id) = self.page_game(route) {
+        if let Route::Shop(store) = route {
+            self.load_shelves(store, false, cx);
+        } else if let Some(id) = self.page_game(route) {
             self.load_game_page(id, cx);
         } else if let Route::Owned(owned) = route
             && let Some(Resolved::Account(game)) = owned::resolve(owned, self)
@@ -357,31 +363,64 @@ impl AppState {
         }
     }
 
-    /// Reads what the Steam friends played lately, unless it was read in the last hour.
+    /// Reads what the Steam friends played lately. Asked at every reload, for what the user owns
+    /// may have changed; the backend keeps what the friends played for an hour.
     fn load_trending(&mut self, cx: &mut Context<Self>) {
-        let fresh = |(since, loaded): &(Instant, Loaded<_>)| {
-            matches!(loaded, Loaded::Pending)
-                || (matches!(loaded, Loaded::Ready(_)) && since.elapsed() < TRENDING_LIFETIME)
-        };
-        if !self.integrations.steam || self.trending.as_ref().is_some_and(fresh) {
+        if !self.integrations.steam || self.trending == Some(Loaded::Pending) {
             return;
         }
         let Some(api) = self.api.clone() else { return };
         // What was shown stays until the new answer arrives.
-        let shown = match self.trending.take() {
-            Some((since, Loaded::Ready(games))) => (since, Loaded::Ready(games)),
-            _ => (Instant::now(), Loaded::Pending),
-        };
-        self.trending = Some(shown);
+        if !matches!(self.trending, Some(Loaded::Ready(_))) {
+            self.trending = Some(Loaded::Pending);
+        }
         let request = api.spawn(Api::friends_trending);
         cx.spawn(async move |this, cx| {
             let result = flatten(request.await);
             this.update(cx, |this, cx| {
-                let loaded = match result {
+                this.trending = Some(match result {
                     Ok(games) => Loaded::Ready(games),
                     Err(error) => Loaded::Failed(error.to_string().into()),
+                });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Reads the shelves of a store, unless they were read a moment ago. `again` asks anyway, when
+    /// what the user owns may have changed or the last try failed.
+    pub fn load_shelves(&mut self, store: Store, again: bool, cx: &mut Context<Self>) {
+        let is_fresh = |(since, shelves): &(Instant, Loaded<_>)| match shelves {
+            Loaded::Pending => true,
+            Loaded::Ready(_) => !again && since.elapsed() < SHELVES_LIFETIME,
+            Loaded::Failed(_) => false,
+        };
+        if self.shelves.get(&store).is_some_and(is_fresh) {
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        // What was shown stays until the new answer arrives.
+        let shown = match self.shelves.remove(&store) {
+            Some((_, shelves @ Loaded::Ready(_))) => shelves,
+            _ => Loaded::Pending,
+        };
+        self.shelves.insert(store, (Instant::now(), shown));
+        cx.notify();
+        let request = api.spawn(move |api| api.store_shelves(store));
+        cx.spawn(async move |this, cx| {
+            let result = flatten(request.await);
+            this.update(cx, |this, cx| {
+                let shelves = match result {
+                    Ok(shelves) => Loaded::Ready(shelves),
+                    // A page a little old says more than an error.
+                    Err(_) if matches!(this.shelves.get(&store), Some((_, Loaded::Ready(_)))) => {
+                        return;
+                    }
+                    Err(error) => Loaded::Failed(error.to_string().into()),
                 };
-                this.trending = Some((Instant::now(), loaded));
+                this.shelves.insert(store, (Instant::now(), shelves));
                 cx.notify();
             })
             .ok();
@@ -532,7 +571,7 @@ impl AppState {
         let library = &self.library;
         self.presentations.retain(|subject, _| match subject {
             Subject::Game(id) => pages(before, *id) == pages(library, *id),
-            Subject::Account(..) | Subject::SteamApp(..) => true,
+            Subject::Account(..) | Subject::Store(..) => true,
         });
         // A game of an account the user just added to the diary has its page now.
         if let Some(id) = self.page_game(self.route) {
@@ -699,6 +738,8 @@ impl AppState {
         self.profiles.clear();
         self.trending = None;
         self.recommendations = None;
+        // The currency of Steam is one of the settings.
+        self.shelves.clear();
         self.reload(cx);
         Ok(())
     }
@@ -754,6 +795,15 @@ impl AppState {
                         this.load_friends(cx).detach();
                         this.load_recommendations(cx);
                         this.load_trending(cx);
+                        // The user may have since bought what a store shows.
+                        let opened: Vec<Store> = this.shelves.keys().copied().collect();
+                        for store in opened {
+                            this.load_shelves(store, true, cx);
+                        }
+                        // The app may be at a store before the catalogue is open.
+                        if let Route::Shop(store) = this.route {
+                            this.load_shelves(store, false, cx);
+                        }
                     }
                     Err(error) => this.phase = Phase::Failed(error.to_string().into()),
                 }

@@ -16,7 +16,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::Platform;
+use uroboros_shared::{Platform, Store};
 
 use crate::{
     images,
@@ -31,6 +31,7 @@ use crate::{
         download_bar,
         downloads::DownloadsView,
         finished::FinishedView,
+        for_you::ForYouView,
         game_form::text_input,
         game_page,
         home::HomeView,
@@ -39,9 +40,9 @@ use crate::{
         platforms::PlatformView,
         search::SearchView,
         settings::SettingsView,
+        shop::ShopView,
         sidebar::{self, Sidebar},
         stats::StatsView,
-        store::StoreView,
         tiles,
         upcoming::UpcomingView,
         wishlist::WishlistView,
@@ -76,7 +77,9 @@ pub struct Shell {
     backlog: Entity<BacklogView>,
     installed: Entity<InstalledView>,
     downloads: Entity<DownloadsView>,
-    store: Entity<StoreView>,
+    /// In the order of [`Store::ALL`].
+    shops: [Entity<ShopView>; Store::ALL.len()],
+    for_you: Entity<ForYouView>,
     wishlist: Entity<WishlistView>,
     upcoming: Entity<UpcomingView>,
     search: Entity<SearchView>,
@@ -127,7 +130,8 @@ impl Shell {
             backlog: cx.new(|_| BacklogView::new()),
             installed: cx.new(|_| InstalledView::new()),
             downloads: cx.new(|_| DownloadsView::new()),
-            store: cx.new(|_| StoreView::new()),
+            shops: Store::ALL.map(|store| cx.new(|_| ShopView::new(store))),
+            for_you: cx.new(|_| ForYouView::new()),
             wishlist: cx.new(|_| WishlistView::new()),
             upcoming: cx.new(|_| UpcomingView::new()),
             search: cx.new(|cx| SearchView::new(search_input.clone(), cx)),
@@ -340,7 +344,8 @@ impl Shell {
                 Route::Owned(owned) => self.owned_page(owned, window, cx),
                 Route::Installed => self.installed.clone().into_any_element(),
                 Route::Downloads => self.downloads.clone().into_any_element(),
-                Route::Store => self.store.clone().into_any_element(),
+                Route::Shop(store) => self.shops[store as usize].clone().into_any_element(),
+                Route::ForYou => self.for_you.clone().into_any_element(),
                 Route::Wishlist => self.wishlist.clone().into_any_element(),
                 Route::Upcoming => self.upcoming.clone().into_any_element(),
                 Route::Search => self.search.clone().into_any_element(),

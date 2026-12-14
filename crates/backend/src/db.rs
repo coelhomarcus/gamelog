@@ -283,6 +283,23 @@ impl Db {
         })
     }
 
+    /// What the accounts have, games lent by the Steam family and hidden ones included: everything
+    /// but what they only wish for.
+    pub async fn owned_platform_games(&self) -> Result<Vec<PlatformGame>> {
+        let rows: Vec<PlatformGameRow> = sqlx::query_as(concat!(
+            "SELECT * FROM ",
+            platform_games!(),
+            " WHERE list <> $1"
+        ))
+        .bind(AccountList::Wishlist.as_str())
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(PlatformGameRow::into_domain)
+            .collect())
+    }
+
     /// Every game of the catalogue, without the playthroughs and the accounts.
     pub async fn games(&self) -> Result<Vec<Game>> {
         let games: Vec<GameRow> = sqlx::query_as("SELECT * FROM games ORDER BY lower(title), id")

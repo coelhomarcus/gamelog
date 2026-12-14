@@ -9,8 +9,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{
-    FinishedEntry, Game, GameStatus, Platform, PlatformGame, Recommendation, Release, SearchResult,
-    TrendingGame,
+    FinishedEntry, Game, GameStatus, PlatformGame, Recommendation, Release, SearchResult,
+    StoreItem, TrendingGame,
 };
 
 use crate::{
@@ -47,8 +47,8 @@ pub enum Opens {
     Wish(Box<PlatformGame>),
     /// A game of IGDB not in the catalogue: the form to add it, filled in.
     Found(Box<SearchResult>),
-    /// A Steam game in none of the accounts.
-    Store(Box<wish_dialog::StoreGame>),
+    /// A game of a store that is in none of the accounts.
+    Store(Box<StoreItem>),
 }
 
 /// What the button "Jogar" of a tile starts.
@@ -99,7 +99,7 @@ pub struct Tile {
     cover_url: Option<String>,
     cover_explicit: bool,
     system: Option<String>,
-    /// Percent off on Steam right now.
+    /// Percent off right now, on Steam or in the store the tile is of.
     discount: Option<u8>,
     details: Details,
     /// What a right click offers.
@@ -128,6 +128,14 @@ enum Details {
     },
     /// A game the Steam friends played lately: how many of them, and for how long together.
     Trending { players: usize, minutes: i64 },
+    /// A game a store sells.
+    ForSale {
+        /// Before the discount, when there is one.
+        was: Option<String>,
+        price: Option<String>,
+        /// When it comes out, for one that did not yet.
+        release: Option<String>,
+    },
     /// A game the user may like, and why.
     Recommended { because: Option<String> },
     /// A game this computer can start: its size, where Steam says it, and when it was last played.
@@ -281,32 +289,11 @@ impl Tile {
     /// when it is there, and its page on the store when it is not.
     pub fn trending(game: &TrendingGame, state: &AppState) -> Self {
         let app = game.steam_app_id;
-        let external_id = app.to_string();
-        let account = state
-            .library
-            .platform_games
-            .iter()
-            .filter(|known| known.platform == Platform::Steam)
-            .find(|known| known.external_id == external_id);
-        let catalogued = state
-            .library
-            .games
-            .iter()
-            .find(|known| known.data.steam_app_id == Some(app))
-            .map(|known| known.id)
-            .or_else(|| account?.game_id);
+        let item = wish_dialog::on_steam(game);
+        let (opens, menu) = way_to(&item, state);
         Self {
             key: SharedString::from(format!("trending-{app}")).into(),
-            opens: match (catalogued, account) {
-                (Some(id), _) => Opens::Game(id),
-                // Owned or wished on the account: adding it links it there.
-                (None, Some(account)) => Opens::Wish(Box::new(account.clone())),
-                (None, None) => Opens::Store(Box::new(wish_dialog::StoreGame {
-                    app_id: app,
-                    name: game.name.clone(),
-                    image_url: game.image_url.clone(),
-                })),
-            },
+            opens,
             shape: Shape::Wide,
             title: game.name.clone(),
             developer: None,
@@ -318,7 +305,42 @@ impl Tile {
                 players: game.players.len(),
                 minutes: game.minutes(),
             },
-            menu: catalogued.map(TileMenu::game).unwrap_or_default(),
+            menu,
+            play: None,
+        }
+    }
+
+    /// A game on a shelf of a store.
+    pub fn for_sale(item: &StoreItem, state: &AppState) -> Self {
+        let (opens, menu) = way_to(item, state);
+        let offer = item.offer.as_ref();
+        let discount = offer
+            .map(|offer| offer.discount_percent)
+            .filter(|percent| *percent > 0);
+        Self {
+            key: SharedString::from(format!("sale-{}-{}", item.store.as_str(), item.id)).into(),
+            opens,
+            shape: Shape::of_store(item.store),
+            title: item.name.clone(),
+            developer: None,
+            cover_url: item.image_url.clone(),
+            cover_explicit: item.image_explicit,
+            system: None,
+            discount,
+            details: Details::ForSale {
+                was: offer
+                    .filter(|_| discount.is_some())
+                    .map(|offer| offer.initial_formatted.clone()),
+                price: match offer {
+                    Some(offer) => Some(offer.current_formatted.clone()),
+                    None => item.is_free.then(|| "Gratuito".to_owned()),
+                },
+                release: item.upcoming.map(|release| match release.date {
+                    Some(_) => format::release(release),
+                    None => "Em breve".to_owned(),
+                }),
+            },
+            menu,
             play: None,
         }
     }
@@ -381,6 +403,26 @@ impl Tile {
             )
         }
     }
+}
+
+/// Where a game of a store leads, and what its menu offers: to its page in the catalogue when it is
+/// there, to the account that wishes for it, and to its page on the store when it is nowhere.
+fn way_to(item: &StoreItem, state: &AppState) -> (Opens, TileMenu) {
+    let library = &state.library;
+    let account = (library.platform_games.iter())
+        .find(|known| known.platform == item.store.platform() && known.external_id == item.id);
+    let app = item.steam_app_id();
+    let catalogued = (library.games.iter())
+        .find(|known| app.is_some() && known.data.steam_app_id == app)
+        .map(|known| known.id)
+        .or_else(|| account?.game_id);
+    let opens = match (catalogued, account) {
+        (Some(id), _) => Opens::Game(id),
+        // Adding it links it there.
+        (None, Some(account)) => Opens::Wish(Box::new(account.clone())),
+        (None, None) => Opens::Store(Box::new(item.clone())),
+    };
+    (opens, catalogued.map(TileMenu::game).unwrap_or_default())
 }
 
 /// Width of a screen without its padding.
@@ -531,6 +573,7 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
         | Details::Wished { .. }
         | Details::Upcoming { .. }
         | Details::Installed { .. }
+        | Details::ForSale { .. }
         | Details::Recommended { .. }
         | Details::Trending { .. } => tile.discount.map(discount_badge),
     };
@@ -556,16 +599,22 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
             })
             .children(tile.system.map(system_tag)),
         Details::Upcoming { release, price } => details
-            .child(
-                h_flex()
-                    .flex_none()
-                    .gap_1()
-                    .text_color(color(theme::TEXT))
-                    .child(Icon::new(IconName::Calendar).size_3())
-                    .child(release),
-            )
+            .child(release_badge(release))
             .child(div().flex_1())
             .children(price),
+        Details::ForSale {
+            was,
+            price,
+            release,
+        } => details
+            .children(release.map(release_badge))
+            .children(was.map(|was| div().line_through().child(was)))
+            .children(price.map(|price| {
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(color(theme::STRONG))
+                    .child(price)
+            })),
         Details::Recommended { because } => {
             details.children(because.map(|because| div().truncate().child(because)))
         }
@@ -655,6 +704,15 @@ fn replay(time: usize) -> Option<Div> {
     (time > 1).then(|| tag(format!("{time}ª vez")).text_color(color(theme::ACCENT)))
 }
 
+fn release_badge(release: String) -> Div {
+    h_flex()
+        .flex_none()
+        .gap_1()
+        .text_color(color(theme::TEXT))
+        .child(Icon::new(IconName::Calendar).size_3())
+        .child(release)
+}
+
 fn about_badge(about: About) -> Option<Div> {
     match about {
         About::Status(status) => status.map(status_badge),
@@ -680,6 +738,7 @@ fn list_heading(details: &Details) -> impl IntoElement + use<> {
         }
         Details::Wished { .. } => ["Plataforma", "Preço", "Desejado desde", ""],
         Details::Upcoming { .. } => ["Plataforma", "Lançamento", "Preço", ""],
+        Details::ForSale { .. } => ["Plataforma", "Preço", "Lançamento", ""],
         Details::Recommended { .. } => ["Plataforma", "Por quê", "", ""],
         Details::Trending { .. } => ["Plataforma", "Amigos", "Em duas semanas", ""],
         // The last, a space, keeps the column of the button.
@@ -772,6 +831,7 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
                     | Details::Wished { .. }
                     | Details::Upcoming { .. }
                     | Details::Installed { .. }
+                    | Details::ForSale { .. }
                     | Details::Recommended { .. }
                     | Details::Trending { .. } => None,
                 }),
@@ -799,6 +859,9 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
                 .child(cell().children(size.map(format::bytes)))
                 .child(cell().children(last_played.map(|date| format::date(local_day(date)))))
                 .child(cell().children(play.map(start_button))),
+            Details::ForSale { price, release, .. } => this
+                .child(cell().children(price))
+                .child(cell().children(release)),
             Details::Recommended { because } => this.child(
                 cell().children(because.map(|because| div().min_w_0().truncate().child(because))),
             ),

@@ -307,8 +307,11 @@ impl Steam {
 impl Steam {
     /// The games the friends played most in the last two weeks: those more friends played first,
     /// then those played longer. Empty when the friend list is private. Friends whose profiles hide
-    /// their games are left out.
-    pub async fn trending(&self) -> Result<Vec<TrendingGame>> {
+    /// their games are left out, and so are the games `is_owned` says the user has, by app and name.
+    pub async fn trending(
+        &self,
+        is_owned: impl Fn(i64, &str) -> bool,
+    ) -> Result<Vec<TrendingGame>> {
         let credentials = self
             .credentials
             .as_ref()
@@ -330,7 +333,10 @@ impl Steam {
                 entry.1.push((id.clone(), game.playtime_2weeks));
             }
         }
-        let mut ranked: Vec<(i64, Played)> = games.into_iter().collect();
+        let mut ranked: Vec<(i64, Played)> = games
+            .into_iter()
+            .filter(|(app, (name, _))| !is_owned(*app, name))
+            .collect();
         ranked.sort_by_key(|(app, (_, players))| {
             let minutes: i64 = players.iter().map(|(_, minutes)| minutes).sum();
             (

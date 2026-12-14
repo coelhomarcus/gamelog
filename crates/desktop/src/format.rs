@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use uroboros_shared::{
-    AccountList, DatePrecision, FinishedInput, GameStatus, Platform, Provider, Release,
+    AccountList, DatePrecision, FinishedInput, GameStatus, Platform, Provider, Release, ShelfKind,
 };
 
 pub const MONTHS: [&str; 12] = [
@@ -106,6 +106,19 @@ pub fn platform(platform: Platform) -> &'static str {
 }
 
 /// Label for a list of an account. "Zerado" is kept for the list the user curates here.
+pub fn shelf(kind: ShelfKind) -> &'static str {
+    match kind {
+        ShelfKind::Featured => "Destaques",
+        ShelfKind::Deals => "Em promoção",
+        ShelfKind::Hot => "Em alta esta semana",
+        ShelfKind::TopSellers => "Mais vendidos",
+        ShelfKind::NewReleases => "Lançamentos",
+        ShelfKind::Upcoming => "Em breve",
+        ShelfKind::HighlyRated => "Mais bem avaliados",
+        ShelfKind::Free => "Gratuitos para jogar",
+    }
+}
+
 pub fn account_list(platform: Platform, list: AccountList) -> &'static str {
     match list {
         AccountList::Library if platform == Platform::Vndb => "Sem situação",

@@ -616,6 +616,97 @@ impl TrendingGame {
     }
 }
 
+/// A store whose shelves the app shows. Each has a page of its own: what two stores sell is never
+/// mixed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Store {
+    Steam,
+    Jast,
+}
+
+impl Store {
+    pub const ALL: [Self; 2] = [Self::Steam, Self::Jast];
+
+    pub fn as_str(self) -> &'static str {
+        self.platform().as_str()
+    }
+
+    /// The account where what is bought in this store goes.
+    pub fn platform(self) -> Platform {
+        match self {
+            Self::Steam => Platform::Steam,
+            Self::Jast => Platform::Jast,
+        }
+    }
+}
+
+/// What a game costs in a store now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoreOffer {
+    pub discount_percent: u8,
+    /// Before the discount. Both as the store writes them, such as "R$ 199,90".
+    pub initial_formatted: String,
+    pub current_formatted: String,
+}
+
+/// A game a store sells.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StoreItem {
+    pub store: Store,
+    /// What the store calls it: the app of Steam, the code of a product of JAST Store.
+    pub id: String,
+    pub name: String,
+    /// Wide art, as stores show their games in lines.
+    pub image_url: Option<String>,
+    /// The image was flagged as sexual or violent by the store.
+    #[serde(default)]
+    pub image_explicit: bool,
+    /// `None` for a game that is free or has no price yet.
+    pub offer: Option<StoreOffer>,
+    #[serde(default)]
+    pub is_free: bool,
+    /// When it comes out, for a game that is not out yet.
+    #[serde(default)]
+    pub upcoming: Option<Release>,
+    /// Its page on the site of the store.
+    pub url: String,
+}
+
+impl StoreItem {
+    /// The app it is on Steam, when that is where it is sold.
+    pub fn steam_app_id(&self) -> Option<i64> {
+        match self.store {
+            Store::Steam => self.id.parse().ok(),
+            Store::Jast => None,
+        }
+    }
+}
+
+/// What the games of a shelf have in common. The stores draw up their own lists; these are the ones
+/// they share, and not every store has every one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShelfKind {
+    Featured,
+    Deals,
+    /// Selling well these days.
+    Hot,
+    TopSellers,
+    NewReleases,
+    Upcoming,
+    HighlyRated,
+    Free,
+}
+
+/// A line of the page of a store, such as its deals or its best sellers. Games the user already has
+/// in an account are left out: a store shows what one can still get.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StoreShelf {
+    pub kind: ShelfKind,
+    pub items: Vec<StoreItem>,
+}
+
 /// What a game costs on Steam now, in cents of `currency`. Free games have none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorePrice {
@@ -628,6 +719,16 @@ pub struct StorePrice {
     /// As the store writes them, such as "R$ 199,90".
     pub initial_formatted: String,
     pub current_formatted: String,
+}
+
+impl From<StorePrice> for StoreOffer {
+    fn from(price: StorePrice) -> Self {
+        Self {
+            discount_percent: price.discount_percent,
+            initial_formatted: price.initial_formatted,
+            current_formatted: price.current_formatted,
+        }
+    }
 }
 
 /// A picture of a game being played.

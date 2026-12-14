@@ -14,7 +14,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{GameInput, GameStatus, Platform};
+use uroboros_shared::{GameInput, GameStatus, Platform, Store};
 
 use crate::{
     config::Layout,
@@ -35,6 +35,8 @@ pub enum Shape {
     Square,
     /// The banners of the Steam library.
     Wide,
+    /// The wide art of JAST Store, less so than that of Steam.
+    Capsule,
 }
 
 impl Shape {
@@ -46,20 +48,30 @@ impl Shape {
         }
     }
 
+    /// The wide art each store shows its games with.
+    pub fn of_store(store: Store) -> Self {
+        match store {
+            Store::Steam => Self::Wide,
+            Store::Jast => Self::Capsule,
+        }
+    }
+
     pub fn height(self, width: Pixels) -> Pixels {
         match self {
             Self::Portrait => width * (4. / 3.),
             Self::Square => width,
             Self::Wide => width * (215. / 460.),
+            Self::Capsule => width * (353. / 616.),
         }
     }
 
-    /// Width of a thumbnail in a list. The three shapes get about the same height.
+    /// Width of a thumbnail in a list. The shapes get about the same height.
     pub fn row_width(self) -> Pixels {
         match self {
             Self::Portrait => px(32.),
             Self::Square => px(46.),
             Self::Wide => px(98.),
+            Self::Capsule => px(80.),
         }
     }
 
@@ -69,6 +81,7 @@ impl Shape {
             Self::Portrait => px(152.),
             Self::Square => px(184.),
             Self::Wide => px(264.),
+            Self::Capsule => px(240.),
         }
     }
 }
@@ -215,7 +228,7 @@ pub fn artwork(
     let url = url.filter(|_| !hidden);
     let height = shape.height(width);
     let is_small = width <= px(60.) || height <= px(60.);
-    let size = if is_small && shape != Shape::Wide {
+    let size = if is_small && !matches!(shape, Shape::Wide | Shape::Capsule) {
         ImageSize::Thumb
     } else {
         ImageSize::Cover
