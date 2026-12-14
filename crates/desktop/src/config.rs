@@ -71,6 +71,8 @@ pub struct Config {
     pub friends_window: Option<[f32; 4]>,
     /// The shelves closed in the sidebar of the library, by name. `None`: those closed at first.
     pub closed_shelves: Option<Vec<String>>,
+    /// Do not look for new versions of the app.
+    pub manual_updates: bool,
     /// Show covers their source flagged as sexual or violent.
     pub show_explicit_covers: bool,
     /// Closing the window quits instead of leaving the app in the notification area.

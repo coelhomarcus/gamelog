@@ -23,7 +23,7 @@ use crate::{
     nav::{Route, Shelf, Tab},
     state::{AppState, Phase, SettingsTab, notify_error},
     theme::{self, TypeScale as _, color},
-    toast,
+    toast, update,
     views::{
         activity::ActivityView,
         backlog::BacklogView,
@@ -272,6 +272,7 @@ impl Shell {
                     .flex_none()
                     .pr_2()
                     .gap_2()
+                    .children(update::ready_button(cx))
                     .child(reload)
                     .child(settings),
             )

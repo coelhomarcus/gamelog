@@ -19,6 +19,7 @@ mod systems;
 mod theme;
 mod toast;
 mod tray;
+mod update;
 mod views;
 mod widgets;
 
@@ -32,10 +33,16 @@ use crate::{
 };
 
 fn main() {
+    // The installer and the updates run the app with a task of their own, which ends it here.
+    let just_updated = update::startup();
     let request = Request::from_args();
     // A GameLog is already open: it does what was asked, and this one is not needed.
     if instance::hand_over(request) {
         return;
+    }
+    // One that could not be installed is not tried again and again.
+    if !just_updated {
+        update::install_pending();
     }
     gpui_kit::application()
         // The default bundle only has the icons the components themselves use.
@@ -48,6 +55,7 @@ fn main() {
             toast::init(cx);
             images::init(cx);
             AppState::init(cx);
+            update::init(cx);
             // The app still works without the icon; closing the window then quits it.
             if let Err(error) = tray::init(cx) {
                 eprintln!("cannot create the tray icon: {error:#}");

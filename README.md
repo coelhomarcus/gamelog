@@ -23,6 +23,16 @@ small window with who is online on Steam and PlayStation and what they are playi
 
 Architecture and conventions are in [CLAUDE.md](CLAUDE.md).
 
+## Install
+
+Download `GameLog.App-win-Setup.exe` from the
+[latest release](https://github.com/coelhomarcus/gamelog/releases/latest) and open it. It needs no
+administrator. The installer is not signed, so Windows may ask to confirm it the first time.
+
+From then on the app updates itself: it downloads a new release while it is open and installs it
+when it closes. **Configurações > Geral** shows the version and turns this off. Uninstalling keeps the
+configuration.
+
 ## Run locally
 
 Needs Rust, the Visual Studio Build Tools (C++ tools and Windows SDK) and a PostgreSQL to
@@ -59,4 +69,19 @@ container keeps no data of its own: back up the PostgreSQL database, or use **Sa
 cargo build --release -p gamelog-desktop
 ```
 
-The result is `target\release\gamelog-desktop.exe`, a single file that can be copied anywhere.
+The result is `target\release\gamelog-desktop.exe`, a single file that can be copied anywhere. Run like
+this, it does not update itself.
+
+`.\packaging\package.ps1 -Installer` makes the installer, with
+`dotnet tool install -g vpk --version 1.2.161`.
+
+## Release a version
+
+Set `version` in `Cargo.toml`, commit it with `Cargo.lock` and push an annotated tag with the same
+number. GitHub Actions tests everything, packs the installer and publishes the release, with the
+message of the tag as its notes:
+
+```powershell
+git tag -a v0.2.0 -m "O que mudou"
+git push origin main v0.2.0
+```

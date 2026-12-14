@@ -34,6 +34,8 @@ windows = { version = "0.62", features = [
 ] }
 windows-registry = "0.6"
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+# The same version as the `vpk` of `packaging/package.ps1`, which makes what this reads.
+velopack = "=1.2.161"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs", "deflate64"] }
 
 [dev-dependencies]

@@ -48,12 +48,16 @@ crates/
     src/instance.rs      One GameLog at a time; a later one hands over `--play <id>` and quits.
     src/systems.rs       The systems games are played on, and their icons.
     src/theme.rs         Palette and typography. Colours come from here, never inline.
+    src/update.rs        Updates from the releases on GitHub, installed when the app closes.
     src/widgets.rs       Covers, stars, chips and other pieces the screens share.
     src/views/           One module per screen or dialog. `sidebar/` has the bar of each tab, and
                          `friends.rs` a window of its own.
     assets/              `logo.svg` and the `icon.ico` made from it by `examples/render_icon.rs`.
                          `systems/` has the icons we drew for the consoles, `platforms/` the logos of
                          the accounts (from Simple Icons, CC0), `fonts/` Figtree and its licence.
+packaging/   `package.ps1` builds the app as it is distributed and packs its installer with Velopack;
+             `test-installer.ps1` installs and uninstalls it, only in the CI.
+.github/     `workflows/build.yml`: checks every push to `main`, and publishes the tags `vX.Y.Z`.
 docs/        The owner's source data. Read-only, and never committed: the repository is public.
 ```
 
@@ -158,9 +162,22 @@ cargo run -p gamelog-desktop         # Desktop app
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo build --release -p gamelog-desktop   # target/release/gamelog-desktop.exe
+./packaging/package.ps1 -Installer   # target/dist/velopack, needs the vpk of .NET
 ```
 
 Building needs the MSVC toolchain (Visual Studio Build Tools with the Windows SDK).
+
+## Releases
+
+- The installed app looks for the latest release of this repository when it opens and every 6
+  hours, downloads it and installs it when it closes. A build run from anywhere else never updates.
+- To publish one: set `version` in the root `Cargo.toml`, run any cargo command to update
+  `Cargo.lock`, commit, and push an annotated tag `vX.Y.Z`. Its message becomes the release notes,
+  in Portuguese, since they are for the user. Only tag when the user asks.
+- The package is `GameLog.App` because uninstalling removes `%LOCALAPPDATA%\GameLog.App`, and
+  `%LOCALAPPDATA%\GameLog` already holds the covers. Never rename it: installed apps would not
+  find their updates.
+- The `velopack` crate and the `vpk` tool (`package.ps1`, `build.yml`) have the same version.
 
 ## Configuration and secrets
 

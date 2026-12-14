@@ -27,7 +27,7 @@ use crate::{
     autostart, config, downloads, format,
     state::{AppState, Phase, SettingsTab, notify_error, set_hidden, submit},
     theme::{self, TypeScale as _, color},
-    toast,
+    toast, update,
     views::{
         emulators::Emulators, game_form::text_input, platforms::NPSSO_PAGE, tiles::PAGE_PADDING,
     },
@@ -504,6 +504,7 @@ impl Render for SettingsView {
         let parts: Vec<AnyElement> = match tab {
             SettingsTab::General => vec![
                 self.application(cx).into_any_element(),
+                updates(cx).into_any_element(),
                 self.covers(cx).into_any_element(),
             ],
             SettingsTab::Games => vec![
@@ -742,6 +743,69 @@ fn centered(content: Div) -> Div {
         .justify_center()
         .px(PAGE_PADDING)
         .child(content.flex_1().min_w_0().max_w(px(820.)))
+}
+
+fn updates(cx: &App) -> Div {
+    let phase = update::phase(cx);
+    let version = format!("Versão {}.", update::VERSION);
+    if phase == update::Phase::NotInstalled {
+        let description = format!(
+            "{version} Esta cópia não foi instalada, então não se atualiza sozinha. O instalador está nas versões publicadas."
+        );
+        return section("Atualizações").child(setting_row(
+            "GameLog",
+            description,
+            Link::new("releases")
+                .href(update::RELEASES)
+                .child("Ver versões"),
+        ));
+    }
+    let status = match &phase {
+        update::Phase::NotInstalled | update::Phase::Idle => version,
+        update::Phase::Checking => format!("{version} Procurando uma mais nova…"),
+        update::Phase::Downloading(percent) => {
+            format!("{version} Baixando a mais nova: {percent}%.")
+        }
+        update::Phase::UpToDate => format!("{version} É a mais nova."),
+        update::Phase::Ready(new) => {
+            format!("{version} A {new} já foi baixada e entra quando o GameLog fechar.")
+        }
+        update::Phase::Failed(error) => format!("{version} Não deu para atualizar: {error}"),
+    };
+    let is_busy = matches!(
+        phase,
+        update::Phase::Checking | update::Phase::Downloading(_)
+    );
+    let action = if matches!(phase, update::Phase::Ready(_)) {
+        Button::new("restart-updated")
+            .primary()
+            .label("Reiniciar agora")
+            .on_click(|_, _, cx| update::restart(cx))
+    } else {
+        Button::new("check-updates")
+            .label("Procurar agora")
+            .loading(is_busy)
+            .on_click(|_, _, cx| update::check_now(cx))
+    };
+    section("Atualizações")
+        .child(setting_row("GameLog", status, action))
+        .child(setting_row(
+            "Atualizar sozinho",
+            "Baixa a versão nova enquanto o GameLog está aberto e instala quando ele fecha.",
+            Switch::new("automatic-updates")
+                .checked(!AppState::get(cx).config.manual_updates)
+                .on_click(|checked, window, cx| {
+                    let manual_updates = !*checked;
+                    let saved = AppState::global(cx).update(cx, |state, cx| {
+                        state.config.manual_updates = manual_updates;
+                        cx.notify();
+                        state.config.save()
+                    });
+                    if let Err(error) = saved {
+                        notify_error(format!("Não foi possível salvar: {error}"), window, cx);
+                    }
+                }),
+        ))
 }
 
 fn section(title: &'static str) -> Div {
