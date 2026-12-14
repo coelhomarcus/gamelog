@@ -2,7 +2,7 @@
 //! sells nothing, so a game opens here and is bought on the site. What the user already has in an
 //! account is never shown.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -11,7 +11,7 @@ use gpui_kit::component::{
     h_flex, v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{Store, StoreShelf};
+use uroboros_shared::{ShelfKind, Store, StoreShelf};
 
 use crate::{
     format,
@@ -19,7 +19,7 @@ use crate::{
     theme::{self, color},
     views::{
         section::{Section, sections},
-        tiles::{self, GRID_GAP, PAGE_PADDING, Tile},
+        tiles::{self, Display, GRID_GAP, PAGE_PADDING, Tile},
     },
     widgets::{
         ICON_BUTTON, Shape, empty_state, icon_only, page_header, placeholder, platform_icon,
@@ -34,7 +34,22 @@ struct Line {
     id: &'static str,
     title: &'static str,
     subtitle: Option<&'static str>,
+    display: Display,
     tiles: Vec<Tile>,
+}
+
+/// Each shelf is laid out by what it is for, which also tells them apart at a glance.
+fn display_of(kind: ShelfKind) -> Display {
+    match kind {
+        ShelfKind::Deals => Display::Lines(2),
+        // What matters is when one comes out, and that the other costs nothing.
+        ShelfKind::Upcoming | ShelfKind::Free => Display::Rows,
+        ShelfKind::Featured
+        | ShelfKind::Hot
+        | ShelfKind::TopSellers
+        | ShelfKind::NewReleases
+        | ShelfKind::HighlyRated => Display::Lines(1),
+    }
 }
 
 pub struct ShopView {
@@ -91,27 +106,40 @@ impl ShopView {
     }
 
     fn lines(&self, shelves: &[StoreShelf], state: &AppState) -> Vec<Line> {
+        // Only Steam says what friends play.
+        let trending = match &state.trending {
+            Some(Loaded::Ready(games)) if self.store == Store::Steam => games.as_slice(),
+            _ => &[],
+        };
+        // The shelves repeat no game, and neither does this line.
+        let among_friends: HashSet<String> = (trending.iter())
+            .map(|game| game.steam_app_id.to_string())
+            .collect();
         let mut lines: Vec<Line> = shelves
             .iter()
-            .map(|shelf| Line {
+            .enumerate()
+            .map(|(index, shelf)| Line {
                 id: format::shelf(shelf.kind),
                 title: format::shelf(shelf.kind),
                 subtitle: None,
+                display: match index {
+                    // The store opens with what it most wants seen.
+                    0 => Display::Spotlight,
+                    _ => display_of(shelf.kind),
+                },
                 tiles: (shelf.items.iter())
+                    .filter(|item| !among_friends.contains(&item.id))
                     .map(|item| Tile::for_sale(item, state))
                     .collect(),
             })
             .collect();
-        // Only Steam says what friends play.
-        if self.store == Store::Steam
-            && let Some(Loaded::Ready(games)) = &state.trending
-            && !games.is_empty()
-        {
+        if !trending.is_empty() {
             let trending = Line {
                 id: TRENDING,
                 title: "Em alta entre amigos",
                 subtitle: Some("O que seus amigos da Steam mais jogaram nas últimas duas semanas"),
-                tiles: (games.iter())
+                display: Display::Lines(1),
+                tiles: (trending.iter())
                     .map(|game| Tile::trending(game, state))
                     .collect(),
             };
@@ -120,9 +148,12 @@ impl ShopView {
         lines
     }
 
-    /// As much of a shelf as fits in a line of `count`, and the arrows to the rest of it.
-    fn section(&self, line: Line, count: usize, cx: &mut Context<Self>) -> Section {
+    /// As much of a shelf as fits, and the arrows to the rest of it.
+    fn section(&self, line: Line, window: &Window, cx: &mut Context<Self>) -> Section {
         let total = line.tiles.len();
+        let shape = Shape::of_store(self.store);
+        let display = line.display.fitted(total, shape, window);
+        let count = display.capacity(shape, window);
         // The last page is a full one too, also after the window grew.
         let last = total.saturating_sub(count);
         let first = self.firsts.get(line.id).copied().unwrap_or(0).min(last);
@@ -157,6 +188,7 @@ impl ShopView {
         let tiles = line.tiles.into_iter().skip(first).take(count).collect();
         Section::new(id, line.title, tiles)
             .subtitle(line.subtitle)
+            .display(display)
             .action(arrows)
     }
 }
@@ -166,7 +198,6 @@ impl Render for ShopView {
         let state = AppState::get(cx);
         let store = self.store;
         let shape = Shape::of_store(store);
-        let (count, _) = tiles::columns(shape, window);
         let body = match state.shelves.get(&store) {
             None | Some((_, Loaded::Pending)) => skeleton(shape, window).into_any_element(),
             Some((_, Loaded::Failed(message))) => empty_state(
@@ -199,7 +230,7 @@ impl Render for ShopView {
                 } else {
                     let lines: Vec<Section> = lines
                         .into_iter()
-                        .map(|line| self.section(line, count, cx))
+                        .map(|line| self.section(line, window, cx))
                         .collect();
                     sections("shop-scroll", &self.scroll, None, lines, window, cx)
                         .into_any_element()

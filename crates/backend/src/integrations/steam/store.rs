@@ -138,6 +138,8 @@ struct Company {
 pub(super) struct Assets {
     pub(super) asset_url_format: Option<String>,
     pub(super) header: Option<String>,
+    /// Only of newer games.
+    pub(super) header_2x: Option<String>,
     pub(super) library_capsule: Option<String>,
     pub(super) library_capsule_2x: Option<String>,
     pub(super) library_hero: Option<String>,
@@ -538,7 +540,8 @@ impl StoreItem {
 
     /// The wide art, which the store shows the game with.
     pub(super) fn banner(&self) -> Option<String> {
-        self.asset(self.assets.as_ref()?.header.as_ref())
+        let assets = self.assets.as_ref()?;
+        self.asset(assets.header_2x.as_ref().or(assets.header.as_ref()))
     }
 
     /// The box art.

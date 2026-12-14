@@ -87,7 +87,8 @@ what the sidebar lists. A new page goes in `nav::Route`, with its tab. `Loja` ha
 store (`Route::Shop(Store)`), whose name never leaves the screen, and what matters to the user
 wherever it is sold: "Para você", the wishes and their releases. Two stores never share a page, and
 no shelf shows a game the user already has in any account (`storefront.rs`; on Steam by app id,
-across accounts by title). A new store is a variant of `Store`, a `shelves()` in its integration that
+across accounts by title), nor one that is on another shelf of the page. How a shelf is laid out
+(`tiles::Display`) goes by what it is for, so they do not all look the same. A new store is a variant of `Store`, a `shelves()` in its integration that
 answers in the kinds of `ShelfKind`, and what the compiler then asks for.
 `Biblioteca` is only what this computer plays: the games it starts and those the Steam and JAST Store
 accounts can install, listed beside the page of the one chosen (`Route::Owned`). `Diário` is the

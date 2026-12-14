@@ -19,9 +19,8 @@ use crate::{
 /// Games asked of each list. More than are shown, for the user may have many of them.
 const LISTED: &str = "50";
 
-/// The lists of the site, by the filters of its search, in the order they are shown. Deals and best
-/// sellers are much the same games, so they are kept apart.
-const SHELVES: [(ShelfKind, &[(&str, &str)]); 5] = [
+/// The lists of the site, by the filters of its search, in the order they are shown.
+const SHELVES: [(ShelfKind, &[(&str, &str)]); 6] = [
     (ShelfKind::TopSellers, &[("filter", "topsellers")]),
     (
         ShelfKind::NewReleases,
@@ -29,7 +28,9 @@ const SHELVES: [(ShelfKind, &[(&str, &str)]); 5] = [
         &[("filter", "popularnew"), ("sort_by", "Released_DESC")],
     ),
     (ShelfKind::Deals, &[("specials", "1")]),
-    (ShelfKind::Upcoming, &[("filter", "popularcomingsoon")]),
+    // Not `popularcomingsoon`: that one goes by date, whoever waits for the game.
+    (ShelfKind::Upcoming, &[("filter", "popularwishlist")]),
+    (ShelfKind::HighlyRated, &[("sort_by", "Reviews_DESC")]),
     (
         ShelfKind::Free,
         &[("maxprice", "free"), ("filter", "topsellers")],
@@ -86,10 +87,10 @@ impl Steam {
         }
         let shelves = SHELVES.into_iter().zip(lists).map(|((kind, _), apps)| {
             let apps = apps?;
-            let items = apps.iter().filter_map(|app| items.get(app).cloned());
+            let items = apps.iter().filter_map(|app| items.get(app));
             Ok(StoreShelf {
                 kind,
-                items: items.collect(),
+                items: items.filter(|item| belongs(kind, item)).cloned().collect(),
             })
         });
         let (shelves, is_whole) = gather(NAME, shelves)?;
@@ -141,6 +142,17 @@ impl Steam {
             .filter(store::StoreItem::is_game)
             .filter_map(|item| Some((item.appid?, item.into_item()?)))
             .collect())
+    }
+}
+
+/// Whether a game is what the name of the shelf says, whatever list of the site it came in.
+fn belongs(kind: ShelfKind, item: &StoreItem) -> bool {
+    match kind {
+        // The site counts the free ones by what is bought inside them.
+        ShelfKind::TopSellers => !item.is_free,
+        // Wished as much after it is out.
+        ShelfKind::Upcoming => item.upcoming.is_some(),
+        _ => true,
     }
 }
 

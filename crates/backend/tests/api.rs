@@ -2576,8 +2576,10 @@ async fn shows_the_shelves_of_steam_without_what_the_user_has() {
     // The free games are best sellers too, so their filter has to be looked at first.
     mock_steam_list(&app, ("maxprice", "free"), &[5]).await;
     mock_steam_list(&app, ("specials", "1"), &[1, 2, 3]).await;
-    mock_steam_list(&app, ("filter", "topsellers"), &[2, 4]).await;
-    mock_steam_list(&app, ("filter", "popularcomingsoon"), &[6, 7]).await;
+    mock_steam_list(&app, ("filter", "topsellers"), &[2, 4, 5]).await;
+    mock_steam_list(&app, ("filter", "popularwishlist"), &[6, 7, 8]).await;
+    // The rest of it is on shorter shelves.
+    mock_steam_list(&app, ("sort_by", "Reviews_DESC"), &[1, 4, 5, 8, 9, 10]).await;
     // Down: the other shelves are still shown.
     Mock::given(method("GET"))
         .and(path("/steam_site/search/results/"))
@@ -2617,6 +2619,9 @@ async fn shows_the_shelves_of_steam_without_what_the_user_has() {
                 "steam_release_date": 1807142400, "coming_soon_display": "date_month" } })),
             // The lists are of games, but the store knows better.
             game(7, "Soundtrack", json!({ "type": 11 })),
+            game(8, "Well Rated", json!({})),
+            game(9, "Loved", json!({})),
+            game(10, "Adored", json!({})),
         ]}}),
     )
     .await;
@@ -2648,9 +2653,13 @@ async fn shows_the_shelves_of_steam_without_what_the_user_has() {
             (ShelfKind::TopSellers, vec!["For Adults"]),
             (ShelfKind::Deals, vec!["On Sale"]),
             (ShelfKind::Upcoming, vec!["Coming"]),
+            (
+                ShelfKind::HighlyRated,
+                vec!["Well Rated", "Loved", "Adored"]
+            ),
             (ShelfKind::Free, vec!["Free"]),
         ],
-        "a wished game is still for sale"
+        "a wished game is still for sale, and none is on two shelves"
     );
     let deal = &shelves[1].items[0];
     assert_eq!((deal.id.as_str(), deal.image_explicit), ("1", false));
@@ -2674,7 +2683,7 @@ async fn shows_the_shelves_of_steam_without_what_the_user_has() {
     assert_eq!(adult.offer.as_ref().unwrap().initial_formatted, "R$50,00");
     let coming = shelves[2].items[0].upcoming.unwrap();
     assert_eq!(coming.precision, DatePrecision::Month);
-    let free = &shelves[3].items[0];
+    let free = &shelves[4].items[0];
     assert!(free.is_free && free.offer.is_none() && free.upcoming.is_none());
 }
 

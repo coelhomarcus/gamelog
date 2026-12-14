@@ -90,8 +90,8 @@ impl Shape {
         match self {
             Self::Portrait => px(152.),
             Self::Square => px(184.),
-            Self::Wide => px(264.),
-            Self::Capsule => px(240.),
+            Self::Wide => px(220.),
+            Self::Capsule => px(220.),
         }
     }
 }
@@ -240,8 +240,10 @@ pub fn artwork(
     let is_small = width <= px(60.) || height <= px(60.);
     let size = if is_small && !matches!(shape, Shape::Wide | Shape::Capsule) {
         ImageSize::Thumb
-    } else {
+    } else if width <= px(ImageSize::Cover as u32 as f32) {
         ImageSize::Cover
+    } else {
+        ImageSize::Large
     };
     let radius = if is_small {
         theme::RADIUS_SM

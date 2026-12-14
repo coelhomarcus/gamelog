@@ -1,4 +1,4 @@
-//! One line of games under a title, as the first page of a tab shows them.
+//! Games under a title, as the first page of a tab and the stores show them.
 
 use gpui_kit::component::{
     Sizable as _,
@@ -11,7 +11,7 @@ use crate::{
     nav::Route,
     state::AppState,
     theme::{self, TypeScale as _, color},
-    views::tiles::{self, PAGE_PADDING, Tile},
+    views::tiles::{Display, PAGE_PADDING, Tile},
     widgets::{scroll_area, section_title},
 };
 
@@ -22,6 +22,7 @@ pub struct Section {
     subtitle: Option<&'static str>,
     /// What stands at the end of the title, such as a button to the page with all of them.
     action: Option<AnyElement>,
+    display: Display,
     tiles: Vec<Tile>,
 }
 
@@ -32,6 +33,7 @@ impl Section {
             title,
             subtitle: None,
             action: None,
+            display: Display::Lines(1),
             tiles,
         }
     }
@@ -42,6 +44,10 @@ impl Section {
 
     pub fn subtitle(self, subtitle: Option<&'static str>) -> Self {
         Self { subtitle, ..self }
+    }
+
+    pub fn display(self, display: Display) -> Self {
+        Self { display, ..self }
     }
 
     pub fn action(self, action: Option<AnyElement>) -> Self {
@@ -81,7 +87,7 @@ impl Section {
                     )
                     .children(self.action),
             )
-            .child(tiles::line(self.tiles, window, cx))
+            .child(self.display.render(self.tiles, window, cx))
     }
 }
 
