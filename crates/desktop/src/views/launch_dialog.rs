@@ -522,11 +522,11 @@ impl LaunchDialog {
                 "Automático: o primeiro ícone do SteamGridDB ou, sem nenhum, a capa.".to_owned(),
             ),
             Some(IconSource::Url(url)) => (
-                images::load(url, ImageSize::Thumb, cx).map(|image| img(image).into_any_element()),
+                images::load(url, ImageSize::Thumb, cx).map(img),
                 "Escolhido no SteamGridDB.".to_owned(),
             ),
             Some(IconSource::File(path)) => (
-                (!launcher::is_icon(path)).then(|| img(path.clone()).into_any_element()),
+                (!launcher::is_icon(path)).then(|| img(path.clone())),
                 format!("Do arquivo {}.", file_name(path)),
             ),
         };
@@ -540,7 +540,10 @@ impl LaunchDialog {
             .items_center()
             .justify_center()
             .child(match preview {
-                Some(image) => div().size_full().child(image).into_any_element(),
+                Some(image) => image
+                    .size_full()
+                    .object_fit(ObjectFit::Contain)
+                    .into_any_element(),
                 None => Icon::new(IconName::Image)
                     .size_6()
                     .text_color(color(theme::MUTED))
