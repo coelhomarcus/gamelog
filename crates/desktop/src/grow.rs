@@ -89,15 +89,19 @@ pub fn grow(
     v_flex()
         .overflow_hidden()
         .when_some(shown, |this, height| this.h(height))
-        .on_children_prepainted(move |bounds, _, cx| {
+        .on_children_prepainted(move |bounds, window, cx| {
             let Some(content) = bounds.first() else {
                 return;
             };
-            state.update(cx, |height, cx| {
-                if height.measured(content.size, Instant::now(), still) {
-                    cx.notify();
-                }
+            let changed = state.update(cx, |height, _| {
+                height.measured(content.size, Instant::now(), still)
             });
+            if changed {
+                // A notice given while the window draws is dropped, which left the block at its
+                // old height until something else drew the window again. So it waits for the frame.
+                let state = state.clone();
+                window.on_next_frame(move |_, cx| state.update(cx, |_, cx| cx.notify()));
+            }
         })
         // Its own height, whatever the block is showing.
         .child(div().flex_none().w_full().child(content))
