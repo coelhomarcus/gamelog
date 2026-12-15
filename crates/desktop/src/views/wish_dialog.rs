@@ -673,7 +673,7 @@ fn add(id: &'static str, game: &PlatformGame, status: Option<GameStatus>) -> But
 }
 
 /// The discount, the usual price crossed out and what it costs now.
-fn price_tag(price: StoreOffer) -> impl IntoElement {
+pub(super) fn price_tag(price: StoreOffer) -> impl IntoElement {
     let on_sale = price.discount_percent > 0;
     h_flex()
         .gap_3()

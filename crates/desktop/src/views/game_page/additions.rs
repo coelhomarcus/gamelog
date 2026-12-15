@@ -1,17 +1,14 @@
 //! What JAST Store sells apart for a game, such as the DLC of a game of Steam. Each one is brought on
 //! its own, beside the game, and never becomes what "Jogar" opens.
 
-use gpui_kit::assets::IconName;
 use gpui_kit::component::{button::Button, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{Platform, PlatformGame};
 
 use crate::{
-    downloads::Stage,
-    nav::Route,
     state::AppState,
     theme::{self, TypeScale as _, color},
-    views::download_dialog::{DownloadDialog, progress},
+    views::download_dialog::addition_action,
     widgets::{Soft as _, block_title, panel, platform_icon},
 };
 
@@ -22,26 +19,11 @@ pub fn block(additions: Vec<PlatformGame>, cx: &App) -> Option<Div> {
     }
     let state = AppState::get(cx);
     let rows = additions.into_iter().enumerate().map(|(at, addition)| {
-        let item = state.downloads.any_of(&addition.external_id);
-        let action = Button::new(("addition", at)).soft().w_full();
-        let action = match item.map(|item| (&item.stage, item)) {
-            None => action.icon(IconName::Download).label("Baixar").on_click({
-                let addition = addition.clone();
-                move |_, window, cx| DownloadDialog::open(addition.clone(), window, cx)
-            }),
-            Some((Stage::Done { folder, .. }, _)) => {
-                let folder = folder.clone();
-                action
-                    .icon(IconName::FolderOpen)
-                    .label("Abrir pasta")
-                    // A patch is installed by hand, from what came down.
-                    .on_click(move |_, _, cx| cx.open_with_system(&folder))
-            }
-            Some((_, item)) => action
-                .icon(IconName::Download)
-                .label(progress(item))
-                .on_click(|_, _, cx| AppState::navigate(Route::Downloads, cx)),
-        };
+        let action = addition_action(
+            Button::new(("addition", at)).soft().w_full(),
+            &addition,
+            state,
+        );
         v_flex()
             .gap_1p5()
             .child(

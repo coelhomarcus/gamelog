@@ -283,6 +283,29 @@ impl Render for DownloadDialog {
     }
 }
 
+/// Extra content opens its folder after downloading. It never launches in place of the game.
+pub fn addition_action(action: Button, addition: &PlatformGame, state: &AppState) -> Button {
+    let item = state.downloads.any_of(&addition.external_id);
+    match item.map(|item| (&item.stage, item)) {
+        None => action.icon(IconName::Download).label("Baixar").on_click({
+            let addition = addition.clone();
+            move |_, window, cx| DownloadDialog::open(addition.clone(), window, cx)
+        }),
+        Some((Stage::Done { folder, .. }, _)) => {
+            let folder = folder.clone();
+            action
+                .icon(IconName::FolderOpen)
+                .label("Abrir pasta")
+                // A patch is installed by hand, from what came down.
+                .on_click(move |_, _, cx| cx.open_with_system(&folder))
+        }
+        Some((_, item)) => action
+            .icon(IconName::Download)
+            .label(progress(item))
+            .on_click(|_, _, cx| AppState::navigate(Route::Downloads, cx)),
+    }
+}
+
 /// What to do about the files of a game of JAST Store, from how its download is.
 pub enum Offer {
     /// "Baixar".

@@ -1,6 +1,9 @@
 //! The page of one store: its deals, best sellers, releases and whatever else it lists. Uroboros
-//! sells nothing, so a game opens here and is bought on the site. What the user already has in an
-//! account is never shown.
+//! sells nothing, so a game opens here and is bought on the site. The shelves skip owned games.
+//! Purchases from JAST Store have their own tab, independent of the public storefront.
+
+mod jast;
+mod purchases;
 
 use std::collections::{HashMap, HashSet};
 
@@ -55,6 +58,9 @@ pub struct ShopView {
     scroll: ScrollHandle,
     /// The first game shown of each shelf moved along, by its id.
     firsts: HashMap<&'static str, usize>,
+    /// Created on the first visit, so its search and scroll survive switching tabs.
+    purchases: Option<Entity<purchases::Purchases>>,
+    show_purchases: bool,
 }
 
 impl ShopView {
@@ -63,11 +69,16 @@ impl ShopView {
             store,
             scroll: ScrollHandle::new(),
             firsts: HashMap::new(),
+            purchases: None,
+            show_purchases: false,
         }
     }
 
     /// Stays in place while the shelves scroll, so it is always clear which store this is.
-    fn header(&self) -> impl IntoElement + use<> {
+    fn header(&self, cx: &mut Context<Self>) -> Div {
+        if self.store == Store::Jast {
+            return self.jast_header(cx);
+        }
         let store = self.store;
         let name = format::platform(store.platform());
         platform_header(
@@ -78,12 +89,15 @@ impl ShopView {
         .py_4()
         .border_b_1()
         .border_color(color(theme::BORDER))
-        .child(
-            Button::new("site")
-                .icon(IconName::ExternalLink)
-                .label("Abrir no site")
-                .on_click(move |_, _, cx| cx.open_url(site(store))),
-        )
+        .child(self.site_button())
+    }
+
+    fn site_button(&self) -> Button {
+        let store = self.store;
+        Button::new("site")
+            .icon(IconName::ExternalLink)
+            .label("Abrir no site")
+            .on_click(move |_, _, cx| cx.open_url(site(store)))
     }
 
     fn lines(&self, shelves: &[StoreShelf], state: &AppState) -> Vec<Line> {
@@ -105,7 +119,7 @@ impl ShopView {
                 subtitle: None,
                 display: match index {
                     // The store opens with what it most wants seen.
-                    0 => Display::Spotlight,
+                    0 if self.store == Store::Steam => Display::Spotlight,
                     _ => display_of(shelf.kind),
                 },
                 tiles: (shelf.items.iter())
@@ -176,6 +190,10 @@ impl ShopView {
 
 impl Render for ShopView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let page = v_flex().size_full().child(self.header(cx));
+        if let Some(purchases) = self.purchases.as_ref().filter(|_| self.show_purchases) {
+            return page.child(purchases.clone());
+        }
         let state = AppState::get(cx);
         let store = self.store;
         let body = match state.shelves.get(&store) {
@@ -199,8 +217,9 @@ impl Render for ShopView {
             )
             .into_any_element(),
             Some((_, Loaded::Ready(shelves))) => {
+                let (featured, shelves) = self.split_feature(shelves);
                 let lines = self.lines(shelves, state);
-                if lines.is_empty() {
+                if featured.is_none() && lines.is_empty() {
                     empty_state(
                         IconName::Store,
                         "Nada para mostrar agora",
@@ -212,15 +231,12 @@ impl Render for ShopView {
                         .into_iter()
                         .map(|line| self.section(line, window, cx))
                         .collect();
-                    sections("shop-scroll", &self.scroll, None, lines, window, cx)
-                        .into_any_element()
+                    let top = featured.map(|feature| feature.render(window, cx));
+                    sections("shop-scroll", &self.scroll, top, lines, window, cx).into_any_element()
                 }
             }
         };
-        v_flex()
-            .size_full()
-            .child(self.header())
-            .child(div().flex_1().min_h_0().child(body))
+        page.child(div().flex_1().min_h_0().child(body))
     }
 }
 
@@ -236,8 +252,9 @@ fn site(store: Store) -> &'static str {
 fn skeleton(store: Store, state: &AppState, window: &Window) -> Div {
     let shape = Shape::of_store(store);
     let mut displays: Vec<Display> = (store.shelves().iter().enumerate())
+        .filter(|(_, kind)| store != Store::Jast || **kind != ShelfKind::Featured)
         .map(|(index, kind)| match index {
-            0 => Display::Spotlight,
+            0 if store == Store::Steam => Display::Spotlight,
             _ => display_of(*kind),
         })
         .collect();
@@ -245,8 +262,9 @@ fn skeleton(store: Store, state: &AppState, window: &Window) -> Div {
     if store == Store::Steam && has_trending {
         displays.insert(displays.len().min(1), Display::Lines(1));
     }
-    waiting_sections(displays.into_iter().map(|display| {
+    let hero = (store == Store::Jast).then(|| jast::waiting(window));
+    waiting_sections(hero.into_iter().chain(displays.into_iter().map(|display| {
         let display = display.fitted(display.capacity(shape, window), shape, window);
         section::waiting(display, shape, window)
-    }))
+    })))
 }
