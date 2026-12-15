@@ -19,8 +19,9 @@ use uroboros_shared::{
     ArtworkGame, ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, DownloadLink, FinishedEntry,
     FinishedInput, FriendOwner, Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus,
     Library, LinkPlatformGame, MatchReport, Platform, PlatformGame, PlaySession, PlaySessionInput,
-    Provider, Recommendation, SearchResult, Showcase, SimilarGame, Store, StoreFile, StoreFileId,
-    StorePrice, StoreShelf, SyncReport, Translation, TranslationRequest, TrendingGame,
+    Provider, Recommendation, SearchResult, Showcase, SimilarGame, SteamSignIn, SteamSignInStatus,
+    Store, StoreFile, StoreFileId, StorePrice, StoreShelf, SyncReport, Translation,
+    TranslationRequest, TrendingGame,
 };
 
 use crate::{
@@ -104,6 +105,8 @@ pub fn router(state: AppState) -> Router {
         .route("/artwork/games", get(artwork_games))
         .route("/icon", get(icon))
         .route("/prices/steam", post(steam_prices))
+        .route("/steam/sign-in", post(begin_steam_sign_in))
+        .route("/steam/sign-in/poll", post(poll_steam_sign_in))
         .route("/translations", post(translate))
         .route("/accounts/profiles", get(account_profiles))
         .route("/accounts/friends", get(account_friends))
@@ -484,6 +487,26 @@ async fn steam_prices(
         )));
     }
     Ok(Json(state.integrations().steam_prices(&app_ids).await?))
+}
+
+/// Which sign-in to ask Steam about.
+#[derive(Deserialize)]
+struct SteamSignInPoll {
+    client_id: String,
+    request_id: String,
+}
+
+async fn begin_steam_sign_in(State(state): State<AppState>) -> Result<Json<SteamSignIn>> {
+    Ok(Json(state.integrations().begin_steam_sign_in().await?))
+}
+
+async fn poll_steam_sign_in(
+    State(state): State<AppState>,
+    Json(poll): Json<SteamSignInPoll>,
+) -> Result<Json<SteamSignInStatus>> {
+    let integrations = state.integrations();
+    let status = integrations.poll_steam_sign_in(&poll.client_id, &poll.request_id);
+    Ok(Json(status.await?))
 }
 
 async fn sync_platform(

@@ -159,16 +159,15 @@ impl ArtworkPicker {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let for_icon = kind == ArtworkKind::Icon;
         let title = text_input(&game.title, "Nome do jogo", window, cx);
         let status = AppState::get(cx).integrations;
         let picker = cx.new(|cx| {
             let mut picker = Self {
                 target,
                 game,
-                // Only SteamGridDB has icons.
-                source: if status.iidb && !status.steamgriddb && !for_icon {
-                    ArtworkSource::Iidb
+                // Only SteamGridDB has covers and icons: RAWG has only wide art.
+                source: if status.rawg && !status.steamgriddb && kind == ArtworkKind::Hero {
+                    ArtworkSource::Rawg
                 } else {
                     ArtworkSource::Steamgriddb
                 },
@@ -327,7 +326,7 @@ impl ArtworkPicker {
     }
 
     fn options(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let sources = [ArtworkSource::Steamgriddb, ArtworkSource::Iidb];
+        let sources = [ArtworkSource::Steamgriddb, ArtworkSource::Rawg];
         h_flex()
             .flex_none()
             .gap_3()
@@ -472,8 +471,8 @@ impl ArtworkPicker {
 
 impl Render for ArtworkPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Icons come from one source, and are of one kind.
-        let options = (!matches!(self.target, Target::Icon(_))).then(|| self.options(cx));
+        // Covers and icons come from one source: only banners have two.
+        let options = (self.kind == ArtworkKind::Hero).then(|| self.options(cx));
         v_flex()
             .h(dialog_body_height(px(580.), false, window))
             .pt_2()
@@ -490,6 +489,6 @@ const GAP: Pixels = px(12.);
 fn source_name(source: ArtworkSource) -> &'static str {
     match source {
         ArtworkSource::Steamgriddb => "SteamGridDB",
-        ArtworkSource::Iidb => "iiDB",
+        ArtworkSource::Rawg => "RAWG",
     }
 }

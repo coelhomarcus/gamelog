@@ -28,6 +28,7 @@ use uroboros_shared::PlaySessionInput;
 use windows::{
     Win32::{
         Foundation::{CloseHandle, HWND, LPARAM, WPARAM},
+        System::RemoteDesktop::ProcessIdToSessionId,
         System::Threading::{
             OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
             QueryFullProcessImageNameW,
@@ -207,6 +208,9 @@ fn look(watch: &Watch) -> (System, Found) {
         .iter()
         // Uroboros may be in a folder the user keeps a game in, and must never end itself.
         .filter(|(pid, _)| pid.as_u32() != std::process::id())
+        // Services run with nobody signed in, as Playnite also counts: an updater or anti-cheat
+        // installed in the folder of a game would keep its session going after it closed.
+        .filter(|(pid, _)| !is_service(pid.as_u32()))
         .map(|(pid, process)| Process {
             pid: pid.as_u32(),
             parent: process.parent().map(|parent| parent.as_u32()),
@@ -216,6 +220,14 @@ fn look(watch: &Watch) -> (System, Found) {
         .collect();
     let found = find(&watch, &processes);
     (system, found)
+}
+
+/// Whether a process runs in session 0, that of the services, and not in the user's.
+fn is_service(pid: u32) -> bool {
+    let mut session = u32::MAX;
+    // SAFETY: only writes the session of the id into the number given.
+    let read = unsafe { ProcessIdToSessionId(pid, &mut session) };
+    read.is_ok() && session == 0
 }
 
 /// The program of a process. `sysinfo` asks to read its memory for this, which Windows refuses for

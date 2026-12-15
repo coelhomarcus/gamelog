@@ -15,6 +15,7 @@ mod index;
 mod instance;
 mod jump_list;
 mod launcher;
+mod logos;
 mod menu;
 mod nav;
 mod owned;
@@ -46,6 +47,7 @@ fn main() {
     // The installer and the updates run the app with a task of their own, which ends it here.
     let just_updated = update::startup();
     config::adopt_legacy_folders();
+    config::adopt_roaming_folder();
     let request = Request::from_args();
     // A Uroboros is already open: it does what was asked, and this one is not needed.
     if instance::hand_over(request) {

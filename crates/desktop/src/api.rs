@@ -18,8 +18,8 @@ use uroboros_shared::{
     ArtworkGame, ArtworkKind, ArtworkSource, DownloadLink, ErrorBody, FinishedEntry, FinishedInput,
     FriendOwner, Game, GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
     MatchReport, Platform, PlatformGame, PlaySession, PlaySessionInput, Provider, Recommendation,
-    SearchResult, Showcase, Store, StoreFile, StoreFileId, StorePrice, StoreShelf, SyncReport,
-    Translation, TranslationRequest, TrendingGame,
+    SearchResult, Showcase, SteamSignIn, SteamSignInStatus, Store, StoreFile, StoreFileId,
+    StorePrice, StoreShelf, SyncReport, Translation, TranslationRequest, TrendingGame,
 };
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -309,6 +309,21 @@ impl Api {
         self.with_body(Method::POST, "translations", &request).await
     }
 
+    /// Starts signing in to Steam by a QR code.
+    pub async fn begin_steam_sign_in(self) -> ApiResult<SteamSignIn> {
+        self.post("steam/sign-in").await
+    }
+
+    pub async fn poll_steam_sign_in(
+        self,
+        client_id: String,
+        request_id: String,
+    ) -> ApiResult<SteamSignInStatus> {
+        let body = serde_json::json!({ "client_id": client_id, "request_id": request_id });
+        self.with_body(Method::POST, "steam/sign-in/poll", &body)
+            .await
+    }
+
     /// Prices of the apps Steam sells. Free ones are left out.
     pub async fn steam_prices(self, app_ids: Vec<i64>) -> ApiResult<Vec<StorePrice>> {
         self.with_body(Method::POST, "prices/steam", &app_ids).await
@@ -399,6 +414,6 @@ impl Api {
 fn artwork_source(source: ArtworkSource) -> &'static str {
     match source {
         ArtworkSource::Steamgriddb => "steamgriddb",
-        ArtworkSource::Iidb => "iidb",
+        ArtworkSource::Rawg => "rawg",
     }
 }

@@ -53,7 +53,7 @@ pub struct DownloadDialog {
 
 impl DownloadDialog {
     pub fn open(game: PlatformGame, window: &mut Window, cx: &mut App) {
-        let folder = downloads::folder_of(&game.name, &AppState::get(cx).config);
+        let folder = downloads::folder_of(&game, &AppState::get(cx).config);
         let title = SharedString::from(game.name.clone());
         let store_id = game.external_id.clone();
         let view = cx.new(|cx| {

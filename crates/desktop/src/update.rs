@@ -8,10 +8,7 @@ use std::{env, sync::mpsc, thread, time::Duration};
 
 use anyhow::Result;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    Sizable as _,
-    button::{Button, ButtonVariants as _},
-};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::{prelude::*, *};
 use tokio::sync::mpsc::unbounded_channel;
 use velopack::{UpdateCheck, UpdateManager, VelopackApp, VelopackAsset, sources::GithubSource};
@@ -160,7 +157,6 @@ pub fn ready_button(cx: &App) -> Option<Button> {
     Some(
         Button::new("install-update")
             .primary()
-            .small()
             .icon(IconName::CircleArrowUp)
             .label("Atualizar")
             .tooltip(format!(

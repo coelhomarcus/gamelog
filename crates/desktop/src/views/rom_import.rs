@@ -3,13 +3,15 @@
 //! to open here.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     path::PathBuf,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
 };
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon, Sizable as _, WindowExt as _,
+    Icon, WindowExt as _,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     h_flex,
@@ -21,14 +23,14 @@ use gpui_kit::{prelude::*, *};
 use uroboros_shared::{Game, GameInput};
 
 use crate::{
-    api::runtime,
-    config::Launch,
+    api::{Api, ApiError, ApiResult, runtime},
+    config::{Emulator, Launch, RomFolder},
     edit::Edit,
     emulators, format,
     nav::Route,
     owned,
     roms::{self, Rom},
-    state::{AppState, notify_error, submit},
+    state::{AppState, Phase, flatten, in_main_window, notify_error, submit},
     theme::{self, TypeScale as _, color},
     toast,
     views::{
@@ -43,6 +45,9 @@ use crate::{
 };
 
 const ACTION: &str = "Importar uma pasta de ROMs";
+/// The app has just opened: the catalogue and the disks come first.
+const FIRST_LOOK: Duration = Duration::from_secs(60);
+const LOOK_EVERY: Duration = Duration::from_secs(30 * 60);
 /// The same for every line, which the list needs to know where each one is.
 const ROW: Pixels = px(54.);
 
@@ -53,6 +58,8 @@ pub struct RomImport {
     found: Option<Found>,
     reading: bool,
     saving: bool,
+    /// The folder is read again from time to time, and its new games enter by themselves.
+    watch: bool,
     /// The line whose name is being typed.
     naming: Option<(usize, Entity<InputState>, Subscription)>,
     scroll: UniformListScrollHandle,
@@ -109,6 +116,7 @@ impl RomImport {
             found: None,
             reading: false,
             saving: false,
+            watch: true,
             naming: None,
             scroll: UniformListScrollHandle::new(),
             _changed: [
@@ -295,76 +303,26 @@ impl RomImport {
         let Some(found) = self.found.as_ref().filter(|_| !self.saving) else {
             return;
         };
-        let state = AppState::get(cx);
-        let chosen: Vec<(Step, PathBuf)> = (found.rows.iter())
-            .filter(|row| row.is_chosen)
-            .map(|row| {
-                let step = match row.place {
-                    Place::Learns(id) => {
-                        let game = state.game(id).map(|game| &game.data);
-                        // Its emulator is that of its system.
-                        let unset = game.filter(|game| game.platform.is_none());
-                        Step::Teach(
-                            id,
-                            unset.map(|game| {
-                                Box::new(GameInput {
-                                    platform: Some(found.system.clone()),
-                                    ..game.clone()
-                                })
-                            }),
-                        )
-                    }
-                    Place::New | Place::Elsewhere(_) => Step::Create(Box::new(GameInput {
-                        title: row.title.clone(),
-                        platform: Some(found.system.clone()),
-                        ..Default::default()
-                    })),
-                };
-                (step, row.rom.path.clone())
-            })
-            .collect();
+        let chosen = found.steps(
+            found.rows.iter().filter(|row| row.is_chosen),
+            AppState::get(cx),
+        );
         if chosen.is_empty() {
             return notify_error("Marque os jogos que quer importar.", window, cx);
         }
+        // What was left out is not added by itself later.
+        let watched = (self.folder.clone()).filter(|_| self.watch).map(|path| {
+            let left = found.rows.iter().filter(|row| !row.is_chosen);
+            let left = left.map(|row| roms::key(&row.rom.path)).collect();
+            (path, found.system.clone(), left)
+        });
         self.saving = true;
         cx.notify();
         let view = cx.entity().downgrade();
         submit(
             window,
             cx,
-            move |api| async move {
-                let mut kept = Vec::new();
-                let mut failed = None;
-                for (step, path) in chosen {
-                    let is_new = matches!(step, Step::Create(_));
-                    let done = match step {
-                        Step::Create(game) => {
-                            (api.create_game(*game).await).map(|game| (game.id, Some(game)))
-                        }
-                        Step::Teach(id, None) => Ok((id, None)),
-                        Step::Teach(id, Some(game)) => {
-                            (api.update_game(id, *game).await).map(|game| (id, Some(game)))
-                        }
-                    };
-                    match done {
-                        Ok((id, game)) => kept.push(Kept {
-                            id,
-                            game,
-                            is_new,
-                            path,
-                        }),
-                        // Those before it are in the catalogue, and have to be told of.
-                        Err(error) => {
-                            failed = Some(error);
-                            break;
-                        }
-                    }
-                }
-                match failed {
-                    Some(error) if kept.is_empty() => Err(error),
-                    failed => Ok((kept, failed)),
-                }
-            },
+            move |api| send(api, chosen),
             move |result, window, cx| {
                 view.update(cx, |this, cx| {
                     this.saving = false;
@@ -372,10 +330,13 @@ impl RomImport {
                 })
                 .ok();
                 let Ok((kept, failed)) = result else { return };
+                if let Some((path, system, left)) = watched {
+                    watch_folder(path, system, left, cx);
+                }
                 let count = format::count(kept.len(), "jogo", "jogos");
                 let saved = keep(kept, cx);
                 window.close_dialog(cx);
-                AppState::navigate(Route::Installed, cx);
+                AppState::navigate(Route::Home, cx);
                 if let Some(error) = failed {
                     let problem = format!("Só {count} entraram na Biblioteca: {error}");
                     return notify_error(problem, window, cx);
@@ -431,7 +392,6 @@ impl RomImport {
             )
             .child(
                 Button::new("choose-folder")
-                    .small()
                     .label(match self.folder {
                         Some(_) => "Trocar…",
                         None => "Escolher pasta…",
@@ -448,6 +408,24 @@ impl RomImport {
                     .child(emulator_line(system, cx)),
             )
             .child(field("Pasta dos jogos", folder).children(reads.map(muted)))
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(
+                        Checkbox::new("watch")
+                            .label("Procurar jogos novos nesta pasta sozinho")
+                            .checked(self.watch)
+                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                this.watch = *checked;
+                                cx.notify();
+                            })),
+                    )
+                    .child(muted(match self.watch {
+                        true => "A cada 30 minutos, o que aparecer nela entra na Biblioteca sem \
+                                 perguntar. O que você desmarcar agora fica de fora.",
+                        false => "Ela só é lida agora.",
+                    })),
+            )
             .child(muted(
                 "Os arquivos ficam onde estão. Nada entra no catálogo antes de você conferir a lista.",
             ))
@@ -526,7 +504,7 @@ impl RomImport {
             .display()
             .to_string();
         let name = match naming {
-            Some((_, input, _)) => Input::new(input).small().into_any_element(),
+            Some((_, input, _)) => Input::new(input).into_any_element(),
             None => div()
                 .truncate()
                 .text_step(theme::CAPTION)
@@ -619,7 +597,187 @@ fn keep(kept: Vec<Kept>, cx: &mut App) -> anyhow::Result<()> {
     })
 }
 
+/// Asks the catalogue for each line, in order. Answers what was kept and, when one failed, why: those
+/// before it are in the catalogue, and have to be told of.
+async fn send(api: Api, chosen: Vec<(Step, PathBuf)>) -> ApiResult<(Vec<Kept>, Option<ApiError>)> {
+    let mut kept = Vec::new();
+    let mut failed = None;
+    for (step, path) in chosen {
+        let is_new = matches!(step, Step::Create(_));
+        let done = match step {
+            Step::Create(game) => (api.create_game(*game).await).map(|game| (game.id, Some(game))),
+            Step::Teach(id, None) => Ok((id, None)),
+            Step::Teach(id, Some(game)) => {
+                (api.update_game(id, *game).await).map(|game| (id, Some(game)))
+            }
+        };
+        match done {
+            Ok((id, game)) => kept.push(Kept {
+                id,
+                game,
+                is_new,
+                path,
+            }),
+            Err(error) => {
+                failed = Some(error);
+                break;
+            }
+        }
+    }
+    match failed {
+        Some(error) if kept.is_empty() => Err(error),
+        failed => Ok((kept, failed)),
+    }
+}
+
+/// Keeps `path` among the folders read again, with the files the user `left` out of it.
+pub fn watch_folder(path: PathBuf, system: String, left: BTreeSet<String>, cx: &mut App) {
+    let saved = AppState::global(cx).update(cx, |state, _| {
+        let folders = &mut state.config.rom_folders;
+        let key = roms::key(&path);
+        match (folders.iter_mut()).find(|folder| roms::key(&folder.path) == key) {
+            Some(folder) => {
+                folder.system = system;
+                folder.ignored.extend(left);
+            }
+            None => folders.push(RomFolder {
+                path,
+                system,
+                ignored: left,
+            }),
+        }
+        state.config.save()
+    });
+    if let Err(error) = saved {
+        eprintln!("cannot save the folders of roms: {error:#}");
+    }
+}
+
+/// One look at a time: a slow disk could make them overlap.
+static LOOKING: AtomicBool = AtomicBool::new(false);
+
+/// Reads every folder of ROMs from time to time, while the app runs.
+pub fn watch(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(FIRST_LOOK).await;
+        loop {
+            cx.update(|cx| look_again(false, cx));
+            cx.background_executor().timer(LOOK_EVERY).await;
+        }
+    })
+    .detach();
+}
+
+/// Reads the folders of ROMs again and puts in the library, without asking, the games the import
+/// would have chosen. `asked`: the user is waiting, so finding nothing is said too.
+pub fn look_again(asked: bool, cx: &mut App) {
+    let state = AppState::get(cx);
+    let Some(api) = state.api().filter(|_| state.phase == Phase::Ready) else {
+        return;
+    };
+    let folders: Vec<(RomFolder, Emulator)> = (state.config.rom_folders.iter())
+        .filter_map(|folder| Some((folder.clone(), state.emulator_for(&folder.system)?.clone())))
+        .collect();
+    if folders.is_empty() || LOOKING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        let mut added = Vec::new();
+        for (folder, emulator) in folders {
+            let (path, system) = (folder.path.clone(), folder.system.clone());
+            let read = runtime().spawn_blocking(move || {
+                let files = emulators::files_of(&emulator.program, &system);
+                roms::scan(&path, &system, &files)
+            });
+            // A folder on a disk that is not there now is read again next time.
+            let Ok(Ok(roms)) = read.await else {
+                continue;
+            };
+            let chosen = cx.update(|cx| {
+                let state = AppState::get(cx);
+                let found = Found::of(folder.system.clone(), roms, state);
+                found.steps(found.to_add(&folder), state)
+            });
+            if chosen.is_empty() {
+                continue;
+            }
+            let sent = flatten(api.spawn(|api| send(api, chosen)).await);
+            let Ok((kept, failed)) = sent else {
+                continue;
+            };
+            if let Some(error) = failed {
+                eprintln!(
+                    "cannot add every game of {}: {error}",
+                    folder.path.display()
+                );
+            }
+            let count = kept.len();
+            if cx.update(|cx| keep(kept, cx)).is_ok() {
+                added.push((count, folder.system));
+            }
+        }
+        LOOKING.store(false, Ordering::Release);
+        cx.update(|cx| {
+            let message = match added.as_slice() {
+                [] if asked => "Nenhum jogo novo nas pastas de ROMs.".to_owned(),
+                [] => return,
+                [(count, system)] => format!(
+                    "{} de {system} na Biblioteca. Buscando as capas…",
+                    format::count(*count, "jogo novo", "jogos novos")
+                ),
+                many => {
+                    let count = many.iter().map(|(count, _)| count).sum();
+                    let count = format::count(count, "jogo novo", "jogos novos");
+                    format!("{count} na Biblioteca. Buscando as capas…")
+                }
+            };
+            in_main_window(cx, |window, cx| toast::success(message, window, cx));
+        });
+    })
+    .detach();
+}
+
 impl Found {
+    /// What the catalogue is asked for `rows`.
+    fn steps<'a>(
+        &self,
+        rows: impl Iterator<Item = &'a Row>,
+        state: &AppState,
+    ) -> Vec<(Step, PathBuf)> {
+        rows.map(|row| {
+            let step = match row.place {
+                Place::Learns(id) => {
+                    let game = state.game(id).map(|game| &game.data);
+                    // Its emulator is that of its system.
+                    let unset = game.filter(|game| game.platform.is_none());
+                    Step::Teach(
+                        id,
+                        unset.map(|game| {
+                            Box::new(GameInput {
+                                platform: Some(self.system.clone()),
+                                ..game.clone()
+                            })
+                        }),
+                    )
+                }
+                Place::New | Place::Elsewhere(_) => Step::Create(Box::new(GameInput {
+                    title: row.title.clone(),
+                    platform: Some(self.system.clone()),
+                    ..Default::default()
+                })),
+            };
+            (step, row.rom.path.clone())
+        })
+        .collect()
+    }
+
+    /// What a look at `folder` adds by itself: what the import would have marked, but for what
+    /// the user left out of it.
+    fn to_add<'a>(&'a self, folder: &'a RomFolder) -> impl Iterator<Item = &'a Row> {
+        (self.rows.iter())
+            .filter(|row| row.is_chosen && !folder.ignored.contains(&roms::key(&row.rom.path)))
+    }
+
     fn of(system: String, roms: Vec<Rom>, state: &AppState) -> Self {
         let open: HashSet<String> = (state.config.launches.values())
             .filter_map(|launch| launch.path.as_deref())
@@ -705,12 +863,16 @@ fn muted(text: impl Into<SharedString>) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use uroboros_shared::{Game, GameInput, Library};
 
     use super::{Found, Place, list};
-    use crate::{config::Launch, roms::Rom, state::AppState};
+    use crate::{
+        config::{Launch, RomFolder},
+        roms::{self, Rom},
+        state::AppState,
+    };
 
     fn game(id: i64, title: &str, system: &str) -> Game {
         Game {
@@ -772,6 +934,31 @@ mod tests {
                 (Place::Learns(1), true),
             ]
         );
+    }
+
+    #[test]
+    fn a_look_at_a_folder_adds_only_what_the_user_did_not_leave_out() {
+        let state = AppState::for_tests(Library {
+            games: vec![game(1, "Shadow of the Colossus", "X360")],
+            ..Default::default()
+        });
+        let roms = vec![
+            rom("Okami", r"D:\PS2\Okami.iso"),
+            rom("Ico", r"D:\PS2\Ico.iso"),
+            rom("Shadow of the Colossus", r"D:\PS2\SotC.iso"),
+        ];
+        let folder = RomFolder {
+            path: r"D:\PS2".into(),
+            system: "PS2".into(),
+            ignored: [roms::key(Path::new(r"d:\ps2\ico.ISO"))].into(),
+        };
+        let found = Found::of("PS2".into(), roms, &state);
+        let titles: Vec<&str> = found
+            .to_add(&folder)
+            .map(|row| row.title.as_str())
+            .collect();
+        // Ico was left out, and the other copy of a game waits for the user.
+        assert_eq!(titles, ["Okami"]);
     }
 
     #[test]

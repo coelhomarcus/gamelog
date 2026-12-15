@@ -1,6 +1,6 @@
 //! The description, the notes and the screenshots of the game.
 
-use gpui_kit::component::{Sizable as _, Theme, button::Button, h_flex, v_flex};
+use gpui_kit::component::{Theme, button::Button, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 
 use super::SIDE_WIDTH;
@@ -98,7 +98,6 @@ pub(super) fn text_section(
                     div().child(
                         Button::new(SharedString::from(format!("read-more-{title}")))
                             .soft()
-                            .small()
                             .label(if is_open { "Ler menos" } else { "Ler mais" })
                             .on_click(move |_, _, cx| {
                                 open.update(cx, |open, cx| {
@@ -202,7 +201,6 @@ pub(super) fn screenshots(
                         this.child(
                             Button::new("all-screenshots")
                                 .soft()
-                                .small()
                                 .label(format!("Ver todas ({count})"))
                                 .on_click(move |_, window, cx| {
                                     open_viewer("Screenshots", subject.clone(), 0, window, cx);

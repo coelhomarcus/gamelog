@@ -109,7 +109,7 @@ impl Download {
             game: game.name.clone(),
             image_url: game.image_url.clone(),
             image_explicit: game.image_explicit,
-            dir: folder_of(&game.name, config),
+            dir: folder_of(game, config),
             stage: Stage::Queued,
             received: 0,
             size: None,
@@ -157,8 +157,18 @@ pub fn root(config: &Config) -> PathBuf {
     })
 }
 
-pub fn folder_of(game: &str, config: &Config) -> PathBuf {
-    root(config).join(shortcut::file_name(game))
+/// Where the DLC and patches go unless the user chooses another place.
+pub fn additions_root(config: &Config) -> PathBuf {
+    (config.additions_dir.clone()).unwrap_or_else(|| root(config).join("DLC"))
+}
+
+/// The folder a download of `game` goes to, apart for what is added to another game.
+pub fn folder_of(game: &PlatformGame, config: &Config) -> PathBuf {
+    let root = match game.is_addition {
+        true => additions_root(config),
+        false => root(config),
+    };
+    root.join(shortcut::file_name(&game.name))
 }
 
 /// An archive is opened into a folder with its name, beside it.
@@ -272,6 +282,14 @@ impl Downloads {
         self.items
             .iter()
             .filter(|item| item.store_id == store_id && item.kind == StoreFileKind::Game)
+            .max_by_key(|item| item.is_pending())
+    }
+
+    /// Any file of one account game, what is still coming before what came: a DLC has no file
+    /// that is the game.
+    pub fn any_of(&self, store_id: &str) -> Option<&Download> {
+        (self.items.iter())
+            .filter(|item| item.store_id == store_id)
             .max_by_key(|item| item.is_pending())
     }
 
@@ -649,10 +667,18 @@ fn settle(
 }
 
 impl AppState {
-    /// The game of JAST Store a catalogue game is linked to.
+    /// The game of JAST Store a catalogue game is linked to. Its DLCs and patches are not it.
     pub fn jast_game_of(&self, game_id: i64) -> Option<&PlatformGame> {
         self.platform_games_of(game_id)
-            .find(|game| can_download(game))
+            .find(|game| can_download(game) && !game.is_addition)
+    }
+
+    /// What JAST Store sells apart for a catalogue game, such as a DLC of a game of Steam.
+    pub fn additions_of(&self, game_id: i64) -> Vec<PlatformGame> {
+        self.platform_games_of(game_id)
+            .filter(|game| can_download(game) && game.is_addition && !game.hidden)
+            .cloned()
+            .collect()
     }
 
     /// The catalogue game a download belongs to.
@@ -685,6 +711,8 @@ impl AppState {
             let Some(game_id) = games
                 .iter()
                 .find(|game| game.platform == Platform::Jast && game.external_id == *store_id)
+                // The program of a DLC, often what installs it, would open in place of the game.
+                .filter(|game| !game.is_addition)
                 .and_then(|game| game.game_id)
             else {
                 continue;

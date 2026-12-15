@@ -15,7 +15,7 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::Platform;
 
-use super::{THUMB, count, heading, item, lit, row};
+use super::{THUMB, lit, row};
 use crate::{
     format,
     nav::{Owned, Route},
@@ -36,7 +36,8 @@ type IconOf = (String, Option<i64>);
 
 pub struct LibrarySidebar {
     filter: Entity<InputState>,
-    show: Show,
+    /// Only what this computer starts now, as Steam's button of games ready to play.
+    installed_only: bool,
     /// Only the games that come this way. None: all of them.
     sources: Vec<Source>,
     /// Only the games of these systems, by code. None: all of them.
@@ -72,7 +73,7 @@ impl LibrarySidebar {
             }),
             _state_changed: cx.observe(&AppState::global(cx), |this, _, _| this.stale = true),
             filter,
-            show: Show::All,
+            installed_only: false,
             sources: Vec::new(),
             systems: Vec::new(),
             is_panel_open: false,
@@ -127,7 +128,7 @@ impl LibrarySidebar {
         (self.systems).retain(|system| found.iter().any(|(found, _)| found == system));
         entries.retain(|entry| {
             (!is_filtered || format::matches(&entry.title, &query))
-                && self.show.admits(entry)
+                && (!self.installed_only || entry.is_installed)
                 && (self.sources.is_empty()
                     || entry
                         .sources
@@ -207,11 +208,10 @@ impl LibrarySidebar {
 
     /// Whether anything beyond the name narrows the list.
     fn has_filters(&self) -> bool {
-        self.show != Show::All || !self.sources.is_empty() || !self.systems.is_empty()
+        !self.sources.is_empty() || !self.systems.is_empty()
     }
 
     fn clear_filters(&mut self, cx: &mut Context<Self>) {
-        self.show = Show::All;
         self.sources.clear();
         self.systems.clear();
         self.back_to_top(cx);
@@ -220,14 +220,6 @@ impl LibrarySidebar {
     /// The filters beyond the name, as Steam has them below its search: each group narrows the
     /// list, and within one any chip that is on lets a game in.
     fn panel(&self, cx: &mut Context<Self>) -> Div {
-        let shows = Show::ALL.map(|show| {
-            chip(("show", show as usize), self.show == show)
-                .child(show.label())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.show = show;
-                    this.back_to_top(cx);
-                }))
-        });
         let sources = (self.found_sources.iter()).map(|&(source, count)| {
             let is_on = self.sources.contains(&source);
             chip(("source", source as usize), is_on)
@@ -260,7 +252,6 @@ impl LibrarySidebar {
             .gap_3()
             .rounded(theme::RADIUS)
             .bg(color(theme::RAISED))
-            .child(group("Mostrar", shows))
             // One way alone filters nothing.
             .when(self.found_sources.len() > 1, |this| {
                 this.child(group("Origem", sources))
@@ -283,34 +274,6 @@ impl LibrarySidebar {
                         .on_click(cx.listener(|this, _, _, cx| this.clear_filters(cx))),
                 )
             })
-    }
-}
-
-/// Which games, by whether this computer starts them now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Show {
-    All,
-    Installed,
-    NotInstalled,
-}
-
-impl Show {
-    const ALL: [Self; 3] = [Self::All, Self::Installed, Self::NotInstalled];
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::All => "Todos",
-            Self::Installed => "Instalados",
-            Self::NotInstalled => "Não instalados",
-        }
-    }
-
-    fn admits(self, entry: &Entry) -> bool {
-        match self {
-            Self::All => true,
-            Self::Installed => entry.is_installed,
-            Self::NotInstalled => !entry.is_installed,
-        }
     }
 }
 
@@ -454,16 +417,8 @@ impl Render for LibrarySidebar {
         self.refresh(cx);
         let is_empty = self.entries.is_empty();
         let state = AppState::get(cx);
-        let route = state.route;
         let is_loading = state.phase == Phase::Loading && is_empty;
         let is_filtered = !self.filter.read(cx).value().trim().is_empty() || self.has_filters();
-        let pages = v_flex()
-            .flex_none()
-            .px_3()
-            .pt_3()
-            .gap_0p5()
-            .child(item(Route::Home, "Página inicial", route))
-            .child(item(Route::Installed, "Instalados", route).child(count(self.installed)));
         let filters = h_flex()
             .flex_none()
             .px_3()
@@ -477,6 +432,13 @@ impl Render for LibrarySidebar {
                         .cleanable(true),
                 ),
             )
+            .child(self.switch(
+                IconName::Play,
+                "Só os prontos para jogar",
+                self.installed_only,
+                |this| this.installed_only = !this.installed_only,
+                cx,
+            ))
             .child(self.switch(
                 IconName::Clock,
                 "Jogados por último primeiro",
@@ -523,9 +485,7 @@ impl Render for LibrarySidebar {
         };
         v_flex()
             .size_full()
-            .child(pages)
-            .child(heading("Jogos", Some(self.entries.len())).mx_3().mt_2())
-            .child(filters)
+            .child(filters.pt_3())
             .children(panel)
             .when(is_loading, |this| {
                 let lines = (0..8).map(|index| {

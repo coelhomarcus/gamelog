@@ -9,7 +9,7 @@ use std::{
 use chrono::Utc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon, Sizable as _,
+    Icon,
     button::{Button, ButtonVariants as _},
     h_flex,
     progress::Progress,
@@ -117,7 +117,7 @@ impl DownloadsView {
                         ACTION,
                     )
                     .tooltip("Pasta e opções dos downloads")
-                    .on_click(|_, _, cx| AppState::open_settings(SettingsTab::Games, cx)),
+                    .on_click(|_, _, cx| AppState::open_settings(SettingsTab::Downloads, cx)),
                 ),
         )
     }
@@ -428,14 +428,12 @@ fn waiting_row(
     let action = match item.stage {
         Stage::Paused => Some(
             Button::new(("resume", index))
-                .small()
                 .icon(IconName::Play)
                 .label("Continuar")
                 .on_click(move |_, _, cx| downloads::resume(file, cx)),
         ),
         Stage::Failed(_) => Some(
             Button::new(("retry", index))
-                .small()
                 .icon(IconName::RefreshCw)
                 .label("Tentar de novo")
                 .on_click(move |_, _, cx| downloads::resume(file, cx)),
@@ -443,7 +441,6 @@ fn waiting_row(
         // With nothing before it, it is about to start anyway.
         _ if is_busy => Some(
             Button::new(("first", index))
-                .small()
                 .soft()
                 .icon(IconName::ArrowUp)
                 .label("Baixar agora")
@@ -629,7 +626,6 @@ fn steam(games: Vec<Installed>) -> impl IntoElement {
                 .child(
                     Button::new(("open-steam", index))
                         .soft()
-                        .small()
                         .icon(Icon::new(IconName::ExternalLink))
                         .label("Ver na Steam")
                         .on_click(|_, _, cx| cx.open_url("steam://open/downloads")),

@@ -28,6 +28,7 @@ use crate::{
 mod about;
 pub mod account;
 mod achievements;
+mod additions;
 mod diary;
 mod history;
 mod sessions;
@@ -296,6 +297,10 @@ fn side(
         .gap_3()
         .child(image)
         .children(launch(game, cx))
+        .children(additions::block(
+            AppState::get(cx).additions_of(game.id),
+            cx,
+        ))
         .child(diary::of_game(game, finished))
         .child(progress)
 }
@@ -314,7 +319,7 @@ fn launch(game: &Game, cx: &App) -> Option<AnyElement> {
                 }
                 details
             }
-            // What opens it is set in "Como abrir", and needs no reminder here.
+            // What opens it is set in "Inicialização", and needs no reminder here.
             Start::Program(_) | Start::Emulated { .. } => vec![],
         };
         let play = play_button_large("play", Played::Game(id), cx).w_full();

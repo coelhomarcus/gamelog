@@ -248,7 +248,18 @@ impl Sidebar {
         let tabs = [
             (SettingsTab::Profile, IconName::CircleUser, "Perfil", false),
             (SettingsTab::General, IconName::Settings, "Geral", false),
-            (SettingsTab::Games, IconName::Gamepad2, "Jogos", false),
+            (
+                SettingsTab::Downloads,
+                IconName::Download,
+                "Downloads",
+                false,
+            ),
+            (
+                SettingsTab::Emulators,
+                IconName::Gamepad2,
+                "Emuladores",
+                false,
+            ),
             (
                 SettingsTab::Integrations,
                 IconName::Plug,

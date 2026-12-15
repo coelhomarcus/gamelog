@@ -59,8 +59,10 @@ pub enum SettingsTab {
     Profile,
     General,
     Integrations,
-    /// Where downloads go and what opens the games.
-    Games,
+    /// Where the downloads of JAST Store go.
+    Downloads,
+    /// The emulators supported, one card each.
+    Emulators,
     Hidden,
     Backup,
 }
@@ -251,6 +253,7 @@ impl AppState {
             state.watch_sessions(cx);
         });
         cx.set_global(GlobalState(state));
+        crate::views::rom_import::watch(cx);
     }
 
     /// A state holding `library`, with no server behind it.
@@ -350,6 +353,10 @@ impl AppState {
     }
 
     fn show(&mut self, route: Route, cx: &mut Context<Self>) {
+        let route = match route {
+            Route::Home => owned::first(self).map_or(Route::Home, Route::Owned),
+            route => route,
+        };
         if self.route != route {
             self.route = route;
             cx.notify();
@@ -812,6 +819,10 @@ impl AppState {
                         this.revision += 1;
                         this.forget_old_presentations(&before, cx);
                         this.phase = Phase::Ready;
+                        // The library waited for its games to know which to open on.
+                        if this.route == Route::Home {
+                            this.show(Route::Home, cx);
+                        }
                         this.play_pending(cx);
                         this.review_downloads(cx);
                         this.load_prices(cx);
@@ -1341,8 +1352,16 @@ impl AppState {
         if launcher::is_program(path) {
             return Some(Start::Program(path.clone()));
         }
+        let mut emulator = self.emulator_of(game_id)?.clone();
+        let launch = self.config.launches.get(&game_id);
+        if let Some(arguments) = launch
+            .filter(|launch| launch.emulator.is_none())
+            .and_then(|launch| launch.emulator_arguments.clone())
+        {
+            emulator.arguments = arguments;
+        }
         Some(Start::Emulated {
-            emulator: self.emulator_of(game_id)?.clone(),
+            emulator,
             file: path.clone(),
         })
     }
@@ -1412,10 +1431,6 @@ impl AppState {
             .games
             .iter()
             .filter(move |game| game.data.status == Some(status))
-    }
-
-    pub fn count_with_status(&self, status: GameStatus) -> usize {
-        self.with_status(status).count()
     }
 
     /// Systems already used in the catalogue, most used first.
@@ -1621,7 +1636,10 @@ pub fn play(game_id: i64, window: &mut Window, cx: &mut App) {
             return leave_screen(played, &launch, window, cx);
         }
         Start::Program(path) => (path, None),
-        Start::Emulated { emulator, file } => (emulator.program, Some((emulator.arguments, file))),
+        Start::Emulated { emulator, file } => {
+            let arguments = crate::emulators::with_required(&emulator.program, &emulator.arguments);
+            (emulator.program, Some((arguments, file)))
+        }
     };
     let (folder, as_admin) = (launch.folder.clone(), launch.as_admin);
     let started = runtime().spawn_blocking(move || {
@@ -1639,7 +1657,9 @@ pub fn play(game_id: i64, window: &mut Window, cx: &mut App) {
         launcher::run(&Run {
             program: launcher::anywhere(&program),
             arguments: match (own, extra) {
-                (Some(own), Some(extra)) => Some(format!("{own} {extra}")),
+                // Before the emulator's own, which end with the file: PCSX2 reads all that follows `--`
+                // as its name.
+                (Some(own), Some(extra)) => Some(format!("{extra} {own}")),
                 (own, extra) => own.or(extra),
             },
             folder: folder.map(|folder| launcher::anywhere(&folder)),

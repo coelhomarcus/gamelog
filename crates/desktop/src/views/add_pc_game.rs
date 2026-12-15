@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon, Sizable as _, WindowExt as _,
+    Icon, WindowExt as _,
     button::Button,
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -435,7 +435,6 @@ impl AddPcGame {
             )
             .child(
                 Button::new("change-file")
-                    .small()
                     .label("Trocar…")
                     .on_click(cx.listener(|this, _, window, cx| this.ask_file(window, cx))),
             )
@@ -460,7 +459,6 @@ impl AddPcGame {
         let same_title = same_title.map(|id| {
             namesake_warning(
                 Button::new("namesake")
-                    .small()
                     .label("Usar o do catálogo")
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.choose_known(id, window, cx);
@@ -496,7 +494,7 @@ impl AddPcGame {
             )
             .when(!is_program, |this| this.child(self.emulator(chosen, cx)))
             .child(muted(
-                "Argumentos, administrador e o atalho da área de trabalho ficam em Como abrir, na \
+                "Argumentos, administrador e o atalho da área de trabalho ficam em Inicialização, na \
                  página do jogo.",
             ));
         form_body(&chosen.game, fields, cx)

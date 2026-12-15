@@ -23,9 +23,9 @@ use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, Artwork, ArtworkGame, Backup,
     DatePrecision, DownloadLink, FinishedEntry, FriendOwner, FriendsProblem, Game, GameStatus,
     IntegrationStatus, Kinship, Library, MatchReport, Platform, PlatformGame, PlaySession,
-    Presence, Recommendation, SearchResult, ShelfKind, Showcase, SimilarGame, StoreFile,
-    StoreFileKind, StorePrice, StoreShelf, SyncReport, TimeSource, TimeToBeat, Translation,
-    TrendingGame, TrophyGrade,
+    Presence, Recommendation, SearchResult, ShelfKind, Showcase, SimilarGame, SteamSignIn,
+    SteamSignInStatus, StoreFile, StoreFileKind, StorePrice, StoreShelf, SyncReport, TimeSource,
+    TimeToBeat, Translation, TrendingGame, TrophyGrade,
 };
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -52,8 +52,9 @@ impl TestApp {
                 token: Some("vndb-token".into()),
             }),
             steam: Some(SteamCredentials {
-                api_key: "steam-key".into(),
+                api_key: Some("steam-key".into()),
                 steam_id: "76561190000000001".into(),
+                refresh_token: None,
             }),
             playstation: Some(PlayStationCredentials {
                 npsso: "npsso-value".into(),
@@ -64,7 +65,7 @@ impl TestApp {
                 password: "jast-password".into(),
             }),
             steamgriddb_key: Some("sgdb-key".into()),
-            iidb_key: Some("iidb-key".into()),
+            rawg_key: Some("rawg-key".into()),
             deepl_key: Some("deepl-key:fx".into()),
             steam_country: None,
         })
@@ -972,55 +973,81 @@ async fn offers_the_games_of_steamgriddb_to_choose_from() {
 }
 
 #[tokio::test]
-async fn finds_artwork_on_iidb() {
+async fn finds_banners_on_rawg() {
     let app = TestApp::new().await;
     Mock::given(method("GET"))
-        .and(path("/iidb/search/parents"))
-        .and(query_param("q", "Ape Escape 3"))
-        .and(has_header("x-api-key", "iidb-key"))
+        .and(path("/rawg/games"))
+        .and(query_param("search", "Hades"))
+        .and(query_param("key", "rawg-key"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "query": "Ape Escape 3", "normalized_query": "ape escape 3",
-            "results": [{ "parent_id": 46185, "name": "Ape Escape 3", "initial_release_year": 2005 }]
+            "count": 1,
+            "results": [{ "id": 274755, "name": "Hades", "released": "2020-09-17",
+                          "background_image": "https://media.rawg.io/media/games/1f4/bg.jpg" }]
         })))
         .mount(&app.providers)
         .await;
-    for (kind, thumbnail) in [
-        ("hero", Some("https://cdn.example/hero.webp")),
-        ("banner", None),
-    ] {
-        Mock::given(method("GET"))
-            .and(path("/iidb/assets/parents/46185/gallery"))
-            .and(query_param("asset_type", kind))
-            .and(query_param("animated", "false"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "parent_id": 46185, "name": "Ape Escape 3", "type": kind,
-                "items": [{
-                    "id": 1, "type": kind, "thumbnail_url": thumbnail,
-                    "url": format!("https://cdn.example/{kind}.png"),
-                }],
-                "page": { "limit": 50, "total": 1, "has_more": false }
-            })))
-            .mount(&app.providers)
-            .await;
-    }
+    Mock::given(method("GET"))
+        .and(path("/rawg/games/274755"))
+        .and(query_param("key", "rawg-key"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": 274755,
+            "background_image": "https://media.rawg.io/media/games/1f4/bg.jpg",
+            "background_image_additional": "https://media.rawg.io/media/screenshots/a/more.jpg"
+        })))
+        .mount(&app.providers)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/rawg/games/274755/screenshots"))
+        .and(query_param("key", "rawg-key"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "results": [
+            // The art of the page again, which is not offered twice.
+            { "id": 1, "image": "https://media.rawg.io/media/games/1f4/bg.jpg" },
+            { "id": 2, "image": "https://media.rawg.io/media/screenshots/b/shot.jpg" },
+            { "id": 3, "image": "https://media.rawg.io/media/screenshots/c/gone.jpg",
+              "is_deleted": true }
+        ] })),
+        )
+        .mount(&app.providers)
+        .await;
+
     let games: Vec<ArtworkGame> = app
         .ok(
             Method::GET,
-            "/api/artwork/games?source=iidb&title=Ape%20Escape%203",
+            "/api/artwork/games?source=rawg&title=Hades",
             Value::Null,
         )
         .await;
-    assert_eq!(games[0].id, 46185);
+    assert_eq!((games[0].id, games[0].year), (274755, Some(2020)));
     let images: Vec<Artwork> = app
         .ok(
             Method::GET,
-            "/api/artwork?source=iidb&kind=hero&title=x&game=46185",
+            "/api/artwork?source=rawg&kind=hero&title=x&game=274755",
             Value::Null,
         )
         .await;
-    assert_eq!(images[0].thumb_url, "https://cdn.example/hero.webp");
-    // An image without a preview shows itself.
-    assert_eq!(images[1].thumb_url, "https://cdn.example/banner.png");
+    let urls: Vec<&str> = images.iter().map(|image| image.url.as_str()).collect();
+    assert_eq!(
+        urls,
+        [
+            "https://media.rawg.io/media/games/1f4/bg.jpg",
+            "https://media.rawg.io/media/screenshots/a/more.jpg",
+            "https://media.rawg.io/media/screenshots/b/shot.jpg",
+        ]
+    );
+    assert_eq!(
+        images[0].thumb_url,
+        "https://media.rawg.io/media/resize/640/-/games/1f4/bg.jpg"
+    );
+    // No box art on RAWG: a cover is asked of SteamGridDB.
+    let covers: Vec<Artwork> = app
+        .ok(
+            Method::GET,
+            "/api/artwork?source=rawg&kind=cover&title=x&game=274755",
+            Value::Null,
+        )
+        .await;
+    assert!(covers.is_empty());
 }
 
 #[tokio::test]
@@ -3411,4 +3438,261 @@ async fn looks_up_each_icon_once() {
             .await;
         assert_eq!(icon, None);
     }
+}
+
+/// The account the Steam tokens below are of.
+const SESSION_ACCOUNT: &str = "76561190000000002";
+
+/// A token as Steam signs them, ending at `exp`. Only its payload is read.
+fn steam_token(exp: i64) -> String {
+    use base64::Engine as _;
+    let encode = |text: String| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(text);
+    format!(
+        "{}.{}.signature",
+        encode(r#"{"alg":"EdDSA"}"#.into()),
+        encode(format!(r#"{{"sub":"{SESSION_ACCOUNT}","exp":{exp}}}"#))
+    )
+}
+
+/// Signed in to Steam by the QR code, without a key.
+async fn steam_session_app() -> TestApp {
+    let mut settings = ProviderSettings::default();
+    settings.steam.refresh_token = steam_token(4_000_000_000);
+    TestApp::with_credentials(settings.credentials()).await
+}
+
+/// Steam renews the access of the session with `token`, once.
+async fn mock_steam_access(app: &TestApp, token: &str) {
+    Mock::given(method("POST"))
+        .and(path(
+            "/steam_api/IAuthenticationService/GenerateAccessTokenForApp/v1/",
+        ))
+        .and(body_string_contains(format!("steamid={SESSION_ACCOUNT}")))
+        .and(body_string_contains("renewal_type=0"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "response": { "access_token": token } })),
+        )
+        .expect(1)
+        .mount(&app.providers)
+        .await;
+}
+
+#[tokio::test]
+async fn signs_in_to_steam_by_a_qr_code() {
+    let app = TestApp::with_credentials(Credentials::default()).await;
+    Mock::given(method("POST"))
+        .and(path(
+            "/steam_api/IAuthenticationService/BeginAuthSessionViaQR/v1/",
+        ))
+        .and(body_string_contains("platform_type=3"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "response": {
+            "client_id": "11", "challenge_url": "https://s.team/q/1/11",
+            "request_id": "cmVx", "interval": 5, "version": 1
+        } })),
+        )
+        .mount(&app.providers)
+        .await;
+    let poll = "/steam_api/IAuthenticationService/PollAuthSessionStatus/v1/";
+    // First the phone reads the code, which Steam has just replaced; then the user approves.
+    Mock::given(method("POST"))
+        .and(path(poll))
+        .and(body_string_contains("client_id=11"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "response": {
+            "new_client_id": "12", "new_challenge_url": "https://s.team/q/1/12",
+            "had_remote_interaction": true
+        } })),
+        )
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&app.providers)
+        .await;
+    let refresh_token = steam_token(4_000_000_000);
+    Mock::given(method("POST"))
+        .and(path(poll))
+        .and(body_string_contains("client_id=12"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "response": {
+            "refresh_token": refresh_token, "access_token": "access",
+            "had_remote_interaction": true, "account_name": "reader"
+        } })),
+        )
+        .mount(&app.providers)
+        .await;
+
+    let sign_in: SteamSignIn = app
+        .ok(Method::POST, "/api/steam/sign-in", Value::Null)
+        .await;
+    assert_eq!(sign_in.challenge_url, "https://s.team/q/1/11");
+    assert_eq!(sign_in.interval_secs, 5.0);
+    let ask = |client_id: &str| json!({ "client_id": client_id, "request_id": sign_in.request_id });
+    let uri = "/api/steam/sign-in/poll";
+    let scanned: SteamSignInStatus = app.ok(Method::POST, uri, ask("11")).await;
+    assert_eq!(scanned.client_id, "12");
+    assert_eq!(
+        scanned.challenge_url.as_deref(),
+        Some("https://s.team/q/1/12")
+    );
+    assert!(scanned.scanned && scanned.session.is_none());
+    let approved: SteamSignInStatus = app.ok(Method::POST, uri, ask("12")).await;
+    let session = approved.session.unwrap();
+    assert_eq!(session.steam_id, SESSION_ACCOUNT);
+    assert_eq!(session.account_name, "reader");
+    assert_eq!(session.refresh_token, refresh_token);
+}
+
+#[tokio::test]
+async fn syncs_steam_with_the_session_and_no_key() {
+    let app = steam_session_app().await;
+    let token = steam_token(4_000_000_000);
+    // Asked once: the access lasts, and the owned games, the family and the wishlist share it.
+    mock_steam_access(&app, &token).await;
+    Mock::given(method("GET"))
+        .and(path("/steam_api/IPlayerService/GetOwnedGames/v1/"))
+        .and(query_param("access_token", token.as_str()))
+        .and(query_param("steamid", SESSION_ACCOUNT))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({ "response": { "games": [{ "appid": 10, "name": "Control" }] } }),
+        ))
+        .mount(&app.providers)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/steam_api/IWishlistService/GetWishlist/v1/"))
+        .and(query_param("access_token", token.as_str()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "response": {} })))
+        .mount(&app.providers)
+        .await;
+
+    let _: SyncReport = app
+        .ok(Method::POST, "/api/platform-games/sync/steam", Value::Null)
+        .await;
+    let names: Vec<String> = (app.library().await.platform_games.into_iter())
+        .map(|game| game.name)
+        .collect();
+    assert_eq!(names, ["Control"]);
+    let status: IntegrationStatus = app.ok(Method::GET, "/api/integrations", Value::Null).await;
+    assert!(status.steam && !status.steam_expired);
+    // Without the key, no achievements: Steam would not say which the user unlocked.
+    let game: Game = app
+        .ok(Method::POST, "/api/games", json!({ "title": "Control" }))
+        .await;
+    let link = json!({ "platform": "steam", "external_id": "10", "game_id": game.id });
+    let _: PlatformGame = app.ok(Method::PUT, "/api/platform-games/link", link).await;
+    let uri = format!("/api/games/{}/achievements", game.id);
+    let report: AchievementReport = app.ok(Method::GET, &uri, Value::Null).await;
+    assert!(report.sets.is_empty() && report.errors.is_empty());
+}
+
+#[tokio::test]
+async fn reads_the_steam_friends_through_the_session() {
+    let app = steam_session_app().await;
+    let token = steam_token(4_000_000_000);
+    mock_steam_access(&app, &token).await;
+    Mock::given(method("GET"))
+        .and(path("/steam_api/IFriendsListService/GetFriendsList/v1/"))
+        .and(query_param("access_token", token.as_str()))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "response": {
+            "friendslist": { "friends": [
+                { "ulfriendid": "1", "efriendrelationship": 3 },
+                { "ulfriendid": "2", "efriendrelationship": 3 },
+                // A request still waiting: not a friend.
+                { "ulfriendid": "9", "efriendrelationship": 2 }
+            ] }
+        } })),
+        )
+        .mount(&app.providers)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/steam_api/IPlayerService/GetPlayerLinkDetails/v1/"))
+        .and(query_param("steamids[0]", "1"))
+        .and(query_param("steamids[1]", "2"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "response": {
+            "accounts": [
+                { "public_data": { "steamid": "1", "persona_name": "Ana",
+                                   "sha_digest_avatar": "AAECAwQFBgcICQoLDA0ODxAREhM=" },
+                  "private_data": { "persona_state": 1, "game_id": "20" } },
+                { "public_data": { "steamid": "2", "persona_name": "Bia",
+                                   "sha_digest_avatar": "AAAAAAAAAAAAAAAAAAAAAAAAAAA=" },
+                  "private_data": { "persona_state": 0, "last_logoff_time": 1700000000 } }
+            ]
+        } })),
+        )
+        .mount(&app.providers)
+        .await;
+    // The store names the game a friend is in.
+    app.mock(
+        "GET",
+        "/steam_api/IStoreBrowseService/GetItems/v1",
+        json!({ "response": { "store_items": [{ "appid": 20, "name": "Space Courier" }] } }),
+    )
+    .await;
+
+    let accounts: Vec<AccountFriends> = app
+        .ok(Method::GET, "/api/accounts/friends", Value::Null)
+        .await;
+    let [steam] = &accounts[..] else {
+        panic!("one account: {accounts:?}");
+    };
+    assert_eq!(steam.problem, None);
+    let friends: Vec<(&str, Presence, Option<&str>, Option<i64>)> = (steam.friends.iter())
+        .map(|f| {
+            let game = f.game.as_ref();
+            (
+                f.name.as_str(),
+                f.presence,
+                game.map(|game| game.name.as_str()),
+                game.and_then(|game| game.steam_app_id),
+            )
+        })
+        .collect();
+    assert_eq!(
+        friends,
+        [
+            ("Ana", Presence::Online, Some("Space Courier"), Some(20)),
+            ("Bia", Presence::Offline, None, None),
+        ]
+    );
+    let avatar = |index: usize| steam.friends[index].avatar_url.as_deref();
+    assert_eq!(
+        avatar(0),
+        Some("https://avatars.steamstatic.com/000102030405060708090a0b0c0d0e0f10111213_full.jpg")
+    );
+    assert_eq!(
+        avatar(1),
+        Some("https://avatars.steamstatic.com/fef49e7fa7e1997310d705b2a6158ff8dc1cdfeb_full.jpg")
+    );
+}
+
+#[tokio::test]
+async fn a_steam_session_that_is_refused_has_to_be_made_again() {
+    let app = steam_session_app().await;
+    Mock::given(method("POST"))
+        .and(path(
+            "/steam_api/IAuthenticationService/GenerateAccessTokenForApp/v1/",
+        ))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("x-eresult", "5")
+                .set_body_json(json!({ "response": {} })),
+        )
+        .mount(&app.providers)
+        .await;
+    let (status, _) = app
+        .send(
+            Method::POST,
+            "/api/platform-games/sync/steam",
+            Body::empty(),
+        )
+        .await;
+    assert!(!status.is_success());
+    let status: IntegrationStatus = app.ok(Method::GET, "/api/integrations", Value::Null).await;
+    assert!(status.steam_expired);
+    let accounts: Vec<AccountFriends> = app
+        .ok(Method::GET, "/api/accounts/friends", Value::Null)
+        .await;
+    assert_eq!(accounts[0].problem, Some(FriendsProblem::Expired));
 }

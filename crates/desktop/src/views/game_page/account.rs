@@ -165,7 +165,17 @@ fn side(game: &PlatformGame, data: &GameInput, cx: &mut App) -> impl IntoElement
         .gap_3()
         .child(image)
         .children(launch(game, cx))
+        .children(super::additions::block(additions(game, cx), cx))
         .child(diary::of_account(game))
+}
+
+/// The DLCs of another account for `game`, which are listed here and not on their own.
+fn additions(game: &PlatformGame, cx: &App) -> Vec<PlatformGame> {
+    let games = &AppState::get(cx).library.platform_games;
+    crate::owned::additions_for(game, games)
+        .into_iter()
+        .cloned()
+        .collect()
 }
 
 /// "Jogar" when this computer has it, or how to bring it here: through Steam or from JAST Store.

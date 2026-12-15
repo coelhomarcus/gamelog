@@ -2,7 +2,6 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     tooltip::Tooltip,
@@ -79,7 +78,7 @@ pub(super) fn time_to_beat(game: &Game, lookup: Option<Lookup>) -> impl IntoElem
                         .child(note(origin.into()))
                         .children(page.map(|url| {
                             icon_only(
-                                Button::new("time-source").secondary().xsmall(),
+                                Button::new("time-source").secondary(),
                                 IconName::ExternalLink,
                                 ICON_BUTTON_XS,
                             )
@@ -111,14 +110,10 @@ pub(super) fn time_to_beat(game: &Game, lookup: Option<Lookup>) -> impl IntoElem
         }
         (None, None) => note("Ainda não buscado.".into()).into_any_element(),
     };
-    let refresh = refresh_button(
-        Button::new("time-refresh").xsmall(),
-        pending,
-        ICON_BUTTON_XS,
-    )
-    .tooltip("Buscar de novo")
-    .on_click(move |_, _, cx| {
-        AppState::global(cx).update(cx, |state, cx| state.look_up_time_to_beat(id, true, cx));
-    });
+    let refresh = refresh_button(Button::new("time-refresh"), pending, ICON_BUTTON_XS)
+        .tooltip("Buscar de novo")
+        .on_click(move |_, _, cx| {
+            AppState::global(cx).update(cx, |state, cx| state.look_up_time_to_beat(id, true, cx));
+        });
     fact_card("Tempo para zerar", None, Some(refresh.into_any_element())).child(body)
 }

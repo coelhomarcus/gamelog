@@ -1,6 +1,6 @@
 //! Games under a title, as the first page of a tab and the stores show them.
 
-use gpui_kit::component::{Sizable as _, button::Button, h_flex, v_flex};
+use gpui_kit::component::{button::Button, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 
 use crate::{
@@ -54,7 +54,6 @@ impl Section {
     pub fn link(self, label: &'static str, target: Route) -> Self {
         let button = Button::new("see-all")
             .soft()
-            .small()
             .label(label)
             .on_click(move |_, _, cx| AppState::navigate(target, cx));
         self.action(Some(button.into_any_element()))

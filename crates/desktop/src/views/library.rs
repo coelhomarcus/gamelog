@@ -34,7 +34,9 @@ use crate::{
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum Sort {
+    /// The games finished most lately first, then the rest as they were added.
     #[default]
+    Finished,
     Added,
     Played,
     Title,
@@ -42,7 +44,8 @@ enum Sort {
     Released,
 }
 
-const SORTS: [(Sort, &str); 5] = [
+const SORTS: [(Sort, &str); 6] = [
+    (Sort::Finished, "Zerados por último"),
     (Sort::Added, "Adicionados por último"),
     (Sort::Played, "Jogados por último"),
     (Sort::Title, "Título"),
@@ -124,6 +127,18 @@ impl LibraryView {
             .filter(|game| self.is_shown(game, state))
             .collect();
         match self.sort {
+            Sort::Finished => {
+                // The library lists the finishes the latest first, which also places those
+                // without a date as the user recorded them.
+                let mut order: HashMap<i64, usize> = HashMap::new();
+                for (place, entry) in state.library.finished.iter().enumerate() {
+                    order.entry(entry.data.game_id).or_insert(place);
+                }
+                games.sort_by_key(|game| {
+                    let place = order.get(&game.id).copied().unwrap_or(usize::MAX);
+                    (place, Reverse((game.created_at, game.id)))
+                });
+            }
             Sort::Added => games.sort_by_key(|game| Reverse((game.created_at, game.id))),
             Sort::Played => {
                 games.sort_by_cached_key(|game| Reverse(state.last_played(game.id)));

@@ -9,7 +9,7 @@ use anyhow::{Context as _, Result, bail};
 use chrono::Local;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Icon, Sizable as _, WindowExt as _,
+    Disableable as _, Icon, WindowExt as _,
     button::{Button, ButtonVariant, ButtonVariants as _},
     dialog::DialogButtonProps,
     h_flex,
@@ -21,26 +21,31 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::*, *};
 use uroboros_backend::config::ProviderSettings;
-use uroboros_shared::{BACKUP_VERSION, Backup, IntegrationStatus, PlatformGame};
+use uroboros_shared::{BACKUP_VERSION, Backup, IntegrationStatus, PlatformGame, SteamSession};
 
 use crate::{
     api::{Api, ApiError, runtime},
     autostart, backup,
     config::{self, Scheme},
     downloads, format,
+    logos::Logo,
     state::{AppState, Phase, SettingsTab, notify_error, set_hidden, submit},
     theme::{self, TypeScale as _, color},
     toast, update,
     views::{
         emulators::Emulators, game_form::text_input, platforms::NPSSO_PAGE,
-        profile_settings::ProfileSettings, tiles::PAGE_PADDING,
+        profile_settings::ProfileSettings, steam_sign_in::SteamSignInView, tiles::PAGE_PADDING,
     },
-    widgets::{Soft as _, dialog_title, field, page_header, panel, platform_logo, section_title},
+    widgets::{
+        Soft as _, block_title, dialog_title, page_header, panel, platform_logo, section_title, tag,
+    },
 };
 
 pub struct SettingsView {
     /// Every field of the integrations, by the name of its variable in `.env` files.
     providers: Vec<(&'static str, Entity<InputState>)>,
+    /// The session of the QR sign-in to Steam, which has no field: the app keeps it by itself.
+    steam_session: String,
     saving_providers: bool,
     backing_up: bool,
     restoring: bool,
@@ -53,9 +58,23 @@ pub struct SettingsView {
     profile: Entity<ProfileSettings>,
 }
 
-/// A provider and what it needs, one section of the integrations.
+/// What a service brings, which groups them on the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Group {
+    /// The games the user has, in a store or a list.
+    Accounts,
+    /// Covers, banners, descriptions and times of the catalogue.
+    Metadata,
+}
+
+/// A provider and what it needs, one card of the integrations. Every one is optional: the app works
+/// without any, and each adds what it says.
 struct Integration {
     name: &'static str,
+    logo: Logo,
+    group: Group,
+    /// Most of the catalogue leans on it, so it is the one to set up first.
+    is_recommended: bool,
     purpose: &'static str,
     setup: &'static str,
     link: Option<(&'static str, &'static str)>,
@@ -67,125 +86,205 @@ struct ProviderField {
     name: &'static str,
     label: &'static str,
     placeholder: &'static str,
+    /// Under the field, when there is something to know of it.
+    hint: &'static str,
     secret: bool,
+    /// The integration works without it.
+    optional: bool,
 }
 
-const fn text(name: &'static str, label: &'static str, placeholder: &'static str) -> ProviderField {
-    ProviderField {
-        name,
-        label,
-        placeholder,
-        secret: false,
+impl ProviderField {
+    const fn text(name: &'static str, label: &'static str, placeholder: &'static str) -> Self {
+        Self {
+            name,
+            label,
+            placeholder,
+            hint: "",
+            secret: false,
+            optional: false,
+        }
     }
-}
 
-const fn secret(name: &'static str, label: &'static str) -> ProviderField {
-    ProviderField {
-        name,
-        label,
-        placeholder: "",
-        secret: true,
+    const fn secret(name: &'static str, label: &'static str) -> Self {
+        Self {
+            secret: true,
+            ..Self::text(name, label, "")
+        }
+    }
+
+    const fn optional(self, hint: &'static str) -> Self {
+        Self {
+            optional: true,
+            hint,
+            ..self
+        }
+    }
+
+    const fn hint(self, hint: &'static str) -> Self {
+        Self { hint, ..self }
     }
 }
 
 const INTEGRATIONS: [Integration; 9] = [
     Integration {
-        name: "IGDB",
-        purpose: "Capas e informações de quase todos os jogos.",
-        setup: "Crie um aplicativo no console da Twitch e copie o Client ID e um Client secret dele.",
-        link: Some(("Console da Twitch", "https://dev.twitch.tv/console/apps")),
-        fields: &[
-            text("IGDB_CLIENT_ID", "Client ID", ""),
-            secret("IGDB_CLIENT_SECRET", "Client secret"),
-        ],
-    },
-    Integration {
-        name: "VNDB",
-        purpose: "Sua lista, progresso e wishlist. A busca de visual novels funciona sem configurar.",
-        setup: "Seu nome de usuário ou id. Se a lista for privada, crie um token no seu perfil, em Applications.",
-        link: Some(("Abrir o VNDB", "https://vndb.org")),
-        fields: &[
-            text("VNDB_USER", "Usuário", "Nome ou id, como u123"),
-            secret("VNDB_TOKEN", "Token (só para lista privada)"),
-        ],
-    },
-    Integration {
         name: "Steam",
-        purpose: "Seus jogos, os da Família Steam, horas, conquistas, wishlist e amigos. A busca na loja e os preços funcionam sem chave.",
-        setup: "Gere a chave na página abaixo. O SteamID64 é o número de 17 dígitos do seu perfil. Deixe públicos no perfil os detalhes de jogos, a wishlist e a lista de amigos.",
-        link: Some(("Chave da Steam", "https://steamcommunity.com/dev/apikey")),
+        logo: Logo::Steam,
+        group: Group::Accounts,
+        is_recommended: false,
+        purpose: "Seus jogos, os da Família Steam, horas, wishlist e amigos. A loja e os preços \
+                  funcionam sem conectar.",
+        setup: "Conecte pelo QR com o app da Steam no celular. A chave só serve para as conquistas.",
+        link: Some((
+            "Criar uma chave da Steam",
+            "https://steamcommunity.com/dev/apikey",
+        )),
         fields: &[
-            secret("STEAM_API_KEY", "Chave da API"),
-            text("STEAM_ID", "SteamID64", "17 dígitos"),
-            text("STEAM_COUNTRY", "País da loja", "br"),
+            ProviderField::secret("STEAM_API_KEY", "Chave da API")
+                .optional("Só ela mostra quais conquistas você desbloqueou."),
+            ProviderField::text("STEAM_ID", "SteamID64", "17 dígitos")
+                .optional("Vem sozinho com o QR. Sem ele, é o número de 17 dígitos do seu perfil."),
+            ProviderField::text("STEAM_COUNTRY", "País da loja", "br")
+                .optional("Duas letras. Vazio, a loja do Brasil."),
         ],
     },
     Integration {
         name: "PlayStation",
+        logo: Logo::Playstation,
+        group: Group::Accounts,
+        is_recommended: false,
         purpose: "Seus jogos, horas, troféus, wishlist e amigos.",
-        setup: "Entre em playstation.com, abra o link e copie o valor npsso. Ele vence depois de uns dois meses e vale como uma senha. A região só muda se a sua loja não for a do Brasil, como en-US.",
+        setup: "Entre em playstation.com, abra a página do npsso e copie o valor dele.",
         link: Some(("Página do npsso", NPSSO_PAGE)),
         fields: &[
-            secret("PSN_NPSSO", "NPSSO"),
-            text("PSN_LOCALE", "Região da loja", "pt-BR"),
+            ProviderField::secret("PSN_NPSSO", "NPSSO")
+                .hint("Vale como uma senha e vence depois de uns dois meses."),
+            ProviderField::text("PSN_LOCALE", "Região da loja", "pt-BR")
+                .optional("Só se a sua loja não for a do Brasil, como en-US."),
         ],
     },
     Integration {
         name: "JAST Store",
-        purpose: "Os jogos que você comprou, para baixar e jogar por aqui.",
-        setup: "O e-mail e a senha com que você entra na loja. Ela não oferece outra forma de acesso.",
+        logo: Logo::Jast,
+        group: Group::Accounts,
+        is_recommended: false,
+        purpose: "Os jogos que você comprou, para baixar e jogar por aqui. A loja funciona sem entrar.",
+        setup: "O e-mail e a senha com que você entra na loja: ela não oferece outra forma de acesso.",
         link: Some(("Abrir a JAST Store", "https://jaststore.com")),
         fields: &[
-            text("JAST_EMAIL", "E-mail", ""),
-            secret("JAST_PASSWORD", "Senha"),
+            ProviderField::text("JAST_EMAIL", "E-mail", "voce@exemplo.com"),
+            ProviderField::secret("JAST_PASSWORD", "Senha"),
+        ],
+    },
+    Integration {
+        name: "VNDB",
+        logo: Logo::Vndb,
+        group: Group::Accounts,
+        is_recommended: false,
+        purpose: "Sua lista de visual novels, progresso e wishlist. A busca funciona sem configurar.",
+        setup: "Seu nome de usuário ou id. Uma lista privada pede também um token, criado no seu \
+                perfil, em Applications.",
+        link: Some(("Abrir o VNDB", "https://vndb.org")),
+        fields: &[
+            ProviderField::text("VNDB_USER", "Usuário", "Nome ou id, como u123"),
+            ProviderField::secret("VNDB_TOKEN", "Token").optional("Só se a sua lista for privada."),
+        ],
+    },
+    Integration {
+        name: "IGDB",
+        logo: Logo::Igdb,
+        group: Group::Metadata,
+        is_recommended: true,
+        purpose: "Capas, informações e tempo para zerar de quase todos os jogos do catálogo.",
+        setup: "Crie um aplicativo no console da Twitch e copie o Client ID e um Client secret dele. \
+                É gratuito.",
+        link: Some(("Console da Twitch", "https://dev.twitch.tv/console/apps")),
+        fields: &[
+            ProviderField::text("IGDB_CLIENT_ID", "Client ID", ""),
+            ProviderField::secret("IGDB_CLIENT_SECRET", "Client secret"),
         ],
     },
     Integration {
         name: "SteamGridDB",
-        purpose: "Capas, banners e ícones alternativos.",
-        setup: "Crie a chave nas preferências do seu perfil.",
+        logo: Logo::SteamGridDb,
+        group: Group::Metadata,
+        is_recommended: false,
+        purpose: "Capas, banners e ícones alternativos, e os ícones da Biblioteca.",
+        setup: "Crie a chave nas preferências do seu perfil. É gratuita.",
         link: Some((
             "Chave do SteamGridDB",
             "https://www.steamgriddb.com/profile/preferences/api",
         )),
-        fields: &[secret("STEAMGRIDDB_API_KEY", "Chave da API")],
+        fields: &[ProviderField::secret("STEAMGRIDDB_API_KEY", "Chave da API")],
     },
     Integration {
-        name: "iiDB",
-        purpose: "Mais capas e banners, principalmente de consoles antigos.",
-        setup: "Entre com sua conta iiSU no site e copie a chave de API no seu perfil.",
-        link: Some(("Abrir o iiDB", "https://iisu.network")),
-        fields: &[secret("IIDB_API_KEY", "Chave da API")],
+        name: "RAWG",
+        logo: Logo::Rawg,
+        group: Group::Metadata,
+        is_recommended: false,
+        purpose: "Mais banners: a arte da página de cada jogo e as capturas de tela.",
+        setup: "Crie uma conta no RAWG e copie a chave na página da API. É gratuita.",
+        link: Some(("Chave do RAWG", "https://rawg.io/apidocs")),
+        fields: &[ProviderField::secret("RAWG_API_KEY", "Chave da API")],
     },
     Integration {
         name: "DeepL",
+        logo: Logo::DeepL,
+        group: Group::Metadata,
+        is_recommended: false,
         purpose: "Descrições em português, só quando você pede.",
-        setup: "Crie a chave na sua conta. As do plano gratuito terminam em :fx.",
+        setup: "Crie a chave na sua conta. O plano gratuito basta.",
         link: Some(("Chaves do DeepL", "https://www.deepl.com/your-account/keys")),
-        fields: &[secret("DEEPL_API_KEY", "Chave da API")],
+        fields: &[ProviderField::secret("DEEPL_API_KEY", "Chave da API")
+            .hint("As do plano gratuito terminam em :fx.")],
     },
     Integration {
         name: "HowLongToBeat",
-        purpose: "Tempo para zerar quando o IGDB não tem. Não usa chave, mas depende do site, que muda sem aviso.",
+        logo: Logo::HowLongToBeat,
+        group: Group::Metadata,
+        is_recommended: false,
+        purpose: "Tempo para zerar quando o IGDB não tem. Não usa chave, mas depende do site, que \
+                  muda sem aviso.",
         setup: "",
         link: None,
         fields: &[],
     },
 ];
 
+/// Whether a provider works, in a word and a colour.
+fn status_pill(active: bool, expired: bool) -> Div {
+    let (icon, tint, label) = if active {
+        (IconName::CircleCheck, theme::SUCCESS, "Ativa")
+    } else if expired {
+        (IconName::TriangleAlert, theme::DANGER, "Acesso vencido")
+    } else {
+        (IconName::CircleDashed, theme::MUTED, "Não configurada")
+    };
+    h_flex()
+        .flex_none()
+        .gap_1p5()
+        .px_2()
+        .py_1()
+        .rounded_full()
+        .bg(color(tint).opacity(0.12))
+        .text_step(theme::LABEL)
+        .text_color(color(tint))
+        .child(Icon::new(icon).size_3p5())
+        .child(label)
+}
+
 /// Whether a provider works, and whether its credentials stopped working.
 fn status_of(name: &str, status: &IntegrationStatus) -> (bool, bool) {
     match name {
         "IGDB" => (status.igdb, false),
         "VNDB" => (status.vndb, false),
-        "Steam" => (status.steam, false),
+        "Steam" => (status.steam && !status.steam_expired, status.steam_expired),
         "PlayStation" => (
             status.playstation && !status.playstation_expired,
             status.playstation_expired,
         ),
         "JAST Store" => (status.jast, false),
         "SteamGridDB" => (status.steamgriddb, false),
-        "iiDB" => (status.iidb, false),
+        "RAWG" => (status.rawg, false),
         "DeepL" => (status.deepl, false),
         _ => (true, false),
     }
@@ -213,6 +312,8 @@ impl SettingsView {
                 return;
             };
             this.update_in(cx, |this, window, cx| {
+                this.steam_session = std::mem::take(&mut settings.steam.refresh_token);
+                cx.notify();
                 for (name, value) in settings.fields_mut() {
                     this.fill(name, value, window, cx);
                 }
@@ -222,6 +323,7 @@ impl SettingsView {
         .detach();
         Self {
             providers,
+            steam_session: String::new(),
             saving_providers: false,
             backing_up: false,
             restoring: false,
@@ -255,6 +357,7 @@ impl SettingsView {
                 *field = input.read(cx).value().trim().to_owned();
             }
         }
+        settings.steam.refresh_token = self.steam_session.clone();
         self.saving_providers = true;
         cx.notify();
         let saving = runtime().spawn_blocking({
@@ -284,54 +387,80 @@ impl SettingsView {
         .detach();
     }
 
-    /// Fills the fields from the `.env` the server used to read, and saves them.
-    fn import_env(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Importar".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            let read = cx
-                .background_executor()
-                .spawn(async move { std::fs::read_to_string(path) })
-                .await;
-            this.update_in(cx, |this, window, cx| {
-                let text = match read {
-                    Ok(text) => text,
-                    Err(error) => {
-                        let message = format!("Não foi possível ler o arquivo: {error}");
-                        return notify_error(message, window, cx);
-                    }
-                };
-                let mut found = ProviderSettings::from_env_file(&text);
-                let mut filled = 0;
-                // Only what the file has: a field it leaves empty keeps what was typed here.
-                for (name, value) in found.fields_mut() {
-                    if !value.trim().is_empty() {
-                        this.fill(name, value, window, cx);
-                        filled += 1;
-                    }
-                }
-                if filled == 0 {
-                    return notify_error(
-                        "Esse arquivo não tem nenhuma chave das integrações.",
-                        window,
-                        cx,
-                    );
-                }
-                this.save_providers(window, cx);
+    /// The QR sign-in, which needs neither the key nor the SteamID.
+    fn steam_connection(&self, expired: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let connected = !self.steam_session.is_empty();
+        let (title, description) = match (connected, expired) {
+            (true, true) => (
+                "A conexão com a Steam venceu",
+                "Conecte de novo pelo QR para voltar a ler a conta.",
+            ),
+            (true, false) => (
+                "Conectada pelo QR",
+                "Jogos, Família Steam, horas, wishlist e amigos vêm pela conta, mesmo com o perfil privado.",
+            ),
+            (false, _) => (
+                "Conectar pelo QR",
+                "Leia um QR com o app da Steam no celular. Não precisa de chave nem de SteamID.",
+            ),
+        };
+        let connect = Button::new("steam-connect")
+            .label(if connected {
+                "Conectar de novo"
+            } else {
+                "Conectar com QR"
             })
-            .ok();
-        })
-        .detach();
+            .disabled(self.saving_providers)
+            .on_click(cx.listener(|_, _, window, cx| {
+                let view = cx.entity().downgrade();
+                SteamSignInView::open(window, cx, move |session, window, cx| {
+                    view.update(cx, |this, cx| this.connect_steam(session, window, cx))
+                        .ok();
+                });
+            }));
+        let connect = if connected && !expired {
+            connect.soft()
+        } else {
+            connect.primary()
+        };
+        setting_row(
+            title,
+            description,
+            h_flex()
+                .gap_2()
+                .when(connected, |this| {
+                    this.child(
+                        Button::new("steam-disconnect")
+                            .soft()
+                            .label("Desconectar")
+                            .disabled(self.saving_providers)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.steam_session.clear();
+                                this.save_providers(window, cx);
+                            })),
+                    )
+                })
+                .child(connect),
+        )
+    }
+
+    /// Keeps the session the user approved, and the account it is of.
+    fn connect_steam(
+        &mut self,
+        session: SteamSession,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.steam_session = session.refresh_token;
+        self.fill("STEAM_ID", &session.steam_id, window, cx);
+        self.save_providers(window, cx);
+        if !session.account_name.is_empty() {
+            toast::success(
+                format!("Steam conectada: {}", session.account_name),
+                window,
+                cx,
+            );
+        }
     }
 
     /// Asks where to save, then writes the backup there.
@@ -449,85 +578,190 @@ impl SettingsView {
         });
     }
 
-    /// Where the keys are kept, and a way to bring them from the `.env` of the server.
-    fn integrations_intro(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        section("Onde ficam as chaves").child(setting_row(
-            "Gerenciador de Credenciais do Windows",
-            "As chaves e contas ficam só neste computador, fora dos backups. Quem usava o servidor pode trazer tudo do arquivo .env dele.",
-            Button::new("import-env")
-                .icon(IconName::KeyRound)
-                .label("Importar .env")
-                .disabled(self.saving_providers)
-                .on_click(cx.listener(|this, _, window, cx| this.import_env(window, cx))),
-        ))
+    /// Where the keys are kept, and that none of them is needed.
+    fn integrations_intro(&self) -> impl IntoElement + use<> {
+        panel().flex_none().child(
+            h_flex()
+                .gap_3()
+                .items_start()
+                .child(
+                    Icon::new(IconName::KeyRound)
+                        .size_5()
+                        .flex_none()
+                        .text_color(color(theme::ACCENT)),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
+                        .child(block_title("Tudo opcional, e só neste computador"))
+                        .child(
+                            div()
+                                .text_step(theme::CAPTION)
+                                .text_color(color(theme::MUTED))
+                                .child(
+                                    "O Uroboros funciona sem nenhuma integração: cada uma acrescenta o \
+                                     que diz. As chaves e contas ficam no Gerenciador de Credenciais \
+                                     do Windows e nunca entram nos backups.",
+                                ),
+                        ),
+                ),
+        )
     }
 
-    /// One section per provider: what it is for, how to get its keys, and the fields.
+    /// The integrations of `group`, under a title that says what they bring.
+    fn integration_group(&self, group: Group, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let (title, about) = match group {
+            Group::Accounts => ("Contas", "Os jogos que você tem em cada loja e serviço."),
+            Group::Metadata => (
+                "Informações e imagens",
+                "De onde vêm as capas, os banners, as descrições e os tempos do catálogo.",
+            ),
+        };
+        let header = v_flex()
+            .pt_2()
+            .gap_0p5()
+            .child(section_title(title))
+            .child(
+                div()
+                    .text_step(theme::CAPTION)
+                    .text_color(color(theme::MUTED))
+                    .child(about),
+            )
+            .into_any_element();
+        std::iter::once(header)
+            .chain(
+                (INTEGRATIONS.iter().enumerate())
+                    .filter(|(_, integration)| integration.group == group)
+                    .map(|(index, _)| self.integration(index, cx)),
+            )
+            .collect()
+    }
+
+    /// One card per provider: what it is for, whether it works, how to get its keys and the fields.
     fn integration(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let item = &INTEGRATIONS[index];
         let (active, expired) = status_of(item.name, &AppState::get(cx).integrations);
-        let (icon, tint, label) = if active {
-            (IconName::CircleCheck, theme::SUCCESS, "Ativo")
-        } else if expired {
-            (IconName::TriangleAlert, theme::DANGER, "Acesso vencido")
-        } else {
-            (IconName::CircleDashed, theme::MUTED, "Não configurado")
+        let badge = match item.is_recommended {
+            true => div()
+                .flex_none()
+                .px_1p5()
+                .py_0p5()
+                .rounded(theme::RADIUS_XS)
+                .bg(color(theme::PRIMARY).opacity(0.15))
+                .text_step(theme::LABEL)
+                .text_color(color(theme::PRIMARY))
+                .child("Recomendada"),
+            false => tag("Opcional"),
         };
+        let header = h_flex()
+            .gap_3()
+            .child(item.logo.tile(px(40.)))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(h_flex().gap_2().child(block_title(item.name)).child(badge))
+                    .child(
+                        div()
+                            .text_step(theme::CAPTION)
+                            .text_color(color(theme::MUTED))
+                            .child(item.purpose),
+                    ),
+            )
+            .child(status_pill(active, expired));
+        let setup = (!item.setup.is_empty()).then(|| {
+            h_flex()
+                .gap_2()
+                .items_start()
+                .text_step(theme::CAPTION)
+                .child(
+                    Icon::new(IconName::Info)
+                        .size_4()
+                        .flex_none()
+                        .mt_0p5()
+                        .text_color(color(theme::MUTED)),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(item.setup)
+                        .children(item.link.map(|(label, url)| {
+                            div().child(Link::new(item.name).href(url).child(label))
+                        })),
+                )
+        });
         let inputs = item.fields.iter().filter_map(|provider_field| {
-            let (_, input) = self
-                .providers
-                .iter()
-                .find(|(name, _)| *name == provider_field.name)?;
+            let (_, input) =
+                (self.providers.iter()).find(|(name, _)| *name == provider_field.name)?;
             let input = Input::new(input);
-            let input = if provider_field.secret {
-                input.mask_toggle()
-            } else {
-                input
+            let input = match provider_field.secret {
+                true => input.mask_toggle(),
+                false => input,
             };
             Some(
-                div()
+                v_flex()
                     .flex_1()
-                    .min_w(px(240.))
-                    .child(field(provider_field.label, input)),
+                    .min_w(px(260.))
+                    .gap_1p5()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_step(theme::CAPTION)
+                                    .text_color(color(theme::TEXT))
+                                    .child(provider_field.label),
+                            )
+                            .when(provider_field.optional, |this| this.child(tag("Opcional"))),
+                    )
+                    .child(input)
+                    .when(!provider_field.hint.is_empty(), |this| {
+                        this.child(
+                            div()
+                                .text_step(theme::LABEL)
+                                .text_color(color(theme::MUTED))
+                                .child(provider_field.hint),
+                        )
+                    }),
             )
         });
         panel()
             .flex_none()
-            .child(
-                h_flex()
-                    .justify_between()
-                    .gap_4()
-                    .child(section_title(item.name))
+            .gap_4()
+            .child(header)
+            .when(item.name == "Steam", |this| {
+                this.child(
+                    div()
+                        .p_3()
+                        .rounded(theme::RADIUS_LG)
+                        .bg(color(theme::RAISED))
+                        .child(self.steam_connection(expired, cx)),
+                )
+            })
+            .children(setup)
+            .when(!item.fields.is_empty(), |this| {
+                this.child(h_flex().flex_wrap().items_start().gap_4().children(inputs))
                     .child(
                         h_flex()
-                            .gap_1p5()
-                            .text_step(theme::CAPTION)
-                            .text_color(color(tint))
-                            .child(Icon::new(icon).size_4())
-                            .child(label),
-                    ),
-            )
-            .child(div().text_color(color(theme::MUTED)).child(item.purpose))
-            .when(!item.setup.is_empty(), |this| {
-                this.child(div().text_step(theme::CAPTION).child(item.setup).children(
-                    item.link.map(|(label, url)| {
-                        div().child(Link::new(item.name).href(url).child(label))
-                    }),
-                ))
-            })
-            .when(!item.fields.is_empty(), |this| {
-                this.child(h_flex().flex_wrap().gap_4().children(inputs))
-                    .child(
-                        h_flex().justify_end().child(
-                            Button::new(("save-integration", index))
-                                .primary()
-                                .label("Salvar")
-                                .loading(self.saving_providers)
-                                .disabled(self.saving_providers)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.save_providers(window, cx)
-                                })),
-                        ),
+                            .justify_end()
+                            .pt_3()
+                            .border_t_1()
+                            .border_color(color(theme::BORDER))
+                            .child(
+                                Button::new(("save-integration", index))
+                                    .primary()
+                                    .label("Salvar")
+                                    .loading(self.saving_providers)
+                                    .disabled(self.saving_providers)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.save_providers(window, cx)
+                                    })),
+                            ),
                     )
             })
             .into_any_element()
@@ -657,7 +891,6 @@ impl SettingsView {
                 .child(platform_logo((id.0, id.1 + 50_000), game.platform, px(16.)))
                 .child(
                     Button::new(id)
-                        .small()
                         .icon(if hide {
                             IconName::EyeOff
                         } else {
@@ -749,7 +982,10 @@ impl Render for SettingsView {
         let (title, subtitle) = match tab {
             SettingsTab::Profile => ("Perfil", "Seu nome, sua foto e as contas conectadas"),
             SettingsTab::General => ("Geral", "Como o aplicativo se comporta"),
-            SettingsTab::Games => ("Jogos", "Para onde vão os downloads e o que abre cada jogo"),
+            SettingsTab::Downloads => {
+                ("Downloads", "Para onde vão os jogos baixados da JAST Store")
+            }
+            SettingsTab::Emulators => ("Emuladores", "Os emuladores que o Uroboros sabe abrir"),
             SettingsTab::Integrations => ("Integrações", "As chaves e contas de cada serviço"),
             SettingsTab::Hidden => ("Jogos ocultos", "O que você não quer ver nas contas"),
             SettingsTab::Backup => ("Backup", "Uma cópia de tudo, e como voltar a ela"),
@@ -762,15 +998,12 @@ impl Render for SettingsView {
                 updates(cx).into_any_element(),
                 self.covers(cx).into_any_element(),
             ],
-            SettingsTab::Games => vec![
-                download_settings(cx).into_any_element(),
-                section("Emuladores")
-                    .child(self.emulators.clone())
-                    .into_any_element(),
-            ],
+            SettingsTab::Downloads => vec![download_settings(cx).into_any_element()],
+            SettingsTab::Emulators => vec![self.emulators.clone().into_any_element()],
             SettingsTab::Integrations => {
-                std::iter::once(self.integrations_intro(cx).into_any_element())
-                    .chain((0..INTEGRATIONS.len()).map(|index| self.integration(index, cx)))
+                std::iter::once(self.integrations_intro().into_any_element())
+                    .chain(self.integration_group(Group::Accounts, cx))
+                    .chain(self.integration_group(Group::Metadata, cx))
                     .collect()
             }
             SettingsTab::Hidden => vec![self.hidden_games(cx).into_any_element()],
@@ -853,27 +1086,32 @@ fn appearance(cx: &App) -> impl IntoElement + use<> {
 
 fn download_settings(cx: &App) -> impl IntoElement + use<> {
     let config = &AppState::get(cx).config;
-    let root = downloads::root(config).display().to_string();
-    let is_chosen = config.downloads_dir.is_some();
+    let games = downloads::root(config).display().to_string();
+    let additions = downloads::additions_root(config).display().to_string();
     section("Downloads")
         .child(setting_row(
             "Pasta dos jogos",
-            format!("{root}. Cada jogo fica numa pasta com o nome dele. Os que já estão aí não mudam de lugar."),
-            h_flex()
-                .gap_2()
-                .when(is_chosen, |this| {
-                    this.child(Button::new("default-folder").soft().label("Usar a padrão").on_click(
-                        |_, window, cx| {
-                            configure(window, cx, |config| config.downloads_dir = None);
-                        },
-                    ))
-                })
-                .child(
-                    Button::new("downloads-folder")
-                        .icon(IconName::Folder)
-                        .label("Escolher")
-                        .on_click(|_, window, cx| choose_downloads_folder(window, cx)),
-                ),
+            format!(
+                "{games}. Cada jogo fica numa pasta com o nome dele. Os que já estão aí não mudam de \
+                 lugar."
+            ),
+            folder_choice(
+                "games",
+                config.downloads_dir.is_some(),
+                |config, folder| config.downloads_dir = folder,
+            ),
+        ))
+        .child(setting_row(
+            "Pasta do conteúdo adicional",
+            format!(
+                "{additions}. As DLCs e os patches da JAST Store, cada um numa pasta, longe dos \
+                 jogos."
+            ),
+            folder_choice(
+                "additions",
+                config.additions_dir.is_some(),
+                |config, folder| config.additions_dir = folder,
+            ),
         ))
         .child(setting_row(
             "Guardar o arquivo baixado",
@@ -887,7 +1125,33 @@ fn download_settings(cx: &App) -> impl IntoElement + use<> {
         ))
 }
 
-fn choose_downloads_folder(window: &mut Window, cx: &mut App) {
+/// The buttons that choose a folder of the config, or go back to its default.
+fn folder_choice(
+    id: &'static str,
+    is_chosen: bool,
+    set: fn(&mut config::Config, Option<PathBuf>),
+) -> Div {
+    h_flex()
+        .gap_2()
+        .when(is_chosen, |this| {
+            this.child(
+                Button::new(SharedString::from(format!("default-{id}")))
+                    .soft()
+                    .label("Usar a padrão")
+                    .on_click(move |_, window, cx| {
+                        configure(window, cx, |config| set(config, None));
+                    }),
+            )
+        })
+        .child(
+            Button::new(SharedString::from(format!("choose-{id}")))
+                .icon(IconName::Folder)
+                .label("Escolher")
+                .on_click(move |_, window, cx| choose_folder(set, window, cx)),
+        )
+}
+
+fn choose_folder(set: fn(&mut config::Config, Option<PathBuf>), window: &mut Window, cx: &mut App) {
     let paths = cx.prompt_for_paths(PathPromptOptions {
         files: false,
         directories: true,
@@ -903,7 +1167,7 @@ fn choose_downloads_folder(window: &mut Window, cx: &mut App) {
                 return;
             };
             cx.update(|window, cx| {
-                configure(window, cx, |config| config.downloads_dir = Some(folder));
+                configure(window, cx, |config| set(config, Some(folder)));
             })
             .ok();
         })

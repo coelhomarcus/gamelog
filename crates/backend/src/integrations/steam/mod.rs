@@ -9,11 +9,13 @@ use super::shelves::Shelves;
 use crate::config::SteamCredentials;
 
 mod account;
+mod session;
 mod shelves;
 mod social;
 mod store;
 
-use self::social::RecentGame;
+pub use self::session::steam_id_of;
+use self::{session::Session, social::RecentGame};
 
 const NAME: &str = "Steam";
 const ASSET_BASE: &str = "https://shared.akamai.steamstatic.com/store_item_assets";
@@ -30,6 +32,8 @@ pub struct Steam {
     site: String,
     api: String,
     credentials: Option<SteamCredentials>,
+    /// The QR sign-in, when the user made one.
+    session: Option<Session>,
     /// Two letters, such as `br`. Prices come in the currency of that store.
     country: String,
     /// When each app was asked, and its price then.
@@ -69,6 +73,9 @@ impl Steam {
             store,
             site,
             api,
+            session: (credentials.as_ref())
+                .and_then(|credentials| credentials.refresh_token.clone())
+                .map(Session::new),
             credentials,
             country,
             prices: Mutex::new(HashMap::new()),

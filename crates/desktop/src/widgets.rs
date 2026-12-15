@@ -843,7 +843,7 @@ pub fn page_icon(page: Route) -> Icon {
         Route::Shop(store) => return platform_icon(store.platform()),
         Route::Platform(platform) => return platform_icon(platform),
         Route::Home => IconName::House,
-        Route::Installed | Route::Owned(_) | Route::Game(_) => IconName::Gamepad2,
+        Route::Owned(_) | Route::Game(_) => IconName::Gamepad2,
         Route::Downloads => IconName::Download,
         Route::ForYou => IconName::Sparkles,
         Route::Wishlist => IconName::Heart,

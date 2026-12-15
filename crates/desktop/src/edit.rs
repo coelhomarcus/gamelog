@@ -259,6 +259,7 @@ mod tests {
             hidden: false,
             shared: false,
             trophy_id: None,
+            is_addition: false,
             release: None,
             artwork: Default::default(),
         }

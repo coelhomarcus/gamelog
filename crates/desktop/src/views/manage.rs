@@ -67,7 +67,7 @@ pub fn game_items(menu: Menu, game: &Game, cx: &App) -> Menu {
                 .on_click(move |window, cx| open_metadata_search(metadata.clone(), window, cx)),
         )
         .item(
-            item("Como abrir", IconName::Play)
+            item("Inicialização", IconName::Play)
                 .on_click(move |window, cx| LaunchDialog::open(id, window, cx)),
         )
         .separator();

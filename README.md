@@ -28,8 +28,8 @@ The tab at the top decides what the sidebar lists:
   and free games of Steam, and the highlights of JAST Store, without the games you already have.
   Beside them, your wishlists of Steam, PlayStation and VNDB, what is on sale in them, what comes
   out soon and what friends are playing.
-- **Biblioteca**: what this computer plays: the games it starts, from Steam, JAST Store or any
-  program or emulator you choose, and those your accounts can install.
+- **Biblioteca**: what this computer plays: the games it starts, from Steam, JAST Store, a program
+  you choose or PCSX2, and those your accounts can install.
 - **Diário**: your catalogue. Every game by shelf (playing, backlog, paused, dropped), what was
   played, finished and added day by day, every finished game by year with dates, platform, rating
   and notes, and the statistics. Finished games are only ever edited by hand; no sync writes to
@@ -40,8 +40,52 @@ The time you play is measured while a game runs, however it was started. The bar
 follows the downloads of the games bought on JAST Store and opens **Amigos**, a small window with
 who is online on Steam and PlayStation and what they are playing.
 
-Metadata, covers and screenshots come from IGDB, VNDB, Steam, SteamGridDB and iiDB; time to beat
-from IGDB and HowLongToBeat; translations of descriptions, on request, from DeepL.
+
+## What it supports
+
+Support grows one piece at a time: a service or emulator joins the table when it works as it
+should, not before. Every integration is optional and is set up in **Configurações > Integrações**.
+
+### Accounts
+
+| Service     | What it brings                                             | How it signs in                         |
+| ----------- | ---------------------------------------------------------- | --------------------------------------- |
+| Steam       | Games, Steam Family, playtime, wishlist, friends, achievements | QR code with the Steam app; an API key only for unlocked achievements |
+| PlayStation | Games, playtime, trophies, wishlist, friends               | The `npsso` of playstation.com (expires in about two months) |
+| JAST Store  | Games bought there, downloaded and installed by the app    | E-mail and password                     |
+| VNDB        | Your visual novel list, progress and wishlist              | User name, and a token for a private list |
+
+### Stores
+
+| Store      | Shelves                                                     |
+| ---------- | ----------------------------------------------------------- |
+| Steam      | Best sellers, new releases, deals, most awaited, highly rated, free games |
+| JAST Store | Featured, deals, hot this week, best sellers, new releases, upcoming, highly rated |
+
+Neither shows a game you already have in any account.
+
+### Information and images
+
+| Service       | What it brings                                       | Needs      |
+| ------------- | ---------------------------------------------------- | ---------- |
+| IGDB          | Covers, details and time to beat of most games       | A free Twitch app (recommended) |
+| SteamGridDB   | Other covers, banners and icons                      | A free key |
+| RAWG          | Other banners: page art and screenshots              | A free key |
+| HowLongToBeat | Time to beat when IGDB has none                      | Nothing    |
+| DeepL         | Descriptions in Portuguese, on request               | A key (the free plan is enough) |
+| Steam, VNDB   | Screenshots, descriptions and covers of their games  | Nothing    |
+
+### Starting games
+
+| How                    | What                                                                 |
+| ---------------------- | -------------------------------------------------------------------- |
+| Steam                  | Games Steam has installed, read from its own files                   |
+| JAST Store             | Games downloaded by the app, with resume, and their DLC apart        |
+| Programs and shortcuts | Any `.exe` or `.lnk`, with arguments, folder and administrator      |
+| PCSX2 2.x              | PlayStation 2: `.iso`, `.bin`, `.img`, `.mdf`, `.gz`, `.cso`, `.zso`, `.chd`, with fullscreen, fast boot, closing with the game, Big Picture and save states as switches, for all games or one |
+
+Folders of ROMs are imported once and then read again every 30 minutes, so new games come in by
+themselves. Play time is measured however a game was started.
 
 ## Install
 
@@ -57,13 +101,17 @@ your catalogue and settings.
 
 | What                     | Where                                          |
 | ------------------------ | ---------------------------------------------- |
-| The catalogue            | `%APPDATA%\Uroboros\uroboros.db` (SQLite)      |
-| Daily copies of it       | `%APPDATA%\Uroboros\backups` (the last 14)     |
-| Theme, how games open    | `%APPDATA%\Uroboros\config.json`               |
+| The catalogue            | `%LOCALAPPDATA%\Uroboros\uroboros.db` (SQLite) |
+| Daily copies of it       | `%LOCALAPPDATA%\Uroboros\backups` (the last 14) |
+| Theme, how games open    | `%LOCALAPPDATA%\Uroboros\config.json`           |
+| Covers and icons         | `%LOCALAPPDATA%\Uroboros\images`, `icons`       |
 | Keys of the integrations | Windows Credential Manager                     |
-| Covers and icons         | `%LOCALAPPDATA%\Uroboros`                      |
 
-- **Configurações > Integrações** has one section per service, with where to get each key. Every
+Everything the app keeps is in that one folder; the app itself is installed beside it, in
+`%LOCALAPPDATA%\Uroboros.App`. Older versions kept the catalogue in `%APPDATA%\Uroboros`: it moves
+over by itself the first time a newer one opens.
+
+- **Configurações > Integrações** has one card per service, with where to get each key. Every
   integration is optional: one without its key is simply off.
 - **Configurações > Backup** saves the whole catalogue as JSON and restores it. The app also saves a
   copy by itself once a day, and before and after every restore.
@@ -75,8 +123,7 @@ opens. The catalogue comes over as a backup:
 
 1. In GameLog, open **Configurações > Backup** and click **Salvar backup**.
 2. In Uroboros, open **Configurações > Backup**, click **Escolher arquivo** and pick that file.
-3. In **Configurações > Integrações**, click **Importar .env** to fill in the keys from an old
-   `.env` file, or type them in.
+3. In **Configurações > Integrações**, type the keys in again: they never travel in a backup.
 
 ## Build from source
 

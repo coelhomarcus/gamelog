@@ -8,11 +8,10 @@ use crate::format;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
     // Library: what this computer plays.
+    /// The library before a game is chosen: it opens on the one played last.
     Home,
     /// A game of the library, beside the list of them.
     Owned(Owned),
-    /// What this computer can start.
-    Installed,
     /// What is being downloaded, and what was.
     Downloads,
     // Store.
@@ -144,7 +143,7 @@ impl Tab {
         match self {
             Self::Library => Route::Home,
             Self::Store => Route::Shop(Store::Steam),
-            Self::Diary => Route::Activity,
+            Self::Diary => Route::Catalogue,
             Self::Accounts => Route::Platform(Platform::Steam),
         }
     }
@@ -153,7 +152,7 @@ impl Tab {
 impl Route {
     pub fn tab(self) -> Option<Tab> {
         Some(match self {
-            Self::Home | Self::Owned(_) | Self::Installed | Self::Downloads => Tab::Library,
+            Self::Home | Self::Owned(_) | Self::Downloads => Tab::Library,
             Self::Shop(_) | Self::ForYou | Self::Wishlist | Self::Upcoming | Self::Search => {
                 Tab::Store
             }
@@ -292,7 +291,7 @@ mod tests {
         history.forget(Route::Game(1), Route::Catalogue);
         assert!(!history.can_go_forward());
         assert_eq!(history.back(Route::Catalogue), None);
-        assert_eq!(history.target(Tab::Diary, Route::ForYou), Route::Activity);
+        assert_eq!(history.target(Tab::Diary, Route::ForYou), Route::Catalogue);
     }
 
     #[test]

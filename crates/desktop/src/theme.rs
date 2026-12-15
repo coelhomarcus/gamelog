@@ -157,6 +157,9 @@ pub const BRONZE: Tone = Tone(|_| 0xc4834f);
 pub const SILVER: Tone = Tone(|_| 0xb9c0c9);
 pub const GOLD: Tone = Tone(|_| 0xe2b33c);
 pub const PLATINUM: Tone = Tone(|_| 0x9fc3e6);
+/// A QR code is black on white whatever the theme: that is what scanners read.
+pub const QR_DARK: Tone = Tone(|_| 0x000000);
+pub const QR_LIGHT: Tone = Tone(|_| 0xffffff);
 
 // Corners, from small marks to floating cards. Spacing comes from the steps of GPUI itself
 // (`gap_2`, `p_3`…), so only what those do not cover is here.
@@ -201,7 +204,7 @@ const SCROLL_THUMB_HOVER: Pixels = px(6.);
 /// A step of the type scale. Every text takes one, by what it is to the text around it, so that
 /// the same thing reads the same on every screen:
 ///
-/// - [`DISPLAY`], [`TITLE`] and [`HEADING`]: the name of a page and its big figures.
+/// - [`DISPLAY`] and [`HEADING`]: the name of a page and its big figures.
 /// - [`SUBHEADING`]: the title of a dialog. [`SECTION`]: the title of a section of a page.
 /// - [`LEAD`]: the one figure of a card, such as a price.
 /// - [`BODY`]: running text, the name of a line in a list, buttons and fields. The size of the root.
@@ -221,11 +224,6 @@ pub struct TextStep {
 pub const DISPLAY: TextStep = TextStep {
     size: px(38.),
     line: px(44.),
-};
-/// The title over a banner.
-pub const TITLE: TextStep = TextStep {
-    size: px(34.),
-    line: px(40.),
 };
 /// Big figures inside a form or an empty screen.
 pub const HEADING: TextStep = TextStep {

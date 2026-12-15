@@ -1,7 +1,11 @@
 //! Local settings. The keys and accounts of the integrations are kept in Windows Credential
 //! Manager, not in the file.
 
-use std::{collections::BTreeMap, env, fs, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -47,6 +51,17 @@ pub struct Emulator {
     pub arguments: String,
 }
 
+/// A folder of ROMs the user imported, read again from time to time.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RomFolder {
+    pub path: PathBuf,
+    /// The code of the system of its games.
+    pub system: String,
+    /// The files the user left out when importing it (`roms::key`), never added by themselves.
+    pub ignored: BTreeSet<String>,
+}
+
 /// How this computer opens one game, as the user set it. Paths of this computer, so they stay out
 /// of the server.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,7 +71,10 @@ pub struct Launch {
     pub path: Option<PathBuf>,
     /// Opens this game in place of the emulator of its system, such as one that runs it better.
     pub emulator: Option<Emulator>,
-    /// Given to the program, or to the emulator after its own.
+    /// What the emulator of its system is given for this game alone, in place of what it is given
+    /// for all. One of this game alone has its own.
+    pub emulator_arguments: Option<String>,
+    /// Given to the program, or to the emulator before its own.
     pub arguments: String,
     /// Where it starts. `None`: the folder of the program.
     pub folder: Option<PathBuf>,
@@ -106,8 +124,13 @@ pub struct Config {
     pub emulators: BTreeMap<String, Emulator>,
     /// Where downloaded games go, each in its own folder. `None`: "Games", in the user's folder.
     pub downloads_dir: Option<PathBuf>,
+    /// Where the DLC and patches of JAST Store go, apart from the games. `None`: "DLC", in the folder
+    /// of the games.
+    pub additions_dir: Option<PathBuf>,
     /// Keep the archive of a game after opening it, which takes its space twice.
     pub keep_archives: bool,
+    /// Folders of ROMs read again from time to time, whose new games enter the library by themselves.
+    pub rom_folders: Vec<RomFolder>,
     /// Who uses the app. One for now: see [`crate::profile`].
     pub profiles: Vec<crate::profile::Profile>,
 }
@@ -186,7 +209,7 @@ pub fn save_providers(settings: &ProviderSettings) -> Result<()> {
 
 /// The catalogue: games, playthroughs, accounts and sessions.
 pub fn database_path() -> Result<PathBuf> {
-    Ok(config_dir()?.join("uroboros.db"))
+    Ok(config_dir()?.join(DATABASE))
 }
 
 /// The copies of the catalogue the app makes by itself.
@@ -240,17 +263,115 @@ pub fn adopt_legacy_folders() {
     }
 }
 
+/// Brings what the app kept in `%APPDATA%` beside its images in `%LOCALAPPDATA%`, so that all of
+/// it is in one folder. Once, while that folder has no catalogue. The catalogue goes first: when it
+/// cannot, as when an older Uroboros still has it open, nothing moves and the app reads it where it
+/// is. What a file of the config says about the old folder, such as the picture of the profile,
+/// follows it.
+pub fn adopt_roaming_folder() {
+    if is_overridden() {
+        return;
+    }
+    let (Some(roaming), Some(local)) = (env::var_os("APPDATA"), env::var_os("LOCALAPPDATA")) else {
+        return;
+    };
+    let (old, new) = (
+        PathBuf::from(roaming).join(APP_DIR),
+        PathBuf::from(local).join(APP_DIR),
+    );
+    if !old.is_dir() || new.join(DATABASE).exists() || fs::create_dir_all(&new).is_err() {
+        return;
+    }
+    if let Err(error) = move_into(&old, &new) {
+        eprintln!("cannot bring the folder of the app over: {error:#}");
+    }
+}
+
+const DATABASE: &str = "uroboros.db";
+
+fn move_into(old: &Path, new: &Path) -> Result<()> {
+    // SQLite keeps what is not in the file yet beside it: the three go together or none does.
+    let database = [DATABASE, "uroboros.db-wal", "uroboros.db-shm"];
+    let mut moved = Vec::new();
+    for name in database {
+        if !old.join(name).exists() {
+            continue;
+        }
+        if let Err(error) = fs::rename(old.join(name), new.join(name)) {
+            for name in moved {
+                fs::rename(new.join(name), old.join(name)).ok();
+            }
+            return Err(error).context("the catalogue is in use");
+        }
+        moved.push(name);
+    }
+    for entry in fs::read_dir(old)?.flatten() {
+        let target = new.join(entry.file_name());
+        if !target.exists() {
+            fs::rename(entry.path(), &target).ok();
+        }
+    }
+    let config = new.join("config.json");
+    if let Ok(text) = fs::read_to_string(&config) {
+        let quoted = |path: &Path| serde_json::to_string(&path.display().to_string());
+        if let (Ok(from), Ok(to)) = (quoted(old), quoted(new)) {
+            let (from, to) = (from.trim_matches('"'), to.trim_matches('"'));
+            if text.contains(from) {
+                fs::write(&config, text.replace(from, to))?;
+            }
+        }
+    }
+    // Only goes when everything left it.
+    fs::remove_dir(old).ok();
+    Ok(())
+}
+
 fn config_dir() -> Result<PathBuf> {
     if let Some(dir) = env::var_os(CONFIG_DIR_VAR) {
         return Ok(dir.into());
     }
-    let base = env::var_os("APPDATA").context("APPDATA is not set")?;
-    Ok(PathBuf::from(base).join(APP_DIR))
+    let local = env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is not set")?;
+    let local = PathBuf::from(local).join(APP_DIR);
+    // Until the catalogue could be brought over, it is read where it was.
+    let roaming = env::var_os("APPDATA").map(|base| PathBuf::from(base).join(APP_DIR));
+    match roaming {
+        Some(roaming) if roaming.join(DATABASE).exists() && !local.join(DATABASE).exists() => {
+            Ok(roaming)
+        }
+        _ => Ok(local),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_folder_comes_over_whole_and_the_config_follows_it() {
+        let root = env::temp_dir().join(format!("uroboros-move-{}", std::process::id()));
+        let (old, new) = (root.join("Roaming"), root.join("Local"));
+        fs::create_dir_all(old.join("backups")).unwrap();
+        fs::create_dir_all(new.join("images")).unwrap();
+        fs::write(old.join(DATABASE), "db").unwrap();
+        fs::write(old.join("uroboros.db-wal"), "wal").unwrap();
+        let picture = old.join("profile").join("me.png");
+        let config = serde_json::json!({ "picture": picture }).to_string();
+        fs::write(old.join("config.json"), config).unwrap();
+        move_into(&old, &new).unwrap();
+        assert!(!old.exists());
+        assert_eq!(
+            fs::read_to_string(new.join("uroboros.db-wal")).unwrap(),
+            "wal"
+        );
+        assert!(new.join("backups").is_dir() && new.join("images").is_dir());
+        let config: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(new.join("config.json")).unwrap()).unwrap();
+        assert_eq!(
+            config["picture"].as_str(),
+            Some(new.join("profile").join("me.png").to_str().unwrap())
+        );
+        fs::remove_dir_all(root).ok();
+    }
 
     #[test]
     fn reads_launches_saved_as_paths_and_as_settings() {

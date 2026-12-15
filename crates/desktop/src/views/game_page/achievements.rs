@@ -4,8 +4,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon, Sizable as _, button::Button, h_flex, scroll::ScrollableElement as _, tooltip::Tooltip,
-    v_flex,
+    Icon, button::Button, h_flex, scroll::ScrollableElement as _, tooltip::Tooltip, v_flex,
 };
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{Achievement, AchievementSet, TrophyGrade};
@@ -40,15 +39,11 @@ pub(super) fn achievements_card(
     cx: &mut App,
 ) -> Option<impl IntoElement + use<>> {
     let pending = matches!(entry, Achievements::Pending);
-    let refresh = refresh_button(
-        Button::new("achievements-refresh").small(),
-        pending,
-        ICON_BUTTON,
-    )
-    .tooltip("Ler de novo")
-    .on_click(move |_, _, cx| {
-        AppState::global(cx).update(cx, |state, cx| state.load_achievements(id, true, cx));
-    });
+    let refresh = refresh_button(Button::new("achievements-refresh"), pending, ICON_BUTTON)
+        .tooltip("Ler de novo")
+        .on_click(move |_, _, cx| {
+            AppState::global(cx).update(cx, |state, cx| state.load_achievements(id, true, cx));
+        });
     let note = |text: SharedString| {
         div()
             .text_step(theme::CAPTION)
@@ -99,7 +94,6 @@ pub(super) fn achievements_card(
                 .when(total > 0, |this| {
                     this.child(
                         Button::new("achievements-all")
-                            .small()
                             .w_full()
                             .label(format!("Ver todas ({total})"))
                             .on_click(move |_, window, cx| {

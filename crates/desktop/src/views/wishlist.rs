@@ -6,7 +6,7 @@ use std::{cmp::Reverse, collections::HashSet};
 use chrono::NaiveDate;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon, Sizable as _, VirtualListScrollHandle,
+    Icon, VirtualListScrollHandle,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
@@ -322,7 +322,6 @@ impl WishlistView {
                             this.child(
                                 Button::new(source.title())
                                     .soft()
-                                    .small()
                                     .label("Ver todos")
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.choose(Some(source), cx);

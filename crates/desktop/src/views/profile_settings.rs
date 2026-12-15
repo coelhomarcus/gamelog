@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Sizable as _,
+    Disableable as _,
     button::Button,
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -150,7 +150,6 @@ impl Render for ProfileSettings {
                 let chosen = current.picture == Picture::Account(platform);
                 let old = forget_file(&current.picture);
                 Button::new(("use-account", platform as usize))
-                    .small()
                     .soft()
                     .child(platform_icon(platform).size_4())
                     .label(format!("Usar a da {}", format::platform(platform)))
@@ -194,7 +193,6 @@ impl Render for ProfileSettings {
                                 .gap_2()
                                 .child(
                                     Button::new("choose-picture")
-                                        .small()
                                         .icon(IconName::Image)
                                         .label("Escolher imagem…")
                                         .on_click(cx.listener(|this, _, window, cx| {
@@ -204,7 +202,6 @@ impl Render for ProfileSettings {
                                 .children(from_accounts)
                                 .child(
                                     Button::new("automatic-picture")
-                                        .small()
                                         .soft()
                                         .label("Automática")
                                         .disabled(is_automatic)
@@ -280,7 +277,6 @@ impl Render for ProfileSettings {
                             .child(section_title("Contas do perfil"))
                             .child(
                                 Button::new("manage-accounts")
-                                    .small()
                                     .soft()
                                     .icon(IconName::Plug)
                                     .label("Gerenciar")

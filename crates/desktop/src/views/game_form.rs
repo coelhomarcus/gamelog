@@ -6,7 +6,7 @@ use std::rc::Rc;
 use chrono::{Datelike, Local, NaiveDate};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Icon, Sizable as _, WindowExt as _,
+    Disableable as _, Icon, WindowExt as _,
     button::Button,
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
@@ -393,7 +393,6 @@ impl GameForm {
         let id = self.namesake(cx)?;
         let is_finished = self.is_finished;
         let button = Button::new("namesake")
-            .small()
             .label(match is_finished {
                 true => "Registrar nele",
                 false => "Ver jogo",
@@ -427,26 +426,24 @@ impl GameForm {
         cx.notify();
     }
 
-    /// The shelves a game can be on, side by side. "Zerado" is no status: it records a playthrough.
-    /// An existing game does that on its page.
+    /// The shelves a game can enter the diary on, side by side. "Zerado" is no status: it records a
+    /// playthrough. A game of the catalogue changes shelf on its page, beside its "Histórico", and
+    /// not in this form.
     fn standing(&self, cx: &mut Context<Self>) -> Div {
-        let is_edit = self.purpose == Purpose::Edit;
-        let finished = (!is_edit).then(|| {
-            standing_card(
-                "finished",
-                IconName::Trophy,
-                "Zerado",
-                color(theme::GOLD),
-                self.is_finished,
-            )
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.stand(this.game.status, true, window, cx);
-            }))
-        });
+        let finished = standing_card(
+            "finished",
+            IconName::Trophy,
+            "Zerado",
+            color(theme::GOLD),
+            self.is_finished,
+        )
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.stand(this.game.status, true, window, cx);
+        }));
         let statuses: Vec<_> = GameStatus::ALL
             .into_iter()
             // A wish belongs to the store, which has a dialog of its own for it.
-            .filter(|status| is_edit || *status != GameStatus::Wishlist)
+            .filter(|status| *status != GameStatus::Wishlist)
             .map(|status| {
                 let icon = status_icon(status);
                 (
@@ -456,7 +453,6 @@ impl GameForm {
                     theme::status_color(status),
                 )
             })
-            .chain(is_edit.then(|| (None, IconName::CircleDashed, "Nenhuma", color(theme::MUTED))))
             .map(|(status, icon, label, tint)| {
                 let selected = !self.is_finished && self.game.status == status;
                 standing_card(label, icon, label, tint, selected).on_click(
@@ -465,11 +461,8 @@ impl GameForm {
             })
             .collect();
         field(
-            match is_edit {
-                true => "Situação",
-                false => "Em que pé você está com ele?",
-            },
-            h_flex().gap_2().children(finished).children(statuses),
+            "Em que pé você está com ele?",
+            h_flex().gap_2().child(finished).children(statuses),
         )
     }
 
@@ -512,10 +505,9 @@ impl Render for GameForm {
             .when(self.purpose == Purpose::Wish, |this| {
                 this.children(about(&self.game))
             })
-            .when(
-                matches!(self.purpose, Purpose::Edit | Purpose::Diary),
-                |this| this.child(self.standing(cx)),
-            )
+            .when(self.purpose == Purpose::Diary, |this| {
+                this.child(self.standing(cx))
+            })
             .when(self.is_finished, |this| {
                 this.child(self.rating.clone())
                     .child(playthrough_dates(&self.started_on, &self.finished_on))
@@ -530,7 +522,8 @@ impl Render for GameForm {
                         this.child(with_today(start, "Comecei hoje", &self.started_on).flex_1())
                     }),
             )
-            .when(self.is_typed, |this| {
+            // A game of the catalogue changes its art in "Personalizar", where it is chosen by sight.
+            .when(self.is_typed && self.purpose != Purpose::Edit, |this| {
                 this.child(field(
                     "Endereço da capa (opcional)",
                     Input::new(&self.cover_url),

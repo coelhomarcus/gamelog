@@ -203,6 +203,7 @@ struct PlatformGameRow {
     hidden: bool,
     shared: bool,
     trophy_id: Option<String>,
+    is_addition: bool,
     release: Option<Json<Release>>,
     chosen_cover_url: Option<String>,
     chosen_cover_explicit: bool,
@@ -235,6 +236,7 @@ impl PlatformGameRow {
             hidden: self.hidden,
             shared: self.shared,
             trophy_id: self.trophy_id,
+            is_addition: self.is_addition,
             release: self.release.map(|release| release.0),
             artwork: ChosenArtwork {
                 cover_url: self.chosen_cover_url,
@@ -649,7 +651,7 @@ impl Db {
                 "INSERT INTO platform_games (platform, external_id, name, list, image_url,
                      cover_url, icon_url, image_explicit, playtime_minutes, last_played_at,
                      trophy_progress, system, added_at, started_on, finished_on, rating, alternative_titles, game_id,
-                     finished_id, unlinked, shared, trophy_id, release) ",
+                     finished_id, unlinked, shared, trophy_id, is_addition, release) ",
             );
             insert.push_values(chunk, |mut row, game| {
                 let (game_id, finished_id, unlinked) =
@@ -676,6 +678,7 @@ impl Db {
                     .push_bind(unlinked)
                     .push_bind(game.shared)
                     .push_bind(&game.trophy_id)
+                    .push_bind(game.is_addition)
                     .push_bind(game.release.map(Json));
             });
             insert
@@ -978,7 +981,7 @@ impl Db {
                 "INSERT INTO platform_games (platform, external_id, name, list, image_url,
                      cover_url, icon_url, image_explicit, playtime_minutes, last_played_at,
                      trophy_progress, system, added_at, started_on, finished_on, rating, alternative_titles, game_id,
-                     finished_id, unlinked, shared, trophy_id, release) ",
+                     finished_id, unlinked, shared, trophy_id, is_addition, release) ",
             );
             insert.push_values(chunk, |mut row, game| {
                 row.push_bind(game.platform.as_str())
@@ -1003,6 +1006,7 @@ impl Db {
                     .push_bind(game.unlinked)
                     .push_bind(game.shared)
                     .push_bind(&game.trophy_id)
+                    .push_bind(game.is_addition)
                     .push_bind(game.release.map(Json));
             });
             insert.build().execute(&mut *transaction).await?;

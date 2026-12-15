@@ -33,8 +33,6 @@ use crate::{
         for_you::ForYouView,
         game_form::text_input,
         game_page,
-        home::HomeView,
-        installed::InstalledView,
         library::LibraryView,
         platforms::PlatformView,
         search::SearchView,
@@ -75,10 +73,8 @@ pub struct Shell {
     focus_handle: FocusHandle,
     search_input: Entity<InputState>,
     sidebar: Entity<Sidebar>,
-    home: Entity<HomeView>,
     library: Entity<LibraryView>,
     backlog: Entity<BacklogView>,
-    installed: Entity<InstalledView>,
     downloads: Entity<DownloadsView>,
     /// In the order of [`Store::ALL`].
     shops: [Entity<ShopView>; Store::ALL.len()],
@@ -134,10 +130,8 @@ impl Shell {
         Self {
             focus_handle: cx.focus_handle(),
             sidebar: cx.new(|cx| Sidebar::new(window, cx)),
-            home: cx.new(HomeView::new),
             library: cx.new(LibraryView::new),
             backlog: cx.new(|_| BacklogView::new()),
-            installed: cx.new(|_| InstalledView::new()),
             downloads: cx.new(|_| DownloadsView::new()),
             shops: Store::ALL.map(|store| cx.new(|_| ShopView::new(store))),
             for_you: cx.new(|_| ForYouView::new()),
@@ -361,11 +355,18 @@ impl Shell {
                     .into_any_element()
             }
             Phase::Ready => match route {
-                Route::Home => self.home.clone().into_any_element(),
+                // Only while the library has no game to open on.
+                Route::Home => empty_state(
+                    IconName::Gamepad2,
+                    "Nenhum jogo na Biblioteca",
+                    "Os jogos das contas Steam e JAST Store aparecem aqui depois de sincronizar. Os \
+                     outros entram por Adicionar jogo ao PC, na barra de baixo.",
+                )
+                .size_full()
+                .into_any_element(),
                 Route::Shelf(Shelf::Backlog) => self.backlog.clone().into_any_element(),
                 Route::Catalogue | Route::Shelf(_) => self.library.clone().into_any_element(),
                 Route::Owned(owned) => self.owned_page(owned, window, cx),
-                Route::Installed => self.installed.clone().into_any_element(),
                 Route::Downloads => self.downloads.clone().into_any_element(),
                 Route::Shop(store) => self.shops[store as usize].clone().into_any_element(),
                 Route::ForYou => self.for_you.clone().into_any_element(),

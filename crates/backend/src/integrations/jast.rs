@@ -389,6 +389,7 @@ impl Variant {
         game.list = AccountList::Library;
         game.system = Some("PC".into());
         game.alternative_titles = base_title(&self.product_name).into_iter().collect();
+        game.is_addition = !game.alternative_titles.is_empty();
         if let Some((url, is_explicit)) = image {
             game.image_url = Some(url);
             game.image_explicit = is_explicit;
@@ -801,6 +802,15 @@ mod tests {
         );
         assert_eq!(base_title("X-Change – Complete Collection"), None);
         assert_eq!(base_title("Deus Machina Demonbane"), None);
+        let dlc = Variant {
+            product_name: "Majikoi! Love Me Seriously! - DLC [Steam]".into(),
+            game_id: Some(1),
+            product_code: None,
+            product_images: Value::Null,
+        };
+        let dlc = dlc.into_game(2);
+        assert!(dlc.is_addition, "it is never the game it is for");
+        assert_eq!(dlc.alternative_titles, ["Majikoi! Love Me Seriously!"]);
     }
 
     #[test]

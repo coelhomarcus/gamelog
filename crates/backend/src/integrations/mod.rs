@@ -3,9 +3,9 @@
 mod deepl;
 mod hltb;
 mod igdb;
-mod iidb;
 mod jast;
 mod playstation;
+mod rawg;
 mod shelves;
 mod steam;
 mod steamgriddb;
@@ -22,8 +22,9 @@ use tokio::sync::Mutex;
 use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, AchievementSet, Artwork,
     ArtworkGame, ArtworkKind, ArtworkSource, DownloadLink, FriendOwner, FriendsProblem,
-    IntegrationStatus, Platform, PlatformGame, Provider, SearchResult, Showcase, Store, StoreFile,
-    StoreFileId, StorePrice, StoreShelf, TimeToBeat, TrendingGame,
+    IntegrationStatus, Platform, PlatformGame, Provider, SearchResult, Showcase, SteamSignIn,
+    SteamSignInStatus, Store, StoreFile, StoreFileId, StorePrice, StoreShelf, TimeToBeat,
+    TrendingGame,
 };
 
 use crate::{
@@ -33,6 +34,7 @@ use crate::{
 
 pub use hltb::HltbGame;
 pub use igdb::{Kind, Relations, Series};
+pub use steam::steam_id_of;
 
 /// A duration in whole seconds. Providers report a missing one as zero or less.
 fn seconds<T: TryInto<u32>>(value: Option<T>) -> Option<u32> {
@@ -73,7 +75,7 @@ pub struct Endpoints {
     pub psn_store: String,
     pub jast: String,
     pub steamgriddb: String,
-    pub iidb: String,
+    pub rawg: String,
     pub hltb: String,
     /// `None` lets the DeepL key pick between the free and the paid API.
     pub deepl: Option<String>,
@@ -94,7 +96,7 @@ impl Default for Endpoints {
             psn_store: "https://web.np.playstation.com/api/graphql/v1".into(),
             jast: "https://app.jaststore.com/api/v2".into(),
             steamgriddb: "https://www.steamgriddb.com/api/v2".into(),
-            iidb: "https://iidb-api.iisu.network/api/v1".into(),
+            rawg: "https://api.rawg.io/api".into(),
             hltb: "https://howlongtobeat.com".into(),
             deepl: None,
         }
@@ -117,7 +119,7 @@ impl Endpoints {
             psn_store: format!("{base}/psn_store"),
             jast: format!("{base}/jast"),
             steamgriddb: format!("{base}/steamgriddb"),
-            iidb: format!("{base}/iidb"),
+            rawg: format!("{base}/rawg"),
             hltb: format!("{base}/hltb"),
             deepl: Some(format!("{base}/deepl")),
         }
@@ -166,7 +168,7 @@ pub struct Integrations {
     playstation: playstation::PlayStation,
     jast: jast::Jast,
     steamgriddb: steamgriddb::SteamGridDb,
-    iidb: iidb::Iidb,
+    rawg: rawg::Rawg,
     hltb: hltb::Hltb,
     deepl: deepl::DeepL,
     /// Profiles change rarely, and the PlayStation one costs a sign-in.
@@ -217,7 +219,7 @@ impl Integrations {
                 endpoints.steamgriddb,
                 credentials.steamgriddb_key,
             ),
-            iidb: iidb::Iidb::new(http.clone(), endpoints.iidb, credentials.iidb_key),
+            rawg: rawg::Rawg::new(http.clone(), endpoints.rawg, credentials.rawg_key),
             hltb: hltb::Hltb::new(http.clone(), endpoints.hltb),
             deepl: deepl::DeepL::new(http, endpoints.deepl, credentials.deepl_key),
             profiles: Mutex::new(None),
@@ -230,11 +232,12 @@ impl Integrations {
             igdb: self.igdb.is_configured(),
             vndb: self.vndb.has_account(),
             steam: self.steam.is_configured(),
+            steam_expired: self.steam.is_refused(),
             playstation: self.playstation.is_configured(),
             playstation_expired: self.playstation.is_refused(),
             jast: self.jast.is_configured(),
             steamgriddb: self.steamgriddb.is_configured(),
-            iidb: self.iidb.is_configured(),
+            rawg: self.rawg.is_configured(),
             deepl: self.deepl.is_configured(),
         }
     }
@@ -280,7 +283,7 @@ impl Integrations {
     ) -> Result<Vec<ArtworkGame>> {
         match source {
             ArtworkSource::Steamgriddb => self.steamgriddb.games(title).await,
-            ArtworkSource::Iidb => self.iidb.games(title).await,
+            ArtworkSource::Rawg => self.rawg.games(title).await,
         }
     }
 
@@ -301,10 +304,10 @@ impl Integrations {
         }
         let game = match game {
             Some(id) => Some(id),
-            None => self.iidb.games(title).await?.first().map(|game| game.id),
+            None => self.rawg.games(title).await?.first().map(|game| game.id),
         };
         match game {
-            Some(id) => self.iidb.artwork(kind, id).await,
+            Some(id) => self.rawg.artwork(kind, id).await,
             None => Ok(vec![]),
         }
     }
@@ -415,6 +418,7 @@ impl Integrations {
                 Some(match self.steam.friends().await {
                     Ok(Some(friends)) => Ok(friends),
                     Ok(None) => Err(FriendsProblem::PrivateList),
+                    Err(_) if self.steam.is_refused() => Err(FriendsProblem::Expired),
                     Err(error) => Err(FriendsProblem::Failed(error.to_string())),
                 })
             },
@@ -520,6 +524,19 @@ impl Integrations {
     /// What Steam charges now for each app it sells.
     pub async fn steam_prices(&self, app_ids: &[i64]) -> Result<Vec<StorePrice>> {
         self.steam.prices(app_ids).await
+    }
+
+    /// Starts signing in to Steam by a QR code, which needs no credentials.
+    pub async fn begin_steam_sign_in(&self) -> Result<SteamSignIn> {
+        self.steam.begin_sign_in().await
+    }
+
+    pub async fn poll_steam_sign_in(
+        &self,
+        client_id: &str,
+        request_id: &str,
+    ) -> Result<SteamSignInStatus> {
+        self.steam.poll_sign_in(client_id, request_id).await
     }
 
     /// How a source presents a game, or `None` when it does not list it.

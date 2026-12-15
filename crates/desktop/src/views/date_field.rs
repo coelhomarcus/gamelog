@@ -90,7 +90,7 @@ impl Render for DateField {
             .trigger(
                 Button::new("open-calendar")
                     .ghost()
-                    .xsmall()
+                    .small()
                     .icon(IconName::Calendar)
                     .tooltip("Escolher no calendário"),
             )

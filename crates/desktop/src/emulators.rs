@@ -1,227 +1,168 @@
-//! The emulators Uroboros knows by their program: the systems each one opens, what it has to be
-//! given and the files it reads, so that choosing the program is all there is to set up.
+//! The emulators Uroboros supports, one at a time until each works as it should: the program it is
+//! known by, the systems it opens, what it is given, the files it reads and what the user may switch.
+//! Knowing which one opens a game is what lets the app treat it as that emulator expects.
 //!
-//! What each one takes comes from the definitions of Playnite (https://playnite.link), under the
-//! licence in `assets/licences/playnite.txt`.
+//! Each one follows the program itself: PCSX2 from `QtHost::ParseCommandLineOptions` and
+//! `VMManager::IsDiscFileName` of its 2.x sources.
 
 use std::path::Path;
 
-/// How one program opens the games of some systems.
-struct Known {
-    name: &'static str,
-    /// Names of the program without ".exe", in lower case. One ending in `*` takes any ending.
+use crate::logos::Logo;
+
+/// An emulator Uroboros knows how to start.
+pub struct Supported {
+    pub name: &'static str,
+    pub logo: Logo,
+    /// Where it is downloaded from.
+    pub site: &'static str,
+    /// What its program is called, without ".exe" and in lower case. One ending in `*` takes any
+    /// ending, as the builds of one version are named apart.
     programs: &'static [&'static str],
-    systems: &'static [&'static str],
+    /// What the user is told to choose.
+    pub program_hint: &'static str,
+    pub systems: &'static [&'static str],
     /// As in [`crate::launcher::arguments`].
-    arguments: &'static str,
-    files: &'static [&'static str],
+    pub arguments: &'static str,
+    pub files: &'static [&'static str],
+    /// What the user may switch in its arguments, in words.
+    options: &'static [Opt],
+    /// What it is always given, whatever the user chose.
+    required: &'static [&'static str],
+    /// Every option it takes; any other stops it before the game. Those of `with_value` take the
+    /// word after them too.
+    accepts: &'static [&'static str],
+    with_value: &'static [&'static str],
 }
 
-macro_rules! known {
-    ($name:literal, [$($program:literal),+], [$($system:literal),+], $arguments:literal, [$($file:literal),+]) => {
-        Known {
-            name: $name,
-            programs: &[$($program),+],
-            systems: &[$($system),+],
-            arguments: $arguments,
-            files: &[$($file),+],
-        }
-    };
-}
+/// Every emulator supported, in the order they are offered.
+pub static SUPPORTED: &[Supported] = &[Supported {
+    name: "PCSX2",
+    logo: Logo::Pcsx2,
+    site: "https://pcsx2.net/downloads",
+    // Version 2 and the nightlies of 1.7, whose arguments these are; 1.6 took others.
+    programs: &["pcsx2-qt*"],
+    program_hint: "pcsx2-qt.exe, na pasta onde o PCSX2 2.x foi instalado",
+    systems: &["PS2"],
+    arguments: "-batch -fullscreen -fastboot -- {rom}",
+    files: &["iso", "bin", "img", "mdf", "gz", "cso", "zso", "chd"],
+    options: PCSX2,
+    // Without it PCSX2 shows its own window when the game ends, and the session goes on counting.
+    required: &["-batch"],
+    accepts: &[
+        "-help",
+        "-version",
+        "-batch",
+        "-nogui",
+        "-portable",
+        "-fastboot",
+        "-slowboot",
+        "-bios",
+        "-fullscreen",
+        "-nofullscreen",
+        "-earlyconsolelog",
+        "-bigpicture",
+        "-testconfig",
+        "-setupwizard",
+        "-debugger",
+        "-updatecleanup",
+        "-turbo",
+        "-unlimited",
+        "-raintegration",
+    ],
+    with_value: &[
+        "-datapath",
+        "-state",
+        "-statefile",
+        "-elf",
+        "-gameargs",
+        "-gamecfg",
+        "-disc",
+        "-logfile",
+    ],
+}];
 
-/// The first that takes a program and a system is the one.
-#[rustfmt::skip]
-static KNOWN: &[Known] = &[
-    known!("PCSX2", ["pcsx2-qt*"], ["PS2"], "-fullscreen -slowboot -- {rom}", ["iso", "bin", "mdf", "nrg", "img", "gz", "cso", "chd", "m3u"]),
-    known!("PCSX2", ["pcsx2*"], ["PS2"], "{rom} --nogui --fullboot --fullscreen", ["iso", "bin", "mdf", "nrg", "img", "gz", "cso", "chd", "m3u"]),
-    known!("DuckStation", ["duckstation*"], ["PS1"], "-batch -fullscreen {rom}", ["bin", "img", "chd", "psexe", "m3u", "cue", "pbp", "iso"]),
-    known!("ePSXe", ["epsxe"], ["PS1"], "-nogui -slowboot -loadbin {rom}", ["bin", "iso", "img", "pbp", "cue"]),
-    known!("RPCS3", ["rpcs3*"], ["PS3"], "{rom}", ["iso"]),
-    known!("shadPS4", ["shadps4*"], ["PS4"], "-d -g {rom}", ["bin"]),
-    known!("Kyty", ["kyty_emulator"], ["PS5"], "--game {rom} --fullscreen", ["bin", "zar"]),
-    known!("PPSSPP", ["ppssppwindows*"], ["PSP"], "{rom} --pause-menu-exit --fullscreen", ["iso", "cso", "pbp", "chd"]),
-    known!("Vita3K", ["vita3k*"], ["PSVITA"], "--installed-path {folder} --fullscreen", ["bin"]),
-    known!("Dolphin", ["dolphin"], ["GC"], "--exec={rom} --batch", ["iso", "rvz", "gcm", "ciso", "gcz", "tgc", "dol", "elf", "m3u"]),
-    known!("Dolphin", ["dolphin"], ["WII"], "--exec={rom} --batch", ["wbfs", "iso", "rvz", "wia", "ciso", "gcz", "wad", "dol", "elf", "m3u"]),
-    known!("Cemu", ["cemu*"], ["WIIU"], "-g {rom} -f", ["wud", "wux", "rpx", "wua"]),
-    known!("Ryujinx", ["ryujinx*"], ["NS"], "--fullscreen {rom}", ["xci", "nsp"]),
-    known!("Eden", ["eden*"], ["NS"], "-f -g {rom}", ["xci", "nsp", "xcz", "nsz", "nro"]),
-    known!("Citron", ["citron"], ["NS"], "{rom}", ["xci", "nsp", "nro"]),
-    known!("yuzu", ["yuzu"], ["NS"], "{rom}", ["xci", "nsp", "nro"]),
-    known!("suyu", ["suyu"], ["NS"], "{rom}", ["xci", "nsp", "nro"]),
-    known!("Sudachi", ["sudachi"], ["NS"], "{rom}", ["xci", "nsp", "nro"]),
-    known!("Azahar", ["azahar"], ["3DS"], "{rom}", ["3ds", "cci", "zcci", "cxi", "3dsx"]),
-    known!("Citra", ["citra-qt", "lime3ds*", "borked3ds"], ["3DS"], "{rom}", ["3ds", "cci", "cxi", "3dsx"]),
-    known!("melonDS", ["melonds"], ["DS"], "{rom} -f", ["nds", "zip"]),
-    known!("DeSmuME", ["desmume*"], ["DS"], "{rom}", ["nds", "zip", "7z"]),
-    known!("RMG", ["rmg"], ["N64"], "--fullscreen --quit-after-emulation {rom}", ["n64", "z64", "v64", "ndd", "zip"]),
-    known!("simple64", ["simple64-gui"], ["N64"], "--nogui {rom}", ["n64", "z64", "v64", "zip", "7z"]),
-    known!("mupen64plus", ["mupen64plus-gui"], ["N64"], "--nogui {rom}", ["n64", "z64", "v64", "zip", "7z"]),
-    known!("Project64", ["project64", "raproject64"], ["N64"], "{rom}", ["n64", "z64", "v64", "zip", "7z"]),
-    known!("gopher64", ["gopher64*"], ["N64"], "{rom} -f", ["n64", "z64", "v64", "zip", "7z"]),
-    known!("mGBA", ["mgba"], ["GBA"], "{rom}", ["gba", "agb", "zip", "7z"]),
-    known!("mGBA", ["mgba"], ["GBC"], "{rom}", ["gbc", "zip", "7z"]),
-    known!("mGBA", ["mgba"], ["GB"], "{rom}", ["gb", "dmg", "zip", "7z"]),
-    known!("VisualBoyAdvance", ["visualboyadvance*"], ["GBA"], "{rom}", ["gba", "agb", "zip", "7z"]),
-    known!("VisualBoyAdvance", ["visualboyadvance*"], ["GBC"], "{rom}", ["gbc", "zip", "7z"]),
-    known!("VisualBoyAdvance", ["visualboyadvance*"], ["GB"], "{rom}", ["gb", "dmg", "zip", "7z"]),
-    known!("NanoBoyAdvance", ["nanoboyadvance"], ["GBA"], "{rom}", ["gba", "zip"]),
-    known!("SameBoy", ["sameboy"], ["GB", "GBC"], "{rom}", ["gb", "gbc"]),
-    known!("Mesen", ["mesen"], ["NES"], "/fullscreen {rom}", ["nes", "fds", "unf", "unif", "zip", "7z"]),
-    known!("Mesen", ["mesen"], ["SNES"], "/fullscreen {rom}", ["sfc", "smc", "fig", "zip", "7z"]),
-    known!("Mesen", ["mesen"], ["GBC"], "/fullscreen {rom}", ["gbc", "zip"]),
-    known!("Mesen", ["mesen"], ["GB"], "/fullscreen {rom}", ["gb", "zip"]),
-    known!("Nestopia", ["nestopia"], ["NES"], "{rom}", ["nes", "fds", "unf", "zip"]),
-    known!("FCEUX", ["fceux*", "qfceux"], ["NES"], "{rom}", ["nes", "fds", "unf", "unif", "zip", "7z"]),
-    known!("puNES", ["punes*"], ["NES"], "{rom}", ["nes", "fds", "unf", "unif", "zip"]),
-    known!("Snes9x", ["snes9x*"], ["SNES"], "{rom} -fullscreen", ["sfc", "smc", "zip"]),
-    known!("bsnes", ["bsnes*"], ["SNES"], "--fullscreen {rom}", ["sfc", "smc", "zip"]),
-    known!("BlastEm", ["blastem"], ["MD"], "-fullscreen {rom}", ["md", "bin", "gen", "smd", "zip"]),
-    known!("Kega Fusion", ["fusion"], ["MD"], "{rom} -auto -fullscreen", ["md", "bin", "gen", "smd", "zip"]),
-    known!("Flycast", ["flycast"], ["DC"], "{rom}", ["gdi", "cdi", "chd", "cue"]),
-    known!("redream", ["redream"], ["DC"], "{rom}", ["gdi", "cdi", "chd", "cue"]),
-    known!("Ymir", ["ymir*"], ["SAT"], "-d {rom} -f", ["chd", "cue", "ccd", "mdf", "iso"]),
-    known!("Yabause", ["yabause*"], ["SAT"], "--iso={rom}", ["cue", "iso", "bin", "mds"]),
-    known!("Mednafen", ["mednafen"], ["SAT"], "{rom}", ["chd", "cue", "ccd", "m3u"]),
-    known!("Mednafen", ["mednafen"], ["PS1"], "{rom}", ["chd", "cue", "ccd", "mds", "m3u"]),
-    known!("xemu", ["xemu"], ["XBOX"], "-dvd_path {rom} -full-screen", ["iso", "xiso"]),
-    known!("Cxbx-Reloaded", ["cxbx*"], ["XBOX"], "{rom}", ["xbe"]),
-    known!("Xenia", ["xenia*"], ["X360"], "{rom}", ["iso", "xex", "zar"]),
-    known!("ares", ["ares"], ["N64"], "--system \"Nintendo 64\" {rom} --fullscreen", ["n64", "z64", "v64", "zip"]),
-    known!("ares", ["ares"], ["SNES"], "--system \"Super Famicom\" {rom} --fullscreen", ["sfc", "smc", "zip"]),
-    known!("ares", ["ares"], ["NES"], "--system \"Famicom\" {rom} --fullscreen", ["nes", "unf", "unif", "zip"]),
-    known!("ares", ["ares"], ["MD"], "--system \"Mega Drive\" {rom} --fullscreen", ["md", "gen", "smd", "bin", "zip"]),
-    known!("ares", ["ares"], ["SAT"], "--system \"Saturn\" {rom} --fullscreen", ["cue", "chd"]),
-    known!("ares", ["ares"], ["PS1"], "--system \"PlayStation\" {rom} --fullscreen", ["cue", "chd"]),
-    known!("ares", ["ares"], ["GBA"], "--system \"Game Boy Advance\" {rom} --fullscreen", ["gba", "zip"]),
-    known!("ares", ["ares"], ["GBC"], "--system \"Game Boy Color\" {rom} --fullscreen", ["gbc", "zip"]),
-    known!("ares", ["ares"], ["GB"], "--system \"Game Boy\" {rom} --fullscreen", ["gb", "zip"]),
-];
-
-const RETROARCH: &str = "retroarch";
-
-/// The emulators inside RetroArch for one system. What is installed differs from one computer to
-/// another, so the first of these found is used.
-struct Cores {
-    system: &'static str,
-    cores: &'static [&'static str],
-    files: &'static [&'static str],
-}
-
-macro_rules! cores {
-    ($system:literal, [$($core:literal),+], [$($file:literal),+]) => {
-        Cores {
-            system: $system,
-            cores: &[$($core),+],
-            files: &[$($file),+],
-        }
-    };
-}
-
-#[rustfmt::skip]
-static CORES: &[Cores] = &[
-    cores!("NES", ["mesen", "nestopia", "fceumm", "quicknes", "fixnes", "bnes"], ["nes", "fds", "unf", "unif", "zip", "7z"]),
-    cores!("SNES", ["snes9x", "bsnes", "bsnes_hd_beta", "bsnes-jg", "mesen-s", "snes9x2010", "snes9x2005_plus"], ["sfc", "smc", "fig", "zip", "7z"]),
-    cores!("GB", ["gambatte", "sameboy", "mgba", "gearboy", "tgbdual", "vbam"], ["gb", "zip", "7z"]),
-    cores!("GBC", ["gambatte", "sameboy", "mgba", "gearboy", "tgbdual", "vbam"], ["gbc", "zip", "7z"]),
-    cores!("GBA", ["mgba", "vba_next", "gpsp", "vbam", "mednafen_gba"], ["gba", "zip", "7z"]),
-    cores!("N64", ["mupen64plus_next", "parallel_n64"], ["n64", "z64", "v64", "zip", "7z"]),
-    cores!("DS", ["melondsds", "melonds", "desmume", "noods"], ["nds", "zip", "7z"]),
-    cores!("3DS", ["citra", "panda3ds", "citra2018"], ["3ds", "cci", "cxi", "3dsx"]),
-    cores!("GC", ["dolphin", "ishiiruka"], ["iso", "rvz", "gcm", "ciso", "gcz", "m3u"]),
-    cores!("WII", ["dolphin", "ishiiruka"], ["wbfs", "iso", "rvz", "wia", "ciso", "gcz", "wad"]),
-    cores!("MD", ["genesis_plus_gx", "picodrive", "blastem", "genesis_plus_gx_wide"], ["md", "gen", "smd", "bin", "zip", "7z"]),
-    cores!("SAT", ["mednafen_saturn", "kronos", "yabasanshiro", "yabause"], ["cue", "chd", "ccd", "m3u"]),
-    cores!("DC", ["flycast", "redream"], ["gdi", "cdi", "chd", "cue", "m3u"]),
-    cores!("PS1", ["swanstation", "mednafen_psx_hw", "mednafen_psx", "duckstation", "pcsx_rearmed"], ["cue", "chd", "pbp", "m3u", "ccd"]),
-    cores!("PS2", ["pcsx2", "play"], ["iso", "chd", "cso", "cue", "m3u"]),
-    cores!("PSP", ["ppsspp"], ["iso", "cso", "pbp", "chd"]),
-    cores!("XBOX", ["directxbox"], ["iso"]),
-];
-
-/// What a program calls itself, when it is known.
-pub fn name_of(program: &Path) -> Option<&'static str> {
-    if is_retroarch(program) {
-        return Some("RetroArch");
-    }
-    known(program).next().map(|known| known.name)
-}
-
-/// The systems `program` opens. Looks for the cores of RetroArch on disk: run it off the main
-/// thread.
-pub fn systems_of(program: &Path) -> Vec<&'static str> {
-    if is_retroarch(program) {
-        return (CORES.iter())
-            .filter(|cores| core(program, cores).is_some())
-            .map(|cores| cores.system)
-            .collect();
-    }
-    let mut systems: Vec<&'static str> = Vec::new();
-    for system in known(program).flat_map(|known| known.systems) {
-        if !systems.contains(system) {
-            systems.push(system);
-        }
-    }
-    systems
-}
-
-/// What `program` has to be given for the games of `system`. Blocks as [`systems_of`] does.
-pub fn arguments_for(program: &Path, system: &str) -> Option<String> {
-    if is_retroarch(program) {
-        let core = core(program, cores_of(system)?)?;
-        // From the folder of RetroArch, where it is started.
-        return Some(format!(r#"-L ".\cores\{core}_libretro.dll" {{rom}}"#));
-    }
-    (known(program))
-        .find(|known| reads(known, system))
-        .map(|known| known.arguments.to_owned())
-}
-
-/// The kinds of file `program` reads for `system`. Of a program not known, any that some emulator of
-/// the system reads.
-pub fn files_of(program: &Path, system: &str) -> Vec<&'static str> {
-    if is_retroarch(program) {
-        return cores_of(system)
-            .map(|cores| cores.files.to_vec())
-            .unwrap_or_default();
-    }
-    if let Some(known) = known(program).find(|known| reads(known, system)) {
-        return known.files.to_vec();
-    }
-    let mut files: Vec<&'static str> = (KNOWN.iter())
-        .filter(|known| reads(known, system))
-        .flat_map(|known| known.files.iter().copied())
-        .collect();
-    files.sort_unstable();
-    files.dedup();
-    files
-}
-
-fn reads(known: &Known, system: &str) -> bool {
-    (known.systems.iter()).any(|known| known.eq_ignore_ascii_case(system))
-}
-
-fn cores_of(system: &str) -> Option<&'static Cores> {
-    (CORES.iter()).find(|cores| cores.system.eq_ignore_ascii_case(system))
-}
-
-fn known(program: &Path) -> impl Iterator<Item = &'static Known> {
+/// The supported emulator `program` is, if it is one.
+pub fn supported(program: &Path) -> Option<&'static Supported> {
     let name = stem(program);
-    KNOWN.iter().filter(move |known| {
-        (known.programs.iter()).any(|known| match known.strip_suffix('*') {
+    SUPPORTED.iter().find(|emulator| {
+        (emulator.programs.iter()).any(|known| match known.strip_suffix('*') {
             Some(start) => name.starts_with(start),
             None => name == *known,
         })
     })
 }
 
-fn is_retroarch(program: &Path) -> bool {
-    stem(program) == RETROARCH
+/// The supported emulators that open the games of `system`.
+pub fn for_system(system: &str) -> impl Iterator<Item = &'static Supported> {
+    let system = system.trim().to_owned();
+    (SUPPORTED.iter()).filter(move |emulator| emulator.opens(&system))
 }
 
-fn core(program: &Path, cores: &Cores) -> Option<&'static str> {
-    let folder = program.parent()?.join("cores");
-    (cores.cores.iter().copied()).find(|core| folder.join(format!("{core}_libretro.dll")).is_file())
+impl Supported {
+    pub fn opens(&self, system: &str) -> bool {
+        (self.systems.iter()).any(|known| known.eq_ignore_ascii_case(system.trim()))
+    }
+}
+
+/// `arguments` with what `program` is always given, before the file.
+pub fn with_required(program: &Path, arguments: &str) -> String {
+    let required = supported(program).map_or(&[][..], |emulator| emulator.required);
+    let mut words = words(arguments);
+    let missing: Vec<&str> = (required.iter().copied())
+        .filter(|required| !words.contains(required))
+        .collect();
+    if missing.is_empty() {
+        return arguments.to_owned();
+    }
+    insert(&mut words, missing);
+    words.join(" ")
+}
+
+/// The options in `arguments` that `program` does not take: it would stop with an error instead of
+/// opening the game. Nothing for a program not supported, whose options are not known.
+pub fn unknown_options(program: &Path, arguments: &str) -> Vec<String> {
+    let Some(emulator) = supported(program) else {
+        return Vec::new();
+    };
+    let mut unknown = Vec::new();
+    let mut words = words(arguments).into_iter();
+    while let Some(word) = words.next() {
+        if word == "--" || word.contains("{rom}") || word.contains("{folder}") {
+            break;
+        }
+        if emulator.with_value.contains(&word) {
+            words.next();
+        } else if word.starts_with('-') && !emulator.accepts.contains(&word) {
+            unknown.push(word.to_owned());
+        }
+    }
+    unknown
+}
+
+/// What a program calls itself, when it is supported.
+pub fn name_of(program: &Path) -> Option<&'static str> {
+    supported(program).map(|emulator| emulator.name)
+}
+
+/// What `program` has to be given for the games of `system`.
+pub fn arguments_for(program: &Path, system: &str) -> Option<String> {
+    (supported(program))
+        .filter(|emulator| emulator.opens(system))
+        .map(|emulator| emulator.arguments.to_owned())
+}
+
+/// The kinds of file `program` reads for `system`. Of a program not supported, any that a supported
+/// emulator of the system reads.
+pub fn files_of(program: &Path, system: &str) -> Vec<&'static str> {
+    if let Some(emulator) = supported(program).filter(|emulator| emulator.opens(system)) {
+        return emulator.files.to_vec();
+    }
+    let mut files: Vec<&'static str> = (for_system(system))
+        .flat_map(|emulator| emulator.files.iter().copied())
+        .collect();
+    files.sort_unstable();
+    files.dedup();
+    files
 }
 
 fn stem(program: &Path) -> String {
@@ -230,65 +171,260 @@ fn stem(program: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// Something the user may choose about how an emulator starts, written in its arguments.
+pub struct Opt {
+    pub label: &'static str,
+    pub about: &'static str,
+    pub kind: OptKind,
+}
+
+pub enum OptKind {
+    /// A switch: `on` when it is on, and `off`, if the emulator has one, when it is not, so that
+    /// its own settings do not decide in its place.
+    Switch {
+        on: &'static str,
+        off: Option<&'static str>,
+    },
+    /// One of some values, after `option`. None of them: the option is left out.
+    Choice {
+        option: &'static str,
+        values: &'static [(&'static str, &'static str)],
+    },
+}
+
+/// From `QtHost::ParseCommandLineOptions` of PCSX2 2.x, which refuses what it does not know.
+static PCSX2: &[Opt] = &[
+    Opt {
+        label: "Tela cheia",
+        about: "O jogo já abre ocupando a tela.",
+        kind: OptKind::Switch {
+            on: "-fullscreen",
+            off: Some("-nofullscreen"),
+        },
+    },
+    Opt {
+        label: "Pular a abertura do PS2",
+        about: "Vai direto ao jogo, sem a tela do BIOS. Desligue se algum jogo não abrir assim.",
+        kind: OptKind::Switch {
+            on: "-fastboot",
+            off: Some("-slowboot"),
+        },
+    },
+    Opt {
+        label: "Esconder a janela do PCSX2",
+        about: "Só o jogo aparece, sem a janela do PCSX2 por trás.",
+        kind: OptKind::Switch {
+            on: "-nogui",
+            off: None,
+        },
+    },
+    Opt {
+        label: "Big Picture",
+        about: "A interface do PCSX2 feita para o controle, como na TV.",
+        kind: OptKind::Switch {
+            on: "-bigpicture",
+            off: None,
+        },
+    },
+    Opt {
+        label: "Carregar ao abrir",
+        about: "Um estado salvo no PCSX2. Se ele não existir, o PCSX2 avisa e não abre o jogo.",
+        kind: OptKind::Choice {
+            option: "-state",
+            // -1 is the state PCSX2 saves by itself when a game closes.
+            values: &[
+                ("-1", "Onde parei"),
+                ("1", "Estado 1"),
+                ("2", "Estado 2"),
+                ("3", "Estado 3"),
+                ("4", "Estado 4"),
+                ("5", "Estado 5"),
+                ("6", "Estado 6"),
+                ("7", "Estado 7"),
+                ("8", "Estado 8"),
+                ("9", "Estado 9"),
+                ("10", "Estado 10"),
+            ],
+        },
+    },
+];
+
+/// What the user may choose about how `program` starts. Nothing for one not supported.
+pub fn options_of(program: &Path) -> &'static [Opt] {
+    supported(program).map_or(&[], |emulator| emulator.options)
+}
+
+impl Opt {
+    /// Whether a switch is on in `arguments`.
+    pub fn is_on(&self, arguments: &str) -> bool {
+        match self.kind {
+            OptKind::Switch { on, .. } => words(arguments).contains(&on),
+            OptKind::Choice { .. } => self.chosen(arguments).is_some(),
+        }
+    }
+
+    /// The value of a choice in `arguments`.
+    pub fn chosen<'a>(&self, arguments: &'a str) -> Option<&'a str> {
+        let OptKind::Choice { option, .. } = self.kind else {
+            return None;
+        };
+        let words = words(arguments);
+        let at = words.iter().position(|word| *word == option)?;
+        words.get(at + 1).copied()
+    }
+
+    /// `arguments` with the switch on or off.
+    pub fn switch(&self, arguments: &str, is_on: bool) -> String {
+        let OptKind::Switch { on, off } = self.kind else {
+            return arguments.to_owned();
+        };
+        let mut words = words(arguments);
+        words.retain(|word| *word != on && Some(*word) != off);
+        let word = match is_on {
+            true => Some(on),
+            false => off,
+        };
+        insert(&mut words, word.into_iter().collect());
+        words.join(" ")
+    }
+
+    /// `arguments` with `value` chosen, or none.
+    pub fn choose(&self, arguments: &str, value: Option<&str>) -> String {
+        let OptKind::Choice { option, .. } = self.kind else {
+            return arguments.to_owned();
+        };
+        let mut words = words(arguments);
+        if let Some(at) = words.iter().position(|word| *word == option) {
+            let end = (at + 2).min(words.len());
+            words.drain(at..end);
+        }
+        insert(
+            &mut words,
+            value.map(|value| vec![option, value]).unwrap_or_default(),
+        );
+        words.join(" ")
+    }
+}
+
+/// The words of `arguments`, a quoted one with its spaces.
+fn words(arguments: &str) -> Vec<&str> {
+    let mut words = Vec::new();
+    let mut start = None;
+    let mut quoted = false;
+    for (at, c) in arguments.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            c if c.is_whitespace() && !quoted => {
+                if let Some(from) = start.take() {
+                    words.push(&arguments[from..at]);
+                }
+                continue;
+            }
+            _ => {}
+        }
+        start.get_or_insert(at);
+    }
+    words.extend(start.map(|from| &arguments[from..]));
+    words
+}
+
+/// Puts `new` among `words` before the file: before `--`, after which all is its name, or before
+/// the word that has it.
+fn insert<'a>(words: &mut Vec<&'a str>, new: Vec<&'a str>) {
+    let at = (words.iter())
+        .position(|word| *word == "--" || word.contains("{rom}") || word.contains("{folder}"))
+        .unwrap_or(words.len());
+    words.splice(at..at, new);
+}
+
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::Path};
+    use std::path::Path;
 
-    use super::{CORES, KNOWN, arguments_for, files_of, name_of, systems_of};
+    use super::{
+        SUPPORTED, arguments_for, files_of, name_of, options_of, supported, unknown_options,
+        with_required,
+    };
     use crate::systems;
 
     #[test]
-    fn knows_an_emulator_by_its_program() {
+    fn knows_a_supported_emulator_by_its_program() {
         let pcsx2 = Path::new(r"C:\Emuladores\PCSX2\pcsx2-qtx64-avx2.exe");
         assert_eq!(name_of(pcsx2), Some("PCSX2"));
-        assert_eq!(systems_of(pcsx2), ["PS2"]);
         assert_eq!(
-            arguments_for(pcsx2, "PS2").as_deref(),
-            Some("-fullscreen -slowboot -- {rom}")
-        );
-        let older = Path::new(r"C:\PCSX2 1.6\pcsx2.exe");
-        assert!(arguments_for(older, "ps2").unwrap().contains("--nogui"));
-        assert_eq!(
-            systems_of(Path::new(r"D:\Dolphin-x64\Dolphin.exe")),
-            ["GC", "WII"]
+            arguments_for(pcsx2, "ps2").as_deref(),
+            Some("-batch -fullscreen -fastboot -- {rom}")
         );
         assert_eq!(arguments_for(pcsx2, "PS3"), None, "not one of its systems");
-        assert!(systems_of(Path::new(r"C:\Windows\notepad.exe")).is_empty());
+        // 1.6 took other arguments, and no other emulator is supported yet.
+        assert!(supported(Path::new(r"C:\PCSX2 1.6\pcsx2.exe")).is_none());
+        assert!(supported(Path::new(r"D:\Dolphin-x64\Dolphin.exe")).is_none());
     }
 
     #[test]
-    fn an_unknown_emulator_reads_what_others_of_the_system_do() {
-        let files = files_of(Path::new(r"C:\novo\emu.exe"), "GBA");
-        assert!(files.contains(&"gba") && files.contains(&"zip"));
-        assert!(!files.contains(&"iso"));
+    fn a_program_not_supported_reads_what_the_supported_ones_of_its_system_do() {
+        assert!(files_of(Path::new(r"C:\novo\emu.exe"), "PS2").contains(&"chd"));
+        assert!(files_of(Path::new(r"C:\novo\emu.exe"), "GBA").is_empty());
     }
 
     #[test]
-    fn retroarch_opens_what_its_cores_do() {
-        let root = std::env::temp_dir().join(format!("uroboros-cores-{}", std::process::id()));
-        fs::create_dir_all(root.join("cores")).unwrap();
-        for core in ["mgba", "snes9x2010"] {
-            fs::write(root.join(format!("cores/{core}_libretro.dll")), "").unwrap();
+    fn every_system_of_a_supported_emulator_is_known() {
+        for emulator in SUPPORTED {
+            for system in emulator.systems {
+                assert!(systems::find(system).is_some(), "{system}");
+            }
         }
-        let program = root.join("retroarch.exe");
-        let systems = systems_of(&program);
-        let arguments = arguments_for(&program, "SNES");
-        let missing = arguments_for(&program, "N64");
-        fs::remove_dir_all(&root).ok();
-        assert_eq!(systems, ["SNES", "GB", "GBC", "GBA"]);
+    }
+
+    #[test]
+    fn switches_the_options_of_pcsx2_before_the_file() {
+        let pcsx2 = Path::new(r"C:\PCSX2\pcsx2-qt.exe");
+        let [fullscreen, fast, nogui, .., state] = options_of(pcsx2) else {
+            panic!("PCSX2 has its options");
+        };
+        let arguments = "-fullscreen -slowboot -- {rom}";
+        assert!(fullscreen.is_on(arguments) && !fast.is_on(arguments));
+        let arguments = fast.switch(arguments, true);
+        assert_eq!(arguments, "-fullscreen -fastboot -- {rom}");
+        // Off is said, so that the settings of PCSX2 do not turn it back on.
+        let arguments = fullscreen.switch(&arguments, false);
+        assert_eq!(arguments, "-fastboot -nofullscreen -- {rom}");
+        let arguments = nogui.switch(&arguments, true);
+        let arguments = state.choose(&arguments, Some("-1"));
         assert_eq!(
-            arguments.as_deref(),
-            Some(r#"-L ".\cores\snes9x2010_libretro.dll" {rom}"#)
+            arguments,
+            "-fastboot -nofullscreen -nogui -state -1 -- {rom}"
         );
-        assert_eq!(missing, None);
+        assert_eq!(state.chosen(&arguments), Some("-1"));
+        let arguments = state.choose(&arguments, Some("3"));
+        assert_eq!(
+            state.choose(&arguments, None),
+            "-fastboot -nofullscreen -nogui -- {rom}"
+        );
+        // A quoted path keeps its spaces, and without `--` the option goes before the file.
+        let typed = r#"-gamecfg "C:\Meus jogos\x.ini" "{rom}""#;
+        assert_eq!(
+            nogui.switch(typed, true),
+            r#"-gamecfg "C:\Meus jogos\x.ini" -nogui "{rom}""#
+        );
+        assert!(options_of(Path::new(r"C:\PCSX2 1.6\pcsx2.exe")).is_empty());
     }
 
-    /// A code with a typo would never be offered.
     #[test]
-    fn every_system_is_one_of_ours() {
-        let known = KNOWN.iter().flat_map(|known| known.systems);
-        for system in known.chain(CORES.iter().map(|cores| &cores.system)) {
-            assert!(systems::find(system).is_some(), "{system}");
-        }
+    fn pcsx2_always_closes_with_the_game_and_its_unknown_options_are_told() {
+        let pcsx2 = Path::new(r"C:\PCSX2\pcsx2-qt.exe");
+        assert_eq!(
+            with_required(pcsx2, "-fullscreen -- {rom}"),
+            "-fullscreen -batch -- {rom}"
+        );
+        assert_eq!(with_required(pcsx2, "-batch -- {rom}"), "-batch -- {rom}");
+        let other = Path::new(r"C:\novo\emu.exe");
+        assert_eq!(with_required(other, "-x {rom}"), "-x {rom}");
+        // What a value is given is no option, and what follows the file is its name.
+        assert_eq!(
+            unknown_options(pcsx2, "-windowed -state -1 -nointro -fastboot -- -x.iso"),
+            ["-windowed", "-nointro"]
+        );
+        assert!(unknown_options(other, "-windowed").is_empty());
     }
 }

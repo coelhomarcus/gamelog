@@ -1,5 +1,6 @@
-//! The stores a game comes to this computer from. One game may be in more than one account, such as
-//! on Steam with its extra content on JAST Store, and only the user knows which one they want.
+//! The stores a game comes to this computer from. One game may be in more than one account, and only
+//! the user knows which one they want. A DLC of another store is not one of them: it is brought apart,
+//! in "Conteúdo adicional" (`game_page::additions`).
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Selectable as _, button::Button, h_flex, v_flex};
