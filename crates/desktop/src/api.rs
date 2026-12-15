@@ -18,8 +18,8 @@ use uroboros_shared::{
     ArtworkGame, ArtworkKind, ArtworkSource, DownloadLink, ErrorBody, FinishedEntry, FinishedInput,
     FriendOwner, Game, GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
     MatchReport, NewsItem, PageArt, Platform, PlatformGame, PlaySession, PlaySessionInput,
-    Provider, SearchResult, Showcase, Store, StoreFile, StoreFileId, StorePrice, StoreShelf,
-    SyncReport, Translation, TranslationRequest, TrendingGame,
+    Provider, SearchResult, Showcase, Store, StoreFile, StoreFileId, StorePrice, StoreSearch,
+    StoreShelf, SyncReport, Translation, TranslationRequest, TrendingGame,
 };
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -316,6 +316,14 @@ impl Api {
     /// What a store shows, without the games the user already has.
     pub async fn store_shelves(self, store: Store) -> ApiResult<Vec<StoreShelf>> {
         self.get(&format!("stores/{}", store.as_str())).await
+    }
+
+    /// What JAST Store sells by that name, and which of it the user bought.
+    pub async fn jast_search(self, phrase: String) -> ApiResult<StoreSearch> {
+        let request = self
+            .request(Method::GET, "jast/search")?
+            .query(&[("q", &phrase)]);
+        self.decode(request).await
     }
 
     /// Name and avatar of the connected accounts that have them.

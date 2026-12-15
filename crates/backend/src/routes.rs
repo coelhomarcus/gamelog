@@ -20,7 +20,7 @@ use uroboros_shared::{
     FinishedInput, FriendOwner, Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus,
     Library, LinkPlatformGame, LogoPlace, MatchReport, NewsItem, PageArt, Platform, PlatformGame,
     PlaySession, PlaySessionInput, Provider, Recommendation, SearchResult, Showcase, SimilarGame,
-    Store, StoreFile, StoreFileId, StorePrice, StoreShelf, SyncReport, Translation,
+    Store, StoreFile, StoreFileId, StorePrice, StoreSearch, StoreShelf, SyncReport, Translation,
     TranslationRequest, TrendingGame,
 };
 
@@ -127,6 +127,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/platform-games/hidden", put(hide_platform_game))
         .route("/platform-games/artwork", put(set_account_artwork))
+        .route("/jast/search", get(jast_search))
         .route("/jast/games/{game_id}/files", get(jast_files))
         .route("/jast/link", post(jast_link))
         .route("/backup", get(backup))
@@ -635,6 +636,21 @@ async fn add_platform_game(
         })
         .await?;
     Ok(Json(game))
+}
+
+#[derive(Deserialize)]
+struct StoreSearchParams {
+    q: String,
+}
+
+/// What JAST Store sells by that name, and which of it the user bought.
+async fn jast_search(
+    State(state): State<AppState>,
+    Query(params): Query<StoreSearchParams>,
+) -> Result<Json<StoreSearch>> {
+    Ok(Json(
+        storefront::search_jast(&state, params.q.trim()).await?,
+    ))
 }
 
 async fn jast_files(

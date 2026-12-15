@@ -162,9 +162,21 @@ impl Jast {
 
     /// The codes of the products bought, as far as the list of games was read.
     pub async fn owned_products(&self) -> HashSet<String> {
+        self.bought().await.into_keys().collect()
+    }
+
+    /// The game of each product bought, by its code, as far as the list of games was read.
+    pub async fn bought(&self) -> HashMap<String, i64> {
         let owned = self.owned.lock().await;
-        let codes = owned.values().filter_map(|game| game.product_code.clone());
-        codes.collect()
+        (owned.iter())
+            .filter_map(|(id, game)| Some((game.product_code.clone()?, *id)))
+            .collect()
+    }
+
+    /// The products whose name has `phrase`, most relevant first, in reais. Public, as the shelves
+    /// are, and never kept: each search asks the store.
+    pub async fn search(&self, phrase: &str) -> Result<Vec<StoreItem>> {
+        self.catalogue(&[("phrase", phrase)]).await
     }
 
     /// The shelves of the store, in reais. Read again after a while, and public: they need no
@@ -178,6 +190,12 @@ impl Jast {
     }
 
     async fn shelf(&self, kind: ShelfKind, filters: &[(&str, &str)]) -> Result<StoreShelf> {
+        let items = self.catalogue(filters).await?;
+        Ok(StoreShelf { kind, items })
+    }
+
+    /// The first products of the catalogue of the store that pass `filters`.
+    async fn catalogue(&self, filters: &[(&str, &str)]) -> Result<Vec<StoreItem>> {
         let found: Catalogue = fetch_json(
             PROVIDER,
             self.http
@@ -194,12 +212,9 @@ impl Jast {
                 .query(filters),
         )
         .await?;
-        Ok(StoreShelf {
-            kind,
-            items: (found.products.into_iter())
-                .filter_map(Listed::into_item)
-                .collect(),
-        })
+        Ok((found.products.into_iter())
+            .filter_map(Listed::into_item)
+            .collect())
     }
 
     /// The files of a game that run on Windows: the game first, then patches and extras.

@@ -183,9 +183,11 @@ impl Gallery {
         } else {
             ImageSize::Large
         };
-        let picture = images::picture(&shot.url, size, cx);
+        // Seen once and rarely again, and the biggest files there are: memory only, so they do
+        // not push the covers out of the disk cache.
+        let picture = images::picture_transient(&shot.url, size, cx);
         // Starts the download of the one the arrow shows next.
-        images::load(&shots[(self.selected + 1) % count].url, size, cx);
+        images::load_transient(&shots[(self.selected + 1) % count].url, size, cx);
         let (image, missing) = match picture {
             Picture::Ready(image) => (Some(image), false),
             // The thumbnail stands in, so something is there at once.
@@ -197,7 +199,7 @@ impl Gallery {
         // take the colours of the picture instead.
         let backdrop = (image.as_ref())
             .filter(|image| (aspect_ratio(image) / RATIO - 1.).abs() > 0.02)
-            .and_then(|_| images::load(&shot.thumb_url, ImageSize::Blur, cx));
+            .and_then(|_| images::load_transient(&shot.thumb_url, ImageSize::Blur, cx));
         let label = format!("{} / {count}", self.selected + 1);
         let view = cx.entity();
         div()

@@ -224,6 +224,24 @@ pub fn load(url: &str, size: ImageSize, cx: &mut App) -> Option<Arc<RenderImage>
 /// The image if it is in memory. Otherwise starts loading it, and the windows are redrawn when
 /// it arrives.
 pub fn picture(url: &str, size: ImageSize, cx: &mut App) -> Picture {
+    request(url, size, true, cx)
+}
+
+/// Like [`load`], but the image never reaches the disk: for pictures seen once and rarely again,
+/// which would only push the covers and banners out of the cache.
+pub fn load_transient(url: &str, size: ImageSize, cx: &mut App) -> Option<Arc<RenderImage>> {
+    match picture_transient(url, size, cx) {
+        Picture::Ready(image) => Some(image),
+        Picture::Loading | Picture::Missing => None,
+    }
+}
+
+/// Like [`picture`], but kept in memory only. See [`load_transient`].
+pub fn picture_transient(url: &str, size: ImageSize, cx: &mut App) -> Picture {
+    request(url, size, false, cx)
+}
+
+fn request(url: &str, size: ImageSize, persist: bool, cx: &mut App) -> Picture {
     let store = cx.global_mut::<ImageStore>();
     store.clock += 1;
     let clock = store.clock;
@@ -244,7 +262,7 @@ pub fn picture(url: &str, size: ImageSize, cx: &mut App) -> Picture {
         },
     );
 
-    let request = runtime().spawn(fetch(url.to_owned(), size));
+    let request = runtime().spawn(fetch(url.to_owned(), size, persist));
     cx.spawn(async move |cx| {
         let image = match request.await {
             Ok(Ok(image)) => Loadable::Ready(Arc::new(to_render_image(image))),
@@ -363,11 +381,16 @@ impl ImageStore {
     }
 }
 
-async fn fetch(url: String, size: ImageSize) -> Result<DynamicImage> {
+async fn fetch(url: String, size: ImageSize, persist: bool) -> Result<DynamicImage> {
     static DOWNLOADS: Semaphore = Semaphore::const_new(MAX_PARALLEL_DOWNLOADS);
     static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
 
-    let cached = cache_path(&url, size);
+    // Not even read: what an older version left is never touched again, so trimming takes it first.
+    let cached = if persist {
+        cache_path(&url, size)
+    } else {
+        None
+    };
     if let Some(path) = cached.clone() {
         let hit = tokio::task::spawn_blocking(move || {
             let image = decode(&fs::read(&path)?)?;
@@ -417,7 +440,7 @@ async fn fetch(url: String, size: ImageSize) -> Result<DynamicImage> {
 
 /// An image at the size covers are kept, for something other than the screen, like an icon.
 pub async fn download(url: String) -> Result<DynamicImage> {
-    fetch(url, ImageSize::Cover).await
+    fetch(url, ImageSize::Cover, true).await
 }
 
 fn decode(bytes: &[u8]) -> Result<DynamicImage> {

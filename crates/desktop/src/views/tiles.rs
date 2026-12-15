@@ -153,6 +153,8 @@ enum Details {
         price: Option<String>,
         /// When it comes out, for one that did not yet.
         release: Option<String>,
+        /// The user has it already, which a search of the store also shows.
+        bought: bool,
     },
 }
 
@@ -312,10 +314,32 @@ impl Tile {
                     None => item.is_free.then(|| "Gratuito".to_owned()),
                 },
                 release: item.upcoming.map(coming),
+                bought: false,
             },
             menu,
             play: None,
         }
+    }
+
+    /// A game of a store the user bought there, as `account` has it: it leads to that game, and says
+    /// it was bought where the price would be.
+    pub fn bought(item: &StoreItem, account: Option<&PlatformGame>, state: &AppState) -> Self {
+        let mut tile = Self::for_sale(item, state);
+        if let Some(account) = account {
+            tile.opens = match account.game_id {
+                Some(id) => Opens::Game(id),
+                None => Opens::Wish(Box::new(account.clone())),
+            };
+            tile.menu = account.game_id.map(TileMenu::game).unwrap_or_default();
+        }
+        tile.discount = None;
+        tile.details = Details::ForSale {
+            was: None,
+            price: Some("Comprado".to_owned()),
+            release: None,
+            bought: true,
+        };
+        tile
     }
 }
 
@@ -1119,9 +1143,22 @@ fn caption(line: Div, details: Details, system: Option<String>) -> Div {
             .children(note(&details))
             .children(system.map(system_tag)),
         Details::ForSale {
+            price: Some(price),
+            bought: true,
+            ..
+        } => line.child(
+            h_flex()
+                .flex_none()
+                .gap_1()
+                .text_color(color(theme::SUCCESS))
+                .child(Icon::new(IconName::Check).size_3())
+                .child(price),
+        ),
+        Details::ForSale {
             was,
             price,
             release,
+            ..
         } => line
             .children(release.map(release_badge))
             .children(was.map(|was| div().line_through().child(was)))

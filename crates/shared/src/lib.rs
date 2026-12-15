@@ -886,6 +886,16 @@ pub struct StoreShelf {
     pub items: Vec<StoreItem>,
 }
 
+/// What a store found by name, most relevant first. Unlike a shelf it keeps what the user already
+/// has: a game looked for by name is expected among the results.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct StoreSearch {
+    pub items: Vec<StoreItem>,
+    /// Of the items the user bought, the id of the game in the account, by the id of the item.
+    #[serde(default)]
+    pub bought: std::collections::BTreeMap<String, String>,
+}
+
 /// What a game costs on Steam now, in cents of `currency`. Free games have none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorePrice {

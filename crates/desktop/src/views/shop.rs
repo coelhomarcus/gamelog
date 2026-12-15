@@ -63,6 +63,8 @@ pub struct ShopView {
     /// Created on the first visit, so its search and scroll survive switching tabs.
     purchases: Option<Entity<purchases::Purchases>>,
     show_purchases: bool,
+    /// The search of the store, where it has one.
+    search: jast::Search,
 }
 
 impl ShopView {
@@ -73,13 +75,17 @@ impl ShopView {
             firsts: HashMap::new(),
             purchases: None,
             show_purchases: false,
+            search: jast::Search::default(),
         }
     }
 
     /// The bar of the store: its name, its pages and the ways out of it, on one line. It stays in
     /// place while the shelves scroll, so it is always clear which store this is.
-    fn header(&self, cx: &mut Context<Self>) -> Div {
+    fn header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let platform = self.store.platform();
+        // Over the purchases, their own filter takes its place.
+        let search = (self.store == Store::Jast && !self.show_purchases)
+            .then(|| self.search_field(window, cx));
         let pages = match self.store {
             Store::Jast => self.jast_tabs(cx).into_any_element(),
             Store::Steam => div()
@@ -133,7 +139,14 @@ impl ShopView {
                     .bg(color(theme::BORDER)),
             )
             .child(h_flex().flex_1().min_w_0().h_full().child(pages))
-            .child(h_flex().flex_none().gap_2().children(downloads).child(site))
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_2()
+                    .children(search)
+                    .children(downloads)
+                    .child(site),
+            )
     }
 
     fn lines(&self, shelves: &[StoreShelf], state: &AppState) -> Vec<Line> {
@@ -226,9 +239,13 @@ impl ShopView {
 
 impl Render for ShopView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let page = v_flex().size_full().child(self.header(cx));
+        let page = v_flex().size_full().child(self.header(window, cx));
         if let Some(purchases) = self.purchases.as_ref().filter(|_| self.show_purchases) {
             return page.child(purchases.clone());
+        }
+        // While the field has a phrase, what the store found takes the place of its shelves.
+        if let Some(results) = self.results(window, cx) {
+            return page.child(div().flex_1().min_h_0().child(results));
         }
         let state = AppState::get(cx);
         let store = self.store;

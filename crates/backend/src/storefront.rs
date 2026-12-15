@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use uroboros_shared::{Platform, PlatformGame, Store, StoreShelf, TrendingGame};
+use uroboros_shared::{Platform, PlatformGame, Store, StoreSearch, StoreShelf, TrendingGame};
 
 use crate::{error::Result, matching::normalize, routes::AppState};
 
@@ -85,6 +85,20 @@ pub async fn shelves(state: &AppState, store: Store) -> Result<Vec<StoreShelf>> 
     without_repeats(&mut shelves);
     shelves.retain(|shelf| !shelf.items.is_empty());
     Ok(shelves)
+}
+
+/// What JAST Store sells by that name. Nothing is asked of the store for an empty one.
+pub async fn search_jast(state: &AppState, phrase: &str) -> Result<StoreSearch> {
+    if phrase.is_empty() {
+        return Ok(StoreSearch::default());
+    }
+    let integrations = state.integrations();
+    let items = integrations.jast_search(phrase).await?;
+    let mut bought = integrations.jast_bought().await;
+    let bought = (items.iter())
+        .filter_map(|item| Some((item.id.clone(), bought.remove(&item.id)?.to_string())))
+        .collect();
+    Ok(StoreSearch { items, bought })
 }
 
 /// What the Steam friends played most in the last two weeks.

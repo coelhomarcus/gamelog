@@ -24,8 +24,8 @@ use uroboros_shared::{
     DatePrecision, DownloadLink, FinishedEntry, FriendOwner, FriendsProblem, Game, GameStatus,
     IntegrationStatus, Kinship, Library, LogoPlace, LogoPosition, MatchReport, NewsItem, NewsKind,
     PageArt, Platform, PlatformGame, PlaySession, Presence, Recommendation, SearchResult,
-    ShelfKind, Showcase, SimilarGame, StoreFile, StoreFileKind, StorePrice, StoreShelf, SyncReport,
-    TimeSource, TimeToBeat, Translation, TrendingGame, TrophyGrade,
+    ShelfKind, Showcase, SimilarGame, StoreFile, StoreFileKind, StorePrice, StoreSearch,
+    StoreShelf, SyncReport, TimeSource, TimeToBeat, Translation, TrendingGame, TrophyGrade,
 };
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -3328,6 +3328,66 @@ async fn shows_the_shelves_of_jast_store_without_what_the_user_has() {
     let coming = &shelves[2].items;
     assert!(coming.iter().all(|item| item.upcoming.is_some()));
     assert!(coming[0].offer.is_none() && coming[1].offer.is_some());
+}
+
+#[tokio::test]
+async fn searches_jast_store_and_says_what_was_bought() {
+    let app = TestApp::new().await;
+    mock_jast(&app).await;
+    let product = |code: &str, name: &str| {
+        json!({
+            "code": code, "name": name, "appId": 4200976, "state": "released",
+            "urlSlugs": [], "price": 5970, "originalPrice": 5970, "discount": 0,
+            "isFree": false, "productImages": [],
+        })
+    };
+    Mock::given(method("GET"))
+        .and(path("/jast/shop/es"))
+        .and(query_param("phrase", "glass"))
+        .and(query_param("currency", "BRL"))
+        // Public: it is asked without the token of the user.
+        .and(|request: &wiremock::Request| !request.headers.contains_key("authorization"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "products": [
+            product("srvn7", "Glass Garden"),
+            product("jast001", "Lighthouse of Glass™"),
+            // Without an app there is no page to open.
+            { "code": "srvn8", "name": "Glass Figure", "appId": null },
+        ] })),
+        )
+        .expect(2)
+        .mount(&app.providers)
+        .await;
+
+    let empty: StoreSearch = app
+        .ok(Method::GET, "/api/jast/search?q=%20%20", Value::Null)
+        .await;
+    assert_eq!(
+        empty,
+        StoreSearch::default(),
+        "nothing is asked of the store"
+    );
+
+    let uri = "/api/jast/search?q=%20glass%20";
+    let found: StoreSearch = app.ok(Method::GET, uri, Value::Null).await;
+    let names: Vec<_> = found.items.iter().map(|item| item.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["Glass Garden", "Lighthouse of Glass"],
+        "in the order of the store, with what the user has"
+    );
+    assert_eq!(found.items[0].url, "https://jaststore.com/en/games/4200976");
+    assert!(found.bought.is_empty(), "the account was not read yet");
+
+    let _: SyncReport = app
+        .ok(Method::POST, "/api/platform-games/sync/jast", Value::Null)
+        .await;
+    let found: StoreSearch = app.ok(Method::GET, uri, Value::Null).await;
+    assert_eq!(
+        found.bought,
+        [("jast001".to_owned(), "79".to_owned())].into(),
+        "the product, by the game it is in the account"
+    );
 }
 
 #[tokio::test]

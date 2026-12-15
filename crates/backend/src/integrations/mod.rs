@@ -23,7 +23,7 @@ use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, AchievementSet, Artwork,
     ArtworkGame, ArtworkKind, ArtworkSource, DownloadLink, FriendOwner, FriendsProblem,
     IntegrationStatus, NewsItem, PageArt, Platform, PlatformGame, Provider, SearchResult, Showcase,
-    Store, StoreFile, StoreFileId, StorePrice, StoreShelf, TimeToBeat, TrendingGame,
+    Store, StoreFile, StoreFileId, StoreItem, StorePrice, StoreShelf, TimeToBeat, TrendingGame,
 };
 
 use crate::{
@@ -535,6 +535,17 @@ impl Integrations {
     /// happens soon after the app opens.
     pub async fn jast_products(&self) -> HashSet<String> {
         self.jast.owned_products().await
+    }
+
+    /// The game in the account of each product bought on JAST Store, by the code of the product.
+    /// Empty until the account is read.
+    pub async fn jast_bought(&self) -> HashMap<String, i64> {
+        self.jast.bought().await
+    }
+
+    /// The products of JAST Store whose name has `phrase`.
+    pub async fn jast_search(&self, phrase: &str) -> Result<Vec<StoreItem>> {
+        self.jast.search(phrase).await
     }
 
     /// Achievements and trophies of the account games linked to one catalogue game. An account
