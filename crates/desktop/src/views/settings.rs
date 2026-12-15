@@ -29,7 +29,7 @@ use crate::{
     api::{Api, ApiError, runtime},
     autostart, backup,
     config::{self, Scheme},
-    downloads, format, images,
+    downloads, export, format, images,
     logos::Logo,
     nav::Tab,
     state::{AppState, Phase, SettingsTab, notify_error, set_hidden, submit},
@@ -407,12 +407,21 @@ impl SettingsView {
         .detach();
     }
 
-    /// Asks where to save, then writes the backup there.
-    fn save_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Asks where to save, then writes there the whole backup, or the simple list of `kind`.
+    fn save_backup(
+        &mut self,
+        kind: Option<export::Kind>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(api) = AppState::get(cx).api() else {
             return notify_error("O catálogo ainda não abriu.", window, cx);
         };
-        let name = format!("uroboros-backup-{}.json", Local::now().format("%Y-%m-%d"));
+        let today = Local::now().format("%Y-%m-%d");
+        let name = match kind {
+            Some(kind) => format!("uroboros-jogos-{today}.{}", kind.extension()),
+            None => format!("uroboros-backup-{today}.json"),
+        };
         let path = cx.prompt_for_new_path(&documents(), Some(&name));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(path))) = path.await else {
@@ -427,9 +436,8 @@ impl SettingsView {
                 Ok(content) => {
                     let target = path.clone();
                     cx.background_executor()
-                        .spawn(async move { std::fs::write(target, content) })
+                        .spawn(async move { write_backup(&target, content, kind) })
                         .await
-                        .map_err(|error| format!("Não foi possível salvar o arquivo: {error}"))
                 }
                 Err(error) => Err(error.to_string()),
             };
@@ -438,7 +446,8 @@ impl SettingsView {
                 cx.notify();
                 match saved {
                     Ok(()) => {
-                        toast::success(format!("Backup salvo em {}", path.display()), window, cx)
+                        let what = if kind.is_some() { "Lista" } else { "Backup" };
+                        toast::success(format!("{what} salvo em {}", path.display()), window, cx)
                     }
                     Err(message) => notify_error(message, window, cx),
                 }
@@ -816,7 +825,25 @@ impl SettingsView {
                     .label("Salvar backup")
                     .loading(self.backing_up)
                     .disabled(self.backing_up || !connected)
-                    .on_click(cx.listener(|this, _, window, cx| this.save_backup(window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.save_backup(None, window, cx))),
+            ))
+            .child(setting_row(
+                "Exportar a lista de jogos",
+                "Só o que importa, para guardar ou abrir numa planilha: o nome, a estante, a plataforma, quando começou e terminou, a nota, as horas jogadas e as anotações. Uma linha por vez que zerou. Não serve para restaurar.",
+                h_flex().gap_2().children([export::Kind::Csv, export::Kind::Json].map(|kind| {
+                    let (id, label) = match kind {
+                        export::Kind::Csv => ("export-csv", "CSV"),
+                        export::Kind::Json => ("export-json", "JSON"),
+                    };
+                    Button::new(id)
+                        .soft()
+                        .icon(IconName::ArrowDown)
+                        .label(label)
+                        .disabled(self.backing_up || !connected)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.save_backup(Some(kind), window, cx)
+                        }))
+                })),
             ))
             .child(setting_row(
                 "Restaurar uma cópia",
@@ -970,7 +997,10 @@ impl Render for SettingsView {
             SettingsTab::Emulators => ("Emuladores", "Os emuladores que o Uroboros sabe abrir"),
             SettingsTab::Integrations => ("Integrações", "As chaves e contas de cada serviço"),
             SettingsTab::Hidden => ("Jogos ocultos", "O que você não quer ver nas contas"),
-            SettingsTab::Backup => ("Backup", "Uma cópia de tudo, e como voltar a ela"),
+            SettingsTab::Backup => (
+                "Backup",
+                "Uma cópia de tudo, como voltar a ela, e a lista dos seus jogos",
+            ),
         };
         // The page of an emulator has a header of its own, in the same place.
         let header = (tab == SettingsTab::Emulators)
@@ -1369,6 +1399,19 @@ fn setting_text(title: impl IntoElement, description: impl Into<SharedString>) -
                 .text_color(color(theme::MUTED))
                 .child(description.into()),
         )
+}
+
+/// Writes the backup as it came, or the simple list of `kind` made from it.
+fn write_backup(path: &Path, content: String, kind: Option<export::Kind>) -> Result<(), String> {
+    let content = match kind {
+        None => content,
+        Some(kind) => serde_json::from_str::<Backup>(&content)
+            .map_err(anyhow::Error::from)
+            .and_then(|backup| kind.write(&backup))
+            .map_err(|error| format!("Não foi possível montar a lista: {error}"))?,
+    };
+    std::fs::write(path, content)
+        .map_err(|error| format!("Não foi possível salvar o arquivo: {error}"))
 }
 
 /// Bigger than any catalogue, small enough to keep in memory.

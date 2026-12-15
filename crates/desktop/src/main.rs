@@ -8,6 +8,7 @@ mod config;
 mod downloads;
 mod edit;
 mod emulators;
+mod export;
 mod format;
 mod grow;
 mod hint;
