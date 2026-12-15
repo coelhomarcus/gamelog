@@ -2,7 +2,7 @@ use chrono::{DateTime, Datelike};
 use reqwest::{Client, RequestBuilder, Url};
 use serde::{Deserialize, de::DeserializeOwned};
 use tokio::sync::Semaphore;
-use uroboros_shared::{Artwork, ArtworkGame, ArtworkKind};
+use uroboros_shared::{Artwork, ArtworkGame, ArtworkKind, PageArt};
 
 use super::fetch_known;
 use crate::{
@@ -98,13 +98,10 @@ impl SteamGridDb {
         let icons = match by_steam {
             Some(icons) => icons,
             None => {
-                let wanted = normalize(title);
-                let found = self.games(title).await?;
-                let mut same = (found.iter()).filter(|game| normalize(&game.name) == wanted);
-                let (Some(game), None) = (same.next(), same.next()) else {
+                let Some(target) = self.sure_game(title).await? else {
                     return Ok(None);
                 };
-                (self.images(ArtworkKind::Icon, &format!("game/{}", game.id)))
+                (self.images(ArtworkKind::Icon, &target))
                     .await?
                     .unwrap_or_default()
             }
@@ -115,11 +112,55 @@ impl SteamGridDb {
             .map(|icon| icon.thumb_url))
     }
 
+    /// The logo and the banner its users like best, without the user choosing: of the Steam app, or
+    /// of the one game with this very title.
+    pub async fn page_art(&self, title: &str, steam_app_id: Option<i64>) -> Result<PageArt> {
+        let best = |images: Vec<Artwork>| {
+            (images.into_iter())
+                .find(|image| !image.explicit)
+                .map(|image| image.url)
+        };
+        let by_steam = steam_app_id.map(|id| format!("steam/{id}"));
+        let mut target = by_steam.clone();
+        let mut logos = None;
+        if let Some(target) = &by_steam {
+            logos = self.images(ArtworkKind::Logo, target).await?;
+        }
+        if logos.is_none() {
+            target = self.sure_game(title).await?;
+        }
+        let Some(target) = target else {
+            return Ok(PageArt::default());
+        };
+        let logos = match logos {
+            Some(logos) => logos,
+            None => (self.images(ArtworkKind::Logo, &target).await?).unwrap_or_default(),
+        };
+        let heroes = (self.images(ArtworkKind::Hero, &target).await?).unwrap_or_default();
+        Ok(PageArt {
+            logo_url: best(logos),
+            hero_url: best(heroes),
+        })
+    }
+
+    /// The one game with this very title, as the images of it are asked for. With two, nothing says
+    /// which one it is.
+    async fn sure_game(&self, title: &str) -> Result<Option<String>> {
+        let wanted = normalize(title);
+        let found = self.games(title).await?;
+        let mut same = (found.iter()).filter(|game| normalize(&game.name) == wanted);
+        Ok(match (same.next(), same.next()) {
+            (Some(game), None) => Some(format!("game/{}", game.id)),
+            _ => None,
+        })
+    }
+
     /// `None` when SteamGridDB does not know the game.
     async fn images(&self, kind: ArtworkKind, target: &str) -> Result<Option<Vec<Artwork>>> {
         let (collection, filter) = match kind {
             ArtworkKind::Cover => ("grids", ("dimensions", "600x900,342x482,660x930")),
             ArtworkKind::Hero => ("heroes", ("dimensions", "1920x620,3840x1240,1600x650")),
+            ArtworkKind::Logo => ("logos", ("mimes", "image/png,image/webp")),
             // Icons come in every size; what counts is a format Windows reads.
             ArtworkKind::Icon => ("icons", ("mimes", "image/png,image/vnd.microsoft.icon")),
         };

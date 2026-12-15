@@ -6,16 +6,14 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, Sizable as _, TITLE_BAR_HEIGHT, TitleBar,
     button::{Button, ButtonVariants as _},
-    h_flex,
-    tooltip::Tooltip,
-    v_flex,
+    h_flex, v_flex,
 };
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{Friend, FriendsProblem, Platform, Presence};
 
 use crate::{
     format,
-    nav::Route,
+    hint::Hint as _,
     profile,
     state::{AppState, Friends, Loaded, Phase, SettingsTab, in_main_window},
     theme::{self, TypeScale as _, color},
@@ -437,11 +435,7 @@ fn notes(friends: &Friends) -> Vec<AnyElement> {
             Some(
                 note(text)
                     .id(("friends-problem", index))
-                    .when_some(details, |this, details| {
-                        this.tooltip(move |window, cx| {
-                            Tooltip::new(details.clone()).build(window, cx)
-                        })
-                    })
+                    .when_some(details, |this, details| this.hint(details))
                     .into_any_element(),
             )
         })
@@ -564,7 +558,7 @@ fn item(base: Div, platform: Platform, friend: &Friend, cx: &App) -> Stateful<Di
     .flex_none()
     .when_some(game, |this, id| {
         this.cursor_pointer().on_click(move |_, _, cx| {
-            AppState::navigate(Route::Game(id), cx);
+            AppState::open_game(id, cx);
             tray::show(cx);
         })
     })

@@ -83,6 +83,8 @@ pub fn apply(library: &mut Library, edit: Edit) {
                         cover_url: game.data.cover_url.clone(),
                         cover_explicit: game.data.cover_explicit,
                         hero_url: game.data.hero_url.clone(),
+                        logo_url: game.data.logo_url.clone(),
+                        logo_place: game.data.logo_place,
                     };
                 }
             }

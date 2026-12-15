@@ -1,4 +1,4 @@
-//! Dialog to choose a cover, a banner or an icon from the sources that offer them. Which of them is
+//! Dialog to choose a cover, a banner, a logo or an icon from the sources that offer them. Which is
 //! decided before it opens: by the row of "Personalização", or by the shortcut it is for.
 
 use std::rc::Rc;
@@ -27,7 +27,7 @@ use crate::{
     images::{self, ImageSize},
     state::{AppState, change, flatten},
     theme::{self, TypeScale as _, color},
-    widgets::{choice, choices, dialog_body_height, dialog_title, empty_state},
+    widgets::{Soft as _, choice, choices, dialog_body_height, dialog_title, empty_state, whole},
 };
 
 type GameSelect = SelectState<SearchableVec<GameOption>>;
@@ -165,7 +165,7 @@ impl ArtworkPicker {
             let mut picker = Self {
                 target,
                 game,
-                // Only SteamGridDB has covers and icons: RAWG has only wide art.
+                // Only SteamGridDB has the others: RAWG has only wide art.
                 source: if status.rawg && !status.steamgriddb && kind == ArtworkKind::Hero {
                     ArtworkSource::Rawg
                 } else {
@@ -197,6 +197,7 @@ impl ArtworkPicker {
                     match kind {
                         ArtworkKind::Cover => "Escolher capa",
                         ArtworkKind::Hero => "Escolher fundo",
+                        ArtworkKind::Logo => "Escolher logotipo",
                         ArtworkKind::Icon => "Escolher ícone",
                     },
                     None,
@@ -302,11 +303,13 @@ impl ArtworkPicker {
             Target::Icon(on_icon) => on_icon.clone()(url, window, cx),
             Target::Game(id) => {
                 let (id, mut game) = (*id, self.game.clone());
-                if self.kind == ArtworkKind::Hero {
-                    game.hero_url = Some(url);
-                } else {
-                    game.cover_url = Some(url);
-                    game.cover_explicit = artwork.explicit;
+                match self.kind {
+                    ArtworkKind::Hero => game.hero_url = Some(url),
+                    ArtworkKind::Logo => game.logo_url = Some(url),
+                    ArtworkKind::Cover | ArtworkKind::Icon => {
+                        game.cover_url = Some(url);
+                        game.cover_explicit = artwork.explicit;
+                    }
                 }
                 change(window, cx, CHANGED, move |api| async move {
                     api.update_game(id, game).await
@@ -314,11 +317,13 @@ impl ArtworkPicker {
             }
             Target::Account(account) => {
                 let mut chosen = account.artwork.clone();
-                if self.kind == ArtworkKind::Hero {
-                    chosen.hero_url = Some(url);
-                } else {
-                    chosen.cover_url = Some(url);
-                    chosen.cover_explicit = artwork.explicit;
+                match self.kind {
+                    ArtworkKind::Hero => chosen.hero_url = Some(url),
+                    ArtworkKind::Logo => chosen.logo_url = Some(url),
+                    ArtworkKind::Cover | ArtworkKind::Icon => {
+                        chosen.cover_url = Some(url);
+                        chosen.cover_explicit = artwork.explicit;
+                    }
                 }
                 give(account, chosen, window, cx);
             }
@@ -363,6 +368,7 @@ impl ArtworkPicker {
             )
             .child(
                 Button::new("search")
+                    .soft()
                     .label("Buscar")
                     .on_click(cx.listener(|this, _, window, cx| this.search(window, cx))),
             )
@@ -429,11 +435,14 @@ impl ArtworkPicker {
         let (columns, ratio) = match self.kind {
             ArtworkKind::Cover => (5., 1.5),
             ArtworkKind::Hero => (2., 120. / 370.),
+            ArtworkKind::Logo => (3., 0.5),
             ArtworkKind::Icon => (8., 1.),
         };
         let room = theme::DIALOG_LG - theme::DIALOG_FRAME - theme::SCROLL_GUTTER;
         let width = ((room - GAP * (columns - 1.)) / columns).floor();
         let height = (width * ratio).floor();
+        // Logos come in every shape, and most are white: whole, over the darkest of the theme.
+        let is_logo = self.kind == ArtworkKind::Logo;
         let tiles: Vec<_> = images
             .into_iter()
             .enumerate()
@@ -441,18 +450,29 @@ impl ArtworkPicker {
                 let image = images::load(&artwork.thumb_url, ImageSize::Cover, cx);
                 div()
                     .id(("artwork", index))
+                    .relative()
                     .w(width)
                     .h(height)
                     .rounded(theme::RADIUS)
                     .overflow_hidden()
-                    .bg(color(theme::RAISED))
+                    .bg(color(if is_logo {
+                        theme::BACKGROUND
+                    } else {
+                        theme::RAISED
+                    }))
                     .cursor_pointer()
                     .hover(|this| this.opacity(0.8))
                     .children(image.map(|image| {
-                        img(image)
-                            .size_full()
-                            .rounded(theme::RADIUS)
-                            .object_fit(ObjectFit::Cover)
+                        match is_logo {
+                            true => whole(image, px(16.)).into_any_element(),
+                            false => img(image)
+                                .absolute()
+                                .inset_0()
+                                .size_full()
+                                .rounded(theme::RADIUS)
+                                .object_fit(ObjectFit::Cover)
+                                .into_any_element(),
+                        }
                     }))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.choose(&artwork, window, cx);

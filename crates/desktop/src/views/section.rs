@@ -6,7 +6,7 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     theme::{self, TypeScale as _, color},
     views::tiles::{Display, PAGE_PADDING, Tile},
-    widgets::{ICON_BUTTON, Shape, placeholder, scroll_area, section_title},
+    widgets::{ICON_BUTTON, Shape, placeholder, scroll_area, section_row, section_title},
 };
 
 pub struct Section {
@@ -53,24 +53,19 @@ impl Section {
             .id(self.id)
             .flex_none()
             .gap_4()
-            .child(
+            .child(section_row(
                 h_flex()
-                    .justify_between()
-                    .gap_4()
-                    .child(
-                        h_flex()
-                            .items_baseline()
-                            .gap_3()
-                            .child(section_title(self.title))
-                            .children(self.subtitle.map(|subtitle| {
-                                div()
-                                    .text_step(theme::CAPTION)
-                                    .text_color(color(theme::MUTED))
-                                    .child(subtitle)
-                            })),
-                    )
-                    .children(self.action),
-            )
+                    .items_baseline()
+                    .gap_3()
+                    .child(section_title(self.title))
+                    .children(self.subtitle.map(|subtitle| {
+                        div()
+                            .text_step(theme::CAPTION)
+                            .text_color(color(theme::MUTED))
+                            .child(subtitle)
+                    })),
+                self.action,
+            ))
             .child(self.display.render(self.tiles, window, cx))
     }
 }
@@ -111,7 +106,7 @@ pub fn waiting(display: Display, shape: Shape, window: &Window) -> Div {
         .gap_4()
         .child(
             h_flex()
-                .h(theme::SECTION.line)
+                .h(theme::CONTROL_HEIGHT)
                 .justify_between()
                 .child(placeholder().w(px(180.)).h(px(16.)))
                 .child(h_flex().gap_1().child(arrow()).child(arrow())),

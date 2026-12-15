@@ -2,7 +2,7 @@
 
 use std::{ops::Range, rc::Rc};
 
-use chrono::NaiveDate;
+use chrono::{Local, NaiveDate};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, VirtualListScrollHandle, h_flex, scroll::ScrollableElement as _, v_flex, v_virtual_list,
@@ -23,8 +23,8 @@ use crate::{
     theme::{self, TypeScale as _, color},
     views::{tile_menu::TileMenu, wish_dialog, wishlist::Wish},
     widgets::{
-        Shape, artwork, discount_badge, group_heading, installed_badge, placeholder, platform_tag,
-        play_button_small, rating_badge, stars, status_badge, system_tag, tag,
+        Shape, artwork, discount_badge, group_heading, installed_badge, placeholder, platform_icon,
+        platform_tag, play_button_small, stars, status_badge, system_tag, tag,
     },
 };
 
@@ -41,6 +41,12 @@ const GROUP_GAP: Pixels = px(32.);
 const CARD_NAME: Pixels = px(22.);
 const CARD_DETAILS: Pixels = px(20.);
 const CARD_GAP: Pixels = px(8.);
+/// Between the covers of a [`wall`], and from a cover to what is said under it.
+const WALL_GAP: Pixels = px(14.);
+const WALL_LINE_GAP: Pixels = px(16.);
+const WALL_NOTE_GAP: Pixels = px(6.);
+/// The stars under a cover.
+const WALL_STAR: Pixels = px(13.);
 /// The names of the columns of a list, with the line under them.
 const LIST_HEADING: Pixels = px(28.);
 /// Two lines of text, for a picture that is shorter.
@@ -60,6 +66,13 @@ pub enum Opens {
 }
 
 impl Opens {
+    pub fn wish(wish: &Wish) -> Self {
+        match (wish.game, wish.copies.first()) {
+            (None, Some(copy)) => Self::Wish(Box::new((*copy).clone())),
+            (game, _) => Self::Game(game.map(|game| game.id).unwrap_or_default()),
+        }
+    }
+
     pub fn open(&self, window: &mut Window, cx: &mut App) {
         match self {
             Self::Game(id) => AppState::navigate(owned::game_route(*id, AppState::get(cx)), cx),
@@ -105,14 +118,31 @@ enum Details {
         /// 2 for the second time, and so on.
         time: usize,
     },
-    Catalogued {
-        about: About,
+    /// A game of the backlog, where the status goes without saying.
+    ToPlay {
+        /// How long the story takes.
+        time: Option<String>,
         released: Option<NaiveDate>,
+    },
+    /// A game of the diary and where the user stands with it.
+    Standing {
+        status: Option<GameStatus>,
+        /// When it was last finished and the rating it got.
+        finish: Option<(Option<NaiveDate>, Option<u8>)>,
+        played: Option<NaiveDate>,
+        /// The shelf it is on is not the one on screen, so its cover says which.
+        is_named: bool,
     },
     Wished {
         price: Option<String>,
-        /// When it entered the list, where that is known.
+        /// Before the discount, when there is one.
+        was: Option<String>,
+        /// For one not out yet, as precise as the store says.
+        release: Option<String>,
+        /// When it was first wished for, where that is known.
         since: Option<NaiveDate>,
+        /// The accounts on whose wishlist it is. None when only the catalogue wishes for it.
+        on: Vec<Platform>,
     },
     /// A game the Steam friends played lately: how many of them, and for how long together.
     Trending { players: usize, minutes: i64 },
@@ -124,22 +154,6 @@ enum Details {
         /// When it comes out, for one that did not yet.
         release: Option<String>,
     },
-    /// A wished game not out yet.
-    Upcoming {
-        /// As precise as the store says.
-        release: String,
-        price: Option<String>,
-        /// The accounts on whose wishlist it is. None when only the diary wishes for it.
-        on: Vec<Platform>,
-    },
-}
-
-/// What matters about a game that is not finished, which depends on the page it is on.
-#[derive(Clone)]
-enum About {
-    Status(Option<GameStatus>),
-    /// How long the story takes.
-    Time(Option<String>),
 }
 
 impl Tile {
@@ -178,70 +192,72 @@ impl Tile {
         }
     }
 
-    pub fn catalogued(game: &Game, state: &AppState) -> Self {
-        Self::unfinished(game, About::Status(game.data.status), state)
+    /// A game of the diary, with the last time it was finished. `is_named`: its cover says where the
+    /// user stands with it.
+    pub fn standing(
+        game: &Game,
+        finish: Option<&FinishedEntry>,
+        is_named: bool,
+        state: &AppState,
+    ) -> Self {
+        let played = state.last_played(game.id);
+        let details = Details::Standing {
+            status: game.data.status,
+            finish: finish.map(|entry| (entry.data.finished_on, entry.data.rating)),
+            played: played.map(|at| at.with_timezone(&Local).date_naive()),
+            is_named,
+        };
+        let key = ("game", game.id as u64).into();
+        Self::new(key, game, game.data.platform.clone(), details)
     }
 
-    /// A game of the backlog, where the status goes without saying.
+    /// A game of the backlog.
     pub fn to_play(game: &Game, state: &AppState) -> Self {
         let time = game.time_to_beat.as_ref().and_then(|time| time.main);
-        Self::unfinished(game, About::Time(time.map(format::hours)), state)
-    }
-
-    /// A game of an account comes with the art of that account, since those go together.
-    pub fn wished(wish: &Wish, state: &AppState) -> Self {
-        let details = Details::Wished {
-            price: wish
-                .price(state)
-                .map(|price| price.current_formatted.clone()),
-            since: wish.since(),
+        let details = Details::ToPlay {
+            time: time.map(format::hours),
+            released: game.data.release_date,
         };
-        let tile = match wish {
-            Wish::Catalogue(game) => {
-                let key = ("game", game.id as u64).into();
-                Self::new(key, game, game.data.platform.clone(), details)
-            }
-            Wish::Account(game) => Self {
-                key: SharedString::from(format!(
-                    "wish-{}-{}",
-                    game.platform.as_str(),
-                    game.external_id
-                ))
-                .into(),
-                opens: match game.game_id {
-                    Some(id) => Opens::Game(id),
-                    None => Opens::Wish(Box::new((*game).clone())),
-                },
-                shape: Shape::in_store(game.platform),
-                title: game.name.clone(),
-                developer: None,
-                cover_url: game.image_url.clone(),
-                cover_explicit: game.image_explicit,
-                system: None,
-                discount: None,
-                details,
-                menu: TileMenu::account(game.platform, game.external_id.clone(), game.game_id),
-                play: None,
-            },
-        };
+        let key = ("game", game.id as u64).into();
         Self {
-            discount: wish.discount(state),
-            ..tile
+            discount: state.discount(game),
+            ..Self::new(key, game, game.data.platform.clone(), details)
         }
     }
 
-    /// A wished game in the calendar of releases, and the wishlists it is `on`.
-    pub fn upcoming(wish: &Wish, release: Release, on: Vec<Platform>, state: &AppState) -> Self {
-        let details = Details::Upcoming {
-            release: format::release(release),
-            price: wish
-                .price(state)
-                .map(|price| price.current_formatted.clone()),
-            on,
+    /// A wished game, with the wishlists it is on.
+    pub fn wished(wish: &Wish, today: NaiveDate, state: &AppState) -> Self {
+        let price = wish.price(state);
+        let discount = wish.discount(state);
+        let mut on: Vec<Platform> = wish.copies.iter().map(|copy| copy.platform).collect();
+        on.dedup();
+        let id = wish.game.map(|game| game.id);
+        let (cover_url, cover_explicit) = wish.cover();
+        let key = match wish.copies.first() {
+            Some(copy) => format!("wish-{}-{}", copy.platform.as_str(), copy.external_id),
+            None => format!("wish-{}", id.unwrap_or_default()),
         };
         Self {
-            details,
-            ..Self::wished(wish, state)
+            key: SharedString::from(key).into(),
+            opens: Opens::wish(wish),
+            // Most are covers of Steam, whose titles are often at the very top.
+            shape: Shape::Tall,
+            title: wish.title().to_owned(),
+            developer: wish.game.and_then(|game| game.data.developer.clone()),
+            cover_url: cover_url.map(str::to_owned),
+            cover_explicit,
+            system: None,
+            discount,
+            details: Details::Wished {
+                price: price.map(|price| price.current_formatted.clone()),
+                was: (price.filter(|_| discount.is_some()))
+                    .map(|price| price.initial_formatted.clone()),
+                release: wish.coming(today).map(coming),
+                since: (wish.since()).map(|at| at.with_timezone(&Local).date_naive()),
+                on,
+            },
+            menu: TileMenu::wished(id, &wish.copies),
+            play: None,
         }
     }
 
@@ -295,35 +311,19 @@ impl Tile {
                     Some(offer) => Some(offer.current_formatted.clone()),
                     None => item.is_free.then(|| "Gratuito".to_owned()),
                 },
-                release: item.upcoming.map(|release| match release.date {
-                    Some(_) => format::release(release),
-                    None => "Em breve".to_owned(),
-                }),
+                release: item.upcoming.map(coming),
             },
             menu,
             play: None,
         }
     }
+}
 
-    /// For a line where tiles of several shapes meet.
-    pub fn shaped(self, shape: Shape) -> Self {
-        Self { shape, ..self }
-    }
-
-    fn unfinished(game: &Game, about: About, state: &AppState) -> Self {
-        let details = Details::Catalogued {
-            about,
-            released: game.data.release_date,
-        };
-        Self {
-            discount: state.discount(game),
-            ..Self::new(
-                ("game", game.id as u64).into(),
-                game,
-                game.data.platform.clone(),
-                details,
-            )
-        }
+/// When a game not out yet comes out, as precisely as the store says.
+fn coming(release: Release) -> String {
+    match release.date {
+        Some(_) => format::release(release),
+        None => "Em breve".to_owned(),
     }
 }
 
@@ -367,10 +367,6 @@ fn shape_of(tiles: &[Tile]) -> Shape {
     tiles.first().map_or(Shape::Portrait, |tile| tile.shape)
 }
 
-fn card_height(shape: Shape, width: Pixels) -> Pixels {
-    shape.height(width) + CARD_GAP + CARD_NAME + CARD_DETAILS
-}
-
 /// Width of the picture in a row of a list.
 fn row_picture(shape: Shape) -> Pixels {
     match shape {
@@ -384,40 +380,7 @@ fn row_height(shape: Shape) -> Pixels {
     picture.max(ROW_TEXT) + ROW_PADDING * 2. + theme::HAIRLINE
 }
 
-/// For a few tiles: every one is built. A [`page`] takes any number.
-pub fn render(tiles: Vec<Tile>, window: &Window, cx: &mut App) -> Div {
-    match AppState::get(cx).config.layout {
-        Layout::Grid => {
-            let (_, width) = columns(shape_of(&tiles), window);
-            let cards: Vec<_> = tiles
-                .into_iter()
-                .map(|tile| card(tile, width, cx))
-                .collect();
-            h_flex()
-                .flex_none()
-                .flex_wrap()
-                .items_start()
-                .gap_x(GRID_GAP)
-                .gap_y(LINE_GAP)
-                .children(cards)
-        }
-        Layout::List => {
-            let heading = tiles.first().map(|tile| list_heading(&tile.details));
-            let rows: Vec<_> = tiles.into_iter().map(|tile| row(tile, cx)).collect();
-            v_flex().flex_none().children(heading).children(rows)
-        }
-    }
-}
-
-/// How many tiles fill `lines` lines of cards, or the rows that take about as much room.
-pub fn tiles_in(lines: usize, shape: Shape, window: &Window, cx: &App) -> usize {
-    match AppState::get(cx).config.layout {
-        Layout::Grid => lines * columns(shape, window).0,
-        Layout::List => lines * 3,
-    }
-}
-
-/// Tiles under a title of their own, in a [`page`].
+/// Tiles under a title of their own, in a [`wall`].
 pub struct Group {
     /// None where the title of the page says it already.
     pub title: Option<SharedString>,
@@ -430,9 +393,10 @@ impl Group {
     }
 }
 
-/// What takes the width of a [`page`], one under the other.
+/// What takes the width of a [`wall`], one under the other.
 #[derive(Debug, Clone, PartialEq)]
 enum Line {
+    Head,
     /// The title of a group and how many tiles it has.
     Title(SharedString, usize),
     /// The names of the columns, for the tile that tells which they are.
@@ -445,7 +409,7 @@ enum Line {
 }
 
 /// The lines of groups with as many tiles each, where the tiles are numbered through all of them.
-/// Each comes with the space to leave under it.
+/// Each comes with the space to leave under it. Without `columns` they are a list.
 fn lines(groups: &[(Option<SharedString>, usize)], columns: Option<usize>) -> Vec<(Line, Pixels)> {
     let mut lines = Vec::new();
     let mut start = 0;
@@ -457,13 +421,10 @@ fn lines(groups: &[(Option<SharedString>, usize)], columns: Option<usize>) -> Ve
         match columns {
             Some(columns) => lines.extend((start..end).step_by(columns).map(|first| {
                 let cards = first..(first + columns).min(end);
-                (Line::Cards(cards), LINE_GAP)
+                (Line::Cards(cards), WALL_LINE_GAP)
             })),
             None => {
-                // Alone, they stay in sight over the list instead.
-                if title.is_some() {
-                    lines.push((Line::Columns(start), px(0.)));
-                }
+                lines.push((Line::Columns(start), px(0.)));
                 lines.extend((start..end).map(|index| (Line::Row(index), px(0.))));
             }
         }
@@ -476,10 +437,48 @@ fn lines(groups: &[(Option<SharedString>, usize)], columns: Option<usize>) -> Ve
     lines
 }
 
-/// Whole groups of tiles, however many: only those in sight are built. It brings its own scrolling
-/// and padding. `view` is the screen it is on.
-pub fn page<V: Render>(
+/// What a [`wall`] has over its covers, which scrolls with them.
+pub struct Head<V> {
+    pub height: Pixels,
+    /// To the covers.
+    pub gap: Pixels,
+    #[allow(clippy::type_complexity)]
+    pub draw: Box<dyn Fn(&mut V, &mut Context<V>) -> AnyElement>,
+}
+
+/// How many covers of a [`wall`] fit side by side, and how wide. They grow with the window, so that
+/// a large screen shows larger ones and not only more.
+fn wall_columns(window: &Window) -> (usize, Pixels) {
+    let room = window.viewport_size().width - PAGE_PADDING * 2.;
+    let narrowest = (room * 0.105).clamp(px(128.), px(168.));
+    let columns = ((room + WALL_GAP) / (narrowest + WALL_GAP)).floor().max(1.);
+    let width = (room + WALL_GAP) / columns - WALL_GAP;
+    (columns as usize, width.floor())
+}
+
+/// The covers of a [`wall`] while they load.
+pub fn waiting_wall(shape: Shape, window: &Window) -> Div {
+    let (columns, width) = wall_columns(window);
+    let height = shape.height(width);
+    h_flex()
+        .flex_wrap()
+        .gap_x(WALL_GAP)
+        .gap_y(WALL_LINE_GAP)
+        .children((0..columns * 4).map(|_| {
+            v_flex()
+                .flex_none()
+                .gap(WALL_NOTE_GAP)
+                .child(placeholder().w(width).h(height).rounded(theme::RADIUS))
+                .child(waiting_text(CARD_DETAILS, width * 0.5, px(10.)))
+        }))
+}
+
+/// Groups of tiles, however many: only those in sight are built. It takes the whole window, with the
+/// covers side by side and almost nothing between them: a name only shows under the pointer. What is
+/// over them scrolls away with them. `view` is the screen it is on.
+pub fn wall<V: Render>(
     view: Entity<V>,
+    head: Head<V>,
     groups: Vec<Group>,
     scroll: &VirtualListScrollHandle,
     window: &Window,
@@ -490,17 +489,16 @@ pub fn page<V: Render>(
         .collect();
     let tiles: Vec<Tile> = groups.into_iter().flat_map(|group| group.tiles).collect();
     let shape = shape_of(&tiles);
-    let layout = AppState::get(cx).config.layout;
-    let (columns, width) = columns(shape, window);
-    let lines = lines(&counts, (layout == Layout::Grid).then_some(columns));
-    let heading = (layout == Layout::List && counts.iter().all(|(title, _)| title.is_none()))
-        .then(|| tiles.first().map(|tile| list_heading(&tile.details)))
-        .flatten();
+    let (columns, width) = wall_columns(window);
+    let is_grid = AppState::get(cx).config.layout == Layout::Grid;
+    let mut lines = lines(&counts, is_grid.then_some(columns));
+    lines.insert(0, (Line::Head, head.gap));
     let heights = lines.iter().map(|(line, gap)| {
         let height = match line {
+            Line::Head => head.height,
             Line::Title(..) => theme::SUBHEADING.line,
             Line::Columns(_) => LIST_HEADING,
-            Line::Cards(_) => card_height(shape, width),
+            Line::Cards(_) => shape.height(width) + WALL_NOTE_GAP + CARD_DETAILS,
             Line::Row(_) => row_height(shape),
             Line::End => px(0.),
         };
@@ -509,20 +507,21 @@ pub fn page<V: Render>(
     });
     let heights = Rc::new(heights.collect::<Vec<_>>());
     let end = lines.len() - 1;
-    let list = v_virtual_list(view, "tiles", heights, move |_, range, _, cx| {
+    let list = v_virtual_list(view, "tiles", heights, move |view, range, _, cx| {
         (lines[range].iter())
             .map(|(line, _)| {
                 let frame = div().w_full().px(PAGE_PADDING);
                 match line {
+                    Line::Head => frame.child((head.draw)(view, cx)),
                     Line::Title(title, count) => {
                         frame.child(group_heading(None, title.clone(), *count))
                     }
                     Line::Columns(first) => frame.child(list_heading(&tiles[*first].details)),
                     Line::Cards(range) => {
                         let cards: Vec<_> = (tiles[range.clone()].iter())
-                            .map(|tile| card(tile.clone(), width, cx))
+                            .map(|tile| bare_cover(tile.clone(), width, cx))
                             .collect();
-                        frame.child(h_flex().items_start().gap(GRID_GAP).children(cards))
+                        frame.child(h_flex().items_start().gap(WALL_GAP).children(cards))
                     }
                     Line::Row(index) => frame.child(row(tiles[*index].clone(), cx)),
                     Line::End => frame,
@@ -532,18 +531,11 @@ pub fn page<V: Render>(
     })
     .with_item_to_measure_index(end)
     .track_scroll(scroll);
-    v_flex()
-        .flex_1()
-        .min_h_0()
-        .children(heading.map(|heading| div().flex_none().px(PAGE_PADDING).child(heading)))
-        .child(
-            div()
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .child(list)
-                .vertical_scrollbar(scroll),
-        )
+    div()
+        .relative()
+        .size_full()
+        .child(list)
+        .vertical_scrollbar(scroll)
 }
 
 /// How a section lays its tiles out, all on the same columns.
@@ -875,6 +867,167 @@ fn line(tiles: Vec<Tile>, window: &Window, cx: &mut App) -> Div {
         .children(cards)
 }
 
+/// A cover of a [`wall`]: the name is for the pointer, and under it only what the user made of it.
+fn bare_cover(tile: Tile, width: Pixels, cx: &mut App) -> AnyElement {
+    let menu = tile.menu.clone();
+    let image = artwork(
+        &tile.title,
+        tile.cover_url.as_deref(),
+        tile.cover_explicit,
+        tile.shape,
+        width,
+        cx,
+    );
+    let badge = match &tile.details {
+        Details::Finished { time, .. } => replay(*time),
+        Details::Standing { .. } => None,
+        _ => tile.discount.map(discount_badge),
+    };
+    let more = match &tile.details {
+        Details::Finished { on, .. } => on.map(format::date),
+        Details::Standing { finish, .. } => finish.and_then(|(on, _)| on).map(format::date),
+        // What there is no room for under the cover.
+        Details::Wished {
+            price,
+            was,
+            release,
+            since,
+            ..
+        } => (was.as_ref().map(|was| format!("Antes {was}")))
+            .or_else(|| price.clone().filter(|_| release.is_some()))
+            .or_else(|| since.map(|since| format!("Desde {}", format::date(since)))),
+        _ => None,
+    };
+    let about: Vec<String> = tile.system.into_iter().chain(more).collect();
+    let note = note(&tile.details);
+    let title = tile.title;
+    let shade = color(theme::BACKGROUND);
+    menu.on(tile.key.clone(), move |is_open| {
+        v_flex()
+            .id(tile.key)
+            .group("tile")
+            .flex_none()
+            .w(width)
+            .gap(WALL_NOTE_GAP)
+            .cursor_pointer()
+            .on_click(move |_, window, cx| tile.opens.open(window, cx))
+            .child(
+                div()
+                    .relative()
+                    .child(image)
+                    .children(badge.map(|badge| badge.absolute().top_2().left_2()))
+                    .child(
+                        v_flex()
+                            // Without an id GPUI never repaints it when the pointer leaves.
+                            .id("name")
+                            .absolute()
+                            .inset_0()
+                            .justify_end()
+                            .px_2p5()
+                            .py_2()
+                            .rounded(theme::RADIUS)
+                            .border_2()
+                            .border_color(color(theme::ACCENT))
+                            .bg(linear_gradient(
+                                180.,
+                                linear_color_stop(shade.opacity(0.1), 0.3),
+                                linear_color_stop(shade.opacity(0.95), 0.85),
+                            ))
+                            .when(!is_open, |this| this.invisible())
+                            .group_hover("tile", |this| this.visible())
+                            .child(
+                                div()
+                                    .text_step(theme::CAPTION)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(color(theme::STRONG))
+                                    .line_clamp(3)
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .text_step(theme::LABEL)
+                                    .text_color(color(theme::TEXT))
+                                    .truncate()
+                                    .child(about.join(" · ")),
+                            ),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .h(CARD_DETAILS)
+                    .text_step(theme::LABEL)
+                    .text_color(color(theme::MUTED))
+                    .children(note),
+            )
+    })
+}
+
+/// What is said under a cover of a wall: the stars of a finished game or where it stands, and the
+/// wishlists of a wished one, with the date it comes out or else its price.
+fn note(details: &Details) -> Option<Div> {
+    match details {
+        Details::Finished { on, rating, .. } => Some(finish_note(*on, *rating)),
+        Details::ToPlay { time, .. } => time.clone().map(time_note),
+        Details::Standing {
+            status,
+            finish,
+            played,
+            is_named,
+        } => {
+            let status = status.filter(|_| *is_named);
+            // A replay going on says more than how the last one went.
+            (status.filter(|status| *status == GameStatus::Playing))
+                .map(status_badge)
+                .or_else(|| finish.map(|(on, rating)| finish_note(on, rating)))
+                .or_else(|| status.map(status_badge))
+                .or_else(|| played.map(|on| time_note(format::date(on))))
+        }
+        Details::Wished {
+            price, release, on, ..
+        } => {
+            let logos = (on.iter()).map(|platform| platform_icon(*platform).size_3().flex_none());
+            // Better its name than a logo alone.
+            let name = match on.as_slice() {
+                [platform] => Some(format::platform(*platform).to_owned()),
+                _ => None,
+            };
+            let text = release.clone().or_else(|| price.clone()).or(name);
+            Some(h_flex().min_w_0().gap_1p5().children(logos).children(
+                text.map(|text| div().truncate().text_color(color(theme::TEXT)).child(text)),
+            ))
+        }
+        Details::ForSale { .. } | Details::Trending { .. } => None,
+    }
+}
+
+/// The stars it got, or when it was finished for one without any.
+fn finish_note(on: Option<NaiveDate>, rating: Option<u8>) -> Div {
+    match rating {
+        Some(rating) => stars(rating, WALL_STAR),
+        None => finished_badge(on.map_or_else(|| "Zerado".to_owned(), format::date)),
+    }
+}
+
+fn finished_badge(text: String) -> Div {
+    h_flex()
+        .flex_none()
+        .gap_1p5()
+        .child(
+            Icon::new(IconName::Trophy)
+                .size_3()
+                .text_color(color(theme::GOLD)),
+        )
+        .child(text)
+}
+
+fn time_note(text: String) -> Div {
+    h_flex()
+        .flex_none()
+        .gap_1()
+        .child(Icon::new(IconName::Clock).size_3())
+        .child(text)
+}
+
 fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
     let menu = tile.menu.clone();
     let play = tile.play;
@@ -892,16 +1045,11 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
     // On the cover: the line below has no room left for it on the narrowest cards.
     let badge = match tile.details {
         Details::Finished { time, .. } => replay(time),
-        Details::Catalogued { .. }
+        Details::ToPlay { .. }
+        | Details::Standing { .. }
         | Details::Wished { .. }
-        | Details::Upcoming { .. }
         | Details::ForSale { .. }
         | Details::Trending { .. } => tile.discount.map(discount_badge),
-    };
-    // Which wishlist a release is on matters as much as when it comes, and the line below is full.
-    let wished = match &tile.details {
-        Details::Upcoming { on, .. } => Some(wished_on(on, true)),
-        _ => None,
     };
     let details = h_flex()
         .h(CARD_DETAILS)
@@ -926,7 +1074,6 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
                     .relative()
                     .child(image)
                     .children(badge.map(|badge| badge.absolute().top_2().left_2()))
-                    .children(wished.map(|wished| wished.absolute().bottom_2().left_2()))
                     .children(
                         installed
                             .then(|| installed_badge("installed").absolute().top_2().right_2()),
@@ -965,25 +1112,12 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
 /// What is said under the name of a game, added to `line`.
 fn caption(line: Div, details: Details, system: Option<String>) -> Div {
     match details {
-        Details::Finished { on, rating, .. } => line
-            .children(on.map(format::short_date))
-            .children(system.map(system_tag))
-            .child(div().flex_1())
-            .children(rating.map(rating_badge)),
-        Details::Catalogued { about, .. } => line
-            .children(about_badge(about))
+        Details::Finished { .. }
+        | Details::ToPlay { .. }
+        | Details::Standing { .. }
+        | Details::Wished { .. } => line
+            .children(note(&details))
             .children(system.map(system_tag)),
-        Details::Wished { price, since } => line
-            // The day is worth the little room there is only when there is no price.
-            .children(match (price, since) {
-                (Some(price), _) => Some(price),
-                (None, since) => since.map(|date| format!("Desde {}", format::date(date))),
-            })
-            .children(system.map(system_tag)),
-        Details::Upcoming { release, price, .. } => line
-            .child(release_badge(release))
-            .child(div().flex_1())
-            .children(price),
         Details::ForSale {
             was,
             price,
@@ -1020,13 +1154,13 @@ fn replay(time: usize) -> Option<Div> {
     (time > 1).then(|| tag(format!("{time}ª vez")).text_color(color(theme::ACCENT)))
 }
 
-/// The wishlists a game is on, or the diary when it is wished for there alone.
-fn wished_on(on: &[Platform], named: bool) -> Div {
-    let line = h_flex().flex_none().gap_1();
-    if on.is_empty() {
-        return line.child(tag("Diário"));
-    }
-    line.children(on.iter().map(|platform| platform_tag(*platform, named)))
+/// The wishlists a game is on. Two names do not fit in a column: then only the logos say it.
+fn wished_on(on: &[Platform]) -> Div {
+    let is_named = on.len() < 2;
+    h_flex()
+        .flex_none()
+        .gap_1()
+        .children((on.iter()).map(|platform| platform_tag(*platform, is_named)))
 }
 
 fn release_badge(release: String) -> Div {
@@ -1038,31 +1172,12 @@ fn release_badge(release: String) -> Div {
         .child(release)
 }
 
-fn about_badge(about: About) -> Option<Div> {
-    match about {
-        About::Status(status) => status.map(status_badge),
-        About::Time(time) => time.map(|time| {
-            h_flex()
-                .flex_none()
-                .gap_1()
-                .child(Icon::new(IconName::Clock).size_3())
-                .child(time)
-        }),
-    }
-}
-
 fn list_heading(details: &Details) -> impl IntoElement + use<> {
     let names = match details {
         Details::Finished { .. } => ["Plataforma", "Terminado em", "Duração", "Nota"],
-        Details::Catalogued { about, .. } => {
-            let about = match about {
-                About::Status(_) => "Situação",
-                About::Time(_) => "Tempo para zerar",
-            };
-            ["Plataforma", about, "Lançamento", ""]
-        }
-        Details::Wished { .. } => ["Plataforma", "Preço", "Desejado desde", ""],
-        Details::Upcoming { .. } => ["Plataforma", "Lançamento", "Preço", ""],
+        Details::ToPlay { .. } => ["Plataforma", "Tempo para zerar", "Lançamento", ""],
+        Details::Standing { .. } => ["Plataforma", "Situação", "Última vez", "Nota"],
+        Details::Wished { .. } => ["Lista", "Preço", "Lançamento", "Desejado desde"],
         Details::ForSale { .. } => ["Plataforma", "Preço", "Lançamento", ""],
         Details::Trending { .. } => ["Plataforma", "Amigos", "Em duas semanas", ""],
     };
@@ -1145,20 +1260,17 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
                 cell()
                     .gap_2()
                     .children(tile.system.map(system_tag))
-                    // Two names do not fit in the column: then only the logos say it.
                     .children(match &tile.details {
-                        Details::Upcoming { on, .. } => Some(wished_on(on, on.len() < 2)),
+                        Details::Wished { on, .. } => Some(wished_on(on)),
+                        Details::Finished { time, .. } => replay(*time),
                         _ => None,
                     })
-                    .children(tile.discount.map(discount_badge))
-                    .children(match tile.details {
-                        Details::Finished { time, .. } => replay(time),
-                        Details::Catalogued { .. }
-                        | Details::Wished { .. }
-                        | Details::Upcoming { .. }
-                        | Details::ForSale { .. }
-                        | Details::Trending { .. } => None,
-                    }),
+                    .children(
+                        // The wishes have it beside the price.
+                        (tile.discount)
+                            .filter(|_| !matches!(tile.details, Details::Wished { .. }))
+                            .map(discount_badge),
+                    ),
             )
             .map(|this| match tile.details {
                 Details::Finished {
@@ -1167,15 +1279,37 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
                     .child(cell().children(on.map(format::date)))
                     .child(cell().children(days.map(format::days)))
                     .child(cell().children(rating.map(|rating| stars(rating, px(14.))))),
-                Details::Catalogued { about, released } => this
-                    .child(cell().children(about_badge(about)))
+                Details::ToPlay { time, released } => this
+                    .child(cell().children(time.map(time_note)))
                     .child(cell().children(released.map(format::date))),
-                Details::Wished { price, since } => this
-                    .child(cell().children(price))
+                Details::Standing {
+                    status,
+                    finish,
+                    played,
+                    ..
+                } => {
+                    let (finished_on, rating) = finish.unwrap_or_default();
+                    let standing = (status.map(status_badge))
+                        .or_else(|| finish.map(|_| finished_badge("Zerado".to_owned())));
+                    this.child(cell().children(standing))
+                        .child(cell().children(played.max(finished_on).map(format::date)))
+                        .child(cell().children(rating.map(|rating| stars(rating, px(14.)))))
+                }
+                Details::Wished {
+                    price,
+                    release,
+                    since,
+                    ..
+                } => this
+                    .child(
+                        cell()
+                            .gap_2()
+                            .text_color(color(theme::TEXT))
+                            .children(price)
+                            .children(tile.discount.map(discount_badge)),
+                    )
+                    .child(cell().children(release))
                     .child(cell().children(since.map(format::date))),
-                Details::Upcoming { release, price, .. } => this
-                    .child(cell().text_color(color(theme::TEXT)).child(release))
-                    .child(cell().children(price)),
                 Details::Trending { players, minutes } => this
                     .child(cell().child(format::count(players, "amigo", "amigos")))
                     .child(cell().child(format::playtime(minutes))),
@@ -1216,7 +1350,7 @@ pub fn skeleton(window: &Window) -> Div {
 mod tests {
     use gpui_kit::px;
 
-    use super::{GROUP_GAP, LINE_GAP, Line, TITLE_GAP, lines};
+    use super::{GROUP_GAP, Line, TITLE_GAP, WALL_LINE_GAP, lines};
 
     #[test]
     fn lays_groups_out_in_lines_of_cards() {
@@ -1225,7 +1359,7 @@ mod tests {
             lines(&groups, Some(2)),
             [
                 (Line::Title("2026".into(), 3), TITLE_GAP),
-                (Line::Cards(0..2), LINE_GAP),
+                (Line::Cards(0..2), WALL_LINE_GAP),
                 (Line::Cards(2..3), GROUP_GAP),
                 (Line::Title("2025".into(), 2), TITLE_GAP),
                 (Line::Cards(3..5), GROUP_GAP),
@@ -1235,7 +1369,7 @@ mod tests {
     }
 
     #[test]
-    fn a_list_names_its_columns_under_each_title() {
+    fn a_list_names_its_columns_in_each_group() {
         assert_eq!(
             lines(&[(Some("2026".into()), 2)], None),
             [
@@ -1248,7 +1382,11 @@ mod tests {
         );
         assert_eq!(
             lines(&[(None, 1)], None),
-            [(Line::Row(0), GROUP_GAP), (Line::End, px(0.))]
+            [
+                (Line::Columns(0), px(0.)),
+                (Line::Row(0), GROUP_GAP),
+                (Line::End, px(0.)),
+            ]
         );
     }
 }

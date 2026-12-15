@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
-use uroboros_shared::{AccountList, Platform, PlatformGame};
+use uroboros_shared::{AccountList, GameStatus, Platform, PlatformGame};
 
 use crate::{
     config::{IconSource, Launch},
@@ -207,12 +207,24 @@ pub fn is_in_library(game_id: i64, state: &AppState) -> bool {
 }
 
 /// The page of a catalogue game as seen from where the user is: the library shows its own games
-/// beside their list, and everything else is the diary's.
+/// beside their list, and the wishes open what is clicked in them.
 pub fn game_route(game_id: i64, state: &AppState) -> Route {
-    if state.route.tab() == Some(Tab::Library) && is_in_library(game_id, state) {
-        Route::Owned(Owned::Game(game_id))
-    } else {
-        Route::Game(game_id)
+    match state.route.tab() {
+        Some(Tab::Library) if is_in_library(game_id, state) => Route::Owned(Owned::Game(game_id)),
+        Some(Tab::Wishes) => Route::Wished(game_id),
+        _ => page_of(game_id, state),
+    }
+}
+
+/// The page of a catalogue game where the game belongs: the wishes, for one on no shelf of the
+/// diary.
+pub fn page_of(game_id: i64, state: &AppState) -> Route {
+    let is_finished = || (state.library.finished.iter()).any(|entry| entry.data.game_id == game_id);
+    let is_only_wished = (state.game(game_id))
+        .is_some_and(|game| game.data.status == Some(GameStatus::Wishlist) && !is_finished());
+    match is_only_wished {
+        true => Route::Wished(game_id),
+        false => Route::Game(game_id),
     }
 }
 

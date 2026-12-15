@@ -10,6 +10,7 @@ mod edit;
 mod emulators;
 mod format;
 mod grow;
+mod hint;
 mod images;
 mod index;
 mod instance;

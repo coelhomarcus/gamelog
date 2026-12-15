@@ -111,10 +111,10 @@ pub enum IconSource {
 pub struct Config {
     pub layout: Layout,
     pub theme: Scheme,
+    /// Only the logo in the title bar, without the name of the app.
+    pub hide_app_name: bool,
     /// Where the window of the friends was left: its corner, width and height.
     pub friends_window: Option<[f32; 4]>,
-    /// The shelves closed in the sidebar of the library, by name. `None`: those closed at first.
-    pub closed_shelves: Option<Vec<String>>,
     /// Do not look for new versions of the app.
     pub manual_updates: bool,
     /// Show covers their source flagged as sexual or violent.

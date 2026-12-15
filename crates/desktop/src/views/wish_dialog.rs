@@ -4,7 +4,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, WindowExt as _,
+    Selectable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     scroll::ScrollableElement as _,
@@ -20,8 +20,7 @@ use crate::{
     api::Subject,
     format,
     grow::grow,
-    nav::Route,
-    playing,
+    menu::{Dropdown, Menu, MenuItem},
     state::{AppState, Presentation, add_to_catalogue, install_on_steam, set_hidden, submit},
     theme::{self, TypeScale as _, color},
     views::{
@@ -38,7 +37,7 @@ use crate::{
     },
     widgets::{
         Shape, Soft as _, artwork, dialog_title, discount_badge, installing, placeholder,
-        platform_icon, tag,
+        platform_icon, play_button, tag,
     },
 };
 
@@ -46,7 +45,11 @@ const MAX_WIDTH: Pixels = px(1140.);
 const SIDE_WIDTH: Pixels = px(310.);
 const GAP: Pixels = px(22.);
 /// What the line of the price and the buttons under the screenshots takes, with its gaps.
-const BELOW: Pixels = px(96.);
+const BELOW: Pixels = px(90.);
+/// Of that line by itself, so that it is as tall with a price on sale as without.
+const FOOTER: Pixels = px(62.);
+/// Of a box art, with the facts beside it.
+const COVER: Pixels = px(128.);
 /// Of a line of the facts and of the description, so what waits for them is as tall.
 const FACT_LINE: Pixels = px(20.);
 const SUMMARY_LINE: Pixels = px(18.);
@@ -194,10 +197,8 @@ impl WishDialog {
                 None,
             ),
         };
-        let width = match shape {
-            Shape::Wide | Shape::Capsule => column,
-            Shape::Square | Shape::Portrait | Shape::Tall => px(150.),
-        };
+        let is_banner = matches!(shape, Shape::Wide | Shape::Capsule);
+        let width = if is_banner { column } else { COVER };
         let image = artwork(self.shown.name(), image_url, explicit, shape, width, cx);
         let text = |value: String| div().child(value).into_any_element();
         // What the store has not answered yet takes its place in blocks of its lines, so nothing
@@ -215,22 +216,7 @@ impl WishDialog {
             value => value,
         };
         let names = |names: Vec<String>| (!names.is_empty()).then(|| text(names.join(", ")));
-        // Which of the stores this is, for one that looks the same whichever it is.
-        let store = match &self.shown {
-            Shown::Store(game) => Some(game.store.platform()),
-            Shown::Account(_) => None,
-        };
         let facts = [
-            (
-                "Loja",
-                store.map(|platform| {
-                    h_flex()
-                        .gap_1p5()
-                        .child(platform_icon(platform).size_4())
-                        .child(format::platform(platform))
-                        .into_any_element()
-                }),
-            ),
             (
                 "Avaliações",
                 later(showcase.reviews.map(reviews), &[0.6, 0.45]),
@@ -249,43 +235,56 @@ impl WishDialog {
                 wished_since.map(|date| text(format::date(date.date_naive()))),
             ),
         ];
+        // Beside a box art there is room for the facts, each under its name. A banner takes the
+        // whole width, and they go under it in two columns.
         let facts = facts.into_iter().filter_map(|(label, value)| {
-            Some(
+            let label = div().text_color(color(theme::MUTED)).child(label);
+            let value = div()
+                .min_w_0()
+                .text_step(theme::CAPTION)
+                .line_height(FACT_LINE)
+                .text_color(color(theme::STRONG))
+                .child(value?);
+            Some(if is_banner {
                 h_flex()
                     .items_start()
                     .gap_3()
-                    .text_step(theme::CAPTION)
-                    .line_height(FACT_LINE)
                     .child(
-                        div()
+                        label
                             .flex_none()
                             .w(px(112.))
-                            .text_color(color(theme::MUTED))
-                            .child(label),
+                            .text_step(theme::CAPTION)
+                            .line_height(FACT_LINE),
                     )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_color(color(theme::STRONG))
-                            .child(value?),
-                    ),
-            )
+                    .child(value.flex_1())
+            } else {
+                v_flex().child(label.text_step(theme::LABEL)).child(value)
+            })
         });
-        let facts: Vec<_> = facts.collect();
+        let facts = v_flex()
+            .gap(if is_banner { px(6.) } else { px(10.) })
+            .children(facts.collect::<Vec<_>>());
         let key = format!("wish-{:?}", self.subject);
         let summary = showcase.summary.map(|summary| {
             let readable = translation::readable(&key, &summary, window, cx);
+            let is_translatable = readable.switch.is_some();
             v_flex()
                 .gap_2()
-                .children(readable.switch)
                 .child(
                     div()
                         .text_step(theme::CAPTION)
                         .line_height(SUMMARY_LINE)
                         .child(readable.text),
                 )
-                .children(readable.note)
+                .when(is_translatable, |this| {
+                    this.child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .children(readable.switch)
+                            .children(readable.note),
+                    )
+                })
         });
         // The description, or the lines that wait for it: as long as it runs, it is eased into.
         let summary = grow(
@@ -314,9 +313,18 @@ impl WishDialog {
             .pr(theme::SCROLL_GUTTER)
             .overflow_y_scrollbar()
             .gap_4()
-            .child(image)
-            .child(summary)
-            .child(v_flex().gap_1p5().children(facts))
+            .map(|this| {
+                if is_banner {
+                    this.child(image).child(summary).child(facts)
+                } else {
+                    let top = h_flex()
+                        .items_start()
+                        .gap_4()
+                        .child(image)
+                        .child(facts.flex_1().min_w_0());
+                    this.child(top).child(summary)
+                }
+            })
             .child(owners)
             .when(!showcase.tags.is_empty(), |this| {
                 this.child(
@@ -328,9 +336,10 @@ impl WishDialog {
             })
     }
 
-    /// The price with the page of the game beside it, and the ways into the catalogue. One line:
-    /// a line of its own for the page of the store was mostly empty.
-    fn offer(&self, cx: &App) -> impl IntoElement + use<> {
+    /// What the game costs or is to the account, and what to do about it. Every game has the same
+    /// three places, whatever its store: one main action, at most one beside it, and the rest in a
+    /// menu.
+    fn footer(&self, cx: &App) -> impl IntoElement + use<> {
         let state = AppState::get(cx);
         let title = format::fold(self.shown.name());
         let same_title = state
@@ -339,19 +348,16 @@ impl WishDialog {
             .iter()
             .find(|known| format::fold(&known.data.title) == title)
             .map(|known| known.id);
-        let (price, actions, unpriced) = match &self.shown {
+        let (platform, price, unpriced) = match &self.shown {
             Shown::Account(game) => {
                 // What a game the user has already costs does not matter; what they did with it does.
                 let wished = game.list == AccountList::Wishlist;
                 (
+                    game.platform,
                     account_price(game, state)
                         .filter(|_| wished)
                         .cloned()
                         .map(StoreOffer::from),
-                    (launch(game, state, cx).into_iter())
-                        .chain(download(game, state, cx))
-                        .chain(account_actions(game, same_title.is_some()))
-                        .collect(),
                     match game.platform {
                         _ if !wished => account_details(game).join(" · "),
                         Platform::Steam => "Sem preço na Steam agora".to_owned(),
@@ -361,236 +367,327 @@ impl WishDialog {
                     },
                 )
             }
-            Shown::Store(game) => (
-                game.offer.clone().or_else(|| {
-                    let price = state.prices.get(&game.steam_app_id()?)?;
-                    Some(StoreOffer::from(price.clone()))
-                }),
-                store_actions(game, same_title),
-                {
-                    let store = format::platform(game.store.platform());
+            Shown::Store(game) => {
+                let platform = game.store.platform();
+                let store = format::platform(platform);
+                (
+                    platform,
+                    game.offer.clone().or_else(|| {
+                        let price = state.prices.get(&game.steam_app_id()?)?;
+                        Some(StoreOffer::from(price.clone()))
+                    }),
                     if game.is_free {
                         format!("Gratuito na {store}")
                     } else if game.upcoming.is_some() {
                         format!("Ainda sem preço na {store}")
                     } else {
                         format!("Sem preço na {store} agora")
-                    }
+                    },
+                )
+            }
+        };
+        let standing = h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_3()
+            .child(
+                platform_icon(platform)
+                    .size_5()
+                    .flex_none()
+                    .text_color(color(theme::MUTED)),
+            )
+            .child(match price {
+                Some(price) => price_tag(price).into_any_element(),
+                None => div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(color(theme::MUTED))
+                    .child(unpriced)
+                    .into_any_element(),
+            });
+        let (buttons, more) = match &self.shown {
+            Shown::Account(game) => account_actions(game, same_title.is_some(), state, cx),
+            Shown::Store(game) => store_actions(game, same_title),
+        };
+        let more = more.map(|more| {
+            Dropdown::new(
+                "more",
+                |is_open| {
+                    Button::new("more")
+                        .secondary()
+                        .icon(IconName::Ellipsis)
+                        .tooltip("Mais opções")
+                        .selected(is_open)
                 },
-            ),
-        };
-        let price = match price {
-            Some(price) => price_tag(price).into_any_element(),
-            None => div()
-                .text_color(color(theme::MUTED))
-                .child(unpriced)
-                .into_any_element(),
-        };
+                move |_, _| more(Menu::new().min_w(px(240.))),
+            )
+            .anchor(Anchor::TopRight)
+        });
         h_flex()
-            .flex_wrap()
-            .justify_between()
+            .h(FOOTER)
             .gap_4()
-            .p_4()
-            .rounded(theme::RADIUS_LG)
-            .bg(color(theme::RAISED))
+            .pt_4()
+            .border_t_1()
+            .border_color(color(theme::BORDER))
+            .child(standing)
             .child(
                 h_flex()
-                    .flex_wrap()
-                    .gap_4()
-                    .child(price)
-                    .child(h_flex().gap_2().children(self.links())),
+                    .flex_none()
+                    .gap_2()
+                    .children(more)
+                    .children(buttons),
             )
-            .child(h_flex().flex_wrap().gap_2().children(actions))
-    }
-
-    /// The store page and the option to hide a game from its account.
-    fn links(&self) -> Vec<Button> {
-        let (page, hide) = match &self.shown {
-            Shown::Account(game) => (
-                match game.platform {
-                    Platform::Steam => Some((
-                        "Abrir na Steam",
-                        format!("https://store.steampowered.com/app/{}", game.external_id),
-                    )),
-                    Platform::Vndb => Some((
-                        "Abrir no VNDB",
-                        format!("https://vndb.org/{}", game.external_id),
-                    )),
-                    // The wishlist mixes two kinds of id, each with an address of its own, and the
-                    // pages of JAST Store go by a code it does not give with the games.
-                    Platform::Playstation | Platform::Jast => None,
-                },
-                Some(game.clone()),
-            ),
-            // Only a game of an account can be hidden from it.
-            Shown::Store(game) => (
-                Some((
-                    match game.store {
-                        Store::Steam => "Abrir na Steam",
-                        Store::Jast => "Abrir na JAST Store",
-                    },
-                    game.url.clone(),
-                )),
-                None,
-            ),
-        };
-        let page = page.map(|(label, url)| {
-            Button::new("page")
-                .soft()
-                .icon(IconName::ExternalLink)
-                .label(label)
-                .on_click(move |_, _, cx| cx.open_url(&url))
-        });
-        let hide = hide.map(|hide| {
-            Button::new("hide")
-                .soft()
-                .icon(IconName::EyeOff)
-                .label("Ocultar")
-                .on_click(move |_, window, cx| {
-                    window.close_dialog(cx);
-                    set_hidden(&hide, true, window, cx);
-                })
-        });
-        page.into_iter().chain(hide).collect()
     }
 }
 
+/// What the menu of the footer offers, read when it opens.
+type More = Box<dyn Fn(Menu) -> Menu>;
+
+/// The page of an account game in its store. The wishlist of PlayStation mixes two kinds of id, each
+/// with an address of its own, and the pages of JAST Store go by a code it does not give with the
+/// games.
+fn store_page(game: &PlatformGame) -> Option<(&'static str, String)> {
+    match game.platform {
+        Platform::Steam => Some((
+            "Abrir na Steam",
+            format!("https://store.steampowered.com/app/{}", game.external_id),
+        )),
+        Platform::Vndb => Some((
+            "Abrir no VNDB",
+            format!("https://vndb.org/{}", game.external_id),
+        )),
+        Platform::Playstation | Platform::Jast => None,
+    }
+}
+
+fn page_button(label: &'static str, url: String) -> Button {
+    Button::new("page")
+        .soft()
+        .icon(IconName::ExternalLink)
+        .label(label)
+        .on_click(move |_, _, cx| cx.open_url(&url))
+}
+
 /// A Steam game the account owns starts, or installs, through Steam.
-fn launch(game: &PlatformGame, state: &AppState, cx: &App) -> Option<Button> {
+fn launch(game: &PlatformGame, state: &AppState, cx: &App) -> Option<AnyElement> {
     if game.platform != Platform::Steam || game.list == AccountList::Wishlist {
         return None;
     }
     let app_id: i64 = game.external_id.parse().ok()?;
+    if state.installed.contains_key(&app_id) {
+        return Some(play_button("play", state.played_app(app_id), cx).into_any_element());
+    }
     let name = game.name.clone();
-    let button = if state.installed.contains_key(&app_id) {
-        let played = state.played_app(app_id);
-        let stage = state.stage_of(played);
-        Button::new("play")
-            .primary()
-            .icon(stage.icon())
-            .label(stage.label())
-            .disabled(stage.is_waiting())
-            .on_click(move |_, window, cx| playing::toggle(played, window, cx))
-    } else {
-        installing(Button::new("install"), cx)
-            .icon(IconName::Download)
-            .label("Instalar na Steam")
-            .on_click(move |_, window, cx| {
-                window.close_dialog(cx);
-                install_on_steam(app_id, &name, window, cx);
-            })
-    };
-    Some(button)
+    let button = installing(Button::new("install"), cx)
+        .icon(IconName::Download)
+        .label("Instalar na Steam")
+        .on_click(move |_, window, cx| {
+            window.close_dialog(cx);
+            install_on_steam(app_id, &name, window, cx);
+        });
+    Some(button.into_any_element())
 }
 
 /// The way to the files of a game of JAST Store.
-fn download(game: &PlatformGame, state: &AppState, cx: &App) -> Option<Button> {
+fn download(game: &PlatformGame, state: &AppState, cx: &App) -> Option<AnyElement> {
     let offer = Offer::of(game, state)?;
+    if let Offer::Play(played, _) = offer {
+        return Some(play_button("play", played, cx).into_any_element());
+    }
     let game = game.clone();
     let button = Button::new("download")
-        .when(matches!(offer, Offer::Choose), |this| installing(this, cx))
+        .map(|this| match offer {
+            Offer::Choose => installing(this, cx),
+            _ => this.primary(),
+        })
         .icon(offer.icon())
         .label(offer.label())
         .on_click(move |_, window, cx| {
-            // The button of a game that is here follows it, so it stays on screen.
-            if !matches!(offer, Offer::Play(..)) {
-                window.close_dialog(cx);
-            }
+            window.close_dialog(cx);
             offer.act(&game, window, cx);
         });
-    Some(button)
+    Some(button.into_any_element())
 }
 
-/// An account game joins the catalogue linked to the account, or is linked to a game already there.
-fn account_actions(game: &PlatformGame, same_title: bool) -> Vec<Button> {
-    let link = {
-        let game = game.clone();
-        Button::new("link").on_click(move |_, window, cx| {
-            window.close_dialog(cx);
-            LinkDialog::open(game.clone(), window, cx);
-        })
-    };
-    if same_title {
+/// An account game is first played, when this computer can, and then joins the diary, linked to the
+/// account or to a game already there.
+fn account_actions(
+    game: &PlatformGame,
+    same_title: bool,
+    state: &AppState,
+    cx: &App,
+) -> (Vec<AnyElement>, Option<More>) {
+    let here = launch(game, state, cx).or_else(|| download(game, state, cx));
+    let page = store_page(game);
+    let diary = if same_title {
         // Adding it would make a second copy of that game.
-        return vec![link.primary().label("Vincular ao Diário")];
-    }
-    let backlog = || {
-        add("backlog", game, Some(GameStatus::Backlog))
-            .primary()
-            .icon(IconName::Layers)
-            .label("Pôr no backlog")
+        let link = link(game);
+        Button::new("link")
+            .icon(IconName::Link)
+            .label("Vincular ao Diário")
+            .on_click(move |_, window, cx| link(window, cx))
+    } else {
+        into_diary(game)
     };
-    // As on the page of the account: what the account says the user did with it comes first.
-    let (keep, main) = match game.list {
-        AccountList::Wishlist => (
-            add("keep", game, Some(GameStatus::Wishlist)).label("Guardar no catálogo"),
-            backlog(),
-        ),
-        list => {
-            let main = match list {
-                AccountList::Finished => finished(game),
-                AccountList::Playing => with_status(game, GameStatus::Playing, "Pôr em jogando"),
-                AccountList::Paused => with_status(game, GameStatus::Paused, "Pôr em pausados"),
-                AccountList::Dropped => with_status(game, GameStatus::Dropped, "Pôr em largados"),
-                AccountList::Library | AccountList::Wishlist => backlog(),
+    let in_menu = page.clone().filter(|_| here.is_some());
+    let buttons = match (here, page) {
+        (Some(here), _) => vec![diary.soft().into_any_element(), here],
+        // What is wished for is still to be bought.
+        (None, Some((label, url))) if game.list == AccountList::Wishlist => vec![
+            diary.soft().into_any_element(),
+            page_button(label, url).primary().into_any_element(),
+        ],
+        (None, Some((label, url))) => vec![
+            page_button(label, url).into_any_element(),
+            diary.primary().into_any_element(),
+        ],
+        (None, None) => vec![diary.primary().into_any_element()],
+    };
+    let game = game.clone();
+    let more = move |menu: Menu| {
+        let menu = if same_title {
+            menu
+        } else {
+            let (label, status) = match game.list {
+                AccountList::Wishlist => ("Guardar no catálogo", Some(GameStatus::Wishlist)),
+                _ => ("Adicionar sem situação", None),
             };
-            (add("keep", game, None).label("Adicionar ao Diário"), main)
-        }
-    };
-    vec![link.soft().label("Já está no Diário"), keep, main]
-}
-
-fn with_status(game: &PlatformGame, status: GameStatus, label: &'static str) -> Button {
-    add("main", game, Some(status)).primary().label(label)
-}
-
-/// Opens the form for the user to confirm the playthrough.
-fn finished(game: &PlatformGame) -> Button {
-    let source = game.clone();
-    Button::new("finish")
-        .primary()
-        .icon(IconName::Trophy)
-        .label("Zerei")
-        .on_click(move |_, window, cx| {
-            window.close_dialog(cx);
-            FinishedForm::open_from_account(&source, window, cx);
+            menu.item(
+                MenuItem::new(label)
+                    .icon(IconName::Plus)
+                    .on_click(join(&game, status)),
+            )
+            .item(
+                MenuItem::new("Já está no Diário…")
+                    .icon(IconName::Link)
+                    .on_click(link(&game)),
+            )
+            .separator()
+        };
+        let hide = game.clone();
+        menu.when_some(in_menu.clone(), |menu, (label, url)| {
+            menu.item(
+                MenuItem::new(label)
+                    .icon(IconName::ExternalLink)
+                    .on_click(move |_, cx| cx.open_url(&url)),
+            )
         })
+        .item(
+            MenuItem::new("Ocultar da conta")
+                .icon(IconName::EyeOff)
+                .on_click(move |window, cx| {
+                    window.close_dialog(cx);
+                    set_hidden(&hide, true, window, cx);
+                }),
+        )
+    };
+    (buttons, Some(Box::new(more)))
 }
 
-/// A game in no account has nothing to link: it joins the catalogue through the form.
-fn store_actions(game: &StoreItem, known: Option<i64>) -> Vec<Button> {
-    match known {
-        Some(id) => vec![
-            Button::new("open")
-                .primary()
-                .label("Abrir no Diário")
+/// Into the diary as the account says the user left the game.
+fn into_diary(game: &PlatformGame) -> Button {
+    let (status, icon, label) = match game.list {
+        AccountList::Finished => {
+            let source = game.clone();
+            // Opens the form for the user to confirm the playthrough.
+            return Button::new("finish")
+                .icon(IconName::Trophy)
+                .label("Zerei")
                 .on_click(move |_, window, cx| {
                     window.close_dialog(cx);
-                    AppState::navigate(Route::Game(id), cx);
-                }),
-        ],
-        None => vec![
-            fill("keep", game, GameStatus::Wishlist)
-                .icon(IconName::Heart)
-                .label("Adicionar aos desejados"),
-            fill("backlog", game, GameStatus::Backlog)
-                .primary()
-                .icon(IconName::Layers)
-                .label("Pôr no backlog"),
-        ],
+                    FinishedForm::open_from_account(&source, window, cx);
+                });
+        }
+        AccountList::Playing => (GameStatus::Playing, IconName::Layers, "Pôr em jogando"),
+        AccountList::Paused => (GameStatus::Paused, IconName::Layers, "Pôr em pausados"),
+        AccountList::Dropped => (GameStatus::Dropped, IconName::Layers, "Pôr em largados"),
+        AccountList::Library | AccountList::Wishlist => {
+            (GameStatus::Backlog, IconName::Layers, "Pôr no backlog")
+        }
+    };
+    let join = join(game, Some(status));
+    Button::new("join")
+        .icon(icon)
+        .label(label)
+        .on_click(move |_, window, cx| join(window, cx))
+}
+
+/// A game in no account has nothing to link: it is bought on the site, and wished for here.
+fn store_actions(game: &StoreItem, known: Option<i64>) -> (Vec<AnyElement>, Option<More>) {
+    let page = page_button(
+        match game.store {
+            Store::Steam => "Abrir na Steam",
+            Store::Jast => "Abrir na JAST Store",
+        },
+        game.url.clone(),
+    );
+    let Some(id) = known else {
+        let wish = fill(game, GameStatus::Wishlist);
+        let main = Button::new("wish")
+            .primary()
+            .icon(IconName::Heart)
+            .label("Adicionar aos desejados")
+            .on_click(move |_, window, cx| wish(window, cx));
+        let game = game.clone();
+        let more = move |menu: Menu| {
+            menu.item(
+                MenuItem::new("Pôr no backlog")
+                    .icon(IconName::Layers)
+                    .on_click(fill(&game, GameStatus::Backlog)),
+            )
+        };
+        return (
+            vec![page.into_any_element(), main.into_any_element()],
+            Some(Box::new(more)),
+        );
+    };
+    let open = Button::new("open")
+        .primary()
+        .icon(IconName::ArrowRight)
+        .label("Abrir página")
+        .on_click(move |_, window, cx| {
+            window.close_dialog(cx);
+            AppState::open_game(id, cx);
+        });
+    (vec![page.into_any_element(), open.into_any_element()], None)
+}
+
+/// Closes the dialog and asks which game of the diary this one is.
+fn link(game: &PlatformGame) -> impl Fn(&mut Window, &mut App) + 'static {
+    let game = game.clone();
+    move |window, cx| {
+        window.close_dialog(cx);
+        LinkDialog::open(game.clone(), window, cx);
+    }
+}
+
+/// Closes the dialog and adds the game of the account to the diary.
+fn join(
+    game: &PlatformGame,
+    status: Option<GameStatus>,
+) -> impl Fn(&mut Window, &mut App) + 'static {
+    let request = AddPlatformGame {
+        platform: game.platform,
+        external_id: game.external_id.clone(),
+        game_id: None,
+        status,
+    };
+    move |window, cx| {
+        window.close_dialog(cx);
+        add_to_catalogue(request.clone(), window, cx);
     }
 }
 
 /// Opens the form for a new game, filled in from who knows the games of its store best, as the
 /// search would.
-fn fill(id: &'static str, game: &StoreItem, status: GameStatus) -> Button {
+fn fill(game: &StoreItem, status: GameStatus) -> impl Fn(&mut Window, &mut App) + 'static {
     let game = game.clone();
     let provider = match game.store {
         Store::Steam => Provider::Steam,
         // It sells visual novels, and says nothing of them that a catalogue needs.
         Store::Jast => Provider::Vndb,
     };
-    Button::new(id).on_click(move |_, window, cx| {
+    move |window, cx| {
         window.close_dialog(cx);
         let game = game.clone();
         let query = game.name.clone();
@@ -603,7 +700,7 @@ fn fill(id: &'static str, game: &StoreItem, status: GameStatus) -> Button {
                 GameForm::open_new(new_game(&game, &found, status), window, cx);
             },
         );
-    })
+    }
 }
 
 /// What the form for a game of a store starts with: what was `found` of it or, without that, the
@@ -655,21 +752,8 @@ impl Render for WishDialog {
                     .child(div().w(width).h(height).child(self.gallery.clone()))
                     .child(self.side(height, window, cx)),
             )
-            .child(self.offer(cx))
+            .child(self.footer(cx))
     }
-}
-
-fn add(id: &'static str, game: &PlatformGame, status: Option<GameStatus>) -> Button {
-    let request = AddPlatformGame {
-        platform: game.platform,
-        external_id: game.external_id.clone(),
-        game_id: None,
-        status,
-    };
-    Button::new(id).on_click(move |_, window, cx| {
-        window.close_dialog(cx);
-        add_to_catalogue(request.clone(), window, cx);
-    })
 }
 
 /// The discount, the usual price crossed out and what it costs now.

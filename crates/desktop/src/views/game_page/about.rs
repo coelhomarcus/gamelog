@@ -3,16 +3,14 @@
 use gpui_kit::component::{Theme, button::Button, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 
-use super::SIDE_WIDTH;
 use crate::{
     api::Subject,
     state::Presentation,
     views::{
         gallery::{self, open_viewer},
-        tiles::PAGE_PADDING,
         translation,
     },
-    widgets::{Soft as _, placeholder, section_title},
+    widgets::{Soft as _, placeholder, section_row, section_title},
 };
 
 /// Lines of a long text shown before "Ler mais".
@@ -75,15 +73,9 @@ pub(super) fn text_section(
     let is_open = *open.read(cx);
     Some(
         v_flex()
-            .gap_2()
+            .gap_3()
             .w(column_width)
-            .child(
-                h_flex()
-                    .justify_between()
-                    .gap_3()
-                    .child(section_title(title))
-                    .children(around.aside),
-            )
+            .child(section_row(section_title(title), around.aside))
             .child(
                 div()
                     .line_height(relative(LINE_HEIGHT))
@@ -95,7 +87,7 @@ pub(super) fn text_section(
             .children(around.note)
             .when(long, |this| {
                 this.child(
-                    div().child(
+                    h_flex().child(
                         Button::new(SharedString::from(format!("read-more-{title}")))
                             .soft()
                             .label(if is_open { "Ler menos" } else { "Ler mais" })
@@ -140,14 +132,6 @@ fn line_count(text: &str, width: Pixels, window: &Window, cx: &App) -> usize {
     }
 }
 
-/// Width of the column with the description, notes and achievements. The page lays its columns
-/// out from its own width, so this follows from it.
-pub(super) fn text_column_width(page_width: Pixels, is_wide: bool) -> Pixels {
-    let facts = if is_wide { px(210. + 40.) } else { px(0.) };
-    // Page padding, cover column and its gap, and the facts column.
-    page_width - PAGE_PADDING * 2. - SIDE_WIDTH - px(32.) - facts
-}
-
 /// The first screenshots, each opening the viewer. Nothing when no store has any: there is nothing
 /// the user could do about it here.
 pub(super) fn screenshots(
@@ -156,18 +140,19 @@ pub(super) fn screenshots(
     text_width: Pixels,
     cx: &mut App,
 ) -> Option<impl IntoElement + use<>> {
+    // One row: they are to see the game at a glance, and the rest opens over the page.
     const COLUMNS: usize = 3;
-    const ROWS: usize = 2;
     const SPACE: Pixels = px(10.);
-    let first = COLUMNS * ROWS;
+    let first = COLUMNS;
     let width = ((text_width - SPACE * (COLUMNS - 1) as f32) / COLUMNS as f32).floor();
     let height = (width * 9. / 16.).floor();
-    let grid = || h_flex().flex_wrap().gap(SPACE);
+    // The columns share the whole width, so the last one ends where the title line does.
+    let grid = || div().grid().grid_cols(COLUMNS as u16).gap(SPACE);
     let (count, body) = match entry {
         Presentation::Failed(_) => return None,
         Presentation::Pending => (
             0,
-            grid().children((0..COLUMNS).map(|_| placeholder().w(width).h(height))),
+            grid().children((0..COLUMNS).map(|_| placeholder().w_full().h(height))),
         ),
         Presentation::Ready(showcase) => {
             let (shots, _) = gallery::shown(&showcase.screenshots, cx);
@@ -181,6 +166,7 @@ pub(super) fn screenshots(
                 .map(|(index, shot)| {
                     let subject = subject.clone();
                     gallery::thumb(("screenshot", index), shot, width, height, cx)
+                        .w_full()
                         .hover(|this| this.opacity(0.85))
                         .on_click(move |_, window, cx| {
                             open_viewer("Screenshots", subject.clone(), index, window, cx);
@@ -193,21 +179,18 @@ pub(super) fn screenshots(
     Some(
         v_flex()
             .gap_3()
-            .child(
-                h_flex()
-                    .justify_between()
-                    .child(section_title("Screenshots"))
-                    .when(count > first, |this| {
-                        this.child(
-                            Button::new("all-screenshots")
-                                .soft()
-                                .label(format!("Ver todas ({count})"))
-                                .on_click(move |_, window, cx| {
-                                    open_viewer("Screenshots", subject.clone(), 0, window, cx);
-                                }),
-                        )
-                    }),
-            )
+            .child(section_row(
+                section_title("Screenshots"),
+                (count > first).then(|| {
+                    Button::new("all-screenshots")
+                        .soft()
+                        .label(format!("Ver todas ({count})"))
+                        .on_click(move |_, window, cx| {
+                            open_viewer("Screenshots", subject.clone(), 0, window, cx);
+                        })
+                        .into_any_element()
+                }),
+            ))
             .child(body),
     )
 }

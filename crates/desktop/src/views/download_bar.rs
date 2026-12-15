@@ -24,15 +24,20 @@ pub const HEIGHT: Pixels = px(42.);
 /// Of the middle, the same whatever it says, so that it does not move as the numbers change.
 const STATUS_WIDTH: Pixels = px(460.);
 
-/// Each tab adds a game to what it shows: the library to this computer, the diary to a shelf and the
-/// store to the wishes. The accounts bring their games by themselves.
+/// Each tab adds a game to what it shows: the library to this computer, the diary to a shelf, the
+/// store and the wishes to the wishes. The accounts bring their games by themselves.
 fn add_button(tab: Option<Tab>) -> Option<Button> {
     let (label, add): (&str, fn(&mut Window, &mut App)) = match tab? {
         Tab::Library => ("Adicionar jogo ao PC", AddPcGame::open),
         Tab::Diary => ("Adicionar ao Diário", |window, cx| {
-            AddGame::open(GameStatus::Backlog, window, cx);
+            // On the shelf the user is looking at, when a game can be added there.
+            let shelf = match AppState::get(cx).route {
+                Route::Shelf(shelf) => shelf.status(),
+                _ => None,
+            };
+            AddGame::open(shelf.unwrap_or(GameStatus::Backlog), window, cx);
         }),
-        Tab::Store => ("Adicionar aos desejados", |window, cx| {
+        Tab::Store | Tab::Wishes => ("Adicionar aos desejados", |window, cx| {
             AddGame::open(GameStatus::Wishlist, window, cx);
         }),
         Tab::Accounts => return None,

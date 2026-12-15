@@ -1,4 +1,4 @@
-//! Where a game stands in the diary, beside its cover. Two things apart, so neither reads as the
+//! Where a game stands in the diary, beside its text. Two things apart, so neither reads as the
 //! other: the shelf, which says where the game is now, and recording a playthrough, which adds a new
 //! one to "Histórico" each time. How each one went, its rating with it, is there and not here.
 
@@ -18,7 +18,7 @@ use crate::{
     state::{add_to_catalogue, change},
     theme::{self, TypeScale as _, color},
     views::finished_form::FinishedForm,
-    widgets::{block_title, panel},
+    widgets::{Soft as _, block_title, panel},
 };
 
 /// The shelves a game of an account can enter the diary on. A wish is added from the store.
@@ -38,6 +38,7 @@ pub fn of_game(game: &Game, finished: &[FinishedEntry]) -> Div {
         "shelf",
         move |is_open| {
             Button::new("shelf")
+                .soft()
                 .w_full()
                 .icon(current.map_or(IconName::Layers, status_icon))
                 .label(current.map_or("Sem situação", format::status))
@@ -61,9 +62,7 @@ pub fn of_game(game: &Game, finished: &[FinishedEntry]) -> Div {
                     })
             };
             (GameStatus::ALL.into_iter())
-                .fold(Menu::new().min_w(px(220.)), |menu, status| {
-                    menu.item(item(Some(status)))
-                })
+                .fold(Menu::new(), |menu, status| menu.item(item(Some(status))))
                 .separator()
                 .item(item(None))
         },
@@ -103,7 +102,7 @@ pub fn of_account(game: &PlatformGame) -> Div {
                 .selected(is_open)
         },
         move |_, _| {
-            let mut menu = Menu::new().min_w(px(220.));
+            let mut menu = Menu::new();
             for (status, request) in requests.clone() {
                 if status.is_none() {
                     menu = menu.separator();
@@ -119,6 +118,7 @@ pub fn of_account(game: &PlatformGame) -> Div {
     );
     let account = game.clone();
     let finish = Button::new("finished")
+        .soft()
         .icon(IconName::Plus)
         .label("Registrar zerado")
         .on_click(move |_, window, cx| FinishedForm::open_from_account(&account, window, cx));
@@ -134,7 +134,7 @@ fn card(shelf_label: &'static str, shelf: Dropdown, finish: Button) -> Div {
             .child(text)
     };
     panel()
-        .p_4()
+        .p_3p5()
         .gap_3()
         .child(block_title("Diário"))
         .child(

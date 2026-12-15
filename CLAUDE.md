@@ -55,6 +55,7 @@ crates/
                          put the game.
     src/emulators.rs     The supported emulators (see "Emulators") and the options of each.
     src/grow.rs          A block that eases to the height of its content when the content changes.
+    src/hint.rs          The tooltips of what is not a button of the kit, centred on their element.
     src/images.rs        Cover download, downscale and disk cache. Memory is limited by size, and
                          emptied when the window is out of sight.
     src/index.rs         Where each game and what belongs to it is in the library, by id.
@@ -80,10 +81,15 @@ crates/
     src/theme.rs         The themes (`Palette`) and typography. Colours come from here, never inline.
     src/update.rs        Updates from the releases on GitHub, installed when the app closes.
     src/widgets.rs       Covers, stars, chips and other pieces the screens share.
-    src/views/           One module per screen or dialog. `sidebar/` has the bar of each tab,
+    src/views/           One module per screen or dialog. `sidebar/` has the bar of each tab but the
+                         diary (`diary.rs`) and the wishes (`wishlist.rs`), which have none and share
+                         the head of their walls (`page_head.rs`),
+                         `game_page/` the page of a game (`layout.rs` lays it out, `banner.rs` its
+                         banner and logo),
                          `friends.rs` a window of its own, `manage.rs` the menu of a game (its gear
                          and a right click: what is done now and then goes there, not on the page),
-                         `personalize.rs` its art and `artwork_picker.rs` the images of one kind.
+                         `personalize.rs` its art, `artwork_picker.rs` the images of one kind and
+                         `path_field.rs` the field of a file or a folder.
     assets/              `logo.svg` and `logo_24.svg` (pixel art of 16 and 24 pixels) and the
                          `icon.ico` made from them by `examples/render_icon.rs`; `systems/` the icons
                          we drew for the consoles; `platforms/` the logos of the accounts, one colour
@@ -114,16 +120,20 @@ Two exceptions, both of this computer:
 
 ## Screens
 
-The desktop is divided as Steam is: the tab at the top decides what the sidebar lists. A new page
-goes in `nav::Route`, with its tab.
+The desktop is divided as Steam is: the tab at the top decides what the sidebar lists, but for the
+wishes and the diary, which take the whole window. A new page goes in `nav::Route`, with its tab.
 
-- **Loja**: each store has a page
-  of its own (`Route::Shop(Store)`), whose name never leaves the screen, and what matters wherever
-  it is sold: the wishes and their releases, each release with the wishlists it is on. Two stores
+- **Loja**: each store has a page of its own (`Route::Shop(Store)`), whose name never leaves the
+  screen. The sidebar has the stores and the wishes on sale. Two stores
   never share a page. No shelf shows a game the user has in any account (`storefront.rs`: on Steam
   by app id, across accounts by title), nor one on another shelf of the page. How a shelf is laid
   out (`tiles::Display`) goes by what it is for. A new store is a variant of `Store`, a `shelves()`
   in its integration answering in the kinds of `ShelfKind`, and what the compiler then asks for.
+- **Desejados**: the wishlists of every account and the wishes of the catalogue, on one page without
+  a sidebar (`views/wishlist.rs`), laid out as the diary: the tabs "Todos", "Em promoção" and
+  "Lançamentos" (`Route::Wishlist`), the filters and a wall of covers. A game is there once, with the
+  logos of the wishlists it is on, and when it comes out or what it costs. One of the catalogue opens
+  its page in this tab (`Route::Wished`), with a button back; any other, the dialog of its store.
 - **Biblioteca**: only what this computer plays: the games it starts and those the Steam and JAST
   Store accounts can install, listed beside the page of the one chosen (`Route::Owned`). It has no
   page of its own: it opens on the game played last (`Route::Home` only waits for one), and a button
@@ -132,12 +142,24 @@ goes in `nav::Route`, with its tab.
   of JAST Store (`is_addition`) is never the game it is for, even when linked to it: it is in
   "Conteúdo adicional" on that game's page, downloaded on its own into a folder apart
   (`Config::additions_dir`), and its program never becomes what "Jogar" opens.
-- **Diário**: the catalogue: the shelves, the log, "Zerados" and the stats. It opens on "Todos os
-  jogos". "Jogando" is a shelf, and never means the game is open: in the library it is "Em andamento",
-  and only a game that runs is "Aberto agora".
+- **Diário**: the catalogue, on one page without a sidebar (`views/diary.rs`), as Backloggd shows the
+  games of a profile: who it is of, a tab for each shelf (`Route::Shelf`) beside "Todos", the filters
+  and a wall of covers, which all scroll together. A cover has only the rating or where the game
+  stands under it; its name shows under the pointer. "Zerados" is one of the tabs, with a cover for
+  each time a game was finished, by year. There is no page for the log nor for statistics. The page of
+  a game has a button back to the shelf it was opened on. "Jogando" is a shelf, and never means the
+  game is open: in the library it is "Em andamento", and only a game that runs is "Aberto agora".
 - **Contas**: the games of each account, ready to add.
 
 The library and the diary are never mixed, and a game opens in the tab it was clicked in.
+
+The page of a game is one and the same in every tab (`game_page/layout.rs`), laid out as that of the
+library of Steam: the banner with the logo over it, "Jogar" or how to install it with what matters
+most beside it, and two columns, what is read on the left and the cards on the right, which become one
+in a narrow window. Scrolled past, the line of "Jogar" stays at the top. A game of the catalogue
+(`mod.rs`) and one only in an account (`account.rs`) each fill in a `Page`, and neither lays anything
+out by itself. "Novidades" is what the developer announced on Steam, opened in the browser; nothing of
+it is stored.
 
 Adding a game says where it goes (the PC, the diary or the wishes), and recording a finished game
 stays one click away from the diary and from the page of the game. Each has a dialog of its own that
@@ -153,15 +175,22 @@ shows takes its whole width.
 Images:
 
 - An account game has `image_url`, what its store shows it with, and `cover()`, its box art. The user
-  may replace its cover and banner in the library (`account_artwork`, which syncs never touch); they
-  go with it into the diary, where those of the `Game` count from then on.
+  may replace its cover, banner and logo in the library (`account_artwork`, which syncs never touch);
+  they go with it into the diary, where those of the `Game` count from then on.
+- The page of a game shows the banner and the logo the user chose, else those of the library of Steam,
+  else those of SteamGridDB, kept in `page_art` for 30 days. The art of IGDB and screenshots only
+  stand in for a banner found nowhere, and then the cover, blurred. Without a logo, the name of the
+  game is written.
+- "Ajustar logotipo" puts the logo at one of nine places of the banner, in the size the user wants
+  (`LogoPlace`). It is saved with the art of the game, and the usual place is kept as none.
 - The list of the library shows icons: those Steam gives (`icon_url`), else what SteamGridDB has for
   that very title, looked up once and kept in `icons`; else the cover.
-- The banners of Steam are only for `Loja` (`Shape::in_store`); every other page shows the cover.
+- In tiles, the banners of Steam are only for `Loja` (`Shape::in_store`); every other wall shows the
+  cover.
 
-A theme is a `Scheme` of the config and its `Palette`, chosen in **Configurações > Geral**; "Carbon
-Dark" is the default. Text over `theme::PRIMARY` is `theme::ON_PRIMARY`: a theme may have a white
-primary colour.
+A theme is a `Scheme` of the config and its `Palette`, chosen in **Configurações > Aparência**, where
+the name of the app in the title bar is also turned off; "Carbon Dark" is the default. Text over
+`theme::PRIMARY` is `theme::ON_PRIMARY`: a theme may have a white primary colour.
 
 ## Domain rules
 
@@ -210,11 +239,11 @@ primary colour.
 | ------------- | ------------------------------------------------------------ | ----------------------------------------- |
 | IGDB          | Metadata, covers, screenshots, time to beat                  | `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET`    |
 | VNDB          | Metadata, covers, screenshots, the user's list               | `VNDB_USER`, `VNDB_TOKEN` (private list)  |
-| Steam         | Store, prices, screenshots, reviews, games, family, wishlist, achievements, friends | `STEAM_API_KEY` and `STEAM_ID` for account data; profile, game details and friends list visibility apply |
+| Steam         | Store, prices, screenshots, reviews, banners and logos, news, games, family, wishlist, achievements, friends | `STEAM_API_KEY` and `STEAM_ID` for account data; profile, game details and friends list visibility apply |
 | PlayStation   | Games, trophies, wishlist, friends                           | `PSN_NPSSO` (unofficial API, ~60 days)    |
 | JAST Store    | Store (public), games bought there and their files           | `JAST_EMAIL`, `JAST_PASSWORD` (unofficial API) |
-| SteamGridDB   | Alternative covers and heroes, icons of shortcuts and of the library | `STEAMGRIDDB_API_KEY`             |
-| RAWG          | Alternative heroes: page art and screenshots (no covers or icons) | `RAWG_API_KEY`                       |
+| SteamGridDB   | Alternative covers, heroes and logos, icons of shortcuts and of the library | `STEAMGRIDDB_API_KEY`      |
+| RAWG          | Alternative heroes: page art and screenshots (no covers, logos or icons) | `RAWG_API_KEY`                |
 | HowLongToBeat | Time to beat when IGDB has none                              | None (private site API, renamed at times) |
 | DeepL         | Descriptions in Portuguese, on request                       | `DEEPL_API_KEY`                           |
 
@@ -249,14 +278,16 @@ Emulador, Pastas de ROM and Biblioteca.
   of the bar at the foot (adding a game and the friends) are ghosts. Buttons have two sizes: the kit's
   own in pages, cards and dialogs, and `.small()` only where room is short (the title bar, toasts,
   the bar at the foot, tiles and the window of friends). No `.xsmall()`.
+- A setting that is a file or a folder is a `PathField`: typed, pasted or looked for, the same everywhere.
+- A tooltip on anything but a button of the kit is `.hint()` (`hint::Hint`): GPUI's `.tooltip()`
+  opens at the pointer, not on the element.
 - What scrolls keeps `theme::SCROLL_GUTTER` free on its right, where its bar shows.
 - What waits for content is that content laid out in blocks, at the same sizes (`Display::waiting`,
   `section::waiting`): nothing may move when it arrives. Lines of text it replaces have a fixed
   height. What cannot know its height ahead, such as a description or a card that may not come,
   goes in `grow::grow`, which eases to the new height instead of jumping.
-- A page that lists the catalogue or an account goes through `tiles::page`, which builds only the
-  lines in sight and so needs lines of a known height. `tiles::render` builds every tile: only for a
-  few.
+- A page that lists the catalogue or an account goes through `tiles::wall`, which builds only the
+  lines in sight and so needs lines of a known height, the head of the wall too.
 - Every integration is tested against a mock server (`wiremock`), never the live API.
 
 ## Commits
@@ -309,7 +340,7 @@ Building needs the MSVC toolchain (Visual Studio Build Tools with the Windows SD
 ## Configuration and secrets
 
 - Everything is in `%LOCALAPPDATA%\Uroboros`, beside `images\` and `icons\`: `config.json` (theme,
-  how each game opens, emulators, folders of ROMs, folders of the downloads and of the DLC, friends window, closed shelves, profiles, whose picture is copied into
+  how each game opens, emulators, folders of ROMs, folders of the downloads and of the DLC, friends window, profiles, whose picture is copied into
   `profile\`); `sessions.json`, the sessions still running or not recorded; `downloads.json`, the
   queue of downloads; `uroboros.db`, the catalogue; and `backups\`, the copies made once a day and
   around a restore (`backup.rs`, the last 14), never of an empty catalogue.

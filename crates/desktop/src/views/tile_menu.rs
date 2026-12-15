@@ -2,7 +2,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{AddPlatformGame, GameStatus, Platform};
+use uroboros_shared::{AddPlatformGame, GameStatus, Platform, PlatformGame};
 
 use crate::{
     format,
@@ -22,6 +22,8 @@ pub struct TileMenu {
     playthrough: Option<i64>,
     /// The account game the tile shows, which the menu hides.
     account: Option<(Platform, String)>,
+    /// The same game in other accounts, to hide there too.
+    others: Vec<(Platform, String)>,
 }
 
 impl TileMenu {
@@ -39,10 +41,20 @@ impl TileMenu {
         }
     }
 
-    pub fn account(platform: Platform, external_id: String, game: Option<i64>) -> Self {
+    pub fn account(platform: Platform, external_id: String) -> Self {
+        Self {
+            account: Some((platform, external_id)),
+            ..Self::default()
+        }
+    }
+
+    /// A wished game and what it is on each wishlist.
+    pub fn wished(game: Option<i64>, copies: &[&PlatformGame]) -> Self {
+        let mut copies = (copies.iter()).map(|copy| (copy.platform, copy.external_id.clone()));
         Self {
             game,
-            account: Some((platform, external_id)),
+            account: copies.next(),
+            others: copies.collect(),
             ..Self::default()
         }
     }
@@ -72,14 +84,14 @@ impl TileMenu {
             .playthrough
             .and_then(|id| state.library.finished.iter().find(|entry| entry.id == id))
             .cloned();
-        let account = self.account.as_ref().and_then(|(platform, id)| {
-            state
-                .library
-                .platform_games
-                .iter()
+        let in_account = |(platform, id): &(Platform, String)| {
+            (state.library.platform_games.iter())
                 .find(|game| game.platform == *platform && game.external_id == *id)
                 .cloned()
-        });
+        };
+        let account = self.account.as_ref().and_then(in_account);
+        let others = self.others.iter().filter_map(in_account);
+        let hideable: Vec<_> = account.clone().into_iter().chain(others).collect();
 
         let mut menu = Menu::new().min_w(px(220.));
         // What the tile starts: the game, or the Steam app of an account that is not in the catalogue.
@@ -185,14 +197,16 @@ impl TileMenu {
             menu = manage::installed_items(menu, account, cx);
         }
 
-        if let Some(account) = account {
+        if !hideable.is_empty() {
+            menu = menu.separator();
+        }
+        hideable.into_iter().fold(menu, |menu, account| {
             let label = format!("Ocultar da conta {}", format::platform(account.platform));
-            menu = menu.separator().item(
+            menu.item(
                 MenuItem::new(label)
                     .icon(IconName::EyeOff)
                     .on_click(move |window, cx| set_hidden(&account, true, window, cx)),
-            );
-        }
-        menu
+            )
+        })
     }
 }

@@ -19,6 +19,8 @@ const PRIORITY: usize = 500;
 const MARGIN: Pixels = px(8.);
 /// Between a menu and the button that opened it.
 const GAP: Pixels = px(4.);
+const MIN_WIDTH: Pixels = px(180.);
+const MAX_WIDTH: Pixels = px(420.);
 /// Around the lines, inside the border.
 const PADDING: Pixels = px(4.);
 
@@ -26,7 +28,7 @@ type Action = Rc<dyn Fn(&mut Window, &mut App)>;
 type Content = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 type Build = Rc<dyn Fn(&mut Window, &mut App) -> Menu>;
 /// Where an element keeps its bounds as it is drawn.
-type Measured = Rc<Cell<Bounds<Pixels>>>;
+pub type Measured = Rc<Cell<Bounds<Pixels>>>;
 
 /// What a menu offers, in order.
 #[derive(Default)]
@@ -193,9 +195,14 @@ enum Place {
 }
 
 fn open(slot: &Entity<Slot>, place: Place, build: &Build, window: &mut Window, cx: &mut App) {
-    let menu = build(window, cx);
+    let mut menu = build(window, cx);
     if menu.is_empty() {
         return;
+    }
+    if let Place::Below(bounds, _) = place {
+        // Never narrower than what opened it, so that both sides line up below a wide button.
+        let width = menu.min_width.unwrap_or(MIN_WIDTH).max(bounds.size.width);
+        menu.min_width = Some(width.min(MAX_WIDTH));
     }
     let close: Action = {
         let slot = slot.downgrade();
@@ -244,6 +251,7 @@ fn popup(open: &Open, window: &Window, cx: &App) -> impl IntoElement + use<> {
                 .attach(bounds, corner)
                 .anchor(anchor)
                 .offset(point(px(0.), GAP))
+                .snap_to_window_with_margin(MARGIN)
         }
     };
     deferred(div().child(outside).child(placed.child(open.view.clone()))).with_priority(PRIORITY)
@@ -297,9 +305,9 @@ pub struct Dropdown {
 }
 
 impl Dropdown {
-    /// `trigger` is measured from inside, so that the menu opens against it and not against whatever
-    /// room its place in the layout gives it.
-    pub fn new<E: IntoElement + ParentElement>(
+    /// `trigger` is measured itself, so that the menu opens against it and not against whatever room
+    /// its place in the layout gives it.
+    pub fn new<E: IntoElement>(
         id: impl Into<ElementId>,
         trigger: impl FnOnce(bool) -> E + 'static,
         build: impl Fn(&mut Window, &mut App) -> Menu + 'static,
@@ -308,7 +316,11 @@ impl Dropdown {
             id: id.into(),
             anchor: Anchor::TopLeft,
             trigger: Box::new(move |is_open, bounds| {
-                trigger(is_open).child(measure(bounds)).into_any_element()
+                Measure {
+                    child: trigger(is_open).into_any_element(),
+                    bounds,
+                }
+                .into_any_element()
             }),
             build: Rc::new(build),
             style: StyleRefinement::default(),
@@ -346,11 +358,70 @@ impl RenderOnce for Dropdown {
     }
 }
 
-/// Keeps the bounds of the element it is put in, as they were last drawn.
-fn measure(bounds: Measured) -> impl IntoElement {
+/// Keeps the bounds of the element it is put in, as they were last drawn. Pinned to its corner: left
+/// where it falls, it starts after the padding of the element, and what opens against it is crooked.
+pub fn measure(bounds: Measured) -> impl IntoElement {
     canvas(move |drawn, _, _| bounds.set(drawn), |_, _, _, _| {})
         .absolute()
+        .top_0()
+        .left_0()
         .size_full()
+}
+
+/// Keeps the bounds of an element of the kit, whose children go in a box inside its padding. It takes
+/// no part in the layout: its place is the place of the element.
+struct Measure {
+    child: AnyElement,
+    bounds: Measured,
+}
+
+impl Element for Measure {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.bounds.set(bounds);
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
+    }
 }
 
 /// A menu on screen. A submenu is another, opened beside the line that has it.
@@ -646,14 +717,18 @@ impl Render for MenuView {
         let lines: Vec<AnyElement> = (self.menu.shown().into_iter())
             .map(|index| self.line(index, has_icons, window, cx))
             .collect();
+        // A long one scrolls instead of leaving the window.
+        let room = window.viewport_size().height - MARGIN * 2.;
         v_flex()
             .id("menu")
+            .max_h(room)
+            .overflow_y_scroll()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .occlude()
             .p(PADDING)
-            .min_w(self.menu.min_width.unwrap_or(px(180.)))
-            .max_w(px(420.))
+            .min_w(self.menu.min_width.unwrap_or(MIN_WIDTH))
+            .max_w(MAX_WIDTH)
             .text_step(theme::MENU)
             .bg(color(theme::RAISED))
             .border_1()

@@ -16,10 +16,11 @@ use gpui_kit::{
 };
 use uroboros_backend::{Backend, config::ProviderSettings};
 use uroboros_shared::{
-    AccountFriends, AccountList, AccountProfile, AchievementReport, AddPlatformGame, ArtworkKind,
-    ArtworkSource, FinishedEntry, FriendOwner, Game, GameStatus, HidePlatformGame,
-    IntegrationStatus, Library, Platform, PlatformGame, PlaySession, Showcase, Store, StorePrice,
-    StoreShelf, TranslationRequest, TrendingGame,
+    AccountArtwork, AccountFriends, AccountList, AccountProfile, AchievementReport,
+    AddPlatformGame, ArtworkKind, ArtworkSource, FinishedEntry, FriendOwner, Game, GameStatus,
+    HidePlatformGame, IntegrationStatus, Library, LogoPlace, NewsItem, PageArt, Platform,
+    PlatformGame, PlaySession, Showcase, Store, StorePrice, StoreShelf, TranslationRequest,
+    TrendingGame,
 };
 
 use crate::{
@@ -51,6 +52,8 @@ const RETURN_WAIT: Duration = Duration::from_secs(1);
 /// The shelves of a store are asked for again after this, when its page is opened. The backend
 /// keeps them for as long.
 const SHELVES_LIFETIME: Duration = Duration::from_secs(30 * 60);
+/// What a game announced is asked for again after this, when its page is opened.
+const NEWS_LIFETIME: Duration = Duration::from_secs(60 * 60);
 
 /// The parts of the settings, one on screen at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +61,8 @@ pub enum SettingsTab {
     /// The name and picture of the user, over the accounts.
     Profile,
     General,
+    /// The theme and what the title bar shows.
+    Appearance,
     Integrations,
     /// Where the downloads of JAST Store go.
     Downloads,
@@ -158,7 +163,14 @@ pub struct AppState {
     pub profiles: Vec<AccountProfile>,
     pub friends: Friends,
     /// Achievements of the games opened since the app started.
-    pub achievements: HashMap<i64, Achievements>,
+    pub achievements: HashMap<Subject, Achievements>,
+    /// The logos and banners looked up for the pages opened since the app started, by what they are
+    /// looked up by: the title and the Steam app.
+    pub page_art: HashMap<(String, Option<i64>), Loaded<PageArt>>,
+    /// What the developer of each Steam game announced, and when it was asked for.
+    pub news: HashMap<i64, (Instant, Loaded<Vec<NewsItem>>)>,
+    /// The logo the user is placing on the page open now, and where it is so far.
+    pub placing_logo: Option<(Subject, LogoPlace)>,
     /// Presentations of the games opened since the app started.
     pub presentations: HashMap<Subject, Presentation>,
     /// Descriptions put into Portuguese, by their original text.
@@ -225,6 +237,9 @@ impl AppState {
             profiles: Vec::new(),
             friends: Friends::Pending,
             achievements: HashMap::new(),
+            page_art: HashMap::new(),
+            news: HashMap::new(),
+            placing_logo: None,
             presentations: HashMap::new(),
             translations: HashMap::new(),
             owners: HashMap::new(),
@@ -273,6 +288,9 @@ impl AppState {
             profiles: Vec::new(),
             friends: Friends::Pending,
             achievements: HashMap::new(),
+            page_art: HashMap::new(),
+            news: HashMap::new(),
+            placing_logo: None,
             presentations: HashMap::new(),
             translations: HashMap::new(),
             owners: HashMap::new(),
@@ -325,6 +343,20 @@ impl AppState {
         });
     }
 
+    /// Opens the page of a catalogue game, in the diary or among the wishes.
+    pub fn open_game(id: i64, cx: &mut App) {
+        let page = owned::page_of(id, Self::get(cx));
+        Self::navigate(page, cx);
+    }
+
+    /// From a game to the wall of covers of `tab` it was opened on, as the user left it.
+    pub fn back_to_wall(tab: Tab, cx: &mut App) {
+        match Self::get(cx).history.wall(tab) {
+            (_, true) => Self::back(cx),
+            (route, false) => Self::navigate(route, cx),
+        }
+    }
+
     pub fn forward(cx: &mut App) {
         Self::global(cx).update(cx, |state, cx| {
             if let Some(route) = state.history.forward(state.route) {
@@ -336,10 +368,14 @@ impl AppState {
     /// Leaves the page of a game being removed, for good.
     pub fn leave_game(id: i64, cx: &mut App) {
         Self::global(cx).update(cx, |state, cx| {
-            for page in [Route::Game(id), Route::Owned(Owned::Game(id))] {
+            for page in [
+                Route::Game(id),
+                Route::Wished(id),
+                Route::Owned(Owned::Game(id)),
+            ] {
                 state.history.forget(page, state.route);
                 if state.route == page {
-                    let fallback = page.tab().map_or(Route::Activity, Tab::start);
+                    let fallback = page.tab().map_or(Route::Catalogue, Tab::start);
                     let previous = state.history.back(page).unwrap_or(fallback);
                     state.history.forget(page, previous);
                     state.show(previous, cx);
@@ -355,6 +391,8 @@ impl AppState {
         };
         if self.route != route {
             self.route = route;
+            // What was not saved of it stays behind.
+            self.placing_logo = None;
             cx.notify();
         }
         if let Route::Shop(store) = route {
@@ -368,18 +406,22 @@ impl AppState {
             let app = (game.platform == Platform::Steam)
                 .then(|| game.external_id.parse().ok())
                 .flatten();
+            let title = game.name.clone();
+            self.load_achievements(subject.clone(), false, cx);
             self.load_presentation(subject, cx);
+            self.load_page_art(title, app, cx);
             if let Some(app_id) = app {
                 self.load_owners(app_id, cx);
+                self.load_news(app_id, cx);
             }
         }
     }
 
-    /// The catalogue game whose page a route shows: in the diary, or in the library once the game
-    /// of an account joined the catalogue.
+    /// The catalogue game whose page a route shows: in the diary, among the wishes, or in the
+    /// library once the game of an account joined the catalogue.
     fn page_game(&self, route: Route) -> Option<i64> {
         match route {
-            Route::Game(id) => Some(id),
+            Route::Game(id) | Route::Wished(id) => Some(id),
             Route::Owned(owned) => match owned::resolve(owned, self)? {
                 Resolved::Game(id) => Some(id),
                 Resolved::Account(_) => None,
@@ -391,11 +433,138 @@ impl AppState {
     /// What the page of a game shows besides the catalogue. Each is read once.
     fn load_game_page(&mut self, id: i64, cx: &mut Context<Self>) {
         self.look_up_time_to_beat(id, false, cx);
-        self.load_achievements(id, false, cx);
+        self.load_achievements(Subject::Game(id), false, cx);
         self.load_presentation(Subject::Game(id), cx);
-        if let Some(app_id) = self.steam_app_of(id) {
-            self.load_owners(app_id, cx);
+        let app = self.steam_app_of(id);
+        if let Some(title) = self.game(id).map(|game| game.data.title.clone()) {
+            self.load_page_art(title, app, cx);
         }
+        if let Some(app_id) = app {
+            self.load_owners(app_id, cx);
+            self.load_news(app_id, cx);
+        }
+    }
+
+    /// Looks for the logo and the banner of a game. Once per run, unless it failed.
+    fn load_page_art(&mut self, title: String, app: Option<i64>, cx: &mut Context<Self>) {
+        let key = (title, app);
+        if let Some(Loaded::Pending | Loaded::Ready(_)) = self.page_art.get(&key) {
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        self.page_art.insert(key.clone(), Loaded::Pending);
+        cx.notify();
+        let title = key.0.clone();
+        let request = api.spawn(move |api| api.page_art(title, app));
+        cx.spawn(async move |this, cx| {
+            let result = flatten(request.await);
+            this.update(cx, |this, cx| {
+                let entry = match result {
+                    Ok(art) => Loaded::Ready(art),
+                    Err(error) => Loaded::Failed(error.to_string().into()),
+                };
+                this.page_art.insert(key, entry);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Reads what the developer of a Steam game announced, unless it was read a moment ago.
+    fn load_news(&mut self, app_id: i64, cx: &mut Context<Self>) {
+        let is_fresh = |(since, news): &(Instant, Loaded<_>)| match news {
+            Loaded::Pending => true,
+            Loaded::Ready(_) => since.elapsed() < NEWS_LIFETIME,
+            Loaded::Failed(_) => false,
+        };
+        if self.news.get(&app_id).is_some_and(is_fresh) {
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        // What was shown stays until the new answer arrives.
+        let shown = match self.news.remove(&app_id) {
+            Some((_, news @ Loaded::Ready(_))) => news,
+            _ => Loaded::Pending,
+        };
+        self.news.insert(app_id, (Instant::now(), shown));
+        cx.notify();
+        let request = api.spawn(move |api| api.steam_news(app_id));
+        cx.spawn(async move |this, cx| {
+            let result = flatten(request.await);
+            this.update(cx, |this, cx| {
+                let news = match result {
+                    Ok(news) => Loaded::Ready(news),
+                    Err(_) if matches!(this.news.get(&app_id), Some((_, Loaded::Ready(_)))) => {
+                        return;
+                    }
+                    Err(error) => Loaded::Failed(error.to_string().into()),
+                };
+                this.news.insert(app_id, (Instant::now(), news));
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The game whose page is open.
+    pub fn page_subject(&self) -> Option<Subject> {
+        if let Some(id) = self.page_game(self.route) {
+            return Some(Subject::Game(id));
+        }
+        let Route::Owned(owned) = self.route else {
+            return None;
+        };
+        match owned::resolve(owned, self)? {
+            Resolved::Account(game) => {
+                Some(Subject::Account(game.platform, game.external_id.clone()))
+            }
+            Resolved::Game(id) => Some(Subject::Game(id)),
+        }
+    }
+
+    /// The logo on the page open now: the one the user chose, or the one found for the game.
+    pub fn page_logo(&self) -> Option<String> {
+        let (title, app, chosen) = match self.page_subject()? {
+            Subject::Game(id) => {
+                let data = &self.game(id)?.data;
+                (&data.title, self.steam_app_of(id), &data.logo_url)
+            }
+            Subject::Account(platform, external_id) => {
+                let game = (self.library.platform_games.iter())
+                    .find(|game| game.platform == platform && game.external_id == external_id)?;
+                let app = (platform == Platform::Steam)
+                    .then(|| external_id.parse().ok())
+                    .flatten();
+                (&game.name, app, &game.artwork.logo_url)
+            }
+            Subject::Store(..) => return None,
+        };
+        (chosen.clone()).or_else(|| self.art_found(title, app).logo_url)
+    }
+
+    /// What was found for a game the user chose nothing for, as far as it has been looked for.
+    pub fn art_found(&self, title: &str, app: Option<i64>) -> PageArt {
+        match self.page_art.get(&(title.to_owned(), app)) {
+            Some(Loaded::Ready(art)) => art.clone(),
+            _ => PageArt::default(),
+        }
+    }
+
+    /// Lets the user place the logo on the page open now.
+    pub fn place_logo(place: LogoPlace, cx: &mut App) {
+        Self::global(cx).update(cx, |state, cx| {
+            state.placing_logo = state.page_subject().map(|subject| (subject, place));
+            cx.notify();
+        });
+    }
+
+    pub fn stop_placing_logo(cx: &mut App) {
+        Self::global(cx).update(cx, |state, cx| {
+            state.placing_logo = None;
+            cx.notify();
+        });
     }
 
     /// Reads what the Steam friends played lately. Asked at every reload, for what the user owns
@@ -510,14 +679,23 @@ impl AppState {
         Self::navigate(Route::Settings, cx);
     }
 
-    /// Reads the achievements of a game from its linked accounts. Once per run unless `again`,
+    /// Reads the achievements of a game from its accounts. Once per run unless `again`,
     /// and only for a game linked to an account that has them.
-    pub fn load_achievements(&mut self, id: i64, again: bool, cx: &mut Context<Self>) {
-        let has_source = self.platform_games_of(id).any(|game| {
-            game.list != AccountList::Wishlist
-                && matches!(game.platform, Platform::Steam | Platform::Playstation)
-        });
-        let known = self.achievements.get(&id);
+    pub fn load_achievements(&mut self, subject: Subject, again: bool, cx: &mut Context<Self>) {
+        // An account no longer connected would only answer that it is not.
+        let is_read = |platform| match platform {
+            Platform::Steam => self.integrations.steam,
+            Platform::Playstation => self.integrations.playstation,
+            Platform::Vndb | Platform::Jast => false,
+        };
+        let has_source = match &subject {
+            Subject::Game(id) => self
+                .platform_games_of(*id)
+                .any(|game| game.list != AccountList::Wishlist && is_read(game.platform)),
+            Subject::Account(platform, _) => is_read(*platform),
+            Subject::Store(..) => false,
+        };
+        let known = self.achievements.get(&subject);
         if !has_source
             || matches!(known, Some(Achievements::Pending))
             || (!again && known.is_some())
@@ -525,9 +703,11 @@ impl AppState {
             return;
         }
         let Some(api) = self.api.clone() else { return };
-        self.achievements.insert(id, Achievements::Pending);
+        self.achievements
+            .insert(subject.clone(), Achievements::Pending);
         cx.notify();
-        let request = api.spawn(move |api| async move { api.achievements(id).await });
+        let asked = subject.clone();
+        let request = api.spawn(move |api| api.achievements(asked));
         cx.spawn(async move |this, cx| {
             let result = flatten(request.await);
             this.update(cx, |this, cx| {
@@ -535,7 +715,7 @@ impl AppState {
                     Ok(report) => Achievements::Ready(report),
                     Err(error) => Achievements::Failed(error.to_string().into()),
                 };
-                this.achievements.insert(id, entry);
+                this.achievements.insert(subject, entry);
                 cx.notify();
             })
             .ok();
@@ -782,8 +962,12 @@ impl AppState {
             let outcome = library.as_ref().map(|_| ()).map_err(ApiError::clone);
             this.update(cx, |this, cx| {
                 // First: what is read next depends on which accounts are connected.
-                if let Ok(integrations) = integrations {
+                if let Ok(integrations) = integrations
+                    && this.integrations != integrations
+                {
                     this.integrations = integrations;
+                    // A source connected now may have the logo none of the others had.
+                    this.page_art.clear();
                 }
                 match library {
                     Ok(library) => {
@@ -1263,10 +1447,6 @@ impl AppState {
         self.index.game(&self.library, id)
     }
 
-    pub fn games_by_id(&self) -> HashMap<i64, &Game> {
-        self.library.games.iter().map(|g| (g.id, g)).collect()
-    }
-
     pub fn finished_of(&self, game_id: i64) -> impl Iterator<Item = &FinishedEntry> {
         self.index.finished_of(&self.library, game_id)
     }
@@ -1470,6 +1650,57 @@ pub fn change<T, F>(
             AppState::global(cx).update(cx, |state, cx| state.apply(changed.into_edits(), cx));
         }
     });
+}
+
+/// Keeps where the user put the logo of a game. The page shows it as it was being placed until it
+/// is saved, so that it does not jump back for a moment.
+pub fn save_logo_place(subject: Subject, place: LogoPlace, window: &mut Window, cx: &mut App) {
+    // The usual place is no choice.
+    let place = (place != LogoPlace::default()).then_some(place);
+    let state = AppState::get(cx);
+    let finish = |result: ApiResult<Edit>, window: &mut Window, cx: &mut App| {
+        if let Ok(edit) = result {
+            toast::success("Logotipo ajustado", window, cx);
+            AppState::global(cx).update(cx, |state, cx| {
+                state.placing_logo = None;
+                state.apply(vec![edit], cx);
+            });
+        }
+    };
+    match subject {
+        Subject::Game(id) => {
+            let Some(mut input) = state.game(id).map(|game| game.data.clone()) else {
+                return;
+            };
+            input.logo_place = place;
+            submit(
+                window,
+                cx,
+                move |api| async move { api.update_game(id, input).await.map(Edit::Game) },
+                finish,
+            );
+        }
+        Subject::Account(platform, external_id) => {
+            let game = (state.library.platform_games.iter())
+                .find(|game| game.platform == platform && game.external_id == external_id);
+            let Some(mut artwork) = game.map(|game| game.artwork.clone()) else {
+                return;
+            };
+            artwork.logo_place = place;
+            let request = AccountArtwork {
+                platform,
+                external_id,
+                artwork,
+            };
+            submit(
+                window,
+                cx,
+                move |api| async move { (api.set_account_artwork(request).await).map(Edit::Account) },
+                finish,
+            );
+        }
+        Subject::Store(..) => {}
+    }
 }
 
 /// Adds an account game to the catalogue, as a new game linked to it.

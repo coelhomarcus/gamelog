@@ -18,7 +18,6 @@ use uroboros_shared::{AccountList, AddPlatformGame, GameStatus, Platform, Platfo
 use crate::{
     config::Layout,
     format,
-    nav::Route,
     state::{AppState, SettingsTab, add_to_catalogue, set_hidden, sync_account},
     theme::{self, TypeScale as _, color},
     views::{
@@ -286,6 +285,7 @@ impl Render for PlatformView {
             )
             .child(
                 Button::new("open-settings")
+                    .soft()
                     .label("Abrir configurações")
                     .on_click(|_, _, cx| AppState::open_settings(SettingsTab::Integrations, cx)),
             )
@@ -387,12 +387,12 @@ fn expired_notice() -> impl IntoElement {
             h_flex()
                 .gap_2()
                 .child(
-                    Button::new("open-playstation")
+                    Button::new("open-playstation").soft()
                         .label("Abrir playstation.com")
                         .on_click(|_, _, cx| cx.open_url("https://www.playstation.com")),
                 )
                 .child(
-                    Button::new("open-npsso")
+                    Button::new("open-npsso").soft()
                         .label("Página do npsso")
                         .on_click(|_, _, cx| cx.open_url(NPSSO_PAGE)),
                 ),
@@ -535,7 +535,7 @@ fn keep_click(_: &ClickEvent, _: &mut Window, cx: &mut App) {
 fn opens(game: &PlatformGame) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     let game = game.clone();
     move |_, window, cx| match game.game_id {
-        Some(id) => AppState::navigate(Route::Game(id), cx),
+        Some(id) => AppState::open_game(id, cx),
         None => wish_dialog::open(game.clone(), window, cx),
     }
 }
@@ -594,7 +594,7 @@ fn row_actions(index: usize, row: &Row, on_card: bool, cx: &App) -> Vec<Button> 
         .tooltip("Ocultar desta conta")
         .on_click(move |_, window, cx| set_hidden(&game, true, window, cx));
     let hide = if on_card {
-        icon_only(hide.small(), IconName::EyeOff, ICON_BUTTON)
+        icon_only(hide.secondary().small(), IconName::EyeOff, ICON_BUTTON)
     } else {
         hide.secondary().icon(IconName::EyeOff)
     };
@@ -615,6 +615,7 @@ fn row_actions(index: usize, row: &Row, on_card: bool, cx: &App) -> Vec<Button> 
 fn store_actions(index: usize, row: &Row, offer: Offer, on_card: bool) -> Vec<Button> {
     let store = row.game.clone();
     let main = Button::new(("download", index))
+        .soft()
         .icon(offer.icon())
         .label(offer.label())
         .on_click(move |_, window, cx| offer.act(&store, window, cx));
@@ -626,13 +627,13 @@ fn store_actions(index: usize, row: &Row, offer: Offer, on_card: bool) -> Vec<Bu
     };
     let button = Button::new(("catalogue", index)).tooltip(tooltip);
     let button = if on_card {
-        icon_only(button.small(), icon, ICON_BUTTON)
+        icon_only(button.secondary().small(), icon, ICON_BUTTON)
     } else {
         button.secondary().icon(icon)
     };
     let same_title = row.same_title;
     let catalogue = button.on_click(move |_, window, cx| match link.game_id {
-        Some(id) => AppState::navigate(Route::Game(id), cx),
+        Some(id) => AppState::open_game(id, cx),
         None if same_title => LinkDialog::open(link.clone(), window, cx),
         None => {
             let request = AddPlatformGame {
@@ -656,7 +657,7 @@ fn store_actions(index: usize, row: &Row, offer: Offer, on_card: bool) -> Vec<Bu
 fn catalogue_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
     let secondary = |button: Button, icon: IconName, label: &'static str| {
         if on_card {
-            icon_only(button.small(), icon, ICON_BUTTON).tooltip(label)
+            icon_only(button.secondary().small(), icon, ICON_BUTTON).tooltip(label)
         } else {
             button.soft().label(label)
         }
@@ -677,7 +678,7 @@ fn catalogue_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
     let link_icon = |tooltip: &'static str| {
         let button = Button::new(("link", index)).tooltip(tooltip);
         open_link(if on_card {
-            icon_only(button.small(), IconName::Link, ICON_BUTTON)
+            icon_only(button.secondary().small(), IconName::Link, ICON_BUTTON)
         } else {
             button.secondary().icon(IconName::Link)
         })
@@ -685,13 +686,17 @@ fn catalogue_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
 
     let finished_there = row.game.list == AccountList::Finished;
     if let Some(id) = row.game.game_id {
-        let open = Button::new(("open", index))
-            .on_click(move |_, _, cx| AppState::navigate(Route::Game(id), cx));
+        let open =
+            Button::new(("open", index)).on_click(move |_, _, cx| AppState::open_game(id, cx));
         const LABEL: &str = "Ver no catálogo";
         // Finished there, and the user has not said which playthrough that was.
         if finished_there && row.game.finished_id.is_none() {
             let main = if row.finished_here {
-                open_link(Button::new(("which", index)).label("Qual registro é?"))
+                open_link(
+                    Button::new(("which", index))
+                        .soft()
+                        .label("Qual registro é?"),
+                )
             } else {
                 add_finished(index, &row.game)
             };
@@ -700,7 +705,9 @@ fn catalogue_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
         return arrange(open.soft().label(LABEL), vec![link_icon("Mudar vínculo")]);
     }
     if row.same_title {
-        let main = Button::new(("same-title", index)).label("Vincular ao catálogo");
+        let main = Button::new(("same-title", index))
+            .soft()
+            .label("Vincular ao catálogo");
         return arrange(open_link(main), vec![]);
     }
     let add = |id: &'static str, status| {
@@ -714,7 +721,7 @@ fn catalogue_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
             add_to_catalogue(request.clone(), window, cx);
         })
     };
-    let with_status = |status, label: &'static str| add("add-to", Some(status)).label(label);
+    let with_status = |status, label: &'static str| add("add-to", Some(status)).soft().label(label);
     let main = match row.game.list {
         AccountList::Finished => add_finished(index, &row.game),
         AccountList::Wishlist => with_status(GameStatus::Wishlist, "Guardar no catálogo"),
@@ -736,6 +743,7 @@ fn catalogue_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
 fn add_finished(index: usize, game: &PlatformGame) -> Button {
     let source = game.clone();
     Button::new(("finish", index))
+        .soft()
         .label("Zerei")
         .tooltip("Registrar como zerado")
         .on_click(move |_, window, cx| FinishedForm::open_from_account(&source, window, cx))

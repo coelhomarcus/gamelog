@@ -9,13 +9,15 @@ use anyhow::{Context as _, Result, bail};
 use chrono::Local;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Icon, WindowExt as _,
+    Disableable as _, Icon, IndexPath, WindowExt as _,
     button::{Button, ButtonVariant, ButtonVariants as _},
     dialog::DialogButtonProps,
     h_flex,
     input::{Input, InputEvent, InputState},
     link::Link,
     scroll::ScrollableElement as _,
+    searchable_list::{SearchableListItem, SearchableVec},
+    select::{Select, SelectEvent, SelectState},
     switch::Switch,
     v_flex,
 };
@@ -33,8 +35,12 @@ use crate::{
     theme::{self, TypeScale as _, color},
     toast, update,
     views::{
-        emulators::Emulators, game_form::text_input, platforms::NPSSO_PAGE,
-        profile_settings::ProfileSettings, tiles::PAGE_PADDING,
+        emulators::Emulators,
+        game_form::text_input,
+        path_field::{self, PathField},
+        platforms::NPSSO_PAGE,
+        profile_settings::ProfileSettings,
+        tiles::PAGE_PADDING,
     },
     widgets::{
         Soft as _, block_title, dialog_title, page_header, panel, placeholder, platform_logo,
@@ -56,6 +62,8 @@ pub struct SettingsView {
     /// Finds account games to hide.
     hide_search: Entity<InputState>,
     _hide_search_changed: Subscription,
+    themes: Entity<ThemeSelect>,
+    _theme_chosen: Subscription,
     emulators: Entity<Emulators>,
     profile: Entity<ProfileSettings>,
 }
@@ -292,6 +300,7 @@ fn status_of(name: &str, status: &IntegrationStatus) -> (bool, bool) {
 impl SettingsView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let hide_search = text_input("", "Buscar um jogo das contas para ocultar", window, cx);
+        let themes = theme_select(window, cx);
         let providers = INTEGRATIONS
             .iter()
             .flat_map(|integration| integration.fields)
@@ -335,6 +344,15 @@ impl SettingsView {
                 }
             }),
             hide_search,
+            _theme_chosen: cx.subscribe_in(&themes, window, |_, _, event, window, cx| {
+                let SelectEvent::Confirm(Some(scheme)) = event else {
+                    return;
+                };
+                let scheme = *scheme;
+                configure(window, cx, |config| config.theme = scheme);
+                theme::apply(scheme, cx);
+            }),
+            themes,
             emulators: cx.new(|cx| Emulators::new(window, cx)),
             profile: cx.new(|cx| ProfileSettings::new(window, cx)),
         }
@@ -504,37 +522,6 @@ impl SettingsView {
     }
 
     /// Where the keys are kept, and that none of them is needed.
-    fn integrations_intro(&self) -> impl IntoElement + use<> {
-        panel().flex_none().child(
-            h_flex()
-                .gap_3()
-                .items_start()
-                .child(
-                    Icon::new(IconName::KeyRound)
-                        .size_5()
-                        .flex_none()
-                        .text_color(color(theme::ACCENT)),
-                )
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_1()
-                        .child(block_title("Tudo opcional, e só neste computador"))
-                        .child(
-                            div()
-                                .text_step(theme::CAPTION)
-                                .text_color(color(theme::MUTED))
-                                .child(
-                                    "O Uroboros funciona sem nenhuma integração: cada uma acrescenta o \
-                                     que diz. As chaves e contas ficam no Gerenciador de Credenciais \
-                                     do Windows e nunca entram nos backups.",
-                                ),
-                        ),
-                ),
-        )
-    }
-
     /// The integrations of `group`, under a title that says what they bring.
     fn integration_group(&self, group: Group, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let (title, about) = match group {
@@ -550,7 +537,7 @@ impl SettingsView {
             .child(section_title(title))
             .child(
                 div()
-                    .text_step(theme::CAPTION)
+                    .text_step(theme::BODY)
                     .text_color(color(theme::MUTED))
                     .child(about),
             )
@@ -568,8 +555,9 @@ impl SettingsView {
     fn integration(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let item = &INTEGRATIONS[index];
         let (active, expired) = status_of(item.name, &AppState::get(cx).integrations);
-        let badge = match item.is_recommended {
-            true => div()
+        // All are optional, so only the one to start with is marked.
+        let badge = item.is_recommended.then(|| {
+            div()
                 .flex_none()
                 .px_1p5()
                 .py_0p5()
@@ -577,9 +565,8 @@ impl SettingsView {
                 .bg(color(theme::PRIMARY).opacity(0.15))
                 .text_step(theme::LABEL)
                 .text_color(color(theme::PRIMARY))
-                .child("Recomendada"),
-            false => tag("Opcional"),
-        };
+                .child("Recomendada")
+        });
         let header = h_flex()
             .gap_3()
             .child(item.logo.tile(px(40.)))
@@ -588,10 +575,15 @@ impl SettingsView {
                     .flex_1()
                     .min_w_0()
                     .gap_0p5()
-                    .child(h_flex().gap_2().child(block_title(item.name)).child(badge))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(block_title(item.name))
+                            .children(badge),
+                    )
                     .child(
                         div()
-                            .text_step(theme::CAPTION)
+                            .text_step(theme::BODY)
                             .text_color(color(theme::MUTED))
                             .child(item.purpose),
                     ),
@@ -601,7 +593,7 @@ impl SettingsView {
             h_flex()
                 .gap_2()
                 .items_start()
-                .text_step(theme::CAPTION)
+                .text_step(theme::BODY)
                 .child(
                     Icon::new(IconName::Info)
                         .size_4()
@@ -638,7 +630,7 @@ impl SettingsView {
                             .gap_2()
                             .child(
                                 div()
-                                    .text_step(theme::CAPTION)
+                                    .text_step(theme::BODY)
                                     .text_color(color(theme::TEXT))
                                     .child(provider_field.label),
                             )
@@ -701,6 +693,7 @@ impl SettingsView {
                     progress.done, progress.total, progress.matched
                 ),
                 Button::new("stop-matching")
+                    .soft()
                     .label("Parar")
                     .on_click(|_, _, cx| {
                         AppState::global(cx).update(cx, |state, cx| state.stop_matching(cx));
@@ -713,6 +706,7 @@ impl SettingsView {
                     format::count(without_cover, "jogo", "jogos")
                 ),
                 Button::new("match-covers")
+                    .soft()
                     .label("Buscar capas")
                     .disabled(!ready || without_cover == 0)
                     .on_click(|_, _, cx| {
@@ -758,38 +752,22 @@ impl SettingsView {
             None::<String>
         });
         let size = match size.read(cx) {
-            Some(label) => div()
-                .text_step(theme::CAPTION)
-                .text_color(color(theme::MUTED))
-                .child(label.clone())
-                .into_any_element(),
+            Some(label) => div().child(label.clone()).into_any_element(),
             None => h_flex()
-                .h(theme::CAPTION.line)
-                .child(placeholder().w(px(115.)).h(px(11.)))
+                .h(theme::LEAD.line)
+                .child(placeholder().w(px(115.)).h(px(12.)))
                 .into_any_element(),
         };
-        section("Cache de imagens").child(
-            h_flex()
-                .justify_between()
-                .gap_6()
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(size)
-                        .child("As imagens serão baixadas de novo quando aparecerem na tela."),
-                )
-                .child(
-                    Button::new("clear-image-cache")
-                        .soft()
-                        .label("Limpar cache de imagens")
-                        .disabled(self.clearing_cache)
-                        .loading(self.clearing_cache)
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.clear_image_cache(window, cx)),
-                        ),
-                ),
-        )
+        section("Cache de imagens").child(setting_row(
+            size,
+            "As imagens são baixadas de novo quando aparecem na tela.",
+            Button::new("clear-image-cache")
+                .soft()
+                .label("Limpar")
+                .disabled(self.clearing_cache)
+                .loading(self.clearing_cache)
+                .on_click(cx.listener(|this, _, window, cx| this.clear_image_cache(window, cx))),
+        ))
     }
 
     fn clear_image_cache(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -832,7 +810,7 @@ impl SettingsView {
             .child(setting_row(
                 "Salvar uma cópia",
                 "Copia para um arquivo tudo o que o catálogo guarda: jogos, zerados, jogos das contas, vínculos, ocultos e sessões. As chaves das integrações ficam de fora.",
-                Button::new("backup")
+                Button::new("backup").soft()
                     .icon(IconName::ArrowDown)
                     .label("Salvar backup")
                     .loading(self.backing_up)
@@ -842,7 +820,7 @@ impl SettingsView {
             .child(setting_row(
                 "Restaurar uma cópia",
                 "Troca todo o catálogo pelo de um arquivo de backup, inclusive um salvo do servidor antigo. Pede confirmação antes.",
-                Button::new("restore")
+                Button::new("restore").soft()
                     .label("Escolher arquivo")
                     .loading(self.restoring)
                     // A cover search would keep writing to games the restore replaced.
@@ -892,6 +870,7 @@ impl SettingsView {
                 .child(platform_logo((id.0, id.1 + 50_000), game.platform, px(16.)))
                 .child(
                     Button::new(id)
+                        .soft()
                         .icon(if hide {
                             IconName::EyeOff
                         } else {
@@ -921,7 +900,7 @@ impl SettingsView {
             .when(searching && !has_matches, |this| {
                 this.child(
                     div()
-                        .text_step(theme::CAPTION)
+                        .text_step(theme::BODY)
                         .text_color(color(theme::MUTED))
                         .child("Nenhum jogo visível das contas tem esse nome."),
                 )
@@ -983,6 +962,7 @@ impl Render for SettingsView {
         let (title, subtitle) = match tab {
             SettingsTab::Profile => ("Perfil", "Seu nome, sua foto e as contas conectadas"),
             SettingsTab::General => ("Geral", "Como o aplicativo se comporta"),
+            SettingsTab::Appearance => ("Aparência", "As cores e o que a janela mostra"),
             SettingsTab::Downloads => {
                 ("Downloads", "Para onde vão os jogos baixados da JAST Store")
             }
@@ -991,23 +971,27 @@ impl Render for SettingsView {
             SettingsTab::Hidden => ("Jogos ocultos", "O que você não quer ver nas contas"),
             SettingsTab::Backup => ("Backup", "Uma cópia de tudo, e como voltar a ela"),
         };
+        // The page of an emulator has a header of its own, in the same place.
+        let header = (tab == SettingsTab::Emulators)
+            .then(|| self.emulators.update(cx, |page, cx| page.header(cx)))
+            .flatten()
+            .unwrap_or_else(|| page_header(title, subtitle));
         let parts: Vec<AnyElement> = match tab {
             SettingsTab::Profile => vec![self.profile.clone().into_any_element()],
             SettingsTab::General => vec![
-                appearance(cx).into_any_element(),
                 self.application(cx).into_any_element(),
                 updates(cx).into_any_element(),
                 self.covers(cx).into_any_element(),
                 self.image_cache(window, cx).into_any_element(),
             ],
+            SettingsTab::Appearance => {
+                vec![appearance(&self.themes, cx).into_any_element()]
+            }
             SettingsTab::Downloads => vec![download_settings(cx).into_any_element()],
             SettingsTab::Emulators => vec![self.emulators.clone().into_any_element()],
-            SettingsTab::Integrations => {
-                std::iter::once(self.integrations_intro().into_any_element())
-                    .chain(self.integration_group(Group::Accounts, cx))
-                    .chain(self.integration_group(Group::Metadata, cx))
-                    .collect()
-            }
+            SettingsTab::Integrations => (self.integration_group(Group::Accounts, cx).into_iter())
+                .chain(self.integration_group(Group::Metadata, cx))
+                .collect(),
             SettingsTab::Hidden => vec![self.hidden_games(cx).into_any_element()],
             SettingsTab::Backup => vec![
                 self.backup(cx).into_any_element(),
@@ -1016,18 +1000,17 @@ impl Render for SettingsView {
         };
         v_flex()
             .size_full()
-            .pt_6()
-            .gap_5()
-            .child(centered(v_flex().child(page_header(title, subtitle))))
-            .child(
+            .overflow_y_scrollbar()
+            // Each tab starts at its top, wherever the last one was left.
+            .id(("settings", tab as usize))
+            .child(centered(
                 v_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scrollbar()
-                    // Each tab starts at its top, wherever the last one was left.
-                    .id(("settings", tab as usize))
-                    .child(centered(v_flex().gap_4().pb_8().children(parts))),
-            )
+                    .pt_6()
+                    .pb_8()
+                    .gap_5()
+                    .child(header)
+                    .child(v_flex().gap_4().children(parts)),
+            ))
     }
 }
 
@@ -1043,81 +1026,105 @@ fn configure(window: &mut Window, cx: &mut App, change: impl FnOnce(&mut config:
     }
 }
 
-/// The theme, chosen by how it looks.
-fn appearance(cx: &App) -> impl IntoElement + use<> {
-    let current = AppState::get(cx).config.theme;
-    let themes = Scheme::ALL.map(|scheme| {
-        let selected = scheme == current;
-        let [page, panel, accent] = theme::swatch(scheme);
+/// A theme as the list of them shows it: its colours beside its name.
+#[derive(Clone)]
+struct ThemeChoice(Scheme);
+
+impl ThemeChoice {
+    fn label(&self) -> Div {
+        let [page, panel, accent] = theme::swatch(self.0);
         h_flex()
-            .id(format::scheme(scheme))
-            .gap_3()
-            .p_2()
-            .pr_4()
-            .rounded(theme::RADIUS)
-            .border_1()
-            .border_color(color(if selected {
-                theme::PRIMARY
-            } else {
-                theme::BORDER
-            }))
-            .cursor_pointer()
-            .hover(|this| this.bg(color(theme::RAISED)))
-            .on_click(move |_, window, cx| {
-                configure(window, cx, |config| config.theme = scheme);
-                theme::apply(scheme, cx);
-            })
+            .gap_2p5()
             .child(
                 h_flex()
-                    .size_10()
+                    .flex_none()
+                    .size(px(18.))
                     .justify_center()
-                    .rounded(theme::RADIUS_SM)
+                    .rounded(theme::RADIUS_XS)
                     .border_1()
                     .border_color(panel)
                     .bg(page)
-                    .child(div().size_4().rounded_full().bg(accent)),
+                    .child(div().size(px(8.)).rounded_full().bg(accent)),
             )
-            .child(format::scheme(scheme))
-    });
-    section("Aparência").child(setting_row(
-        "Tema",
-        "As cores do aplicativo.",
-        h_flex().gap_2().children(themes),
-    ))
+            .child(format::scheme(self.0))
+    }
 }
 
-fn download_settings(cx: &App) -> impl IntoElement + use<> {
+impl SearchableListItem for ThemeChoice {
+    type Value = Scheme;
+
+    fn title(&self) -> SharedString {
+        format::scheme(self.0).into()
+    }
+
+    fn display_title(&self) -> Option<AnyElement> {
+        Some(self.label().into_any_element())
+    }
+
+    fn render(&self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        self.label()
+    }
+
+    fn value(&self) -> &Scheme {
+        &self.0
+    }
+}
+
+type ThemeSelect = SelectState<SearchableVec<ThemeChoice>>;
+
+fn theme_select(window: &mut Window, cx: &mut App) -> Entity<ThemeSelect> {
+    let current = AppState::get(cx).config.theme;
+    let row = Scheme::ALL.iter().position(|scheme| *scheme == current);
+    let choices: Vec<_> = Scheme::ALL.into_iter().map(ThemeChoice).collect();
+    cx.new(|cx| {
+        let selected = row.map(|row| IndexPath::default().row(row));
+        SelectState::new(SearchableVec::new(choices), selected, window, cx)
+    })
+}
+
+fn appearance(themes: &Entity<ThemeSelect>, cx: &App) -> Div {
+    let hide_app_name = AppState::get(cx).config.hide_app_name;
+    panel()
+        .flex_none()
+        .child(setting_row(
+            "Tema",
+            "As cores do aplicativo.",
+            Select::new(themes).w(px(240.)),
+        ))
+        .child(setting_row(
+            "Nome na barra do topo",
+            "Desligado, fica só o logo.",
+            Switch::new("app-name")
+                .checked(!hide_app_name)
+                .on_click(|checked, window, cx| {
+                    let hide = !*checked;
+                    configure(window, cx, |config| config.hide_app_name = hide);
+                }),
+        ))
+}
+
+fn download_settings(cx: &App) -> Div {
     let config = &AppState::get(cx).config;
-    let games = downloads::root(config).display().to_string();
-    let additions = downloads::additions_root(config).display().to_string();
-    section("Downloads")
-        .child(setting_row(
+    panel()
+        .flex_none()
+        .gap_5()
+        .child(folder_setting(
             "Pasta dos jogos",
-            format!(
-                "{games}. Cada jogo fica numa pasta com o nome dele. Os que já estão aí não mudam de \
-                 lugar."
-            ),
-            folder_choice(
-                "games",
-                config.downloads_dir.is_some(),
-                |config, folder| config.downloads_dir = folder,
-            ),
+            "Cada jogo ganha uma pasta com o nome dele.",
+            downloads::root(config),
+            config.downloads_dir.is_some(),
+            |config, folder| config.downloads_dir = folder,
         ))
-        .child(setting_row(
+        .child(folder_setting(
             "Pasta do conteúdo adicional",
-            format!(
-                "{additions}. As DLCs e os patches da JAST Store, cada um numa pasta, longe dos \
-                 jogos."
-            ),
-            folder_choice(
-                "additions",
-                config.additions_dir.is_some(),
-                |config, folder| config.additions_dir = folder,
-            ),
+            "Para as DLCs e os patches da JAST Store.",
+            downloads::additions_root(config),
+            config.additions_dir.is_some(),
+            |config, folder| config.additions_dir = folder,
         ))
         .child(setting_row(
-            "Guardar o arquivo baixado",
-            "Os jogos vêm compactados. Depois de extrair, o original só ocupa espaço.",
+            "Guardar o arquivo compactado",
+            "Desligado, ele é apagado depois de extrair.",
             Switch::new("keep-archives")
                 .checked(config.keep_archives)
                 .on_click(|checked, window, cx| {
@@ -1127,59 +1134,46 @@ fn download_settings(cx: &App) -> impl IntoElement + use<> {
         ))
 }
 
-/// The buttons that choose a folder of the config, or go back to its default.
-fn folder_choice(
-    id: &'static str,
+/// A folder of the config, which goes back to its default when the field is emptied.
+fn folder_setting(
+    title: &'static str,
+    description: &'static str,
+    folder: PathBuf,
     is_chosen: bool,
     set: fn(&mut config::Config, Option<PathBuf>),
 ) -> Div {
-    h_flex()
-        .gap_2()
-        .when(is_chosen, |this| {
-            this.child(
-                Button::new(SharedString::from(format!("default-{id}")))
-                    .soft()
-                    .label("Usar a padrão")
-                    .on_click(move |_, window, cx| {
-                        configure(window, cx, |config| set(config, None));
-                    }),
-            )
-        })
-        .child(
-            Button::new(SharedString::from(format!("choose-{id}")))
-                .icon(IconName::Folder)
-                .label("Escolher")
-                .on_click(move |_, window, cx| choose_folder(set, window, cx)),
+    let reset = move |window: &mut Window, cx: &mut App| {
+        configure(window, cx, |config| set(config, None));
+    };
+    let field = PathField::new(
+        title,
+        path_field::Kind::Folder,
+        move |folder, window, cx| {
+            configure(window, cx, |config| set(config, Some(folder)));
+        },
+    )
+    .path(Some(folder))
+    .on_clear(reset)
+    .when(is_chosen, |this| {
+        this.action(
+            Button::new(SharedString::from(format!("{title}-reset")))
+                .secondary()
+                .icon(IconName::RotateCcw)
+                .tooltip("Voltar para a pasta padrão")
+                .on_click(move |_, window, cx| reset(window, cx)),
         )
-}
-
-fn choose_folder(set: fn(&mut config::Config, Option<PathBuf>), window: &mut Window, cx: &mut App) {
-    let paths = cx.prompt_for_paths(PathPromptOptions {
-        files: false,
-        directories: true,
-        multiple: false,
-        prompt: Some("Escolher pasta".into()),
     });
-    window
-        .spawn(cx, async move |cx| {
-            let Ok(Ok(Some(paths))) = paths.await else {
-                return;
-            };
-            let Some(folder) = paths.into_iter().next() else {
-                return;
-            };
-            cx.update(|window, cx| {
-                configure(window, cx, |config| set(config, Some(folder)));
-            })
-            .ok();
-        })
-        .detach();
+    v_flex()
+        .gap_2()
+        .child(setting_text(title, description))
+        .child(field)
 }
 
 /// The copies the app makes by itself, and where the catalogue is.
 fn automatic_backups() -> impl IntoElement {
     let folder = |id: &'static str, dir: fn() -> Result<PathBuf>| {
         Button::new(id)
+            .soft()
             .icon(IconName::FolderOpen)
             .label("Abrir pasta")
             .on_click(move |_, window, cx| open_folder(dir, window, cx))
@@ -1281,6 +1275,7 @@ fn updates(cx: &App) -> Div {
             .on_click(|_, _, cx| update::restart(cx))
     } else {
         Button::new("check-updates")
+            .soft()
             .label("Procurar agora")
             .loading(is_busy)
             .on_click(|_, _, cx| update::check_now(cx))
@@ -1311,22 +1306,35 @@ fn section(title: &'static str) -> Div {
 }
 
 fn setting_row(
-    title: &'static str,
+    title: impl IntoElement,
     description: impl Into<SharedString>,
     control: impl IntoElement,
 ) -> Div {
     h_flex()
         .justify_between()
         .gap_6()
-        .child(
-            v_flex().flex_1().min_w_0().child(title).child(
-                div()
-                    .text_step(theme::CAPTION)
-                    .text_color(color(theme::MUTED))
-                    .child(description.into()),
-            ),
-        )
+        .child(setting_text(title, description).flex_1().min_w_0())
         .child(div().flex_none().child(control))
+}
+
+/// What a setting is, and what it does, a step above the lists of the other pages: here it is all
+/// there is to read.
+fn setting_text(title: impl IntoElement, description: impl Into<SharedString>) -> Div {
+    v_flex()
+        .gap_0p5()
+        .child(
+            div()
+                .text_step(theme::LEAD)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(color(theme::STRONG))
+                .child(title),
+        )
+        .child(
+            div()
+                .text_step(theme::BODY)
+                .text_color(color(theme::MUTED))
+                .child(description.into()),
+        )
 }
 
 /// Bigger than any catalogue, small enough to keep in memory.

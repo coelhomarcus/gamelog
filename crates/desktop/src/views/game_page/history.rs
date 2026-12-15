@@ -23,7 +23,8 @@ use crate::{
         platforms::account_details,
     },
     widgets::{
-        Soft as _, confirm_removal, panel, platform_logo, section_heading, stars, system_tag,
+        Soft as _, confirm_removal, panel, platform_logo, section_heading, section_row, stars,
+        system_tag,
     },
 };
 
@@ -71,21 +72,19 @@ pub(super) fn history(
     let has_steps = !steps.is_empty();
     v_flex()
         .gap_3()
-        .child(
-            h_flex()
-                .justify_between()
-                .gap_3()
-                .child(section_heading("Histórico", summary))
-                .child(
-                    Button::new("link-account")
-                        .soft()
-                        .icon(IconName::Link)
-                        .label("Vincular conta")
-                        .on_click(move |_, window, cx| {
-                            AccountPicker::open(game_id, None, window, cx);
-                        }),
-                ),
-        )
+        .child(section_row(
+            section_heading("Histórico", summary),
+            Some(
+                Button::new("link-account")
+                    .soft()
+                    .icon(IconName::Link)
+                    .label("Vincular conta")
+                    .on_click(move |_, window, cx| {
+                        AccountPicker::open(game_id, None, window, cx);
+                    })
+                    .into_any_element(),
+            ),
+        ))
         .when(is_empty, |this| {
             this.child(
                 div()

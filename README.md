@@ -22,19 +22,21 @@ this computer: no account, no server, no cloud.
 
 ## What it does
 
-The tab at the top decides what the sidebar lists:
+Each tab at the top is a part of the app:
 
 - **Loja**: the stores, each on a page of its own: the best sellers, releases, deals, most awaited
   and free games of Steam, and the highlights of JAST Store, without the games you already have.
-  Beside them, your wishlists of Steam, PlayStation and VNDB, what is on sale in them, what comes
-  out soon and what friends are playing.
+- **Desejados**: your wishlists of Steam, PlayStation and VNDB on one page, with what is on sale and
+  what comes out soon.
 - **Biblioteca**: what this computer plays: the games it starts, from Steam, JAST Store, a program
   you choose or PCSX2, and those your accounts can install.
-- **Diário**: your catalogue. Every game by shelf (playing, backlog, paused, dropped), what was
-  played, finished and added day by day, every finished game by year with dates, platform, rating
-  and notes, and the statistics. Finished games are only ever edited by hand; no sync writes to
-  them.
+- **Diário**: your catalogue, on one wall of covers: every game by shelf (playing, backlog, paused,
+  dropped), and every finished game by year with dates, platform, rating and notes. Finished games
+  are only ever edited by hand; no sync writes to them.
 - **Contas**: the games of your Steam, PlayStation, VNDB and JAST Store accounts, ready to add.
+
+The page of a game is laid out as in the library of Steam: its banner and logo, which you can change
+and place, "Jogar", your achievements, its news and where it stands in your diary.
 
 The time you play is measured while a game runs, however it was started. The bar at the foot
 follows the downloads of the games bought on JAST Store and opens **Amigos**, a small window with
@@ -69,11 +71,11 @@ Neither shows a game you already have in any account.
 | Service       | What it brings                                       | Needs      |
 | ------------- | ---------------------------------------------------- | ---------- |
 | IGDB          | Covers, details and time to beat of most games       | A free Twitch app (recommended) |
-| SteamGridDB   | Other covers, banners and icons                      | A free key |
+| SteamGridDB   | Other covers, banners, logos and icons               | A free key |
 | RAWG          | Other banners: page art and screenshots              | A free key |
 | HowLongToBeat | Time to beat when IGDB has none                      | Nothing    |
 | DeepL         | Descriptions in Portuguese, on request               | A key (the free plan is enough) |
-| Steam, VNDB   | Screenshots, descriptions and covers of their games  | Nothing    |
+| Steam, VNDB   | Screenshots, descriptions and covers of their games; from Steam, banners, logos and news too | Nothing |
 
 ### Starting games
 
@@ -82,7 +84,7 @@ Neither shows a game you already have in any account.
 | Steam                  | Games Steam has installed, read from its own files                   |
 | JAST Store             | Games downloaded by the app, with resume, and their DLC apart        |
 | Programs and shortcuts | Any `.exe` or `.lnk`, with arguments, folder and administrator      |
-| PCSX2 2.x              | PlayStation 2: `.iso`, `.bin`, `.img`, `.mdf`, `.gz`, `.cso`, `.zso`, `.chd`, with fullscreen, fast boot, closing with the game, Big Picture and save states as switches, for all games or one |
+| PCSX2 2.x              | PlayStation 2: `.iso`, `.bin`, `.img`, `.mdf`, `.gz`, `.cso`, `.zso`, `.chd`, in full screen and closing with the game. It needs your own BIOS |
 
 Folders of ROMs are imported once and then read again every 30 minutes, so new games come in by
 themselves. Play time is measured however a game was started.

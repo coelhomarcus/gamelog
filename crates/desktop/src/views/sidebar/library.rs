@@ -9,7 +9,6 @@ use gpui_kit::component::{
     Icon, Sizable as _, h_flex,
     input::{Input, InputEvent, InputState},
     scroll::ScrollableElement as _,
-    tooltip::Tooltip,
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
@@ -18,6 +17,7 @@ use uroboros_shared::Platform;
 use super::{THUMB, lit, row};
 use crate::{
     format,
+    hint::Hint as _,
     nav::{Owned, Route},
     owned::{self, Entry, Source},
     playing::{Played, Stage},
@@ -198,7 +198,7 @@ impl LibrarySidebar {
             .text_color(color(if on { theme::ACCENT } else { theme::MUTED }))
             .when(on, |this| this.bg(color(theme::SELECTED)))
             .hover(|this| this.text_color(color(theme::STRONG)))
-            .tooltip(move |window, cx| Tooltip::new(hint).build(window, cx))
+            .hint(hint)
             .on_click(cx.listener(move |this, _, _, cx| {
                 flip(this);
                 this.back_to_top(cx);
@@ -237,7 +237,7 @@ impl LibrarySidebar {
                 .children(system_icon(code))
                 .child(code)
                 .child(chip_count(count, is_on))
-                .tooltip(move |window, cx| Tooltip::new(name).build(window, cx))
+                .hint(name)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     flip(&mut this.systems, code);
                     this.back_to_top(cx);
@@ -388,8 +388,8 @@ fn entry_line(
     });
     let menu = match owned {
         Owned::Game(id) => TileMenu::game(id),
-        Owned::Steam(id) => TileMenu::account(Platform::Steam, id.to_string(), None),
-        Owned::Jast(id) => TileMenu::account(Platform::Jast, id.to_string(), None),
+        Owned::Steam(id) => TileMenu::account(Platform::Steam, id.to_string()),
+        Owned::Jast(id) => TileMenu::account(Platform::Jast, id.to_string()),
     };
     let (title, is_installed) = (entry.title.clone(), entry.is_installed);
     menu.on(("owned", index).into(), move |is_open| {

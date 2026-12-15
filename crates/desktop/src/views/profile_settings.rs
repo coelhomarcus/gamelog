@@ -193,6 +193,7 @@ impl Render for ProfileSettings {
                                 .gap_2()
                                 .child(
                                     Button::new("choose-picture")
+                                        .soft()
                                         .icon(IconName::Image)
                                         .label("Escolher imagem…")
                                         .on_click(cx.listener(|this, _, window, cx| {

@@ -170,9 +170,11 @@ pub const RADIUS_LG: Pixels = px(12.);
 /// Cards and toasts.
 pub const RADIUS_XL: Pixels = px(14.);
 
-/// Height of buttons, inputs and segmented choices.
-pub const CONTROL_HEIGHT: Pixels = px(32.);
-pub const CONTROL_HEIGHT_SM: Pixels = px(26.);
+/// Height of every control: buttons, inputs, choices and paths. It is the height the kit gives its own
+/// at our root size, so that ours line up with them.
+pub const CONTROL_HEIGHT: Pixels = px(28.);
+/// Of what is inside a control, such as one of several choices.
+pub const CONTROL_HEIGHT_SM: Pixels = px(22.);
 /// Height of the one action a page leads with, such as "Jogar" or "Instalar", as tall as Steam has it.
 pub const ACTION_HEIGHT: Pixels = px(44.);
 /// Height of a line of a menu, as Steam has them.
@@ -370,10 +372,12 @@ pub fn apply(scheme: Scheme, cx: &mut App) {
         colors.secondary_hover = hex(palette.raised_hover);
         colors.secondary_active = hex(palette.raised_active);
         colors.secondary_foreground = hex(palette.text);
-        colors.button = hex(palette.raised);
-        colors.button_hover = hex(palette.raised_hover);
-        colors.button_active = hex(palette.raised_active);
-        colors.button_foreground = hex(palette.text);
+        // The look of `widgets::Soft`. It is here, and not on each button, so that the kit can fade a
+        // disabled one.
+        colors.button = hex(palette.primary).opacity(0.16);
+        colors.button_hover = hex(palette.primary).opacity(0.24);
+        colors.button_active = hex(palette.primary).opacity(0.3);
+        colors.button_foreground = hex(palette.accent);
         colors.danger = hex(palette.danger);
         colors.danger_active = hex(palette.danger_active);
         // The default is a red, which made the X of the window vanish into its red hover.

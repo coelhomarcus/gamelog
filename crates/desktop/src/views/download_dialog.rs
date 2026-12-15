@@ -1,13 +1,15 @@
 //! Which files of a game bought on JAST Store to download: the game, its patches and its extras.
 //! Also the button that leads here, or to how the download is going.
 
-use std::{collections::HashSet, path::PathBuf};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, WindowExt as _,
+    Disableable as _, Icon, WindowExt as _,
     button::{Button, ButtonVariants as _},
-    checkbox::Checkbox,
     h_flex,
     scroll::ScrollableElement as _,
     v_flex,
@@ -24,10 +26,16 @@ use crate::{
     state::{AppState, submit},
     theme::{self, TypeScale as _, color},
     toast,
-    widgets::{block_title, cancel_button, dialog_title, empty_state, open_dialog, placeholder},
+    widgets::{
+        Shape, Soft as _, artwork, block_title, cancel_button, dialog_body_height, dialog_title,
+        empty_state, installing, open_dialog, placeholder, tick,
+    },
 };
 
-const LIST_HEIGHT: Pixels = px(380.);
+const LIST_HEIGHT: Pixels = px(400.);
+const ROW_HEIGHT: Pixels = px(42.);
+/// Of the box art beside the list.
+const COVER: Pixels = px(150.);
 
 const KINDS: [(StoreFileKind, &str); 3] = [
     (StoreFileKind::Game, "Jogo"),
@@ -63,7 +71,8 @@ impl DownloadDialog {
                 let free = free.await.ok().flatten();
                 this.update(cx, |this, cx| {
                     this.free = free;
-                    cx.notify();
+                    // It is told at the foot of the dialog, which is not in this view.
+                    cx.refresh_windows();
                 })
                 .ok();
             })
@@ -94,22 +103,28 @@ impl DownloadDialog {
             },
         );
         open_dialog(window, cx, move |dialog, _, cx| {
-            let count = view.read(cx).chosen.len();
+            let this = view.read(cx);
+            let count = this.chosen.len();
+            let place = place(&this.folder, this.free);
             let accept = view.clone();
             dialog
-                .title(dialog_title("Baixar", Some(title.clone())))
-                .w(theme::DIALOG_SM)
+                .title(dialog_title("Baixar da JAST Store", Some(title.clone())))
+                .w(theme::DIALOG_MD)
                 .centered()
                 .child(view.clone())
                 .footer(
                     h_flex()
                         .w_full()
                         .gap_2()
-                        .child(div().flex_1())
+                        .child(place.flex_1().min_w_0().mr_4())
                         .child(cancel_button())
                         .child(
+                            // The gradient would stay lit on a button that takes no click.
                             Button::new("download")
-                                .primary()
+                                .map(|this| match count {
+                                    0 => this.secondary(),
+                                    _ => installing(this, cx),
+                                })
                                 .icon(IconName::Download)
                                 .label(match count {
                                     0 | 1 => "Baixar".to_owned(),
@@ -163,75 +178,212 @@ impl DownloadDialog {
         });
     }
 
+    /// Whether the file is already here or on its way. What is on its way cannot be chosen again.
+    fn stage(&self, file: &StoreFile, cx: &App) -> Option<Stage> {
+        let queue = &AppState::get(cx).downloads;
+        queue.get(file.id).map(|item| item.stage.clone())
+    }
+
+    fn is_pending(&self, file: &StoreFile, cx: &App) -> bool {
+        (self.stage(file, cx)).is_some_and(|stage| !matches!(stage, Stage::Done { .. }))
+    }
+
+    fn choose(&mut self, files: &[StoreFileId], chosen: bool, window: &mut Window) {
+        for id in files {
+            if chosen {
+                self.chosen.insert(*id);
+            } else {
+                self.chosen.remove(id);
+            }
+        }
+        // The button under the list counts them, and it is not in this view.
+        window.refresh();
+    }
+
+    /// The files of one kind, with a way to take them all when they are more than one.
+    fn group(
+        &self,
+        name: &'static str,
+        files: &[StoreFile],
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let open: Vec<StoreFileId> = files
+            .iter()
+            .filter(|file| !self.is_pending(file, cx))
+            .map(|file| file.id)
+            .collect();
+        let all = !open.is_empty() && open.iter().all(|id| self.chosen.contains(id));
+        let every = (open.len() > 1).then(|| {
+            let label = if all {
+                "Desmarcar todos"
+            } else {
+                "Marcar todos"
+            };
+            Button::new(SharedString::from(format!("all-{name}")))
+                .soft()
+                .label(label)
+                .on_click(cx.listener(move |this, _, window, _| this.choose(&open, !all, window)))
+        });
+        v_flex()
+            .gap_1p5()
+            .child(
+                h_flex()
+                    .h(theme::CONTROL_HEIGHT)
+                    .justify_between()
+                    .child(block_title(name))
+                    .children(every),
+            )
+            .children(files.iter().map(|file| self.file(file, cx)))
+    }
+
+    /// One file on a line of its own, all of which can be clicked.
     fn file(&self, file: &StoreFile, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let id = file.id;
-        let stage = (AppState::get(cx).downloads.get(id)).map(|item| item.stage.clone());
-        let is_pending = stage
-            .as_ref()
-            .is_some_and(|stage| !matches!(stage, Stage::Done { .. }));
-        let note = stage.map(|stage| match stage {
-            Stage::Done { .. } => "Baixado",
-            _ => "Já está nos downloads",
-        });
-        let label = match &file.version {
-            Some(version) => format!("{} · {version}", file.label),
-            None => file.label.clone(),
+        let is_pending = self.is_pending(file, cx);
+        let is_here = self.stage(file, cx).is_some() && !is_pending;
+        let chosen = is_pending || self.chosen.contains(&id);
+        let note = if is_pending {
+            Some(("Nos downloads", IconName::Download, theme::MUTED))
+        } else if is_here {
+            Some(("Baixado", IconName::Check, theme::SUCCESS))
+        } else {
+            None
+        };
+        let label = if file.label.is_empty() {
+            "Arquivo sem nome".to_owned()
+        } else {
+            file.label.clone()
         };
         h_flex()
-            .justify_between()
+            .id(("file", id.link_id as u64))
+            .flex_none()
+            .h(ROW_HEIGHT)
+            .px_3()
             .gap_3()
-            .py_1()
+            .rounded(theme::RADIUS)
+            .border_1()
+            .border_color(if chosen && !is_pending {
+                color(theme::PRIMARY).opacity(0.5)
+            } else {
+                color(theme::BORDER)
+            })
+            .bg(color(if chosen && !is_pending {
+                theme::SELECTED
+            } else {
+                theme::SURFACE
+            }))
+            .child(tick(chosen))
             .child(
-                div().flex_1().min_w_0().child(
-                    Checkbox::new(("file", id.link_id as u64))
-                        .label(label)
-                        .checked(is_pending || self.chosen.contains(&id))
-                        .disabled(is_pending)
-                        .on_click(cx.listener(move |this, checked: &bool, window, cx| {
-                            if *checked {
-                                this.chosen.insert(id);
-                            } else {
-                                this.chosen.remove(&id);
-                            }
-                            cx.notify();
-                            // The button under the list counts them, and it is not in this view.
-                            window.refresh();
-                        })),
-                ),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(color(theme::STRONG))
+                    .child(label),
             )
-            .children(note.map(|note| {
+            .children(note.map(|(text, icon, tint)| {
+                h_flex()
+                    .flex_none()
+                    .gap_1()
+                    .text_step(theme::LABEL)
+                    .text_color(color(tint))
+                    .child(Icon::new(icon).size_3p5())
+                    .child(text)
+            }))
+            .children(file.version.as_ref().map(|version| {
                 div()
                     .flex_none()
                     .text_step(theme::LABEL)
                     .text_color(color(theme::MUTED))
-                    .child(note)
+                    .child(format!("v{}", version.trim_start_matches(['v', 'V'])))
             }))
+            .map(|this| {
+                if is_pending {
+                    return this.opacity(0.6);
+                }
+                this.cursor_pointer()
+                    .when(!chosen, |this| {
+                        this.hover(|this| this.bg(color(theme::RAISED)))
+                    })
+                    .on_click(cx.listener(move |this, _, window, _| {
+                        this.choose(&[id], !chosen, window);
+                    }))
+            })
     }
 }
 
+/// Where the files go and the room there is, beside the button that brings them. The end of the
+/// path is what tells one game from another, so that is the part kept.
+fn place(folder: &Path, free: Option<u64>) -> Div {
+    h_flex()
+        .gap_3()
+        .child(
+            Icon::new(IconName::Folder)
+                .size_5()
+                .flex_none()
+                .text_color(color(theme::MUTED)),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis_start()
+                        .text_step(theme::CAPTION)
+                        .child(folder.display().to_string()),
+                )
+                .child(
+                    div()
+                        // Holds its line while the disk is asked.
+                        .h(theme::LABEL.line)
+                        .text_step(theme::LABEL)
+                        .text_color(color(theme::MUTED))
+                        .children(free.map(|free| format!("{} livres", format::bytes(free)))),
+                ),
+        )
+}
+
 impl Render for DownloadDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let cover = artwork(
+            &self.game.name,
+            self.game.cover(),
+            self.game.cover_explicit(),
+            Shape::Tall,
+            COVER,
+            cx,
+        );
+        let height = dialog_body_height(LIST_HEIGHT, true, window);
+        let least = Shape::Tall.height(COVER).min(height);
         let list = match &self.files {
             Files::Pending => v_flex()
-                .gap_3()
-                .py_2()
-                .children([0.6, 0.8, 0.5].map(|share| {
-                    placeholder()
-                        .w((theme::DIALOG_SM - theme::DIALOG_FRAME) * share)
-                        .h(px(18.))
-                }))
+                .gap_1p5()
+                .child(
+                    h_flex()
+                        .h(px(24.))
+                        .child(placeholder().w(px(60.)).h(px(12.))),
+                )
+                .children(
+                    (0..3).map(|_| placeholder().w_full().h(ROW_HEIGHT).rounded(theme::RADIUS)),
+                )
                 .into_any_element(),
             Files::Failed => empty_state(
                 IconName::TriangleAlert,
                 "A JAST Store não respondeu",
                 "Feche e tente de novo daqui a pouco.",
             )
+            .py_0()
             .into_any_element(),
             Files::Ready(files) if files.is_empty() => empty_state(
                 IconName::Download,
                 "Nada para baixar",
                 "A JAST Store não oferece arquivos deste jogo na sua conta.",
             )
+            .py_0()
             .into_any_element(),
             Files::Ready(files) => {
                 let groups: Vec<_> = KINDS
@@ -247,63 +399,31 @@ impl Render for DownloadDialog {
                     .filter(|(_, files)| !files.is_empty())
                     .collect();
                 v_flex()
-                    .max_h(LIST_HEIGHT)
+                    .max_h(height)
                     .overflow_y_scrollbar()
                     .pr(theme::SCROLL_GUTTER)
                     .gap_4()
-                    .children(groups.into_iter().map(|(name, files)| {
-                        v_flex()
-                            .gap_1()
-                            .child(block_title(name))
-                            .children(files.iter().map(|file| self.file(file, cx)))
-                    }))
+                    .children((groups.iter()).map(|(name, files)| self.group(name, files, cx)))
                     .into_any_element()
             }
         };
-        let free = self.free.map(|free| {
-            div()
-                .flex_none()
-                .child(format!("{} livres", format::bytes(free)))
-        });
-        v_flex().gap_4().child(list).child(
-            h_flex()
-                .justify_between()
-                .gap_3()
-                .text_step(theme::CAPTION)
-                .text_color(color(theme::MUTED))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(format!("Vai para {}", self.folder.display())),
-                )
-                .children(free),
-        )
+        h_flex()
+            .items_start()
+            .gap_5()
+            .pt_2()
+            .child(cover)
+            .child(v_flex().flex_1().min_w_0().min_h(least).child(list))
     }
 }
 
 /// Extra content opens its folder after downloading. It never launches in place of the game.
 pub fn addition_action(action: Button, addition: &PlatformGame, state: &AppState) -> Button {
-    let item = state.downloads.any_of(&addition.external_id);
-    match item.map(|item| (&item.stage, item)) {
-        None => action.icon(IconName::Download).label("Baixar").on_click({
-            let addition = addition.clone();
-            move |_, window, cx| DownloadDialog::open(addition.clone(), window, cx)
-        }),
-        Some((Stage::Done { folder, .. }, _)) => {
-            let folder = folder.clone();
-            action
-                .icon(IconName::FolderOpen)
-                .label("Abrir pasta")
-                // A patch is installed by hand, from what came down.
-                .on_click(move |_, _, cx| cx.open_with_system(&folder))
-        }
-        Some((_, item)) => action
-            .icon(IconName::Download)
-            .label(progress(item))
-            .on_click(|_, _, cx| AppState::navigate(Route::Downloads, cx)),
-    }
+    let offer = Offer::of_addition(addition, state);
+    let addition = addition.clone();
+    action
+        .icon(offer.icon())
+        .label(offer.label())
+        .on_click(move |_, window, cx| offer.act(&addition, window, cx))
 }
 
 /// What to do about the files of a game of JAST Store, from how its download is.
@@ -316,6 +436,8 @@ pub enum Offer {
     Play(Played, playing::Stage),
     /// It is here, but nothing in it starts by itself.
     Open,
+    /// A patch or a DLC that is here, to be installed by hand from where it came down.
+    Folder(PathBuf),
 }
 
 impl Offer {
@@ -339,18 +461,31 @@ impl Offer {
         })
     }
 
+    /// The same for a DLC or a patch, which never opens in place of its game.
+    pub fn of_addition(addition: &PlatformGame, state: &AppState) -> Self {
+        match state.downloads.any_of(&addition.external_id) {
+            None => Self::Choose,
+            Some(item) => match &item.stage {
+                Stage::Done { folder, .. } => Self::Folder(folder.clone()),
+                _ => Self::Follow(progress(item)),
+            },
+        }
+    }
+
     pub fn label(&self) -> String {
         match self {
             Self::Choose => "Baixar".into(),
             Self::Follow(progress) => progress.clone(),
             Self::Play(_, stage) => stage.label().into(),
             Self::Open => "Ver download".into(),
+            Self::Folder(_) => "Abrir pasta".into(),
         }
     }
 
     pub fn icon(&self) -> IconName {
         match self {
             Self::Play(_, stage) => stage.icon(),
+            Self::Folder(_) => IconName::FolderOpen,
             Self::Choose | Self::Follow(_) | Self::Open => IconName::Download,
         }
     }
@@ -360,6 +495,7 @@ impl Offer {
             Self::Choose => DownloadDialog::open(game.clone(), window, cx),
             Self::Play(played, _) => playing::toggle(*played, window, cx),
             Self::Follow(_) | Self::Open => AppState::navigate(Route::Downloads, cx),
+            Self::Folder(folder) => cx.open_with_system(folder),
         }
     }
 }

@@ -1,38 +1,35 @@
 //! The bar at the left. What it lists depends on the tab the user is in.
 
-mod diary;
 mod library;
 
 use std::cmp::Reverse;
 
 use chrono::NaiveDate;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    Disableable as _, Icon, button::Button, h_flex, tooltip::Tooltip, v_flex,
-};
+use gpui_kit::component::{Disableable as _, Icon, button::Button, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{Platform, Store};
 
-use self::{diary::DiarySidebar, library::LibrarySidebar};
+use self::library::LibrarySidebar;
 use crate::{
     format,
+    hint::Hint as _,
     nav::{Route, Tab},
     state::{AppState, Phase, SettingsTab, sync_accounts},
     theme::{self, TypeScale as _, color},
     views::{
         platforms::overview,
         tiles::Opens,
-        upcoming::{today, upcoming},
-        wishlist::{Wish, wishes},
+        wishlist::{Wish, today, wishes},
     },
-    widgets::{Shape, account_logo, artwork, discount_badge, page_icon},
+    widgets::{Shape, Soft as _, account_logo, artwork, discount_badge, page_icon},
 };
 
 pub const WIDTH: Pixels = px(256.);
 /// Of the pictures beside the names.
 const THUMB: Pixels = px(22.);
-/// The deals and the releases listed. The others are on their pages.
-const MAX_LISTED: usize = 6;
+/// The deals listed. The others are on a tab of the wishes.
+const MAX_LISTED: usize = 10;
 
 /// What the bars count. The window redraws for every image that arrives, so these are worked out
 /// again only when the library, the prices or the day change.
@@ -40,62 +37,25 @@ const MAX_LISTED: usize = 6;
 struct Counts {
     /// The revision of the state and the day they were counted for.
     key: Option<(u64, NaiveDate)>,
-    wished: usize,
     on_sale: usize,
-    coming: usize,
     /// The biggest discounts first.
-    deals: Vec<Listed>,
-    /// The next to come out, soonest first.
-    releases: Vec<Listed>,
+    deals: Vec<Deal>,
     accounts: Vec<(Platform, usize)>,
 }
 
-/// A game of the store as the bar lists it.
+/// A wished game being sold for less than usual.
 #[derive(Clone)]
-struct Listed {
+struct Deal {
     title: String,
-    image_url: Option<String>,
+    cover_url: Option<String>,
     explicit: bool,
     opens: Opens,
-    note: Note,
-}
-
-#[derive(Clone)]
-enum Note {
-    Discount(u8),
-    Release(String),
-}
-
-impl Listed {
-    fn new(wish: &Wish, note: Note) -> Self {
-        let (image_url, explicit, opens) = match wish {
-            Wish::Account(game) => (
-                game.image_url.clone(),
-                game.image_explicit,
-                match game.game_id {
-                    Some(id) => Opens::Game(id),
-                    None => Opens::Wish(Box::new((*game).clone())),
-                },
-            ),
-            Wish::Catalogue(game) => (
-                game.data.cover_url.clone(),
-                game.data.cover_explicit,
-                Opens::Game(game.id),
-            ),
-        };
-        Self {
-            title: wish.title().to_owned(),
-            image_url,
-            explicit,
-            opens,
-            note,
-        }
-    }
+    discount: u8,
 }
 
 impl Counts {
     fn of(state: &AppState, key: (u64, NaiveDate)) -> Self {
-        let wishes = wishes(state);
+        let wishes = wishes(&state.library);
         let mut deals: Vec<(u8, &Wish)> = wishes
             .iter()
             .filter_map(|wish| Some((wish.discount(state)?, wish)))
@@ -104,23 +64,20 @@ impl Counts {
             let price = wish.price(state).map(|price| price.current);
             (Reverse(*discount), price)
         });
-        let coming = upcoming(state, key.1);
+        let deal = |(discount, wish): &(u8, &Wish)| {
+            let (cover_url, explicit) = wish.cover();
+            Deal {
+                title: wish.title().to_owned(),
+                cover_url: cover_url.map(str::to_owned),
+                explicit,
+                opens: Opens::wish(wish),
+                discount: *discount,
+            }
+        };
         Self {
             key: Some(key),
-            wished: wishes.len(),
             on_sale: deals.len(),
-            coming: coming.len(),
-            deals: deals
-                .iter()
-                .take(MAX_LISTED)
-                .map(|(discount, wish)| Listed::new(wish, Note::Discount(*discount)))
-                .collect(),
-            releases: coming
-                .iter()
-                .filter(|(_, release)| release.date.is_some())
-                .take(MAX_LISTED)
-                .map(|(wish, release)| Listed::new(wish, Note::Release(format::release(*release))))
-                .collect(),
+            deals: deals.iter().take(MAX_LISTED).map(deal).collect(),
             accounts: Platform::ALL
                 .into_iter()
                 .map(|platform| (platform, overview(platform, state)))
@@ -131,7 +88,6 @@ impl Counts {
 
 pub struct Sidebar {
     library: Entity<LibrarySidebar>,
-    diary: Entity<DiarySidebar>,
     counts: Counts,
 }
 
@@ -139,37 +95,23 @@ impl Sidebar {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
             library: cx.new(|cx| LibrarySidebar::new(window, cx)),
-            diary: cx.new(|cx| DiarySidebar::new(window, cx)),
             counts: Counts::default(),
         }
     }
 
     fn store(&self, cx: &mut App) -> AnyElement {
         let route = AppState::get(cx).route;
-        let Counts {
-            wished,
-            on_sale,
-            coming,
-            ..
-        } = self.counts;
-        let deals = listed("deal", &self.counts.deals, cx);
-        let releases = listed("release", &self.counts.releases, cx);
+        let on_sale = self.counts.on_sale;
+        let deals = deals(&self.counts.deals, cx);
         scrolled("store-sidebar")
             .child(heading("Lojas", None).mt_0())
             .children(Store::ALL.map(|store| {
                 let platform = store.platform();
                 item(Route::Shop(store), format::platform(platform), route)
             }))
-            .child(heading("Suas listas", None))
-            .child(item(Route::Wishlist, "Desejados", route).child(count(wished)))
-            .child(item(Route::Upcoming, "Lançamentos", route).child(count(coming)))
             .when(!deals.is_empty(), |this| {
-                this.child(heading("Em promoção", Some(on_sale)))
+                this.child(heading("Desejados em promoção", Some(on_sale)))
                     .children(deals)
-            })
-            .when(!releases.is_empty(), |this| {
-                this.child(heading("Saindo em breve", None))
-                    .children(releases)
             })
             .into_any_element()
     }
@@ -214,9 +156,7 @@ impl Sidebar {
                     .child(div().flex_none().size(px(32.)).child(face))
                     .child(names)
                     .when(expired && platform == Platform::Playstation, |this| {
-                        this.child(warning()).tooltip(|window, cx| {
-                            Tooltip::new("O acesso à PlayStation venceu").build(window, cx)
-                        })
+                        this.child(warning()).hint("O acesso à PlayStation venceu")
                     })
                     .child(count(number))
             })
@@ -227,6 +167,7 @@ impl Sidebar {
             .child(
                 div().flex_none().p_3().child(
                     Button::new("sync-all")
+                        .soft()
                         .w_full()
                         .icon(IconName::RefreshCw)
                         .label("Sincronizar tudo")
@@ -247,6 +188,12 @@ impl Sidebar {
         let tabs = [
             (SettingsTab::Profile, IconName::CircleUser, "Perfil", false),
             (SettingsTab::General, IconName::Settings, "Geral", false),
+            (
+                SettingsTab::Appearance,
+                IconName::Palette,
+                "Aparência",
+                false,
+            ),
             (
                 SettingsTab::Downloads,
                 IconName::Download,
@@ -276,7 +223,16 @@ impl Sidebar {
         scrolled("settings-sidebar")
             .children(tabs.map(|(tab, icon, label, needs_attention)| {
                 let active = tab == current;
-                labelled(row(label, active), icon, label, active)
+                // Few lines, read one by one: there is room for them to be larger than a list.
+                let tint = if active { theme::ACCENT } else { theme::MUTED };
+                row(label, active)
+                    .h(px(42.))
+                    .px_3()
+                    .gap_3()
+                    .text_step(theme::LEAD)
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(Icon::new(icon).size_5().text_color(color(tint)))
+                    .child(div().flex_1().min_w_0().truncate().child(label))
                     .on_click(move |_, _, cx| AppState::open_settings(tab, cx))
                     .when(needs_attention, |this| this.child(warning()))
                     .when(tab == SettingsTab::Hidden, |this| this.child(count(hidden)))
@@ -295,7 +251,8 @@ impl Render for Sidebar {
         let content = match state.route.tab() {
             Some(Tab::Library) => self.library.clone().into_any_element(),
             Some(Tab::Store) => self.store(cx),
-            Some(Tab::Diary) => self.diary.clone().into_any_element(),
+            // Their pages have the whole window.
+            Some(Tab::Diary | Tab::Wishes) => return div(),
             Some(Tab::Accounts) => self.accounts(cx),
             None => self.settings(cx),
         };
@@ -406,7 +363,7 @@ fn warning() -> Icon {
         .text_color(color(theme::GOLD))
 }
 
-fn listed(id: &'static str, games: &[Listed], cx: &mut App) -> Vec<AnyElement> {
+fn deals(games: &[Deal], cx: &mut App) -> Vec<AnyElement> {
     games
         .iter()
         .cloned()
@@ -414,25 +371,18 @@ fn listed(id: &'static str, games: &[Listed], cx: &mut App) -> Vec<AnyElement> {
         .map(|(index, game)| {
             let image = artwork(
                 &game.title,
-                game.image_url.as_deref(),
+                game.cover_url.as_deref(),
                 game.explicit,
                 Shape::Square,
                 THUMB,
                 cx,
             );
             let opens = game.opens;
-            row((id, index), false)
+            row(("deal", index), false)
                 .on_click(move |_, window, cx| opens.open(window, cx))
                 .child(image)
                 .child(div().flex_1().min_w_0().truncate().child(game.title))
-                .child(match game.note {
-                    Note::Discount(percent) => discount_badge(percent),
-                    Note::Release(when) => div()
-                        .flex_none()
-                        .text_step(theme::LABEL)
-                        .text_color(color(theme::MUTED))
-                        .child(when),
-                })
+                .child(discount_badge(game.discount))
                 .into_any_element()
         })
         .collect()

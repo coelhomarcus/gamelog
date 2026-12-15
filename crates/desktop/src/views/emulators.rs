@@ -15,7 +15,6 @@ use gpui_kit::component::{
     h_flex,
     input::{Input, InputState},
     link::Link,
-    tab::{Tab, TabBar},
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
@@ -29,8 +28,17 @@ use crate::{
     systems,
     theme::{self, TypeScale as _, color},
     toast,
-    views::{game_form::text_input, game_page::program_name, link::on_typing, rom_import},
-    widgets::{Soft as _, block_title, dialog_title, open_dialog, panel, section_title},
+    views::{
+        game_form::text_input,
+        game_page::program_name,
+        link::on_typing,
+        path_field::{Kind, PathField, pick},
+        rom_import,
+    },
+    widgets::{
+        Soft as _, block_title, dialog_title, open_dialog, page_header, panel, section_title, tab,
+        tab_bar,
+    },
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,45 +153,44 @@ impl Emulators {
         .detach();
     }
 
-    /// The systems the supported emulators open, each with where it stands.
+    /// The systems the supported emulators open, each with where it stands. The whole card opens it.
     fn overview(&self, cx: &mut Context<Self>) -> Div {
         let state = AppState::get(cx);
         let rows = (SUPPORTED.iter())
             .flat_map(|emulator| (emulator.systems.iter()).map(move |code| (emulator, *code)));
-        let cards: Vec<Div> = rows
+        let cards: Vec<_> = rows
             .enumerate()
             .map(|(at, (emulator, code))| {
                 let name = system_name(code);
-                let set = state
+                let is_set = state
                     .emulator_for(code)
-                    .filter(|set| emulators::name_of(&set.program) == Some(emulator.name));
-                let games = games_of(state, code);
-                let (status, button) = match set {
-                    Some(_) => (
-                        format!(
-                            "{} · {}",
-                            emulator.name,
-                            format::count(games, "jogo", "jogos")
-                        ),
-                        Button::new(("manage", at))
-                            .soft()
-                            .label("Gerenciar emulador"),
+                    .is_some_and(|set| emulators::name_of(&set.program) == Some(emulator.name));
+                let status = match is_set {
+                    true => format!(
+                        "{} · {}",
+                        emulator.name,
+                        format::count(games_of(state, code), "jogo", "jogos")
                     ),
-                    None => (
-                        format!("Conclua a configuração do {name} para iniciar os jogos."),
-                        Button::new(("setup", at)).primary().label("Configurar"),
-                    ),
+                    false => format!("Configure o {} para iniciar os jogos.", emulator.name),
                 };
                 let system = code.to_owned();
-                let is_set = set.is_some();
-                h_flex()
-                    .gap_4()
-                    .child(emulator.logo.tile(px(48.)))
+                panel()
+                    .id(("system", at))
+                    .flex_none()
+                    .flex_row()
+                    .items_center()
+                    .p_4()
+                    .cursor_pointer()
+                    .hover(|this| this.bg(color(theme::RAISED)))
+                    .on_click(cx.listener(move |this, _, window, cx| match is_set {
+                        true => this.open(system.clone(), cx),
+                        false => Setup::open(system.clone(), window, cx),
+                    }))
+                    .child(emulator.logo.tile(px(44.)))
                     .child(
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .gap_0p5()
                             .child(section_title(name))
                             .child(muted(status)),
                     )
@@ -191,17 +198,55 @@ impl Emulators {
                         this.child(pill(false, "Configuração necessária"))
                     })
                     .child(
-                        button.on_click(cx.listener(move |this, _, window, cx| match is_set {
-                            true => this.open(system.clone(), cx),
-                            false => Setup::open(system.clone(), window, cx),
-                        })),
+                        Icon::new(IconName::ChevronRight)
+                            .size_5()
+                            .flex_none()
+                            .text_color(color(theme::MUTED)),
                     )
             })
             .collect();
-        v_flex().gap_4().children(
-            cards
-                .into_iter()
-                .map(|card| panel().flex_none().child(card)),
+        v_flex().gap_4().children(cards)
+    }
+
+    /// The header of the settings while the page of a system is open: the way back, the system and
+    /// what can be done to all of it. `None` leaves the header of the tab.
+    pub fn header(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let system = self.open.as_deref()?;
+        let state = AppState::get(cx);
+        let set = state.emulator_for(system)?;
+        let supported = emulators::supported(&set.program);
+        let version = (self.probe.as_ref()).and_then(|probe| probe.version.as_ref());
+        let emulator = match (supported.map_or("Emulador", |e| e.name), version) {
+            (name, Some(version)) => format!("{name} {version}"),
+            (name, None) => name.to_owned(),
+        };
+        let games = format::count(games_of(state, system), "jogo", "jogos");
+        Some(
+            h_flex()
+                .gap_4()
+                .child(
+                    Button::new("back-to-emulators")
+                        .secondary()
+                        .icon(IconName::ChevronLeft)
+                        .tooltip("Voltar aos emuladores")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open = None;
+                            cx.notify();
+                        })),
+                )
+                .children(supported.map(|emulator| emulator.logo.tile(px(48.))))
+                .child(
+                    page_header(system_name(system), format!("{emulator} · {games}"))
+                        .flex_1()
+                        .min_w_0(),
+                )
+                .child(
+                    Button::new("rescan-library")
+                        .soft()
+                        .icon(IconName::RefreshCw)
+                        .label("Reescanear biblioteca")
+                        .on_click(|_, _, cx| rom_import::look_again(true, cx)),
+                ),
         )
     }
 
@@ -211,84 +256,34 @@ impl Emulators {
             return self.overview(cx);
         };
         let name = emulators::supported(&set.program).map_or("Emulador", |e| e.name);
-        let logo = emulators::supported(&set.program).map(|e| e.logo.tile(px(20.)));
+        let folders = (state.config.rom_folders.iter())
+            .filter(|folder| folder.system.eq_ignore_ascii_case(system))
+            .count();
         let games = games_of(state, system);
-        let version = self.probe.as_ref().and_then(|probe| probe.version.clone());
-        let header = panel().flex_none().child(
-            h_flex()
-                .gap_4()
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_step(theme::DISPLAY)
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(color(theme::STRONG))
-                                .child(system_name(system)),
-                        )
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .text_step(theme::CAPTION)
-                                .text_color(color(theme::MUTED))
-                                .children(logo)
-                                .child(
-                                    div()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(color(theme::TEXT))
-                                        .child(format!("{name} detectado")),
-                                )
-                                .children(version.map(|v| format!("v{v}")))
-                                .child("•")
-                                .child(format!(
-                                    "{} encontrados",
-                                    format::count(games, "jogo", "jogos")
-                                )),
-                        ),
-                )
-                .child(
-                    Button::new("rescan-library")
-                        .soft()
-                        .icon(IconName::RefreshCw)
-                        .label("Reescanear biblioteca")
-                        .on_click(|_, _, cx| rom_import::look_again(true, cx)),
-                ),
-        );
-        let selected = Page::ALL
-            .iter()
-            .position(|page| *page == self.page)
-            .unwrap_or(0);
-        let tabs = TabBar::new("emulator-pages")
-            .underline()
-            .selected_index(selected)
-            .children(Page::ALL.map(|page| Tab::new().label(page.label())))
-            .on_click(cx.listener(|this, index: &usize, _, cx| {
-                this.page = Page::ALL[*index];
+        let tabs = Page::ALL.map(|page| {
+            let (icon, count) = match page {
+                Page::Emulator => (IconName::Settings2, None),
+                Page::Folders => (IconName::Folder, Some(folders)),
+                Page::Library => (IconName::Gamepad2, Some(games)),
+            };
+            tab(
+                page.label(),
+                Some(Icon::new(icon)),
+                page.label(),
+                count.map(|count| count.to_string()),
+                page == self.page,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.page = page;
                 cx.notify();
-            }));
+            }))
+        });
         let content = match self.page {
             Page::Emulator => self.emulator_tab(system, &set, name, cx),
             Page::Folders => self.folders_tab(system, cx),
             Page::Library => self.library_tab(system, cx),
         };
-        v_flex()
-            .gap_5()
-            .child(
-                Button::new("back-to-emulators")
-                    .soft()
-                    .icon(IconName::ChevronLeft)
-                    .label("Emuladores")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.open = None;
-                        cx.notify();
-                    })),
-            )
-            .child(header)
-            .child(tabs)
-            .child(content)
+        v_flex().gap_4().child(tab_bar(tabs)).child(content)
     }
 
     fn emulator_tab(
@@ -302,21 +297,26 @@ impl Emulators {
         let bios = probe.and_then(|probe| probe.bios.clone());
         let has_program = probe.is_none_or(|probe| probe.program.is_file());
         let (code, code_bios) = (system.to_owned(), system.to_owned());
+        let view = cx.entity().downgrade();
+        let view_bios = view.clone();
         let (code_redetect, code_remove) = (system.to_owned(), system.to_owned());
         let program_section = section(
             "Caminho do executável",
             format!(
                 "O Uroboros pode encontrar o {name} sozinho, ou você pode escolher o arquivo abaixo."
             ),
-            pill(has_program, if has_program { "Sincronizado" } else { "Não encontrado" }),
+            pill(has_program, if has_program { "Encontrado" } else { "Não encontrado" }),
         )
-        .child(path_row(
-            "program",
-            Some(set.program.display().to_string()),
-            "Nenhum programa escolhido",
-            cx.listener(move |this, _, window, cx| this.redetect(code_redetect.clone(), window, cx)),
-            cx.listener(move |this, _, window, cx| this.browse_program(code.clone(), window, cx)),
-        ));
+        .child(
+            PathField::new("program", Kind::File, move |program, window, cx| {
+                choose_emulator(&view, &code, program, window, cx);
+            })
+            .path(Some(set.program.clone()))
+            .prompt("Escolher o PCSX2")
+            .action(detect_again("program").on_click(cx.listener(
+                move |this, _, window, cx| this.redetect(code_redetect.clone(), window, cx),
+            ))),
+        );
         let bios_section = section(
             "BIOS",
             format!(
@@ -325,18 +325,17 @@ impl Emulators {
             ),
             pill(
                 bios.is_some(),
-                if bios.is_some() { "BIOS detectada" } else { "BIOS não detectada" },
+                if bios.is_some() { "Encontrada" } else { "Não encontrada" },
             ),
         )
-        .child(path_row(
-            "bios",
-            bios.or(set.bios.clone()).map(|dir| dir.display().to_string()),
-            "Nenhuma pasta da BIOS",
-            cx.listener(|this, _, _, cx| {
-                this.refresh(cx);
-            }),
-            cx.listener(move |this, _, window, cx| this.browse_bios(code_bios.clone(), window, cx)),
-        ))
+        .child(
+            PathField::new("bios", Kind::Folder, move |folder, window, cx| {
+                choose_bios(&view_bios, code_bios.clone(), folder, window, cx);
+            })
+            .path(bios.or(set.bios.clone()))
+            .prompt("Escolher a pasta da BIOS")
+            .action(detect_again("bios").on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))),
+        )
         .child(
             h_flex()
                 .gap_2()
@@ -348,16 +347,26 @@ impl Emulators {
                      você: configure-a dentro do {name}."
                 )),
         );
-        v_flex()
-            .gap_6()
-            .child(program_section)
-            .child(bios_section)
-            .child(
-                div().child(
+        // The games stay in the library, so what is lost is only how they open.
+        let remove = panel().flex_none().child(
+            h_flex()
+                .gap_6()
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
+                        .child(section_title("Remover emulador"))
+                        .child(muted(format!(
+                            "Os jogos continuam na Biblioteca, mas só abrem de novo com o {name} \
+                             configurado. O {name} não é desinstalado."
+                        ))),
+                )
+                .child(
                     Button::new("remove-emulator")
                         .soft()
                         .icon(IconName::Trash)
-                        .label("Remover emulador")
+                        .label("Remover")
                         .on_click(cx.listener(move |this, _, window, cx| {
                             let system = code_remove.clone();
                             update(cx, |emulators| {
@@ -367,7 +376,12 @@ impl Emulators {
                             toast::success("Emulador removido", window, cx);
                         })),
                 ),
-            )
+        );
+        v_flex()
+            .gap_4()
+            .child(program_section)
+            .child(bios_section)
+            .child(remove)
     }
 
     fn folders_tab(&self, system: &str, cx: &mut Context<Self>) -> Div {
@@ -464,7 +478,7 @@ impl Emulators {
             v_flex()
                 .flex_1()
                 .min_w_0()
-                .gap_2()
+                .gap_1()
                 .p_4()
                 .rounded(theme::RADIUS_LG)
                 .border_1()
@@ -479,7 +493,7 @@ impl Emulators {
                 )
                 .child(
                     div()
-                        .text_step(theme::DISPLAY)
+                        .text_step(theme::SUBHEADING)
                         .font_weight(FontWeight::BOLD)
                         .text_color(color(theme::STRONG))
                         .child(value),
@@ -490,13 +504,13 @@ impl Emulators {
             .gap_3()
             .child(stat(
                 IconName::Gamepad2,
-                "JOGOS",
+                "Jogos",
                 games.len().to_string(),
                 format!("de {} na sua Biblioteca", system_name(system)),
             ))
             .child(stat(
                 IconName::HardDrive,
-                "ARMAZENAMENTO",
+                "Armazenamento",
                 format::bytes(size),
                 format!(
                     "Em {} de {}",
@@ -506,7 +520,7 @@ impl Emulators {
             ))
             .child(stat(
                 IconName::Clock,
-                "ÚLTIMO ESCANEAMENTO",
+                "Último escaneamento",
                 last.map_or("Nunca".to_owned(), |at| format::ago(at, Utc::now())),
                 "Das pastas de ROM".to_owned(),
             ));
@@ -536,7 +550,7 @@ impl Emulators {
                     .child(muted(format::bytes(*size)))
             });
         v_flex()
-            .gap_6()
+            .gap_4()
             .child(
                 section(
                     "Biblioteca",
@@ -546,9 +560,9 @@ impl Emulators {
                 .child(stats),
             )
             .child(
-                v_flex()
-                    .gap_3()
-                    .child(block_title("ROMs detectadas"))
+                panel()
+                    .flex_none()
+                    .child(section_title("ROMs detectadas"))
                     .child(Input::new(&self.filter).prefix(Icon::new(IconName::Search).size_4()))
                     .when(self.probing && games.is_empty(), |this| {
                         this.child(muted("Lendo as ROMs…"))
@@ -583,64 +597,63 @@ impl Emulators {
         })
         .detach();
     }
+}
 
-    fn browse_program(&mut self, system: String, window: &mut Window, cx: &mut Context<Self>) {
-        let view = cx.entity().downgrade();
-        pick(
-            false,
-            "Escolher o PCSX2",
+/// Whether `program` is the emulator, saying so to the user when it is not.
+fn is_emulator(program: &Path, window: &mut Window, cx: &mut App) -> bool {
+    let is_it = pcsx2::is_program(program);
+    if !is_it {
+        notify_error(
+            "Esse arquivo não é o programa do PCSX2. Escolha o pcsx2-qt.exe.",
             window,
             cx,
-            move |program, window, cx| {
-                if !pcsx2::is_program(&program) {
-                    return notify_error(
-                        "Esse arquivo não é o programa do PCSX2. Escolha o pcsx2-qt.exe.",
-                        window,
-                        cx,
-                    );
+        );
+    }
+    is_it
+}
+
+fn choose_emulator(
+    view: &WeakEntity<Emulators>,
+    system: &str,
+    program: PathBuf,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if is_emulator(&program, window, cx) {
+        set_program(system, program, cx);
+        view.update(cx, |this, cx| this.refresh(cx)).ok();
+    }
+}
+
+/// Keeps the folder of the BIOS if it has one.
+fn choose_bios(
+    view: &WeakEntity<Emulators>,
+    system: String,
+    folder: PathBuf,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let of = folder.clone();
+    let has = runtime().spawn_blocking(move || pcsx2::has_bios(&of));
+    let view = view.clone();
+    window
+        .spawn(cx, async move |cx| {
+            let has = has.await.unwrap_or(false);
+            cx.update(|window, cx| {
+                if !has {
+                    return notify_error("Nenhuma BIOS do PS2 nessa pasta.", window, cx);
                 }
-                set_program(&system, program, cx);
+                update(cx, |emulators| {
+                    if let Some(set) = emulators.get_mut(&system) {
+                        set.bios = Some(folder);
+                    }
+                });
+                toast::success("BIOS detectada", window, cx);
                 view.update(cx, |this, cx| this.refresh(cx)).ok();
-            },
-        );
-    }
-
-    fn browse_bios(&mut self, system: String, window: &mut Window, cx: &mut Context<Self>) {
-        let view = cx.entity().downgrade();
-        pick(
-            true,
-            "Escolher a pasta da BIOS",
-            window,
-            cx,
-            move |folder, window, cx| {
-                let of = folder.clone();
-                let has = runtime().spawn_blocking(move || pcsx2::has_bios(&of));
-                let view = view.clone();
-                window
-                    .spawn(cx, async move |cx| {
-                        let has = has.await.unwrap_or(false);
-                        cx.update(|window, cx| {
-                            if !has {
-                                return notify_error(
-                                    "Nenhuma BIOS do PS2 nessa pasta.",
-                                    window,
-                                    cx,
-                                );
-                            }
-                            update(cx, |emulators| {
-                                if let Some(set) = emulators.get_mut(&system) {
-                                    set.bios = Some(folder);
-                                }
-                            });
-                            toast::success("BIOS detectada", window, cx);
-                            view.update(cx, |this, cx| this.refresh(cx)).ok();
-                        })
-                        .ok();
-                    })
-                    .detach();
-            },
-        );
-    }
+            })
+            .ok();
+        })
+        .detach();
 }
 
 impl Render for Emulators {
@@ -875,11 +888,28 @@ impl Setup {
         toast::success(format!("{name} configurado"), window, cx);
     }
 
+    fn set_program(&mut self, program: PathBuf, cx: &mut Context<Self>) {
+        self.program = Some(program.clone());
+        self.version = None;
+        let read = runtime().spawn_blocking(move || pcsx2::version(&program));
+        cx.spawn(async move |this, cx| {
+            let version = read.await.ok().flatten();
+            this.update(cx, |this, cx| {
+                this.version = version;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn find_step(&self, cx: &mut Context<Self>) -> Div {
+        let view = cx.entity().downgrade();
         let name = self.emulator.name;
         let status: AnyElement = match (&self.program, self.detecting) {
             (_, true) => muted(format!("Procurando o {name}…")).into_any_element(),
-            (Some(program), false) => h_flex()
+            (Some(_), false) => h_flex()
                 .gap_3()
                 .p_3()
                 .rounded(theme::RADIUS_LG)
@@ -890,18 +920,17 @@ impl Setup {
                     v_flex()
                         .min_w_0()
                         .child(block_title(format!("{name} encontrado")))
+                        // Where it is, the field below says.
                         .child(muted(match &self.version {
-                            Some(version) => format!("v{version} · {}", program.display()),
-                            None => program.display().to_string(),
+                            Some(version) => format!("Versão {version}"),
+                            None => "Versão desconhecida".to_owned(),
                         })),
                 )
                 .into_any_element(),
             (None, false) => v_flex()
                 .gap_1()
                 .child(pill(false, format!("{name} não detectado")))
-                .child(muted(
-                    "Clique em Explorar manualmente para apontar o Uroboros para o programa.",
-                ))
+                .child(muted("Diga abaixo onde está o programa."))
                 .into_any_element(),
         };
         v_flex()
@@ -913,52 +942,21 @@ impl Setup {
             )))
             .child(status)
             .child(
-                h_flex()
-                    .gap_2()
+                v_flex()
+                    .gap_1p5()
                     .child(muted(match self.program {
                         Some(_) => "Não é o certo?",
                         None => "Está em outro lugar?",
                     }))
                     .child(
-                        Button::new("browse-program")
-                            .soft()
-                            .label("Explorar manualmente")
-                            .on_click(cx.listener(|_, _, window, cx| {
-                                let view = cx.entity().downgrade();
-                                pick(
-                                    false,
-                                    "Escolher o PCSX2",
-                                    window,
-                                    cx,
-                                    move |program, window, cx| {
-                                        if !pcsx2::is_program(&program) {
-                                            return notify_error(
-                                                "Esse arquivo não é o programa do PCSX2. Escolha o \
-                                             pcsx2-qt.exe.",
-                                                window,
-                                                cx,
-                                            );
-                                        }
-                                        view.update(cx, |this, cx| {
-                                            this.program = Some(program.clone());
-                                            this.version = None;
-                                            let read = runtime()
-                                                .spawn_blocking(move || pcsx2::version(&program));
-                                            cx.spawn(async move |this, cx| {
-                                                let version = read.await.ok().flatten();
-                                                this.update(cx, |this, cx| {
-                                                    this.version = version;
-                                                    cx.notify();
-                                                })
-                                                .ok();
-                                            })
-                                            .detach();
-                                            cx.notify();
-                                        })
-                                        .ok();
-                                    },
-                                );
-                            })),
+                        PathField::new("setup-program", Kind::File, move |program, window, cx| {
+                            if is_emulator(&program, window, cx) {
+                                view.update(cx, |this, cx| this.set_program(program, cx))
+                                    .ok();
+                            }
+                        })
+                        .path(self.program.clone())
+                        .prompt("Escolher o PCSX2"),
                     ),
             )
             .child(
@@ -976,14 +974,13 @@ impl Setup {
     }
 
     fn bios_step(&self, cx: &mut Context<Self>) -> Div {
+        let view = cx.entity().downgrade();
         let name = self.emulator.name;
         let system = system_name(&self.system);
         let status: AnyElement = match (&self.bios, self.checking_bios) {
             (_, true) => muted("Procurando a BIOS…").into_any_element(),
-            (Some(dir), false) => v_flex()
-                .gap_1()
+            (Some(_), false) => h_flex()
                 .child(pill(true, "BIOS detectada"))
-                .child(muted(format!("Na pasta {}", dir.display())))
                 .into_any_element(),
             (None, false) => v_flex()
                 .gap_1()
@@ -1008,37 +1005,19 @@ impl Setup {
             )
             .child(status)
             .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        Button::new("check-bios")
-                            .soft()
-                            .icon(IconName::RefreshCw)
-                            .label("Verificar de novo")
-                            .on_click(cx.listener(|this, _, _, cx| this.check_bios(cx))),
-                    )
-                    .child(
-                        Button::new("choose-bios")
-                            .soft()
-                            .icon(IconName::Folder)
-                            .label("Selecionar pasta da BIOS")
-                            .on_click(cx.listener(|_, _, window, cx| {
-                                let view = cx.entity().downgrade();
-                                pick(
-                                    true,
-                                    "Escolher a pasta da BIOS",
-                                    window,
-                                    cx,
-                                    move |dir, _, cx| {
-                                        view.update(cx, |this, cx| {
-                                            this.bios_chosen = Some(dir);
-                                            this.check_bios(cx);
-                                        })
-                                        .ok();
-                                    },
-                                );
-                            })),
-                    ),
+                PathField::new("setup-bios", Kind::Folder, move |dir, _, cx| {
+                    view.update(cx, |this, cx| {
+                        this.bios_chosen = Some(dir);
+                        this.check_bios(cx);
+                    })
+                    .ok();
+                })
+                .path(self.bios.clone().or(self.bios_chosen.clone()))
+                .prompt("Escolher a pasta da BIOS")
+                .action(
+                    detect_again("setup-bios")
+                        .on_click(cx.listener(|this, _, _, cx| this.check_bios(cx))),
+                ),
             )
     }
 
@@ -1108,7 +1087,7 @@ impl Setup {
             })
             .children(rows)
             .child(
-                div().child(
+                h_flex().child(
                     Button::new("setup-add-folder")
                         .soft()
                         .icon(IconName::Plus)
@@ -1119,7 +1098,7 @@ impl Setup {
                         .on_click(cx.listener(|_, _, window, cx| {
                             let view = cx.entity().downgrade();
                             pick(
-                                true,
+                                Kind::Folder,
                                 "Escolher a pasta dos jogos",
                                 window,
                                 cx,
@@ -1206,60 +1185,27 @@ impl Render for Setup {
 
 /// A part of a page: its title and what it is for, with what goes at its right.
 fn section(title: &'static str, about: String, side: impl IntoElement) -> Div {
-    v_flex().gap_3().child(
+    panel().flex_none().child(
         h_flex()
             .gap_4()
-            .items_start()
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
                     .gap_1()
                     .child(section_title(title))
-                    .child(muted(about)),
+                    .child(muted(about).text_step(theme::BODY)),
             )
             .child(div().flex_none().child(side)),
     )
 }
 
-/// A path the app found or the user chose, with the ways to find or choose it again.
-fn path_row(
-    id: &'static str,
-    path: Option<String>,
-    none: &'static str,
-    redetect: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    browse: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Div {
-    let has_path = path.is_some();
-    h_flex()
-        .gap_2()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .px_3()
-                .py_2()
-                .rounded(theme::RADIUS)
-                .border_1()
-                .border_color(color(theme::BORDER))
-                .truncate()
-                .text_color(color(if has_path { theme::TEXT } else { theme::MUTED }))
-                .child(path.unwrap_or_else(|| none.to_owned())),
-        )
-        .child(
-            Button::new(SharedString::from(format!("{id}-redetect")))
-                .soft()
-                .icon(IconName::RefreshCw)
-                .label("Detectar de novo")
-                .on_click(redetect),
-        )
-        .child(
-            Button::new(SharedString::from(format!("{id}-browse")))
-                .soft()
-                .icon(IconName::Folder)
-                .label("Procurar")
-                .on_click(browse),
-        )
+/// Beside the path of what the app can also find by itself.
+fn detect_again(id: &str) -> Button {
+    Button::new(SharedString::from(format!("{id}-detect")))
+        .soft()
+        .icon(IconName::RefreshCw)
+        .label("Detectar")
 }
 
 fn pill(is_good: bool, label: impl Into<SharedString>) -> AnyElement {
@@ -1362,7 +1308,7 @@ fn forget_folder(path: &Path, cx: &mut App) {
 /// Asks for a folder of games of `system`, then reads it.
 fn add_folder(system: String, window: &mut Window, cx: &mut App) {
     pick(
-        true,
+        Kind::Folder,
         "Escolher a pasta dos jogos",
         window,
         cx,
@@ -1409,6 +1355,7 @@ pub fn emulator_line(system: Option<String>, cx: &App) -> Div {
     };
     let setup = system.filter(|_| emulator.is_none()).map(|system| {
         Button::new("setup-emulator")
+            .soft()
             .label("Configurar emulador…")
             .on_click(move |_, window, cx| choose_program(system.clone(), window, cx))
     });
@@ -1424,33 +1371,6 @@ pub fn emulator_line(system: Option<String>, cx: &App) -> Div {
 /// Sets up the emulator of `system`, by its steps.
 pub fn choose_program(system: String, window: &mut Window, cx: &mut App) {
     Setup::open(system, window, cx);
-}
-
-/// Asks for a file or a folder, then does `then` with it.
-fn pick(
-    directories: bool,
-    prompt: &'static str,
-    window: &mut Window,
-    cx: &mut App,
-    then: impl FnOnce(PathBuf, &mut Window, &mut App) + 'static,
-) {
-    let paths = cx.prompt_for_paths(PathPromptOptions {
-        files: !directories,
-        directories,
-        multiple: false,
-        prompt: Some(prompt.into()),
-    });
-    window
-        .spawn(cx, async move |cx| {
-            let Ok(Ok(Some(paths))) = paths.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            cx.update(|window, cx| then(path, window, cx)).ok();
-        })
-        .detach();
 }
 
 /// Changes the emulators and keeps them in the config file.

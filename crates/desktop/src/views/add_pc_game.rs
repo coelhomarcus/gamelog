@@ -31,11 +31,12 @@ use crate::{
             about, back_to_search, form_body, namesake, namesake_warning, text_input, was_found,
         },
         game_page::file_name,
+        path_field::{Kind, PathField, pick},
         rom_import::RomImport,
         search_panel::SearchPanel,
         system_select::{SystemSelect, chosen_system, system_field, system_select},
     },
-    widgets::{dialog_body_height, dialog_title, field, form_footer, open_form_dialog},
+    widgets::{Soft as _, dialog_body_height, dialog_title, field, form_footer, open_form_dialog},
 };
 
 const ACTION: &str = "Adicionar jogo ao PC";
@@ -183,23 +184,17 @@ impl AddPcGame {
     }
 
     fn ask_file(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Escolher".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            this.update_in(cx, |this, window, cx| this.set_file(path, window, cx))
-                .ok();
-        })
-        .detach();
+        let view = cx.entity().downgrade();
+        pick(
+            Kind::File,
+            "Escolher arquivo",
+            window,
+            cx,
+            move |path, window, cx| {
+                view.update(cx, |this, cx| this.set_file(path, window, cx))
+                    .ok();
+            },
+        );
     }
 
     fn set_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
@@ -414,50 +409,13 @@ impl AddPcGame {
     }
 
     /// The file chosen, always in sight, and the way to choose another.
-    fn file_line(&self, file: &Path, cx: &mut Context<Self>) -> Div {
-        let folder = (file.parent())
-            .map(|folder| folder.display().to_string())
-            .unwrap_or_default();
-        h_flex()
-            .flex_none()
-            .gap_3()
-            .p_3()
-            .rounded(theme::RADIUS_LG)
-            .bg(color(theme::RAISED))
-            .child(
-                Icon::new(match launcher::is_program(file) {
-                    true => IconName::AppWindow,
-                    false => IconName::Gamepad2,
-                })
-                .size_5()
-                .flex_none()
-                .text_color(color(theme::ACCENT)),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_step(theme::CAPTION)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(color(theme::STRONG))
-                            .child(file_name(file)),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_step(theme::LABEL)
-                            .text_color(color(theme::MUTED))
-                            .child(folder),
-                    ),
-            )
-            .child(
-                Button::new("change-file")
-                    .label("Trocar…")
-                    .on_click(cx.listener(|this, _, window, cx| this.ask_file(window, cx))),
-            )
+    fn file_line(file: &Path, cx: &mut Context<Self>) -> PathField {
+        let view = cx.entity().downgrade();
+        PathField::new("file", Kind::File, move |path, window, cx| {
+            view.update(cx, |this, cx| this.set_file(path, window, cx))
+                .ok();
+        })
+        .path(Some(file.to_owned()))
     }
 
     /// The system of a game for an emulator, and the emulator that opens it.
@@ -479,6 +437,7 @@ impl AddPcGame {
         let same_title = same_title.map(|id| {
             namesake_warning(
                 Button::new("namesake")
+                    .soft()
                     .label("Usar o do catálogo")
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.choose_known(id, window, cx);
@@ -508,7 +467,7 @@ impl AddPcGame {
                         true => "Abre por",
                         false => "Arquivo do jogo",
                     },
-                    self.file_line(file, cx),
+                    Self::file_line(file, cx),
                 )
                 .children(replaced),
             )
@@ -533,7 +492,7 @@ impl Render for AddPcGame {
             .h(dialog_body_height(px(540.), true, window))
             .pt_2()
             .gap_2()
-            .child(self.file_line(&file, cx))
+            .child(Self::file_line(&file, cx))
             .child(div().flex_1().min_h_0().child(self.search.clone()))
     }
 }

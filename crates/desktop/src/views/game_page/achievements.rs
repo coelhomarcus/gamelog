@@ -1,48 +1,57 @@
-//! Steam achievements and PlayStation trophies of the game. Beside the cover, a box with how far
+//! Steam achievements and PlayStation trophies of the game. Beside the text, a box with how far
 //! the user got and the last ones unlocked, as the library of Steam has it; the whole list opens in
 //! a dialog of its own, where each one has room for its name, what it asks and how rare it is.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    Icon, button::Button, h_flex, scroll::ScrollableElement as _, tooltip::Tooltip, v_flex,
-};
+use gpui_kit::component::{Icon, button::Button, h_flex, scroll::ScrollableElement as _, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{Achievement, AchievementSet, TrophyGrade};
 
 use crate::{
+    api::Subject,
     format,
+    hint::Hint as _,
     images::{self, ImageSize, Picture},
     state::{Achievements, AppState},
     theme::{self, TypeScale as _, color},
     widgets::{
-        ICON_BUTTON, block_title, choice, choices, dialog_body_height, dialog_title, meter,
-        open_dialog, panel, placeholder, platform_icon, refresh_button, tab, tab_bar,
+        ICON_BUTTON, Soft as _, block_title, choice, choices, dialog_body_height, dialog_title,
+        meter, open_dialog, panel, placeholder, platform_icon, refresh_button, tab, tab_bar,
     },
 };
 
-/// Icons in a row of the box beside the cover, and the rows it shows.
-const COLUMNS: usize = 5;
+/// Icons in a row of the box, and the rows it shows.
+const COLUMNS: usize = 6;
 const ROWS: usize = 2;
 const TILE_GAP: Pixels = px(8.);
-/// Of an icon in the box: five of them and their gaps fill the column of the cover.
-const TILE: Pixels = px(37.);
-/// Of an icon in the list of the dialog.
+/// The padding of the box and its border.
+const FRAME: Pixels = px(30.);
+/// However wide the box is.
+const LARGEST: Pixels = px(56.);
+/// Of an icon with its name beside it.
 const ROW_ICON: Pixels = px(48.);
 /// Unlocked by fewer players than this, in percent, an achievement is rare, as Steam marks it.
 const RARE: f32 = 10.;
 
-/// The box beside the cover. Nothing for a game whose accounts have no achievements.
+/// The box, `width` wide. Nothing for a game whose accounts have no achievements.
 pub(super) fn achievements_card(
-    id: i64,
+    subject: Subject,
     title: String,
     entry: Achievements,
+    width: Pixels,
     cx: &mut App,
 ) -> Option<impl IntoElement + use<>> {
     let pending = matches!(entry, Achievements::Pending);
+    // They fill the box, which is as wide as the page when there is one column only.
+    let side = ((width - FRAME - TILE_GAP * (COLUMNS - 1) as f32) / COLUMNS as f32)
+        .floor()
+        .min(LARGEST);
+    let again = subject.clone();
     let refresh = refresh_button(Button::new("achievements-refresh"), pending, ICON_BUTTON)
         .tooltip("Ler de novo")
         .on_click(move |_, _, cx| {
-            AppState::global(cx).update(cx, |state, cx| state.load_achievements(id, true, cx));
+            let subject = again.clone();
+            AppState::global(cx).update(cx, |state, cx| state.load_achievements(subject, true, cx));
         });
     let note = |text: SharedString| {
         div()
@@ -56,12 +65,12 @@ pub(super) fn achievements_card(
             .gap_3()
             .child(placeholder().w(px(120.)))
             .child(placeholder().h(px(4.)).rounded_full())
-            .child(grid().children((0..COLUMNS * ROWS).map(|_| placeholder().w_full().h(TILE))))
+            .child(grid().children((0..COLUMNS * ROWS).map(|_| placeholder().size(side))))
             .into_any_element(),
         Achievements::Failed(error) => div()
             .id("achievements-error")
             .child(note("Não foi possível ler as conquistas.".into()))
-            .tooltip(move |window, cx| Tooltip::new(error.clone()).build(window, cx))
+            .hint(error)
             .into_any_element(),
         Achievements::Ready(report) => {
             if report.sets.is_empty() && report.errors.is_empty() {
@@ -75,11 +84,13 @@ pub(super) fn achievements_card(
                 .flat_map(|set| set.achievements.iter().cloned())
                 .collect();
             sort(&mut every);
+            let last = (every.first().is_some_and(|first| first.unlocked))
+                .then(|| latest(&every.remove(0), cx));
             let tiles: Vec<_> = every
                 .into_iter()
                 .take(COLUMNS * ROWS)
                 .enumerate()
-                .map(|(n, achievement)| tile(n, achievement, TILE, cx))
+                .map(|(n, achievement)| tile(n, achievement, side, cx))
                 .collect();
             v_flex()
                 .gap_3()
@@ -90,14 +101,17 @@ pub(super) fn achievements_card(
                         .text_color(color(theme::DANGER))
                         .child(error.clone())
                 }))
+                .children(last)
                 .when(!tiles.is_empty(), |this| this.child(grid().children(tiles)))
                 .when(total > 0, |this| {
                     this.child(
                         Button::new("achievements-all")
+                            .soft()
                             .w_full()
                             .label(format!("Ver todas ({total})"))
                             .on_click(move |_, window, cx| {
-                                AchievementsDialog::open(id, title.clone(), window, cx);
+                                let subject = subject.clone();
+                                AchievementsDialog::open(subject, title.clone(), window, cx);
                             }),
                     )
                 })
@@ -106,7 +120,7 @@ pub(super) fn achievements_card(
     };
     Some(
         panel()
-            .p_4()
+            .p_3p5()
             .gap_3()
             .child(
                 h_flex()
@@ -119,7 +133,36 @@ pub(super) fn achievements_card(
 }
 
 fn grid() -> Div {
-    div().grid().grid_cols(COLUMNS as u16).gap(TILE_GAP)
+    h_flex().flex_wrap().gap(TILE_GAP)
+}
+
+/// The last one unlocked, with its name and what it asked.
+fn latest(achievement: &Achievement, cx: &mut App) -> impl IntoElement + use<> {
+    let shown = Shown::of(achievement);
+    h_flex()
+        .gap_3()
+        .child(icon(achievement, &shown, cx).flex_none().size(ROW_ICON))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .truncate()
+                        .text_step(theme::CAPTION)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color(theme::STRONG))
+                        .child(shown.name),
+                )
+                .children(shown.description.map(|text| {
+                    div()
+                        .line_clamp(2)
+                        .text_ellipsis()
+                        .text_step(theme::LABEL)
+                        .text_color(color(theme::MUTED))
+                        .child(text)
+                })),
+        )
 }
 
 fn sort(achievements: &mut [Achievement]) {
@@ -250,6 +293,7 @@ fn icon(achievement: &Achievement, shown: &Shown, cx: &mut App) -> Div {
     let inner = match picture {
         Some(Picture::Ready(image)) => img(image)
             .size_full()
+            .aspect_square()
             .object_fit(ObjectFit::Cover)
             .into_any_element(),
         Some(Picture::Loading) => placeholder().size_full().rounded_none().into_any_element(),
@@ -326,41 +370,37 @@ fn tile(
     let unlocked = achievement.unlocked;
     icon(&achievement, &shown, cx)
         .id(("achievement", n))
-        .w_full()
-        .h(size)
+        .flex_none()
+        .size(size)
         .when(rare, |this| {
             this.border_1().border_color(color(theme::GOLD))
         })
-        .tooltip(move |window, cx| {
-            let (name, description, detail) = (name.clone(), description.clone(), detail.clone());
-            Tooltip::element(move |_, _| {
-                v_flex()
-                    .max_w(px(280.))
-                    .gap_1()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(color(theme::STRONG))
-                            .child(name.clone()),
-                    )
-                    .children(description.clone().map(|text| {
-                        div()
-                            .text_step(theme::CAPTION)
-                            .text_color(color(theme::MUTED))
-                            .child(text)
-                    }))
-                    .child(
-                        div()
-                            .text_step(theme::LABEL)
-                            .text_color(color(if unlocked {
-                                theme::ACCENT
-                            } else {
-                                theme::MUTED
-                            }))
-                            .child(detail.clone()),
-                    )
-            })
-            .build(window, cx)
+        .hint_with(move || {
+            v_flex()
+                .max_w(px(280.))
+                .gap_1()
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color(theme::STRONG))
+                        .child(name.clone()),
+                )
+                .children(description.clone().map(|text| {
+                    div()
+                        .text_step(theme::CAPTION)
+                        .text_color(color(theme::MUTED))
+                        .child(text)
+                }))
+                .child(
+                    div()
+                        .text_step(theme::LABEL)
+                        .text_color(color(if unlocked {
+                            theme::ACCENT
+                        } else {
+                            theme::MUTED
+                        }))
+                        .child(detail.clone()),
+                )
         })
 }
 
@@ -394,16 +434,16 @@ impl Filter {
 /// Every achievement of the game, an account per tab. Read from the state each time it is drawn,
 /// so reading them again shows here at once.
 pub struct AchievementsDialog {
-    id: i64,
+    subject: Subject,
     /// The account shown, one tab each: their lists differ too much to read as one.
     tab: usize,
     filter: Filter,
 }
 
 impl AchievementsDialog {
-    fn open(id: i64, title: String, window: &mut Window, cx: &mut App) {
+    fn open(subject: Subject, title: String, window: &mut Window, cx: &mut App) {
         let view = cx.new(|_| Self {
-            id,
+            subject,
             tab: 0,
             filter: Filter::All,
         });
@@ -419,7 +459,7 @@ impl AchievementsDialog {
 
 impl Render for AchievementsDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let sets = match AppState::get(cx).achievements.get(&self.id) {
+        let sets = match AppState::get(cx).achievements.get(&self.subject) {
             Some(Achievements::Ready(report)) => report.sets.clone(),
             _ => vec![],
         };

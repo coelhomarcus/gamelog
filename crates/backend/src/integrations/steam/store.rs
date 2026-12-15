@@ -9,12 +9,15 @@ use chrono::{DateTime, NaiveDate};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uroboros_shared::{
-    AccountList, PlatformGame, Provider, Reviews, Screenshot, SearchResult, Showcase, StoreOffer,
-    StorePrice,
+    AccountList, PageArt, PlatformGame, Provider, Reviews, Screenshot, SearchResult, Showcase,
+    StoreOffer, StorePrice,
 };
 
 use super::{ASSET_BASE, DETAILS_CHUNK, Envelope, NAME, Steam};
-use crate::{error::Result, integrations::fetch_json};
+use crate::{
+    error::{Error, Result},
+    integrations::fetch_json,
+};
 
 /// What the user reads is in Portuguese, as Steam calls it.
 pub(super) const STORE_LANGUAGE: &str = "brazilian";
@@ -143,6 +146,7 @@ pub(super) struct Assets {
     pub(super) library_capsule: Option<String>,
     pub(super) library_capsule_2x: Option<String>,
     pub(super) library_hero: Option<String>,
+    pub(super) library_hero_2x: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -288,6 +292,33 @@ impl Steam {
         Ok(reply.response.store_items)
     }
 
+    /// What the library of Steam draws the page of an app with. The store names its banner but not
+    /// its logo, which is always at the same address when there is one.
+    pub async fn library_art(&self, app_id: i64) -> Result<PageArt> {
+        let items = self.store_items(&[app_id]).await?;
+        let hero_url = items.first().and_then(|item| {
+            let assets = item.assets.as_ref()?;
+            item.asset(
+                assets
+                    .library_hero_2x
+                    .as_ref()
+                    .or(assets.library_hero.as_ref()),
+            )
+        });
+        let mut logo_url = None;
+        for file in ["logo_2x.png", "logo.png"] {
+            let path = format!("steam/apps/{app_id}/{file}");
+            let answer = (self.http.head(format!("{}/{path}", self.files)).send())
+                .await
+                .map_err(|error| Error::http(NAME, error))?;
+            if answer.status().is_success() {
+                logo_url = Some(format!("{ASSET_BASE}/{path}"));
+                break;
+            }
+        }
+        Ok(PageArt { logo_url, hero_url })
+    }
+
     /// The page of an app, in Portuguese where the store has it. `None` when it is not listed.
     pub async fn showcase(&self, app_id: i64) -> Result<Option<Showcase>> {
         let items = self
@@ -298,6 +329,7 @@ impl Steam {
                     "country_code": self.country.to_uppercase(),
                 },
                 "data_request": {
+                    "include_assets": true,
                     "include_release": true,
                     "include_basic_info": true,
                     "include_screenshots": true,

@@ -18,6 +18,7 @@ use uroboros_shared::{GameInput, GameStatus, Platform, Store};
 use crate::{
     config::Layout,
     format,
+    hint::Hint as _,
     images::{self, ImageSize, Picture},
     menu::{Dropdown, Menu, MenuItem},
     nav::Route,
@@ -216,11 +217,9 @@ pub trait Soft {
 }
 
 impl Soft for Button {
-    // Over the ghost, whose hover and press stay: those of the kit read well on every theme.
+    // The colours are those of the plain button in `theme::apply`, which has a border of its own.
     fn soft(self) -> Self {
-        self.ghost()
-            .bg(color(theme::PRIMARY).opacity(0.16))
-            .text_color(color(theme::ACCENT))
+        self.with_variant(ButtonVariant::Default).border_0()
     }
 }
 
@@ -232,41 +231,6 @@ pub fn cover(game: &GameInput, width: Pixels, cx: &mut App) -> Div {
         width,
         cx,
     )
-}
-
-/// The cover beside a page, in the shape of its own image. Steam, IGDB and SteamGridDB give boxes of
-/// different ratios, from the tall box of Steam to the square of the consoles, and a frame of one
-/// would crop or shrink the others. Art outside that range, such as a banner, keeps the box of
-/// [`cover`], where it shows whole over a blur of itself.
-pub fn page_cover(game: &GameInput, width: Pixels, cx: &mut App) -> Div {
-    // Width over height: a tall box of 2:3 and a square, with some room around them.
-    const RATIOS: std::ops::RangeInclusive<f32> = 0.6..=1.05;
-    let hidden = game.cover_explicit && !AppState::get(cx).config.show_explicit_covers;
-    let size = if width <= px(ImageSize::Cover as u32 as f32) {
-        ImageSize::Cover
-    } else {
-        ImageSize::Large
-    };
-    let picture = (game.cover_url.as_deref())
-        .filter(|_| !hidden)
-        .map(|url| images::picture(url, size, cx));
-    match picture {
-        Some(Picture::Ready(image)) if RATIOS.contains(&aspect_ratio(&image)) => div()
-            .flex_none()
-            .w(width)
-            .h((width / aspect_ratio(&image)).round())
-            .rounded(theme::RADIUS)
-            .overflow_hidden()
-            .bg(color(theme::RAISED))
-            // GPUI clips to a rectangle, so the image keeps the corners itself.
-            .child(
-                img(image)
-                    .size_full()
-                    .rounded(theme::RADIUS)
-                    .object_fit(ObjectFit::Cover),
-            ),
-        _ => cover(game, width, cx),
-    }
 }
 
 pub fn cover_image(
@@ -439,31 +403,16 @@ pub fn aspect_ratio(image: &RenderImage) -> f32 {
     size.width.0.max(1) as f32 / size.height.0.max(1) as f32
 }
 
-/// Art to put behind a title.
-pub enum Backdrop {
-    /// The art is still downloading.
-    Loading,
-    /// A banner, meant to be seen whole.
-    Banner(Arc<RenderImage>),
-    /// The cover blurred, which can fill any space.
-    Blur(Arc<RenderImage>),
-}
-
-pub fn backdrop(game: &GameInput, cx: &mut App) -> Option<Backdrop> {
-    if let Some(url) = &game.hero_url {
-        match images::picture(url, ImageSize::Hero, cx) {
-            Picture::Ready(image) => return Some(Backdrop::Banner(image)),
-            Picture::Loading => return Some(Backdrop::Loading),
-            Picture::Missing => {}
-        }
-    }
-    // Blurred, even an explicit cover the user keeps hidden is only colour.
-    let url = game.cover_url.as_deref()?;
-    match images::picture(url, ImageSize::Blur, cx) {
-        Picture::Ready(image) => Some(Backdrop::Blur(image)),
-        Picture::Loading => Some(Backdrop::Loading),
-        Picture::Missing => None,
-    }
+/// An image of any shape, whole inside a frame that is `relative`, this far from its edges.
+pub fn whole(image: Arc<RenderImage>, margin: Pixels) -> Div {
+    // Placed by the frame: in its flow, an image takes the height of its own proportions.
+    div().absolute().inset(margin).child(
+        img(image)
+            .absolute()
+            .inset_0()
+            .size_full()
+            .object_fit(ObjectFit::Contain),
+    )
 }
 
 /// The icon of a game, which is small and may have any outline, so it has no frame. `None` when it
@@ -499,8 +448,9 @@ pub fn choices(options: impl IntoIterator<Item = impl IntoElement>) -> Div {
         .self_start()
         .max_w_full()
         .flex_wrap()
-        .p_0p5()
-        .gap_0p5()
+        // With its border, as tall as a control.
+        .p(px(2.))
+        .gap(px(2.))
         .rounded(theme::RADIUS)
         .border_1()
         .border_color(color(theme::BORDER))
@@ -514,19 +464,6 @@ pub fn choice(
     selected: bool,
 ) -> Stateful<Div> {
     bare_choice(id, selected).child(label.into())
-}
-
-/// A [`choice`] of a system, with its icon when there is one.
-pub fn system_choice(
-    id: impl Into<ElementId>,
-    system: &str,
-    label: impl Into<SharedString>,
-    selected: bool,
-) -> Stateful<Div> {
-    bare_choice(id, selected)
-        .gap_1p5()
-        .children(system_icon(system))
-        .child(label.into())
 }
 
 /// Tabs over what they switch, on a line that runs the whole width.
@@ -635,29 +572,32 @@ pub fn toggle(
             this.bg(color(theme::RAISED))
                 .text_color(color(theme::STRONG))
         })
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(16.))
-                .rounded(theme::RADIUS_XS)
-                .border_1()
-                .border_color(color(if checked {
-                    theme::PRIMARY
-                } else {
-                    theme::MUTED
-                }))
-                .when(checked, |this| {
-                    this.bg(color(theme::PRIMARY)).child(
-                        Icon::new(IconName::Check)
-                            .size(px(12.))
-                            .text_color(color(theme::ON_PRIMARY)),
-                    )
-                }),
-        )
+        .child(tick(checked))
         .child(label.into())
+}
+
+/// The box of what can be ticked, without the click: that belongs to the whole line it is on.
+pub fn tick(checked: bool) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(16.))
+        .rounded(theme::RADIUS_XS)
+        .border_1()
+        .border_color(color(if checked {
+            theme::PRIMARY
+        } else {
+            theme::MUTED
+        }))
+        .when(checked, |this| {
+            this.bg(color(theme::PRIMARY)).child(
+                Icon::new(IconName::Check)
+                    .size(px(12.))
+                    .text_color(color(theme::ON_PRIMARY)),
+            )
+        })
 }
 
 /// Switches every screen between grid and list, and remembers the choice.
@@ -670,8 +610,8 @@ pub fn layout_toggle(cx: &App) -> impl IntoElement + use<> {
     h_flex()
         .flex_none()
         .h(theme::CONTROL_HEIGHT)
-        .p_0p5()
-        .gap_0p5()
+        .p(px(2.))
+        .gap(px(2.))
         .rounded(theme::RADIUS)
         .border_1()
         .border_color(color(theme::BORDER))
@@ -695,9 +635,7 @@ pub fn layout_toggle(cx: &App) -> impl IntoElement + use<> {
                 .when(!selected, |this| {
                     this.hover(|this| this.bg(color(theme::RAISED)))
                 })
-                .tooltip(move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(tooltip).build(window, cx)
-                })
+                .hint(tooltip)
                 .on_click(move |_, window, cx| {
                     let saved = AppState::global(cx).update(cx, |state, cx| {
                         state.config.layout = layout;
@@ -724,6 +662,7 @@ pub fn sort_menu<S: Copy + PartialEq + 'static>(
         .map_or("", |(_, label)| label);
     let on_pick = Rc::new(on_pick);
     let button = Button::new("sort")
+        .soft()
         .icon(IconName::ArrowUpDown)
         .label(label)
         .dropdown_caret(true);
@@ -808,6 +747,8 @@ pub fn tag(label: impl Into<SharedString>) -> Div {
 fn bare_tag() -> Div {
     div()
         .flex_none()
+        .max_w_full()
+        .truncate()
         .px_1p5()
         .py_0p5()
         .rounded(theme::RADIUS_XS)
@@ -853,15 +794,11 @@ pub fn page_icon(page: Route) -> Icon {
         Route::Shop(store) => return platform_icon(store.platform()),
         Route::Platform(platform) => return platform_icon(platform),
         Route::Home => IconName::House,
-        Route::Owned(_) | Route::Game(_) => IconName::Gamepad2,
+        Route::Owned(_) | Route::Game(_) | Route::Wished(_) => IconName::Gamepad2,
         Route::Downloads => IconName::Download,
-        Route::Wishlist => IconName::Heart,
-        Route::Upcoming => IconName::CalendarDays,
-        Route::Activity => IconName::NotebookText,
+        Route::Wishlist(_) => IconName::Heart,
         Route::Catalogue => IconName::LayoutGrid,
         Route::Shelf(_) => IconName::Layers,
-        Route::Finished(_) => IconName::Trophy,
-        Route::Stats => IconName::ChartColumn,
         Route::Settings => IconName::Settings,
     })
 }
@@ -913,6 +850,8 @@ pub fn avatar(url: Option<&str>, name: &str, cx: &mut App) -> AnyElement {
     match url.map(|url| images::picture(url, ImageSize::Thumb, cx)) {
         Some(Picture::Ready(image)) => img(image)
             .size_full()
+            // Without it a picture takes the height of its own proportions, and stops being round.
+            .aspect_square()
             .rounded_full()
             .object_fit(ObjectFit::Cover)
             .into_any_element(),
@@ -939,9 +878,7 @@ pub fn platform_logo(id: impl Into<ElementId>, platform: Platform, size: Pixels)
         .id(id)
         .flex_none()
         .child(platform_icon(platform).size(size))
-        .tooltip(move |window, cx| {
-            gpui_kit::component::tooltip::Tooltip::new(name).build(window, cx)
-        })
+        .hint(name)
 }
 
 /// The picture of the profile, round, filling what it is put in.
@@ -950,6 +887,8 @@ pub fn profile_picture(shown: &profile::Shown, cx: &mut App) -> AnyElement {
         profile::Shows::Url(url) => avatar(Some(url), &shown.name, cx),
         profile::Shows::File(path) => img(path.clone())
             .size_full()
+            // Without it a picture takes the height of its own proportions, and stops being round.
+            .aspect_square()
             .rounded_full()
             .object_fit(ObjectFit::Cover)
             .into_any_element(),
@@ -968,9 +907,7 @@ pub fn installed_badge(id: impl Into<ElementId>) -> Stateful<Div> {
         .bg(color(theme::BACKGROUND).opacity(0.85))
         .text_color(color(theme::SUCCESS))
         .child(Icon::new(IconName::Play).size_3())
-        .tooltip(|window, cx| {
-            gpui_kit::component::tooltip::Tooltip::new("Instalado").build(window, cx)
-        })
+        .hint("Instalado")
 }
 
 /// "-50%", for a game on sale.
@@ -984,20 +921,6 @@ pub fn discount_badge(percent: u8) -> Div {
         .font_weight(FontWeight::BOLD)
         .text_color(color(theme::BACKGROUND))
         .child(format!("-{percent}%"))
-}
-
-pub fn rating_badge(rating: u8) -> Div {
-    h_flex()
-        .flex_none()
-        .gap_1()
-        .text_step(theme::LABEL)
-        .text_color(color(theme::TEXT))
-        .child(
-            Icon::new(IconName::StarFill)
-                .size_3()
-                .text_color(color(theme::ACCENT)),
-        )
-        .child(rating.to_string())
 }
 
 pub fn page_header(title: impl Into<SharedString>, subtitle: impl Into<SharedString>) -> Div {
@@ -1075,6 +998,18 @@ pub fn section_title(title: impl Into<SharedString>) -> Div {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(color(theme::STRONG))
         .child(title.into())
+}
+
+/// The line of a section of a page: its title, with what can be done to it at the end. As tall as a
+/// button whether or not it has one, so that what is below stands at the same distance in all.
+pub fn section_row(title: impl IntoElement, action: Option<AnyElement>) -> Div {
+    h_flex()
+        .flex_none()
+        .min_h(theme::CONTROL_HEIGHT)
+        .justify_between()
+        .gap_4()
+        .child(title)
+        .children(action)
 }
 
 /// The title of a part of a section, a card or a dialog: the smallest of the titles, at the size of
@@ -1254,9 +1189,17 @@ const ACTION_TEXT: Pixels = px(16.);
 /// [`play_button`] for a card or a line of a list.
 pub fn play_button_small(id: impl Into<ElementId>, game: Played, cx: &App) -> Stateful<Div> {
     play_face(id, game, cx)
-        .h(theme::CONTROL_HEIGHT_SM)
+        .h(theme::CONTROL_HEIGHT)
         .px_2p5()
         .text_step(theme::CAPTION)
+}
+
+/// [`play_button`] with its icon only, where the card beside it already says how the game stands.
+pub fn play_button_icon(id: impl Into<ElementId>, game: Played, cx: &App) -> Stateful<Div> {
+    let stage = AppState::get(cx).stage_of(game);
+    play_shell(id, game, stage)
+        .size(theme::CONTROL_HEIGHT)
+        .hint(stage.label())
 }
 
 fn gradient(start: Tone, end: Tone) -> Background {
@@ -1285,6 +1228,11 @@ pub fn installing(button: Button, cx: &App) -> Button {
 
 fn play_face(id: impl Into<ElementId>, game: Played, cx: &App) -> Stateful<Div> {
     let stage = AppState::get(cx).stage_of(game);
+    play_shell(id, game, stage).child(stage.label())
+}
+
+/// The button of [`play_button`] up to its icon.
+fn play_shell(id: impl Into<ElementId>, game: Played, stage: Stage) -> Stateful<Div> {
     let (resting, hovered) = match stage {
         Stage::Idle => (
             gradient(theme::PLAY_START, theme::PLAY_END),
@@ -1327,7 +1275,6 @@ fn play_face(id: impl Into<ElementId>, game: Played, cx: &App) -> Stateful<Div> 
             playing::toggle(game, window, cx);
         })
         .child(icon)
-        .child(stage.label())
 }
 
 /// A box of the column of facts beside a page, so each reads as a thing of its own: a small title,

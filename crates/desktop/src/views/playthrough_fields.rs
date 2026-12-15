@@ -11,7 +11,7 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     theme::{self, TypeScale as _, color},
     views::date_field::DateField,
-    widgets::{field, star},
+    widgets::{Soft as _, field, star},
 };
 
 const STAR_SIZE: Pixels = px(42.);
@@ -125,6 +125,7 @@ pub fn with_today(field: Div, hint: &'static str, date: &Entity<DateField>) -> D
         .child(field.flex_1().min_w_0())
         .child(
             Button::new("today")
+                .soft()
                 .label("Hoje")
                 .tooltip(hint)
                 .on_click(move |_, window, cx| {

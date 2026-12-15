@@ -95,16 +95,16 @@ impl Sources {
             } => None,
             // What came from JAST Store already has a button of its own to say how it is.
             Self { steam, jast } => Some(
-                v_flex()
-                    .gap_1p5()
+                h_flex()
+                    .gap_2()
                     .children(jast.map(|(game, offer)| {
                         match offer {
                             Offer::Play(played, _) => play_button_large("download", played, cx)
-                                .w_full()
+                                .flex_1()
                                 .into_any_element(),
                             _ => action_button(Button::new("download"))
                                 .when(matches!(offer, Offer::Choose), |this| installing(this, cx))
-                                .w_full()
+                                .flex_1()
                                 .icon(offer.icon())
                                 .label(offer.label())
                                 .on_click(move |_, window, cx| offer.act(&game, window, cx))
@@ -112,7 +112,7 @@ impl Sources {
                         }
                     }))
                     .children(
-                        steam.map(|steam| action_button(installing(install(steam), cx)).w_full()),
+                        steam.map(|steam| action_button(installing(install(steam), cx)).flex_1()),
                     )
                     .into_any_element(),
             ),
@@ -127,11 +127,10 @@ impl Sources {
         };
         let files = Button::new("store-files")
             .soft()
-            .w_full()
             .icon(IconName::Download)
             .label("Arquivos da JAST Store")
             .on_click(move |_, window, cx| DownloadDialog::open(game.clone(), window, cx));
-        let steam = self.steam.map(|steam| install(steam).soft().w_full());
+        let steam = self.steam.map(|steam| install(steam).soft());
         std::iter::once(files).chain(steam).collect()
     }
 

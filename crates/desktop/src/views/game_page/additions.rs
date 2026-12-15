@@ -48,7 +48,7 @@ pub fn block(additions: Vec<PlatformGame>, cx: &App) -> Option<Div> {
     });
     Some(
         panel()
-            .p_4()
+            .p_3p5()
             .gap_3()
             .child(block_title("Conteúdo adicional"))
             .children(rows),

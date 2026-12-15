@@ -18,10 +18,9 @@ use uroboros_shared::{Provider, SearchResult};
 use crate::{
     api::ApiError,
     format,
-    nav::Route,
     state::{AppState, flatten},
     theme::{self, TypeScale as _, color},
-    widgets::{choice, choices, cover_image, empty_state, tag},
+    widgets::{Soft as _, choice, choices, cover_image, empty_state, tag},
 };
 
 /// Pause in the typing that starts a search.
@@ -209,6 +208,7 @@ impl SearchPanel {
         if let Some((label, run, id)) = known {
             return vec![
                 Button::new(("known", index))
+                    .soft()
                     .label(label)
                     .on_click(move |_, window, cx| run(id, window, cx)),
             ];
@@ -218,6 +218,7 @@ impl SearchPanel {
         let id = ElementId::NamedInteger(self.pick.label.into(), index as u64);
         vec![
             Button::new(id)
+                .soft()
                 .label(self.pick.label)
                 .on_click(move |_, window, cx| run(&result, window, cx)),
         ]
@@ -322,7 +323,7 @@ pub fn open_known(id: i64, window: &mut Window, cx: &mut App) {
     if window.has_active_dialog(cx) {
         window.close_dialog(cx);
     }
-    AppState::navigate(Route::Game(id), cx);
+    AppState::open_game(id, cx);
 }
 
 fn known_game(result: &SearchResult, cx: &App) -> Option<i64> {

@@ -17,7 +17,8 @@ use sqlx::{
 use uroboros_shared::{
     AccountArtwork, AccountList, BACKUP_VERSION, Backup, ChosenArtwork, FinishedEntry,
     FinishedInput, Game, GameInput, GameStatus, HiddenPlatformGame, HidePlatformGame, Library,
-    LinkPlatformGame, Platform, PlatformGame, PlaySession, PlaySessionInput, Release, TimeToBeat,
+    LinkPlatformGame, LogoPlace, PageArt, Platform, PlatformGame, PlaySession, PlaySessionInput,
+    Release, TimeToBeat,
 };
 
 use crate::error::{Error, Result};
@@ -40,6 +41,7 @@ const INSERT_CHUNK: usize = 500;
 macro_rules! platform_games {
     () => {
         "(SELECT p.*, a.cover_url AS chosen_cover_url, a.hero_url AS chosen_hero_url,
+        a.logo_url AS chosen_logo_url, a.logo_place AS chosen_logo_place,
         COALESCE(a.cover_explicit, FALSE) AS chosen_cover_explicit,
         EXISTS (
             SELECT 1 FROM hidden_platform_games h
@@ -67,6 +69,8 @@ struct GameRow {
     cover_url: Option<String>,
     cover_explicit: bool,
     hero_url: Option<String>,
+    logo_url: Option<String>,
+    logo_place: Option<Json<LogoPlace>>,
     summary: Option<String>,
     release_date: Option<NaiveDate>,
     developer: Option<String>,
@@ -92,6 +96,8 @@ impl From<GameRow> for Game {
                 cover_url: row.cover_url,
                 cover_explicit: row.cover_explicit,
                 hero_url: row.hero_url,
+                logo_url: row.logo_url,
+                logo_place: row.logo_place.map(|place| place.0),
                 summary: row.summary,
                 release_date: row.release_date,
                 developer: row.developer,
@@ -162,6 +168,8 @@ struct ArtworkRow {
     cover_url: Option<String>,
     cover_explicit: bool,
     hero_url: Option<String>,
+    logo_url: Option<String>,
+    logo_place: Option<Json<LogoPlace>>,
 }
 
 impl ArtworkRow {
@@ -173,6 +181,8 @@ impl ArtworkRow {
                 cover_url: self.cover_url,
                 cover_explicit: self.cover_explicit,
                 hero_url: self.hero_url,
+                logo_url: self.logo_url,
+                logo_place: self.logo_place.map(|place| place.0),
             },
         })
     }
@@ -208,6 +218,8 @@ struct PlatformGameRow {
     chosen_cover_url: Option<String>,
     chosen_cover_explicit: bool,
     chosen_hero_url: Option<String>,
+    chosen_logo_url: Option<String>,
+    chosen_logo_place: Option<Json<LogoPlace>>,
 }
 
 impl PlatformGameRow {
@@ -242,6 +254,8 @@ impl PlatformGameRow {
                 cover_url: self.chosen_cover_url,
                 cover_explicit: self.chosen_cover_explicit,
                 hero_url: self.chosen_hero_url,
+                logo_url: self.chosen_logo_url,
+                logo_place: self.chosen_logo_place.map(|place| place.0),
             },
         })
     }
@@ -417,6 +431,31 @@ impl Db {
         Ok(())
     }
 
+    /// What was found for the top of the page of a game, and when.
+    pub async fn page_art(&self, game: &str) -> Result<Option<(PageArt, DateTime<Utc>)>> {
+        let row: Option<(Option<String>, Option<String>, DateTime<Utc>)> =
+            sqlx::query_as("SELECT logo_url, hero_url, looked_at FROM page_art WHERE game = $1")
+                .bind(game)
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(row.map(|(logo_url, hero_url, looked_at)| (PageArt { logo_url, hero_url }, looked_at)))
+    }
+
+    pub async fn save_page_art(&self, game: &str, art: &PageArt) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO page_art (game, logo_url, hero_url, looked_at) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (game) DO UPDATE SET logo_url = excluded.logo_url,
+                 hero_url = excluded.hero_url, looked_at = excluded.looked_at",
+        )
+        .bind(game)
+        .bind(&art.logo_url)
+        .bind(&art.hero_url)
+        .bind(Utc::now())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     pub async fn game(&self, id: i64) -> Result<Game> {
         let mut connection = self.pool.acquire().await?;
         fetch_game(&mut connection, id).await
@@ -436,7 +475,7 @@ impl Db {
             "UPDATE games SET title = $1, status = $2, platform = $3, started_on = $4, notes = $5,
                  cover_url = $6, cover_explicit = $7, hero_url = $8, summary = $9, release_date = $10,
                  developer = $11, genres = $12, igdb_id = $13, vndb_id = $14, steam_app_id = $15,
-                 updated_at = $16,
+                 updated_at = $16, logo_url = $18, logo_place = $19,
                  -- The times belong to the game they were looked up for. Another title or
                  -- IGDB game may be another game, so they are forgotten.
                  time_to_beat = CASE WHEN title = $1 AND igdb_id IS $13
@@ -460,13 +499,16 @@ impl Db {
         .bind(input.steam_app_id)
         .bind(Utc::now())
         .bind(id)
+        .bind(&input.logo_url)
+        .bind(input.logo_place.map(Json))
         .execute(&mut *transaction)
         .await?;
         found(result.rows_affected(), "game")?;
         // An account game that came with images of its own follows those of the catalogue, so that
         // it does not go back to the old ones when the game leaves.
         sqlx::query(
-            "UPDATE account_artwork SET cover_url = $1, cover_explicit = $2, hero_url = $3
+            "UPDATE account_artwork SET cover_url = $1, cover_explicit = $2, hero_url = $3,
+                 logo_url = $5, logo_place = $6
              WHERE EXISTS (
                  SELECT 1 FROM platform_games p
                  WHERE p.game_id = $4 AND p.platform = account_artwork.platform
@@ -476,6 +518,8 @@ impl Db {
         .bind(input.cover_explicit)
         .bind(&input.hero_url)
         .bind(id)
+        .bind(&input.logo_url)
+        .bind(input.logo_place.map(Json))
         .execute(&mut *transaction)
         .await?;
         let game = fetch_game(&mut transaction, id).await?;
@@ -811,16 +855,19 @@ impl Db {
         } else {
             sqlx::query(
                 "INSERT INTO account_artwork (platform, external_id, cover_url, cover_explicit,
-                     hero_url)
-                 VALUES ($1, $2, $3, $4, $5)
+                     hero_url, logo_url, logo_place)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)
                  ON CONFLICT (platform, external_id) DO UPDATE SET cover_url = excluded.cover_url,
-                     cover_explicit = excluded.cover_explicit, hero_url = excluded.hero_url",
+                     cover_explicit = excluded.cover_explicit, hero_url = excluded.hero_url,
+                     logo_url = excluded.logo_url, logo_place = excluded.logo_place",
             )
             .bind(request.platform.as_str())
             .bind(&request.external_id)
             .bind(&artwork.cover_url)
             .bind(artwork.cover_explicit)
             .bind(&artwork.hero_url)
+            .bind(&artwork.logo_url)
+            .bind(artwork.logo_place.map(Json))
         };
         query.execute(&self.pool).await?;
         self.platform_game(request.platform, &request.external_id)
@@ -876,8 +923,8 @@ impl Db {
         .fetch_all(&mut *transaction)
         .await?;
         let artwork: Vec<ArtworkRow> = sqlx::query_as(
-            "SELECT platform, external_id, cover_url, cover_explicit, hero_url FROM account_artwork
-             ORDER BY platform, external_id",
+            "SELECT platform, external_id, cover_url, cover_explicit, hero_url, logo_url, logo_place
+             FROM account_artwork ORDER BY platform, external_id",
         )
         .fetch_all(&mut *transaction)
         .await?;
@@ -931,7 +978,8 @@ impl Db {
             let mut insert = QueryBuilder::new(
                 "INSERT INTO games (id, title, status, platform, started_on, notes, cover_url,
                      cover_explicit, hero_url, summary, release_date, developer, genres, igdb_id,
-                     vndb_id, steam_app_id, time_to_beat, created_at, updated_at) ",
+                     vndb_id, steam_app_id, time_to_beat, created_at, updated_at, logo_url,
+                     logo_place) ",
             );
             insert.push_values(chunk, |mut row, game| {
                 let data = &game.data;
@@ -953,7 +1001,9 @@ impl Db {
                     .push_bind(data.steam_app_id)
                     .push_bind(game.time_to_beat.as_ref().map(Json))
                     .push_bind(game.created_at)
-                    .push_bind(game.updated_at);
+                    .push_bind(game.updated_at)
+                    .push_bind(&data.logo_url)
+                    .push_bind(data.logo_place.map(Json));
             });
             insert.build().execute(&mut *transaction).await?;
         }
@@ -1027,14 +1077,16 @@ impl Db {
         for chunk in backup.account_artwork.chunks(INSERT_CHUNK) {
             let mut insert = QueryBuilder::new(
                 "INSERT INTO account_artwork (platform, external_id, cover_url, cover_explicit,
-                     hero_url) ",
+                     hero_url, logo_url, logo_place) ",
             );
             insert.push_values(chunk, |mut row, given| {
                 row.push_bind(given.platform.as_str())
                     .push_bind(&given.external_id)
                     .push_bind(&given.artwork.cover_url)
                     .push_bind(given.artwork.cover_explicit)
-                    .push_bind(&given.artwork.hero_url);
+                    .push_bind(&given.artwork.hero_url)
+                    .push_bind(&given.artwork.logo_url)
+                    .push_bind(given.artwork.logo_place.map(Json));
             });
             insert.build().execute(&mut *transaction).await?;
         }
@@ -1076,8 +1128,8 @@ async fn insert_game(connection: &mut SqliteConnection, input: &GameInput) -> Re
     let id = sqlx::query_scalar(
         "INSERT INTO games (title, status, platform, started_on, notes, cover_url,
              cover_explicit, hero_url, summary, release_date, developer, genres, igdb_id,
-             vndb_id, steam_app_id, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+             vndb_id, steam_app_id, created_at, updated_at, logo_url, logo_place)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
          RETURNING id",
     )
     .bind(&input.title)
@@ -1097,6 +1149,8 @@ async fn insert_game(connection: &mut SqliteConnection, input: &GameInput) -> Re
     .bind(input.steam_app_id)
     .bind(now)
     .bind(now)
+    .bind(&input.logo_url)
+    .bind(input.logo_place.map(Json))
     .fetch_one(connection)
     .await?;
     Ok(id)

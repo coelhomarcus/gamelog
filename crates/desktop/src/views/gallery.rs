@@ -1,16 +1,17 @@
 //! The screenshots of a game: one large, and all of them in a strip to choose from.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::Screenshot;
 
 use crate::{
     api::Subject,
+    hint::Hint as _,
     images::{self, ImageSize, Picture},
     state::{AppState, Presentation},
     theme::{self, TypeScale as _, color},
-    widgets::{dialog_title, placeholder},
+    widgets::{aspect_ratio, dialog_title, placeholder},
 };
 
 const RATIO: f32 = 16. / 9.;
@@ -192,6 +193,11 @@ impl Gallery {
             Picture::Missing => (None, true),
         };
         let loading = image.is_none() && !missing;
+        // Older games are not 16:9, and cropping would cut off what they show: the bars at the sides
+        // take the colours of the picture instead.
+        let backdrop = (image.as_ref())
+            .filter(|image| (aspect_ratio(image) / RATIO - 1.).abs() > 0.02)
+            .and_then(|_| images::load(&shot.thumb_url, ImageSize::Blur, cx));
         let label = format!("{} / {count}", self.selected + 1);
         let view = cx.entity();
         div()
@@ -213,13 +219,21 @@ impl Gallery {
                     .text_color(color(theme::MUTED))
                     .child(Icon::new(IconName::ImageOff).size_8())
             })
+            .children(backdrop.map(|image| {
+                img(image)
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .rounded(theme::RADIUS)
+                    .opacity(0.45)
+                    .object_fit(ObjectFit::Cover)
+            }))
             .children(image.map(|image| {
                 img(image)
                     .absolute()
                     .inset_0()
                     .size_full()
                     .rounded(theme::RADIUS)
-                    // Older games are not 16:9, and cropping would cut off what they show.
                     .object_fit(ObjectFit::Contain)
             }))
             .when(!self.is_viewer, |this| {
@@ -260,11 +274,16 @@ impl Gallery {
             .map(|(index, shot)| {
                 let selected = index == self.selected;
                 thumb(("shot", index), shot, THUMB_WIDTH, STRIP_HEIGHT, cx)
-                    .border_2()
-                    .border_color(if selected {
-                        color(theme::ACCENT)
-                    } else {
-                        transparent_black()
+                    // Drawn over the picture, so that it has the same size and corners either way.
+                    .when(selected, |this| {
+                        this.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .rounded(theme::RADIUS_SM)
+                                .border_2()
+                                .border_color(color(theme::ACCENT)),
+                        )
                     })
                     .opacity(if selected { 1. } else { 0.6 })
                     .hover(|this| this.opacity(1.))
@@ -303,7 +322,11 @@ pub fn thumb(
         .cursor_pointer()
         .map(|this| match picture {
             Picture::Ready(image) => this.child(
+                // Out of the flow, where an image takes the height of its own proportions, not that of
+                // the frame, which then cuts its corners off.
                 img(image)
+                    .absolute()
+                    .inset_0()
                     .size_full()
                     .rounded(theme::RADIUS_SM)
                     .object_fit(ObjectFit::Cover),
@@ -371,11 +394,7 @@ impl Render for Gallery {
                     .child(
                         v_flex()
                             .id("no-shots")
-                            .when_some(reason, |this, reason| {
-                                this.tooltip(move |window, cx| {
-                                    Tooltip::new(reason.clone()).build(window, cx)
-                                })
-                            })
+                            .when_some(reason, |this, reason| this.hint(reason))
                             .w(width)
                             .h(height)
                             .items_center()

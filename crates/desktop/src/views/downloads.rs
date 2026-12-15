@@ -229,6 +229,7 @@ fn nothing(is_connected: bool) -> impl IntoElement {
         )
         .child(
             Button::new("to-integrations")
+                .soft()
                 .label("Como conectar")
                 .on_click(|_, _, cx| AppState::open_settings(SettingsTab::Integrations, cx)),
         )
@@ -332,6 +333,7 @@ fn now(item: &Download, cx: &mut App) -> impl IntoElement + use<> {
                                 .when(!is_unpacking, |this| {
                                     this.child(
                                         Button::new("pause")
+                                            .soft()
                                             .icon(IconName::Pause)
                                             .label("Pausar")
                                             .on_click(move |_, _, cx| {
@@ -428,12 +430,14 @@ fn waiting_row(
     let action = match item.stage {
         Stage::Paused => Some(
             Button::new(("resume", index))
+                .soft()
                 .icon(IconName::Play)
                 .label("Continuar")
                 .on_click(move |_, _, cx| downloads::resume(file, cx)),
         ),
         Stage::Failed(_) => Some(
             Button::new(("retry", index))
+                .soft()
                 .icon(IconName::RefreshCw)
                 .label("Tentar de novo")
                 .on_click(move |_, _, cx| downloads::resume(file, cx)),
@@ -569,6 +573,7 @@ fn done_row(index: usize, item: &Download, cx: &mut App) -> AnyElement {
             let path = path.clone();
             actions.push(
                 Button::new(("open", index))
+                    .soft()
                     .label(label)
                     // The shell asks for the rights an installer needs.
                     .on_click(move |_, _, cx| cx.open_with_system(&path))
@@ -587,6 +592,7 @@ fn done_row(index: usize, item: &Download, cx: &mut App) -> AnyElement {
     {
         actions.push(
             Button::new(("program", index))
+                .soft()
                 .label("Escolher o programa")
                 .on_click(move |_, window, cx| LaunchDialog::open(id, window, cx))
                 .into_any_element(),

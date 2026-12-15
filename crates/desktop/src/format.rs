@@ -1,6 +1,6 @@
 //! Text shown to the user, in Brazilian Portuguese.
 
-use chrono::{DateTime, Datelike, NaiveDate, Utc, Weekday};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use uroboros_shared::{
     AccountList, DatePrecision, FinishedInput, GameStatus, Platform, Provider, Release, ShelfKind,
 };
@@ -9,21 +9,6 @@ use crate::config::Scheme;
 
 pub const MONTHS: [&str; 12] = [
     "jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez",
-];
-
-const FULL_MONTHS: [&str; 12] = [
-    "janeiro",
-    "fevereiro",
-    "março",
-    "abril",
-    "maio",
-    "junho",
-    "julho",
-    "agosto",
-    "setembro",
-    "outubro",
-    "novembro",
-    "dezembro",
 ];
 
 /// When a game comes out, saying no more than the store does.
@@ -38,34 +23,6 @@ pub fn release(release: Release) -> String {
         DatePrecision::Quarter => format!("{}º tri {}", date.month0() / 3 + 1, date.year()),
         DatePrecision::Year => date.year().to_string(),
     }
-}
-
-/// The part of the calendar a release falls in: its month, or the whole period the store gives.
-pub fn release_period(release: Release) -> String {
-    let Some(date) = release.date else {
-        return "Sem data".into();
-    };
-    match release.precision {
-        DatePrecision::Day | DatePrecision::Month => {
-            format!(
-                "{} de {}",
-                capitalized(FULL_MONTHS[date.month0() as usize]),
-                date.year()
-            )
-        }
-        DatePrecision::Quarter => {
-            format!("{}º trimestre de {}", date.month0() / 3 + 1, date.year())
-        }
-        DatePrecision::Year => format!("Em {}", date.year()),
-    }
-}
-
-fn capitalized(word: &str) -> String {
-    let mut chars = word.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
 }
 
 /// Label for one game.
@@ -151,27 +108,6 @@ pub fn recent_day(date: NaiveDate, today: NaiveDate) -> Option<&'static str> {
         1 => Some("Ontem"),
         _ => None,
     }
-}
-
-/// "6 de dezembro".
-pub fn day_and_month(date: NaiveDate) -> String {
-    format!("{} de {}", date.day(), FULL_MONTHS[date.month0() as usize])
-}
-
-pub fn weekday(date: NaiveDate) -> &'static str {
-    match date.weekday() {
-        Weekday::Mon => "segunda-feira",
-        Weekday::Tue => "terça-feira",
-        Weekday::Wed => "quarta-feira",
-        Weekday::Thu => "quinta-feira",
-        Weekday::Fri => "sexta-feira",
-        Weekday::Sat => "sábado",
-        Weekday::Sun => "domingo",
-    }
-}
-
-pub fn short_date(date: NaiveDate) -> String {
-    format!("{:02} {}", date.day(), MONTHS[date.month0() as usize])
 }
 
 /// Empty input means "no date"; `Err` means the text is not a date.
@@ -431,11 +367,5 @@ mod tests {
         assert_eq!(release(within(DatePrecision::Quarter)), "2º tri 2027");
         assert_eq!(release(within(DatePrecision::Year)), "2027");
         assert_eq!(release(Release::coming()), "Sem data");
-        assert_eq!(release_period(within(DatePrecision::Day)), "Maio de 2027");
-        assert_eq!(
-            release_period(within(DatePrecision::Quarter)),
-            "2º trimestre de 2027"
-        );
-        assert_eq!(release_period(within(DatePrecision::Year)), "Em 2027");
     }
 }

@@ -2,7 +2,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Icon, Sizable as _,
+    Disableable as _, Icon,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -14,18 +14,15 @@ use uroboros_shared::{AccountList, Platform, PlatformGame};
 
 use crate::{
     format,
-    nav::Route,
+    playing::Stage,
     state::{AppState, SettingsTab, sync_account},
-    theme::{self, TypeScale as _, color},
+    theme::{self, Tone, TypeScale as _, color},
     views::{
-        download_dialog::{DownloadDialog, Offer, addition_action},
+        download_dialog::{DownloadDialog, Offer},
         tiles::{GRID_GAP, PAGE_PADDING, columns},
         wish_dialog,
     },
-    widgets::{
-        ICON_BUTTON, Shape, Soft as _, artwork, choice, choices, empty_state, icon_only,
-        installing, play_button_small,
-    },
+    widgets::{Shape, artwork, choice, choices, empty_state, meter, play_button_icon},
 };
 
 pub(super) struct Purchases {
@@ -95,9 +92,9 @@ impl Purchases {
                 .on_click(|_, _, cx| AppState::open_settings(SettingsTab::Integrations, cx));
         }
         Button::new("sync-jast")
-            .soft()
+            .secondary()
             .icon(IconName::RefreshCw)
-            .label("Sincronizar")
+            .tooltip("Sincronizar a conta")
             .disabled(self.syncing)
             .loading(self.syncing)
             .on_click(cx.listener(|this, _, window, cx| {
@@ -217,6 +214,39 @@ impl Render for Purchases {
     }
 }
 
+/// What tells an addition from its game, which the store puts in one name: "Tokyo Necro" and "18+
+/// Content DLC" of "Tokyo Necro - 18+ Content DLC".
+fn split_name(game: &PlatformGame) -> (&str, Option<&str>) {
+    let rest = (game.alternative_titles.iter())
+        .filter(|_| game.is_addition)
+        .find_map(|base| Some((base.len(), game.name.strip_prefix(base.as_str())?)));
+    match rest {
+        Some((at, rest)) => {
+            let kind = rest.trim_start_matches([' ', '-', '–', '—']);
+            (&game.name[..at], Some(kind).filter(|kind| !kind.is_empty()))
+        }
+        None => (&game.name, None),
+    }
+}
+
+/// How the game stands on this computer, in a word.
+fn standing(offer: Option<&Offer>) -> (String, Tone) {
+    match offer {
+        Some(Offer::Follow(progress)) => (progress.clone(), theme::ACCENT),
+        Some(Offer::Play(_, Stage::Idle)) => ("Pronto para jogar".into(), theme::SUCCESS),
+        Some(Offer::Play(..)) => ("Aberto agora".into(), theme::SUCCESS),
+        Some(Offer::Open | Offer::Folder(_)) => ("Baixado".into(), theme::SUCCESS),
+        Some(Offer::Choose) => ("Não baixado".into(), theme::MUTED),
+        None => ("Indisponível".into(), theme::MUTED),
+    }
+}
+
+/// Under the cover: two lines of the name and one of how it stands. Fixed, as the list builds only
+/// the lines in sight.
+const INFO_HEIGHT: Pixels = px(58.);
+
+/// The cover leads to what the game is, and the one button beside the name to what can be done with
+/// it. The button is an icon: a whole line of "Baixar" under every cover outweighed the art.
 fn card(game: &PlatformGame, width: Pixels, cx: &mut App) -> Stateful<Div> {
     let cover = artwork(
         &game.name,
@@ -228,89 +258,124 @@ fn card(game: &PlatformGame, width: Pixels, cx: &mut App) -> Stateful<Div> {
     );
     let state = AppState::get(cx);
     let connected = state.is_configured(Platform::Jast);
-    let action = Button::new("action").small().w_full();
-    let button = if game.is_addition {
-        let missing = state.downloads.any_of(&game.external_id).is_none();
-        addition_action(action.soft().disabled(missing && !connected), game, state)
-            .into_any_element()
+    let offer = if game.is_addition {
+        Some(Offer::of_addition(game, state))
     } else {
-        match Offer::of(game, state) {
-            Some(Offer::Play(played, _)) => play_button_small("play", played, cx)
-                .w_full()
-                .into_any_element(),
-            Some(offer) => {
-                let game = game.clone();
-                let action = match offer {
-                    Offer::Choose => installing(action, cx).disabled(!connected),
-                    _ => action.soft(),
-                };
-                action
-                    .icon(offer.icon())
-                    .label(offer.label())
-                    .on_click(move |_, window, cx| offer.act(&game, window, cx))
-                    .into_any_element()
-            }
-            None => action
-                .soft()
-                .disabled(true)
-                .label("Indisponível")
-                .into_any_element(),
-        }
+        Offer::of(game, state)
     };
-    // Once the main action follows or plays a download, keep its other files available.
+    let coming = state
+        .downloads
+        .any_of(&game.external_id)
+        .filter(|item| item.is_pending())
+        .and_then(|item| item.share())
+        // Before anything came it would be an empty line over the art.
+        .filter(|share| *share > 0.);
+    let (name, kind) = split_name(game);
+    let (note, tint) = match (kind, standing(offer.as_ref())) {
+        // What the DLC is matters more than that it is still to come, which the button says.
+        (Some(kind), _) if matches!(offer, Some(Offer::Choose)) => (kind.to_owned(), theme::MUTED),
+        (_, standing) => standing,
+    };
+    let action = offer.map(|offer| match offer {
+        Offer::Play(played, _) => play_button_icon("action", played, cx).into_any_element(),
+        offer => {
+            let game = game.clone();
+            Button::new("action")
+                .secondary()
+                .icon(offer.icon())
+                .tooltip(offer.label())
+                .disabled(matches!(offer, Offer::Choose) && !connected)
+                .on_click(move |_, window, cx| offer.act(&game, window, cx))
+                .into_any_element()
+        }
+    });
+    // Once the main action follows or plays a download, keep its other files available. Over the
+    // cover, as beside the other button it left the name too little room.
     let files =
         (connected && !game.is_addition && state.downloads.game_of(&game.external_id).is_some())
             .then(|| {
                 let game = game.clone();
-                icon_only(
-                    Button::new("files").secondary().small(),
-                    IconName::Ellipsis,
-                    ICON_BUTTON,
-                )
-                .tooltip("Ver todos os arquivos")
-                .on_click(move |_, window, cx| DownloadDialog::open(game.clone(), window, cx))
+                Button::new("files")
+                    .secondary()
+                    .icon(IconName::Ellipsis)
+                    .tooltip("Ver todos os arquivos")
+                    .on_click(move |_, window, cx| {
+                        // The cover under it opens the game.
+                        cx.stop_propagation();
+                        DownloadDialog::open(game.clone(), window, cx);
+                    })
             });
-    let game = game.clone();
+    let opens = {
+        let game = game.clone();
+        move |_: &ClickEvent, window: &mut Window, cx: &mut App| match (
+            game.is_addition,
+            game.game_id,
+        ) {
+            (true, _) if connected => DownloadDialog::open(game.clone(), window, cx),
+            (true, _) => AppState::open_settings(SettingsTab::Integrations, cx),
+            (false, Some(id)) => AppState::open_game(id, cx),
+            (false, None) => wish_dialog::open(game.clone(), window, cx),
+        }
+    };
     v_flex()
         .id(SharedString::from(format!("purchase-{}", game.external_id)))
         .flex_none()
         .w(width)
         .gap_2()
         .child(
-            v_flex()
-                .id("info")
-                .gap_2()
+            div()
+                .id("cover")
+                .relative()
                 .cursor_pointer()
-                .hover(|this| this.text_color(color(theme::ACCENT)))
+                .hover(|this| this.opacity(0.85))
                 .child(cover)
-                .child(
+                .children(coming.map(|share| {
                     div()
-                        .h(theme::CAPTION.line * 2.)
-                        .line_clamp(2)
-                        .text_step(theme::CAPTION)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(game.name.clone()),
-                )
-                .on_click(
-                    move |_, window, cx| match (game.is_addition, game.game_id) {
-                        (true, _) if connected => DownloadDialog::open(game.clone(), window, cx),
-                        (true, _) => AppState::open_settings(SettingsTab::Integrations, cx),
-                        (false, Some(id)) => AppState::navigate(Route::Game(id), cx),
-                        (false, None) => wish_dialog::open(game.clone(), window, cx),
-                    },
-                ),
+                        .absolute()
+                        .left_2()
+                        .right_2()
+                        .bottom_2()
+                        .child(meter(share, color(theme::ACCENT)))
+                }))
+                .children(files.map(|files| div().absolute().top_2().right_2().child(files)))
+                .on_click(opens.clone()),
         )
         .child(
             h_flex()
-                .gap_1()
-                .child(div().flex_1().min_w_0().child(button))
-                .children(files),
+                .h(INFO_HEIGHT)
+                .items_start()
+                .gap_2()
+                .child(
+                    v_flex()
+                        .id("info")
+                        .flex_1()
+                        .min_w_0()
+                        .cursor_pointer()
+                        .child(
+                            div()
+                                .line_clamp(2)
+                                .text_ellipsis()
+                                .text_step(theme::CAPTION)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(color(theme::STRONG))
+                                .child(name.to_owned()),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_step(theme::LABEL)
+                                .text_color(color(tint))
+                                .child(note),
+                        )
+                        .on_click(opens),
+                )
+                .children(action),
         )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{counts, matching};
+    use super::{counts, matching, split_name};
     use uroboros_shared::{AccountList, Platform, PlatformGame};
 
     #[test]
@@ -337,5 +402,20 @@ mod tests {
         assert!(matching(&all, false, "").is_empty());
         assert_eq!(matching(&all, true, "VERAO"), [patch]);
         assert!(matching(&all, true, "winter").is_empty());
+    }
+
+    #[test]
+    fn an_addition_is_named_apart_from_its_game() {
+        let mut patch = PlatformGame::new(
+            Platform::Jast,
+            "3".into(),
+            "Rain –Lost – DLC [Steam]".into(),
+        );
+        assert_eq!(split_name(&patch), ("Rain –Lost – DLC [Steam]", None));
+        patch.is_addition = true;
+        patch.alternative_titles.push("Rain –Lost".into());
+        assert_eq!(split_name(&patch), ("Rain –Lost", Some("DLC [Steam]")));
+        patch.alternative_titles = vec!["Outro".into()];
+        assert_eq!(split_name(&patch).1, None);
     }
 }

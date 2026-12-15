@@ -18,12 +18,15 @@ use crate::{
     state::{AppState, change},
     theme::{self, TypeScale as _, color},
     views::artwork_picker::ArtworkPicker,
-    widgets::{Shape, artwork, dialog_title, open_dialog},
+    widgets::{Shape, Soft as _, artwork, dialog_title, open_dialog, whole},
 };
 
 const CHANGED: &str = "Imagem trocada";
-/// Of the preview of the cover. That of the background is as wide as two of them.
-const PREVIEW: Pixels = px(132.);
+const NONE_CHOSEN: &str = "Nenhum escolhido.";
+/// Of the preview of the cover, and of the wider ones of the background and the logo. The three rows
+/// fit a window of the usual height without scrolling.
+const COVER: Pixels = px(92.);
+const WIDE: Pixels = px(264.);
 
 /// Whose art it is, by id: the rest is read from the state.
 #[derive(Clone)]
@@ -41,6 +44,7 @@ type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// A row as the state has it now.
 struct Art {
+    /// The one chosen, or else what the page shows by itself.
     url: Option<String>,
     explicit: bool,
     /// What the page shows when there is none.
@@ -78,20 +82,31 @@ impl Personalize {
                 let id = *id;
                 let game = state.game(id)?;
                 let data = game.data.clone();
+                let found = state.art_found(&data.title, state.steam_app_of(id));
                 let edit = data.clone();
                 let change: Act = Rc::new(move |window, cx| {
                     ArtworkPicker::open(id, edit.clone(), kind, window, cx);
                 });
                 Some(match kind {
                     ArtworkKind::Hero => Art {
-                        url: data.hero_url.clone(),
+                        url: data.hero_url.clone().or(found.hero_url),
                         explicit: false,
-                        missing: "Sem fundo, a página usa a capa desfocada.",
+                        missing: NONE_CHOSEN,
                         change,
                         reset: data
                             .hero_url
                             .is_some()
                             .then(|| update(id, data.clone(), |input| input.hero_url = None)),
+                    },
+                    ArtworkKind::Logo => Art {
+                        url: data.logo_url.clone().or(found.logo_url),
+                        explicit: false,
+                        missing: NONE_CHOSEN,
+                        change,
+                        reset: data
+                            .logo_url
+                            .is_some()
+                            .then(|| update(id, data.clone(), |input| input.logo_url = None)),
                     },
                     _ => {
                         // The cover of the store the game is linked to, as Steam goes back to its own.
@@ -120,21 +135,40 @@ impl Personalize {
                     .find(|game| game.platform == *platform && game.external_id == *external_id)?
                     .clone();
                 let chosen = game.artwork.clone();
+                let app = (*platform == Platform::Steam)
+                    .then(|| external_id.parse().ok())
+                    .flatten();
+                let found = state.art_found(&game.name, app);
                 let picked = game.clone();
                 let change: Act = Rc::new(move |window, cx| {
                     ArtworkPicker::open_account(picked.clone(), kind, window, cx);
                 });
                 Some(match kind {
                     ArtworkKind::Hero => Art {
-                        url: chosen.hero_url.clone(),
+                        url: chosen.hero_url.clone().or(found.hero_url),
                         explicit: false,
-                        missing: "O da loja.",
+                        missing: NONE_CHOSEN,
                         change,
                         reset: chosen.hero_url.is_some().then(|| {
                             give(
                                 &game,
                                 ChosenArtwork {
                                     hero_url: None,
+                                    ..chosen.clone()
+                                },
+                            )
+                        }),
+                    },
+                    ArtworkKind::Logo => Art {
+                        url: chosen.logo_url.clone().or(found.logo_url),
+                        explicit: false,
+                        missing: NONE_CHOSEN,
+                        change,
+                        reset: chosen.logo_url.is_some().then(|| {
+                            give(
+                                &game,
+                                ChosenArtwork {
+                                    logo_url: None,
                                     ..chosen.clone()
                                 },
                             )
@@ -177,8 +211,14 @@ impl Personalize {
         let (label, about, id) = match kind {
             ArtworkKind::Hero => (
                 "Fundo",
-                "Aparece no alto da página do jogo, atrás do título. Tamanho ideal: 3840 × 1240 px.",
+                "Aparece no alto da página do jogo, atrás do logotipo. Tamanho ideal: 3840 × 1240 px.",
                 1_usize,
+            ),
+            ArtworkKind::Logo => (
+                "Logotipo",
+                "Aparece sobre o fundo, no lugar do nome do jogo. Para mudar de lugar ou de \
+                 tamanho, use “Ajustar logotipo” na página do jogo.",
+                2_usize,
             ),
             _ => (
                 "Capa",
@@ -189,10 +229,14 @@ impl Personalize {
         let title = self.title(cx);
         let preview = match (kind, &art.url) {
             (ArtworkKind::Hero, Some(url)) => banner(url, cx).into_any_element(),
-            (ArtworkKind::Hero, None) => empty(art.missing, PREVIEW * 2., PREVIEW * 2. * BANNER),
-            (_, Some(url)) => artwork(&title, Some(url), art.explicit, Shape::Tall, PREVIEW, cx)
-                .into_any_element(),
-            (_, None) => empty(art.missing, PREVIEW, Shape::Tall.height(PREVIEW)),
+            (ArtworkKind::Logo, Some(url)) => logo(url, cx).into_any_element(),
+            (ArtworkKind::Hero | ArtworkKind::Logo, None) => {
+                empty(art.missing, WIDE, WIDE * BANNER)
+            }
+            (_, Some(url)) => {
+                artwork(&title, Some(url), art.explicit, Shape::Tall, COVER, cx).into_any_element()
+            }
+            (_, None) => empty(art.missing, COVER, Shape::Tall.height(COVER)),
         };
         let (change, reset) = (art.change.clone(), art.reset.clone());
         let buttons = h_flex()
@@ -200,11 +244,13 @@ impl Personalize {
             .gap_2()
             .child(
                 Button::new(("change", id))
+                    .soft()
                     .label("Alterar")
                     .on_click(move |_, window, cx| change(window, cx)),
             )
             .child(
                 Button::new(("reset", id))
+                    .soft()
                     .label("Redefinir")
                     .disabled(reset.is_none())
                     .on_click(move |_, window, cx| {
@@ -251,15 +297,9 @@ impl Render for Personalize {
         v_flex()
             .pt_1()
             .gap_3()
-            .child(
-                div()
-                    .text_step(theme::SECTION)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(color(theme::STRONG))
-                    .child("Arte"),
-            )
             .children(self.row(ArtworkKind::Cover, cx))
             .children(self.row(ArtworkKind::Hero, cx))
+            .children(self.row(ArtworkKind::Logo, cx))
     }
 }
 
@@ -268,8 +308,9 @@ impl Render for Personalize {
 const BANNER: f32 = 1240. / 3840.;
 
 fn banner(url: &str, cx: &mut App) -> Div {
-    let width = PREVIEW * 2.;
+    let width = WIDE;
     div()
+        .relative()
         .flex_none()
         .w(width)
         .h(width * BANNER)
@@ -278,10 +319,25 @@ fn banner(url: &str, cx: &mut App) -> Div {
         .bg(color(theme::BACKGROUND))
         .children(images::load(url, ImageSize::Cover, cx).map(|image| {
             img(image)
+                .absolute()
+                .inset_0()
                 .size_full()
                 .rounded(theme::RADIUS)
                 .object_fit(ObjectFit::Cover)
         }))
+}
+
+/// Whole, over the darkest of the theme: most logos are white.
+fn logo(url: &str, cx: &mut App) -> Div {
+    let width = WIDE;
+    div()
+        .relative()
+        .flex_none()
+        .w(width)
+        .h(width * BANNER)
+        .rounded(theme::RADIUS)
+        .bg(color(theme::BACKGROUND))
+        .children(images::load(url, ImageSize::Cover, cx).map(|image| whole(image, px(12.))))
 }
 
 fn empty(text: &'static str, width: Pixels, height: Pixels) -> AnyElement {

@@ -4,11 +4,15 @@
 use std::path::PathBuf;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Selectable as _, WindowExt as _, button::Button};
+use gpui_kit::component::{
+    Selectable as _, WindowExt as _,
+    button::{Button, ButtonVariants as _},
+};
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{Game, Platform, PlatformGame};
+use uroboros_shared::{Game, LogoPlace, Platform, PlatformGame};
 
 use crate::{
+    api::Subject,
     edit::Edit,
     format,
     menu::{Dropdown, Menu, MenuItem},
@@ -23,21 +27,35 @@ use crate::{
     widgets::{confirm_removal, dialog_body_height, dialog_title, icon_only},
 };
 
-/// Side of the gear, as tall as the title it stands beside has room for.
-const GEAR: f32 = 29.;
+/// Side of the gear, that of every control.
+const GEAR: f32 = 28.;
 
 /// The gear of a page. `items` are read when the menu opens.
 pub fn gear(items: impl Fn(Menu, &App) -> Menu + 'static) -> impl IntoElement {
     Dropdown::new(
         "manage",
         |is_open| {
-            icon_only(Button::new("manage"), IconName::Settings, GEAR)
+            square(Button::new("manage"), IconName::Settings)
                 .tooltip("Gerenciar")
                 .selected(is_open)
         },
         move |_, cx| items(Menu::new().min_w(px(240.)), cx),
     )
     .anchor(Anchor::TopRight)
+}
+
+/// A button of the line of a page, as large as its gear.
+pub fn square(button: Button, icon: IconName) -> Button {
+    icon_only(button.secondary(), icon, GEAR)
+}
+
+/// For the game whose page is open, when it shows a logo that can be placed.
+fn logo_item(subject: Subject, place: Option<LogoPlace>, cx: &App) -> Option<MenuItem> {
+    let state = AppState::get(cx);
+    (state.page_subject() == Some(subject) && state.page_logo().is_some()).then(|| {
+        item("Ajustar logotipo", IconName::Move)
+            .on_click(move |_, cx| AppState::place_logo(place.unwrap_or_default(), cx))
+    })
 }
 
 /// For a game of the catalogue.
@@ -61,6 +79,10 @@ pub fn game_items(menu: Menu, game: &Game, cx: &App) -> Menu {
         .item(
             item("Personalizar", IconName::Image)
                 .on_click(move |window, cx| Personalize::open_game(id, window, cx)),
+        )
+        .when_some(
+            logo_item(Subject::Game(id), data.logo_place, cx),
+            Menu::item,
         )
         .item(
             item("Buscar informações", IconName::Database)
@@ -98,7 +120,10 @@ pub fn game_items(menu: Menu, game: &Game, cx: &App) -> Menu {
 /// For a game only an account has.
 pub fn account_items(menu: Menu, game: &PlatformGame, cx: &App) -> Menu {
     let (link, hide) = (game.clone(), game.clone());
-    let menu = menu.when_some(artwork_item(game), Menu::item).item(
+    let subject = Subject::Account(game.platform, game.external_id.clone());
+    let logo = logo_item(subject, game.artwork.logo_place, cx);
+    let menu = menu.when_some(artwork_item(game), Menu::item);
+    let menu = menu.when_some(logo, Menu::item).item(
         item("Já está no Diário…", IconName::Link)
             .on_click(move |window, cx| LinkDialog::open(link.clone(), window, cx)),
     );

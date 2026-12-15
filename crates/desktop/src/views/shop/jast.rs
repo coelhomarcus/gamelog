@@ -7,7 +7,7 @@ use gpui_kit::component::{
     h_flex, v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{Platform, ShelfKind, Store, StoreItem, StoreShelf};
+use uroboros_shared::{ShelfKind, Store, StoreItem, StoreShelf};
 
 use super::{
     ShopView,
@@ -18,14 +18,8 @@ use crate::{
     nav::Route,
     state::AppState,
     theme::{self, TypeScale as _, color},
-    views::{
-        tiles::{PAGE_PADDING, content_width},
-        wish_dialog,
-    },
-    widgets::{
-        ICON_BUTTON, Shape, Soft as _, artwork, icon_only, panel, placeholder, platform_header,
-        tab, tab_bar,
-    },
+    views::{tiles::content_width, wish_dialog},
+    widgets::{ICON_BUTTON, Shape, Soft as _, artwork, icon_only, panel, placeholder, tab},
 };
 
 const FEATURE: &str = "jast-feature";
@@ -49,44 +43,52 @@ pub(super) fn waiting(window: &Window) -> Div {
     )
 }
 
+/// The way to the queue of downloads. The foot of the window says how they are going, so here it is
+/// only an icon until there is something in the queue to count.
+pub(super) fn downloads_button(cx: &App) -> Button {
+    let pending = (AppState::get(cx).downloads.items.iter())
+        .filter(|file| file.is_pending())
+        .count();
+    let button = Button::new("jast-downloads")
+        .icon(IconName::Download)
+        .on_click(|_, _, cx| AppState::navigate(Route::Downloads, cx));
+    match pending {
+        0 => button.secondary().tooltip("Downloads"),
+        count => button
+            .soft()
+            .label(count.to_string())
+            .tooltip(format::count(
+                count,
+                "download na fila",
+                "downloads na fila",
+            )),
+    }
+}
+
 impl ShopView {
-    pub(super) fn jast_header(&self, cx: &mut Context<Self>) -> Div {
-        let state = AppState::get(cx);
-        let (games, extras) = purchases::counts(&state.library.platform_games);
-        let connected = state.is_configured(Platform::Jast);
-        let summary = if games + extras > 0 {
-            format!(
-                "{}  ·  {}",
-                format::count(games, "jogo", "jogos"),
-                format::count(extras, "adicional", "adicionais")
-            )
-        } else if connected {
-            "Conta conectada".into()
-        } else {
-            "Conecte sua conta em Meus jogos".into()
-        };
-        let pending = state
-            .downloads
-            .items
-            .iter()
-            .filter(|file| file.is_pending())
-            .count();
-        let downloads = match pending {
-            0 => "Downloads".to_owned(),
-            n => format!("Downloads ({n})"),
-        };
+    /// The storefront and what the user bought there, as tall as the bar they are on.
+    pub(super) fn jast_tabs(&self, cx: &mut Context<Self>) -> Div {
+        let (games, extras) = purchases::counts(&AppState::get(cx).library.platform_games);
+        let owned = Some(games + extras).filter(|count| *count > 0);
         let tabs = [
-            ("storefront", IconName::Store, "Vitrine", false),
-            ("purchases", IconName::Gamepad2, "Meus jogos", true),
+            ("storefront", IconName::Store, "Vitrine", None, false),
+            (
+                "purchases",
+                IconName::Gamepad2,
+                "Meus jogos",
+                owned.map(|count| count.to_string()),
+                true,
+            ),
         ]
-        .map(|(id, icon, name, owned)| {
+        .map(|(id, icon, name, count, owned)| {
             tab(
                 id,
-                Some(Icon::new(icon).size_4()),
+                Some(Icon::new(icon)),
                 name,
-                None,
+                count,
                 self.show_purchases == owned,
             )
+            .h_full()
             .on_click(cx.listener(move |this, _, window, cx| {
                 if owned && this.purchases.is_none() {
                     this.purchases = Some(cx.new(|cx| Purchases::new(window, cx)));
@@ -95,27 +97,7 @@ impl ShopView {
                 cx.notify();
             }))
         });
-        v_flex()
-            .flex_none()
-            .pt_4()
-            .gap_2()
-            .child(
-                platform_header(Platform::Jast, summary)
-                    .px(PAGE_PADDING)
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(
-                                Button::new("jast-downloads")
-                                    .soft()
-                                    .icon(IconName::Download)
-                                    .label(downloads)
-                                    .on_click(|_, _, cx| AppState::navigate(Route::Downloads, cx)),
-                            )
-                            .child(self.site_button().soft()),
-                    ),
-            )
-            .child(tab_bar(tabs).px(PAGE_PADDING))
+        h_flex().h_full().gap_1().children(tabs)
     }
 
     /// Only the featured shelf supplies the carousel. Its absence must not consume the deals.

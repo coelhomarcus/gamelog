@@ -17,29 +17,24 @@ use uroboros_shared::{Platform, Store};
 
 use crate::{
     images,
-    nav::{Owned, Route, Shelf, Tab},
+    nav::{Owned, Route, Tab},
     owned::{self, Resolved},
     state::{AppState, Phase, notify_error},
     theme::{self, TypeScale as _, color},
     toast, update,
     views::{
-        activity::ActivityView,
-        backlog::BacklogView,
+        diary::DiaryView,
         download_bar,
         downloads::DownloadsView,
-        finished::FinishedView,
-        game_page,
-        library::LibraryView,
+        game_page, page_head,
         platforms::PlatformView,
         settings::SettingsView,
         shop::ShopView,
         sidebar::{self, Sidebar},
-        stats::StatsView,
         tiles,
-        upcoming::UpcomingView,
         wishlist::WishlistView,
     },
-    widgets::{ICON_BUTTON, REFRESH_TURN, empty_state, icon_only, refresh_button},
+    widgets::{ICON_BUTTON, REFRESH_TURN, Shape, empty_state, icon_only, refresh_button},
 };
 
 const TITLE_BAR_HEIGHT: Pixels = px(40.);
@@ -49,9 +44,17 @@ const ROOMY_WINDOW: Pixels = px(1180.);
 /// leave the memory. One that comes back at once keeps them.
 const UNSEEN_FOR: Duration = Duration::from_secs(10);
 
-/// Width of the current screen: what the sidebar leaves. The screens lay themselves out from it.
+/// Width of a screen beside the sidebar. The screens lay themselves out from it.
 pub fn page_width(window: &Window) -> Pixels {
     window.viewport_size().width - sidebar::WIDTH
+}
+
+/// Width of the page of a game, which has the whole window where there is no sidebar.
+pub fn game_page_width(window: &Window, cx: &App) -> Pixels {
+    match AppState::get(cx).route.tab() {
+        Some(tab) if !tab.has_sidebar() => window.viewport_size().width,
+        _ => page_width(window),
+    }
 }
 
 /// Drawn at [`LOGO_SIZE`], one pixel of the logo for each of the screen.
@@ -66,16 +69,11 @@ pub struct Shell {
     /// Takes the focus on a click outside any field, so the field lets go of it.
     focus_handle: FocusHandle,
     sidebar: Entity<Sidebar>,
-    library: Entity<LibraryView>,
-    backlog: Entity<BacklogView>,
+    diary: Entity<DiaryView>,
     downloads: Entity<DownloadsView>,
     /// In the order of [`Store::ALL`].
     shops: [Entity<ShopView>; Store::ALL.len()],
     wishlist: Entity<WishlistView>,
-    upcoming: Entity<UpcomingView>,
-    activity: Entity<ActivityView>,
-    finished: Entity<FinishedView>,
-    stats: Entity<StatsView>,
     steam: Entity<PlatformView>,
     playstation: Entity<PlatformView>,
     vndb: Entity<PlatformView>,
@@ -115,15 +113,10 @@ impl Shell {
         Self {
             focus_handle: cx.focus_handle(),
             sidebar: cx.new(|cx| Sidebar::new(window, cx)),
-            library: cx.new(LibraryView::new),
-            backlog: cx.new(|_| BacklogView::new()),
+            diary: cx.new(|cx| DiaryView::new(window, cx)),
             downloads: cx.new(|_| DownloadsView::new()),
             shops: Store::ALL.map(|store| cx.new(|_| ShopView::new(store))),
-            wishlist: cx.new(|_| WishlistView::new()),
-            upcoming: cx.new(|_| UpcomingView::new()),
-            activity: cx.new(|_| ActivityView::new()),
-            finished: cx.new(|_| FinishedView::new()),
-            stats: cx.new(|_| StatsView::default()),
+            wishlist: cx.new(|cx| WishlistView::new(window, cx)),
             steam: cx.new(|cx| PlatformView::new(Platform::Steam, window, cx)),
             playstation: cx.new(|cx| PlatformView::new(Platform::Playstation, window, cx)),
             vndb: cx.new(|cx| PlatformView::new(Platform::Vndb, window, cx)),
@@ -165,7 +158,7 @@ impl Shell {
             .cursor_pointer()
             .on_click(|_, _, cx| AppState::navigate(Route::Catalogue, cx))
             .child(img(LOGO.clone()).size(LOGO_SIZE))
-            .when(is_roomy, |this| {
+            .when(is_roomy && !state.config.hide_app_name, |this| {
                 this.child(
                     div()
                         .text_step(theme::SECTION)
@@ -279,7 +272,15 @@ impl Shell {
             return self.settings.clone().into_any_element();
         }
         match state.phase.clone() {
-            Phase::Loading => tiles::skeleton(window).into_any_element(),
+            Phase::Loading => match route.tab() {
+                Some(Tab::Diary) => {
+                    page_head::skeleton(true, Shape::Portrait, window).into_any_element()
+                }
+                Some(Tab::Wishes) => {
+                    page_head::skeleton(false, Shape::Tall, window).into_any_element()
+                }
+                _ => tiles::skeleton(window).into_any_element(),
+            },
             Phase::Failed(message) => {
                 empty_state(IconName::ServerOff, "Catálogo indisponível", message)
                     .child(
@@ -301,16 +302,11 @@ impl Shell {
                 )
                 .size_full()
                 .into_any_element(),
-                Route::Shelf(Shelf::Backlog) => self.backlog.clone().into_any_element(),
-                Route::Catalogue | Route::Shelf(_) => self.library.clone().into_any_element(),
+                Route::Catalogue | Route::Shelf(_) => self.diary.clone().into_any_element(),
                 Route::Owned(owned) => self.owned_page(owned, window, cx),
                 Route::Downloads => self.downloads.clone().into_any_element(),
                 Route::Shop(store) => self.shops[store as usize].clone().into_any_element(),
-                Route::Wishlist => self.wishlist.clone().into_any_element(),
-                Route::Upcoming => self.upcoming.clone().into_any_element(),
-                Route::Activity => self.activity.clone().into_any_element(),
-                Route::Finished(_) => self.finished.clone().into_any_element(),
-                Route::Stats => self.stats.clone().into_any_element(),
+                Route::Wishlist(_) => self.wishlist.clone().into_any_element(),
                 Route::Platform(Platform::Steam) => self.steam.clone().into_any_element(),
                 Route::Platform(Platform::Vndb) => self.vndb.clone().into_any_element(),
                 Route::Platform(Platform::Jast) => self.jast.clone().into_any_element(),
@@ -318,7 +314,7 @@ impl Shell {
                     self.playstation.clone().into_any_element()
                 }
                 Route::Settings => self.settings.clone().into_any_element(),
-                Route::Game(id) => game_page::render(id, window, cx),
+                Route::Game(id) | Route::Wished(id) => game_page::render(id, window, cx),
             },
         }
     }

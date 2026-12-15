@@ -2,171 +2,113 @@
 //! with what the account and its store say about it: start or install it, and bring it into the
 //! diary, on whichever shelf.
 
-use gpui_kit::component::{h_flex, scroll::ScrollableElement as _, v_flex};
+use std::rc::Rc;
+
+use gpui_kit::component::h_flex;
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{GameInput, Platform, PlatformGame, Showcase};
+use uroboros_shared::{Platform, PlatformGame, Showcase};
 
 use super::{
-    OVERLAP, SIDE_WIDTH, WIDE_PAGE,
-    about::{about_section, screenshots, text_column_width},
-    diary, heading, hero, steam_reviews,
+    about::{about_section, screenshots},
+    achievements::achievements_card,
+    additions,
+    banner::Art,
+    diary,
+    facts::{self, details},
+    layout::{Page, Room, arriving, key_of},
+    news::news,
+    steam_reviews,
 };
 use crate::{
     api::Subject,
     format,
-    grow::grow,
-    shell::page_width,
     state::{AppState, Presentation},
-    theme::{self, TypeScale as _, color},
-    views::{friends, manage, sources::Sources, tiles::PAGE_PADDING},
-    widgets::{page_cover, play_button_large, tag},
+    views::{friends, manage, sources::Sources},
+    widgets::play_button_large,
 };
+
+/// Of those a store gives a game, enough to tell its kind.
+const TAGS: usize = 5;
 
 pub fn render(game: &PlatformGame, window: &mut Window, cx: &mut App) -> AnyElement {
     let state = AppState::get(cx);
     let subject = Subject::Account(game.platform, game.external_id.clone());
     let presentation = state.presentations.get(&subject).cloned();
+    let achievements = state.achievements.get(&subject).cloned();
     let showcase = match &presentation {
         Some(Presentation::Ready(showcase)) => Some(showcase.clone()),
         _ => None,
     };
-    let data = data_of(game, showcase.as_ref());
-    let key = format!("{:?}-{}", game.platform, game.external_id);
-    let page_width = page_width(window);
-    let is_wide = page_width >= WIDE_PAGE;
-    let text_width = text_column_width(page_width, is_wide);
+    let app = steam_app(game);
+    let on_disk = app
+        .and_then(|app| state.installed.get(&app))
+        .and_then(|installed| facts::on_disk(installed.size, installed.is_pending));
+    let facts = [
+        facts::last_played(game.last_played_at),
+        facts::play_time(game.playtime_minutes),
+        facts::achievements(&subject, cx),
+        on_disk,
+    ];
+    let extras = additions::block(additions(game, cx), cx);
+    let room = Room::of(window, cx);
 
-    // The description comes with the page of the store, after this one, and eases in over the
-    // screenshots.
-    let about = about_section(&key, data.summary.as_ref(), text_width, window, cx)
-        .map(|about| div().pb_8().child(about));
-    let about = grow(
-        SharedString::from(format!("about-{key}")),
-        div().children(about),
-        window,
-        cx,
-    );
-    let text = v_flex()
-        .flex_1()
-        .min_w_0()
-        .child(about)
-        .children(presentation.and_then(|entry| screenshots(subject, entry, text_width, cx)));
-    let facts = facts(showcase.as_ref()).children(friends::owners(steam_app(game), cx));
-
-    v_flex()
-        .size_full()
-        .overflow_y_scrollbar()
-        .id(SharedString::from(format!("account-page-{key}")))
-        .child(hero(&data, window, cx))
-        .child(
-            h_flex()
-                .flex_none()
-                .items_start()
-                .gap_8()
-                .px(PAGE_PADDING)
-                .pb_10()
-                .mt(-OVERLAP)
-                .child(side(game, &data, cx))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_6()
-                        .child(heading(&data, {
-                            let game = game.clone();
-                            manage::gear(move |menu, cx| manage::account_items(menu, &game, cx))
-                        }))
-                        .child(strip(game))
-                        .child(if is_wide {
-                            h_flex()
-                                .items_start()
-                                .gap_10()
-                                .child(text)
-                                .child(facts.flex_none().w(px(210.)))
-                        } else {
-                            v_flex().gap_8().child(facts).child(text)
-                        }),
-                ),
-        )
-        .into_any_element()
-}
-
-/// What the page shows of the game, as if it were in the catalogue.
-fn data_of(game: &PlatformGame, showcase: Option<&Showcase>) -> GameInput {
-    GameInput {
-        title: game.name.clone(),
-        cover_url: game.cover().map(str::to_owned),
-        cover_explicit: game.cover_explicit(),
-        hero_url: (game.artwork.hero_url.clone()).or_else(|| {
-            let showcase = showcase?;
-            (showcase.hero_url.clone()).or_else(|| Some(showcase.screenshots.first()?.url.clone()))
-        }),
-        summary: showcase.and_then(|showcase| showcase.summary.clone()),
-        release_date: showcase.and_then(|showcase| showcase.release_date),
-        developer: showcase.and_then(|showcase| showcase.developers.first().cloned()),
-        ..GameInput::default()
+    let summary = (showcase.as_ref()).and_then(|showcase| showcase.summary.as_ref());
+    let summary = about_section(&key_of(&subject), summary, room.text, window, cx);
+    let shots =
+        (presentation.clone()).and_then(|entry| screenshots(subject.clone(), entry, room.text, cx));
+    let announced = news(app, room.text, window, cx);
+    let about = vec![
+        arriving("about", &subject, summary, window, cx),
+        arriving("screenshots", &subject, shots, window, cx),
+    ];
+    let progress = achievements.and_then(|entry| {
+        achievements_card(subject.clone(), game.name.clone(), entry, room.side, cx)
+    });
+    let reviews = (showcase.as_ref()).and_then(|showcase| showcase.reviews.clone());
+    let cards = vec![
+        ("diary", Some(diary::of_account(game).into_any_element())),
+        ("achievements", progress.map(IntoElement::into_any_element)),
+        ("additions", extras.map(IntoElement::into_any_element)),
+        (
+            "reviews",
+            reviews.map(|reviews| steam_reviews(reviews).into_any_element()),
+        ),
+        (
+            "owners",
+            friends::owners(app, cx).map(IntoElement::into_any_element),
+        ),
+        ("details", details(rows(game, showcase.as_ref()))),
+    ];
+    let (playable, managed) = (game.clone(), game.clone());
+    Page {
+        art: Art {
+            title: game.name.clone(),
+            steam_app: app,
+            hero: game.artwork.hero_url.clone(),
+            logo: game.artwork.logo_url.clone(),
+            place: game.artwork.logo_place,
+            stand_in: showcase.as_ref().and_then(|showcase| {
+                (showcase.hero_url.clone())
+                    .or_else(|| Some(showcase.screenshots.first()?.url.clone()))
+            }),
+            is_stand_in_pending: matches!(presentation, Some(Presentation::Pending)),
+            cover: game.cover().map(str::to_owned),
+        },
+        subject: subject.clone(),
+        action: Box::new(move |cx| launch(&playable, cx)),
+        facts: facts.into_iter().flatten().collect(),
+        items: Rc::new(move |menu, cx| manage::account_items(menu, &managed, cx)),
+        about,
+        feed: arriving("news", &subject, announced, window, cx),
+        cards,
     }
+    .render(room, window, cx)
 }
 
 fn steam_app(game: &PlatformGame) -> Option<i64> {
     (game.platform == Platform::Steam)
         .then(|| game.external_id.parse().ok())
         .flatten()
-}
-
-/// What the account knows: where it is, when it was last played and for how long.
-fn strip(game: &PlatformGame) -> impl IntoElement + use<> {
-    let mut cells = vec![("Conta", format::platform(game.platform).to_owned())];
-    if game.shared {
-        cells.push(("Origem", "Família Steam".to_owned()));
-    }
-    if let Some(at) = game.last_played_at {
-        cells.push(("Última vez", format::date(at.date_naive())));
-    }
-    if game.playtime_minutes > 0 {
-        cells.push(("Tempo de jogo", format::minutes(game.playtime_minutes)));
-    }
-    h_flex()
-        .flex_wrap()
-        .items_start()
-        .gap_x_8()
-        .gap_y_3()
-        .px_4()
-        .py_3()
-        .rounded(theme::RADIUS)
-        .border_1()
-        .border_color(color(theme::BORDER))
-        .bg(color(theme::SURFACE))
-        .children(cells.into_iter().map(|(label, value)| {
-            v_flex()
-                .flex_none()
-                .gap_1()
-                .child(
-                    div()
-                        .text_step(theme::LABEL)
-                        .text_color(color(theme::MUTED))
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color(theme::STRONG))
-                        .child(value),
-                )
-        }))
-}
-
-/// The cover, how to play it here and the way into the diary.
-fn side(game: &PlatformGame, data: &GameInput, cx: &mut App) -> impl IntoElement + use<> {
-    let image = page_cover(data, SIDE_WIDTH, cx).shadow_lg();
-    v_flex()
-        .flex_none()
-        .w(SIDE_WIDTH)
-        .gap_3()
-        .child(image)
-        .children(launch(game, cx))
-        .children(super::additions::block(additions(game, cx), cx))
-        .child(diary::of_account(game))
 }
 
 /// The DLCs of another account for `game`, which are listed here and not on their own.
@@ -182,52 +124,42 @@ fn additions(game: &PlatformGame, cx: &App) -> Vec<PlatformGame> {
 fn launch(game: &PlatformGame, cx: &App) -> Option<AnyElement> {
     let state = AppState::get(cx);
     let sources = Sources::of_account(game, state);
-    let installed = steam_app(game).and_then(|app| Some((app, state.installed.get(&app)?)));
-    let Some((app_id, installed)) = installed else {
+    let Some(app_id) = steam_app(game).filter(|app| state.installed.contains_key(app)) else {
         return sources.buttons(cx);
     };
     let play = play_button_large("play", state.played_app(app_id), cx);
     Some(
-        v_flex()
-            .gap_1p5()
-            .child(play.w_full())
-            .child(
-                div()
-                    .text_step(theme::LABEL)
-                    .text_center()
-                    .text_color(color(theme::MUTED))
-                    .child(format!("Instalado · {}", format::bytes(installed.size))),
-            )
+        h_flex()
+            .gap_2()
+            .child(play.flex_1())
             .children(sources.beside_play())
             .into_any_element(),
     )
 }
 
-/// What the store says of it, beside the text.
-fn facts(showcase: Option<&Showcase>) -> Div {
-    let heading = |label: &'static str| {
-        div()
-            .text_step(theme::CAPTION)
-            .text_color(color(theme::MUTED))
-            .child(label)
+/// What the store says of it, and whose it is.
+fn rows(game: &PlatformGame, showcase: Option<&Showcase>) -> Vec<(&'static str, AnyElement)> {
+    let text = |value: String| div().child(value).into_any_element();
+    let account = match game.shared {
+        true => "Família Steam",
+        false => format::platform(game.platform),
     };
-    let group = |label: &'static str, values: Vec<String>| {
-        (!values.is_empty()).then(|| {
-            v_flex().gap_2().child(heading(label)).child(
-                h_flex()
-                    .flex_wrap()
-                    .gap_1p5()
-                    .children(values.into_iter().map(tag)),
-            )
-        })
-    };
+    let mut rows = vec![("Conta", text(account.to_owned()))];
     let Some(showcase) = showcase else {
-        return v_flex();
+        return rows;
     };
-    v_flex()
-        .gap_6()
-        .children(showcase.reviews.clone().map(steam_reviews))
-        .children(group("Desenvolvedora", showcase.developers.clone()))
-        .children(group("Distribuidora", showcase.publishers.clone()))
-        .children(group("Marcadores", showcase.tags.clone()))
+    let names = |names: &[String]| (!names.is_empty()).then(|| text(names.join(", ")));
+    rows.extend(
+        [
+            (showcase.release_date).map(|date| ("Lançamento", text(format::date(date)))),
+            names(&showcase.developers).map(|names| ("Desenvolvedora", names)),
+            names(&showcase.publishers).map(|names| ("Distribuidora", names)),
+            // Those most players gave it, which come first.
+            names(&showcase.tags[..showcase.tags.len().min(TAGS)])
+                .map(|names| ("Marcadores", names)),
+        ]
+        .into_iter()
+        .flatten(),
+    );
+    rows
 }

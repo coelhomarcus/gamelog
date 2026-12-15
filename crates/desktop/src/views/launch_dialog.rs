@@ -25,7 +25,12 @@ use crate::{
     state::{AppState, notify_error, put_on_desktop},
     theme::{self, TypeScale as _, color},
     toast,
-    views::{artwork_picker::ArtworkPicker, emulators::emulator_line, game_page::file_name},
+    views::{
+        artwork_picker::ArtworkPicker,
+        emulators::emulator_line,
+        game_page::file_name,
+        path_field::{Kind, PathField, pick},
+    },
     widgets::{Soft as _, dialog_title, form_footer, open_form_dialog, platform_icon},
 };
 
@@ -237,35 +242,6 @@ impl LaunchDialog {
         }
     }
 
-    fn choose(
-        &self,
-        folder: bool,
-        set: fn(&mut Self, PathBuf, &mut Window, &mut Context<Self>),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: !folder,
-            directories: folder,
-            multiple: false,
-            prompt: Some("Escolher".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            this.update_in(cx, |this, window, cx| {
-                set(this, path, window, cx);
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
     fn set_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         // A program chosen under "Emulador", or a ROM under "Programa", says which it is.
         if self.mode != Mode::Steam {
@@ -277,12 +253,14 @@ impl LaunchDialog {
         let shown = path.display().to_string();
         self.path
             .update(cx, |input, cx| input.set_value(shown, window, cx));
+        cx.notify();
     }
 
     fn set_folder(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let shown = path.display().to_string();
         self.folder
             .update(cx, |input, cx| input.set_value(shown, window, cx));
+        cx.notify();
     }
 
     fn set_icon_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
@@ -294,6 +272,7 @@ impl LaunchDialog {
             );
         }
         self.icon = Some(IconSource::File(path));
+        cx.notify();
     }
 
     /// The three ways a game opens, side by side.
@@ -370,6 +349,7 @@ impl LaunchDialog {
 
     /// The file to open: a program, or the game an emulator opens.
     fn file(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let view = cx.entity().downgrade();
         let (label, hint) = match self.mode {
             Mode::Steam => return None,
             Mode::Program => (
@@ -381,14 +361,11 @@ impl LaunchDialog {
         Some(
             labelled(label)
                 .child(
-                    h_flex()
-                        .gap_2()
-                        .child(Input::new(&self.path).cleanable(true).flex_1())
-                        .child(Button::new("choose-path").label("Escolher…").on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.choose(false, Self::set_path, window, cx);
-                            }),
-                        )),
+                    PathField::new("path", Kind::File, move |path, window, cx| {
+                        view.update(cx, |this, cx| this.set_path(path, window, cx))
+                            .ok();
+                    })
+                    .input(&self.path),
                 )
                 .children(hint.map(note)),
         )
@@ -397,6 +374,7 @@ impl LaunchDialog {
     /// What few games need: what the program is given, where it starts, its rights and the window
     /// of Uroboros while it runs.
     fn advanced(&self, cx: &mut Context<Self>) -> Div {
+        let view = cx.entity().downgrade();
         let path = Self::typed_path(&self.path, cx);
         let is_shortcut = path.as_deref().is_some_and(launcher::is_shortcut);
         let page = v_flex().gap_5();
@@ -427,14 +405,11 @@ impl LaunchDialog {
                 .child(
                     labelled("Pasta de trabalho")
                         .child(
-                            h_flex()
-                                .gap_2()
-                                .child(Input::new(&self.folder).cleanable(true).flex_1())
-                                .child(Button::new("choose-folder").label("Escolher…").on_click(
-                                    cx.listener(|this, _, window, cx| {
-                                        this.choose(true, Self::set_folder, window, cx);
-                                    }),
-                                )),
+                            PathField::new("folder", Kind::Folder, move |path, window, cx| {
+                                view.update(cx, |this, cx| this.set_folder(path, window, cx))
+                                    .ok();
+                            })
+                            .input(&self.folder),
                         )
                         .child(note(folder_hint)),
                 )
@@ -523,7 +498,7 @@ impl LaunchDialog {
                                     .flex_wrap()
                                     .gap_2()
                                     .child(
-                                        Button::new("icon-search")
+                                        Button::new("icon-search").soft()
                                             .icon(IconName::Search)
                                             .label("Buscar no SteamGridDB")
                                             .on_click(move |_, window, cx| {
@@ -543,11 +518,14 @@ impl LaunchDialog {
                                             }),
                                     )
                                     .child(
-                                        Button::new("icon-file")
+                                        Button::new("icon-file").soft()
                                             .icon(IconName::Image)
                                             .label("Escolher arquivo…")
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.choose(false, Self::set_icon_file, window, cx);
+                                            .on_click(cx.listener(|_, _, window, cx| {
+                                                let view = cx.entity().downgrade();
+ pick(Kind::File, "Escolher imagem", window, cx, move |path, window, cx| {
+ view.update(cx, |this, cx| this.set_icon_file(path, window, cx)).ok();
+ });
                                             })),
                                     )
                                     .when(self.icon.is_some(), |this| {
@@ -564,7 +542,7 @@ impl LaunchDialog {
                             ),
                     )
                     .child(
-                        Button::new("put-on-desktop")
+                        Button::new("put-on-desktop").soft()
                             .icon(IconName::MonitorDown)
                             .label("Criar atalho")
                             .disabled(!can_play && self.mode == Mode::Steam)

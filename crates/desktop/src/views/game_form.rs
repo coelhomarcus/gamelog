@@ -18,7 +18,6 @@ use uroboros_shared::{FinishedInput, GameInput, GameStatus};
 use crate::{
     edit::Edit,
     format,
-    nav::Route,
     state::{AppState, notify_error, submit},
     theme::{self, TypeScale as _, color},
     toast,
@@ -393,6 +392,7 @@ impl GameForm {
         let id = self.namesake(cx)?;
         let is_finished = self.is_finished;
         let button = Button::new("namesake")
+            .soft()
             .label(match is_finished {
                 true => "Registrar nele",
                 false => "Ver jogo",
@@ -401,7 +401,7 @@ impl GameForm {
                 window.close_dialog(cx);
                 match is_finished {
                     true => FinishedForm::open_new(id, window, cx),
-                    false => AppState::navigate(Route::Game(id), cx),
+                    false => AppState::open_game(id, cx),
                 }
             });
         Some(namesake_warning(button))

@@ -18,9 +18,10 @@ use uroboros_shared::{
     AccountArtwork, AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork,
     ArtworkGame, ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, DownloadLink, FinishedEntry,
     FinishedInput, FriendOwner, Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus,
-    Library, LinkPlatformGame, MatchReport, Platform, PlatformGame, PlaySession, PlaySessionInput,
-    Provider, Recommendation, SearchResult, Showcase, SimilarGame, Store, StoreFile, StoreFileId,
-    StorePrice, StoreShelf, SyncReport, Translation, TranslationRequest, TrendingGame,
+    Library, LinkPlatformGame, LogoPlace, MatchReport, NewsItem, PageArt, Platform, PlatformGame,
+    PlaySession, PlaySessionInput, Provider, Recommendation, SearchResult, Showcase, SimilarGame,
+    Store, StoreFile, StoreFileId, StorePrice, StoreShelf, SyncReport, Translation,
+    TranslationRequest, TrendingGame,
 };
 
 use crate::{
@@ -103,11 +104,13 @@ pub fn router(state: AppState) -> Router {
         .route("/artwork", get(artwork))
         .route("/artwork/games", get(artwork_games))
         .route("/icon", get(icon))
+        .route("/page-art", get(page_art))
         .route("/prices/steam", post(steam_prices))
         .route("/translations", post(translate))
         .route("/accounts/profiles", get(account_profiles))
         .route("/accounts/friends", get(account_friends))
         .route("/steam/apps/{app_id}/friends", get(friends_owning))
+        .route("/steam/apps/{app_id}/news", get(steam_news))
         .route("/steam/friends/trending", get(friends_trending))
         .route("/stores/{store}", get(store_shelves))
         .route(
@@ -118,6 +121,10 @@ pub fn router(state: AppState) -> Router {
         .route("/platform-games/add", post(add_platform_game))
         .route("/platform-games/link", put(link_platform_game))
         .route("/platform-games/showcase", get(platform_game_showcase))
+        .route(
+            "/platform-games/achievements",
+            get(platform_game_achievements),
+        )
         .route("/platform-games/hidden", put(hide_platform_game))
         .route("/platform-games/artwork", put(set_account_artwork))
         .route("/jast/games/{game_id}/files", get(jast_files))
@@ -229,6 +236,17 @@ async fn platform_game_showcase(
         .await?;
     let found = showcase::of_account_game(&state.integrations(), &game).await?;
     Ok(Json(found))
+}
+
+/// Those of one account, for a game that is not in the catalogue.
+async fn platform_game_achievements(
+    State(state): State<AppState>,
+    Query(params): Query<PlatformGameParams>,
+) -> Result<Json<AchievementReport>> {
+    let game = (state.db)
+        .platform_game(params.platform, &params.external_id)
+        .await?;
+    Ok(Json(state.integrations().achievements(&[game]).await))
 }
 
 /// Looks the times up again. When nothing is found, the times already known stay.
@@ -366,10 +384,21 @@ async fn artwork(
     Ok(Json(images))
 }
 
+/// A game as Steam or SteamGridDB finds it.
 #[derive(Deserialize)]
 struct IconParams {
     title: String,
     steam_app_id: Option<i64>,
+}
+
+impl IconParams {
+    /// What is found for it is kept under this. Empty for a title of nothing but symbols.
+    fn key(&self) -> String {
+        match self.steam_app_id {
+            Some(id) => format!("steam:{id}"),
+            None => matching::normalize(&self.title),
+        }
+    }
 }
 
 /// How long a game without an icon is left alone before it is looked up again.
@@ -380,10 +409,7 @@ async fn icon(
     State(state): State<AppState>,
     Query(params): Query<IconParams>,
 ) -> Result<Json<Option<String>>> {
-    let game = match params.steam_app_id {
-        Some(id) => format!("steam:{id}"),
-        None => matching::normalize(&params.title),
-    };
+    let game = params.key();
     if game.is_empty() {
         return Ok(Json(None));
     }
@@ -395,6 +421,43 @@ async fn icon(
         .await?;
     state.db.save_icon(&game, found.as_deref()).await?;
     Ok(Json(found))
+}
+
+/// How long the logo and the banner of a game are good for: the addresses of Steam change with its
+/// art, and SteamGridDB gets more.
+const PAGE_ART_FOR: TimeDelta = TimeDelta::days(30);
+
+/// The logo and the banner for the page of a game the user gave none.
+async fn page_art(
+    State(state): State<AppState>,
+    Query(params): Query<IconParams>,
+) -> Result<Json<PageArt>> {
+    let game = params.key();
+    if game.is_empty() {
+        return Ok(Json(PageArt::default()));
+    }
+    let known = state.db.page_art(&game).await?;
+    if let Some((art, looked_at)) = &known
+        && *looked_at > Utc::now() - PAGE_ART_FOR
+    {
+        return Ok(Json(art.clone()));
+    }
+    let found = (state.integrations())
+        .page_art(&params.title, params.steam_app_id)
+        .await;
+    if !found.is_whole {
+        // What was known before says more than half an answer, which is asked for again.
+        return Ok(Json(known.map_or(found.art, |(art, _)| art)));
+    }
+    state.db.save_page_art(&game, &found.art).await?;
+    Ok(Json(found.art))
+}
+
+async fn steam_news(
+    State(state): State<AppState>,
+    Path(app_id): Path<i64>,
+) -> Result<Json<Vec<NewsItem>>> {
+    Ok(Json(state.integrations().steam_news(app_id).await?))
 }
 
 /// More than any catalogue holds, and still a few requests to the store.
@@ -557,6 +620,8 @@ async fn add_platform_game(
                 input.cover_explicit = chosen.cover_explicit;
             }
             input.hero_url = chosen.hero_url.or(input.hero_url);
+            input.logo_url = chosen.logo_url;
+            input.logo_place = chosen.logo_place;
             state.db.create_game(&clean_game(input)?).await?
         }
     };
@@ -605,11 +670,20 @@ async fn set_account_artwork(
     State(state): State<AppState>,
     Json(request): Json<AccountArtwork>,
 ) -> Result<Json<PlatformGame>> {
-    check_images([&request.artwork.cover_url, &request.artwork.hero_url])?;
+    let artwork = &request.artwork;
+    check_images([&artwork.cover_url, &artwork.hero_url, &artwork.logo_url])?;
+    check_logo(artwork.logo_place)?;
     Ok(Json(state.db.set_account_artwork(&request).await?))
 }
 
-fn check_images(urls: [&Option<String>; 2]) -> Result<()> {
+fn check_logo(place: Option<LogoPlace>) -> Result<()> {
+    match place.is_none_or(|place| LogoPlace::SIZES.contains(&place.size)) {
+        true => Ok(()),
+        false => Err(Error::Invalid("the logo is too small or too large".into())),
+    }
+}
+
+fn check_images(urls: [&Option<String>; 3]) -> Result<()> {
     match urls
         .into_iter()
         .flatten()
@@ -625,7 +699,8 @@ fn clean_game(mut input: GameInput) -> Result<GameInput> {
     if input.title.is_empty() {
         return Err(Error::Invalid("title must not be empty".into()));
     }
-    check_images([&input.cover_url, &input.hero_url])?;
+    check_images([&input.cover_url, &input.hero_url, &input.logo_url])?;
+    check_logo(input.logo_place)?;
     input.platform = clean_text(input.platform);
     input.developer = clean_text(input.developer);
     input.summary = clean_text(input.summary);

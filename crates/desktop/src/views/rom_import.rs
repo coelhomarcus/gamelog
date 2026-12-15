@@ -11,7 +11,7 @@ use std::{
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon, WindowExt as _,
+    WindowExt as _,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     h_flex,
@@ -36,6 +36,7 @@ use crate::{
     views::{
         emulators::emulator_line,
         game_form::text_input,
+        path_field::{Kind, PathField},
         system_select::{SystemSelect, chosen_system, system_field, system_select},
     },
     widgets::{
@@ -200,26 +201,6 @@ impl RomImport {
         }
     }
 
-    fn ask_folder(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Escolher".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else {
-                return;
-            };
-            this.update_in(cx, |this, _, cx| {
-                this.folder = paths.into_iter().next();
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
     fn read_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.reading {
             return;
@@ -363,41 +344,15 @@ impl RomImport {
             .map(|(system, emulator)| emulators::files_of(&emulator.program, system))
             .filter(|files| !files.is_empty())
             .map(|files| format!("Procura, também nas subpastas, por {}.", list(&files)));
-        let folder = match &self.folder {
-            Some(folder) => folder.display().to_string(),
-            None => "Nenhuma pasta escolhida".to_owned(),
-        };
-        let folder = h_flex()
-            .gap_3()
-            .p_3()
-            .rounded(theme::RADIUS_LG)
-            .bg(color(theme::RAISED))
-            .child(
-                Icon::new(IconName::FolderOpen)
-                    .size_5()
-                    .flex_none()
-                    .text_color(color(theme::ACCENT)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_step(theme::CAPTION)
-                    .text_color(color(match self.folder {
-                        Some(_) => theme::STRONG,
-                        None => theme::MUTED,
-                    }))
-                    .child(folder),
-            )
-            .child(
-                Button::new("choose-folder")
-                    .label(match self.folder {
-                        Some(_) => "Trocar…",
-                        None => "Escolher pasta…",
-                    })
-                    .on_click(cx.listener(|this, _, window, cx| this.ask_folder(window, cx))),
-            );
+        let view = cx.entity().downgrade();
+        let folder = PathField::new("rom-folder", Kind::Folder, move |folder, _, cx| {
+            view.update(cx, |this, cx| {
+                this.folder = Some(folder);
+                cx.notify();
+            })
+            .ok();
+        })
+        .path(self.folder.clone());
         v_flex()
             .pt_2()
             .gap_4()

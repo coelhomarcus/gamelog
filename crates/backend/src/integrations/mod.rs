@@ -22,8 +22,8 @@ use tokio::sync::Mutex;
 use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, AchievementSet, Artwork,
     ArtworkGame, ArtworkKind, ArtworkSource, DownloadLink, FriendOwner, FriendsProblem,
-    IntegrationStatus, Platform, PlatformGame, Provider, SearchResult, Showcase, Store, StoreFile,
-    StoreFileId, StorePrice, StoreShelf, TimeToBeat, TrendingGame,
+    IntegrationStatus, NewsItem, PageArt, Platform, PlatformGame, Provider, SearchResult, Showcase,
+    Store, StoreFile, StoreFileId, StorePrice, StoreShelf, TimeToBeat, TrendingGame,
 };
 
 use crate::{
@@ -65,6 +65,8 @@ pub struct Endpoints {
     pub steam_store: String,
     /// The site itself, whose search gives the lists of the store.
     pub steam_site: String,
+    /// The files of the store: covers, banners and logos.
+    pub steam_files: String,
     pub steam_api: String,
     pub psn_auth: String,
     pub psn_api: String,
@@ -87,6 +89,7 @@ impl Default for Endpoints {
             vndb: "https://api.vndb.org/kana".into(),
             steam_store: "https://store.steampowered.com/api".into(),
             steam_site: "https://store.steampowered.com".into(),
+            steam_files: steam::ASSET_BASE.into(),
             steam_api: "https://api.steampowered.com".into(),
             psn_auth: "https://ca.account.sony.com/api/authz/v3/oauth".into(),
             psn_api: "https://m.np.playstation.com/api".into(),
@@ -110,6 +113,7 @@ impl Endpoints {
             vndb: format!("{base}/vndb"),
             steam_store: format!("{base}/steam_store"),
             steam_site: format!("{base}/steam_site"),
+            steam_files: format!("{base}/steam_files"),
             steam_api: format!("{base}/steam_api"),
             psn_auth: format!("{base}/psn_auth"),
             psn_api: format!("{base}/psn_api"),
@@ -122,6 +126,12 @@ impl Endpoints {
             deepl: Some(format!("{base}/deepl")),
         }
     }
+}
+
+/// What [`Integrations::page_art`] found, and whether everyone who could have it answered.
+pub struct FoundArt {
+    pub art: PageArt,
+    pub is_whole: bool,
 }
 
 /// What a sync found.
@@ -199,6 +209,7 @@ impl Integrations {
                 http.clone(),
                 endpoints.steam_store,
                 endpoints.steam_site,
+                endpoints.steam_files,
                 endpoints.steam_api,
                 credentials.steam,
                 credentials.steam_country.unwrap_or_else(|| "br".into()),
@@ -312,6 +323,46 @@ impl Integrations {
     /// The icon of a game no store gives one to.
     pub async fn icon(&self, title: &str, steam_app_id: Option<i64>) -> Result<Option<String>> {
         self.steamgriddb.icon(title, steam_app_id).await
+    }
+
+    /// What to draw the top of the page of a game with: what Steam made for its own library, and from
+    /// SteamGridDB what is missing.
+    pub async fn page_art(&self, title: &str, steam_app_id: Option<i64>) -> FoundArt {
+        let mut found = FoundArt {
+            art: PageArt::default(),
+            is_whole: true,
+        };
+        if let Some(app_id) = steam_app_id {
+            match self.steam.library_art(app_id).await {
+                Ok(art) => found.art = art,
+                Err(error) => {
+                    tracing::warn!(%error, app_id, "no library art from Steam");
+                    found.is_whole = false;
+                }
+            }
+        }
+        if found.art.logo_url.is_some() && found.art.hero_url.is_some() {
+            return found;
+        }
+        match self.steamgriddb.page_art(title, steam_app_id).await {
+            Ok(art) => {
+                found.art.logo_url = found.art.logo_url.or(art.logo_url);
+                found.art.hero_url = found.art.hero_url.or(art.hero_url);
+            }
+            Err(error) => {
+                // Without its key too: one typed later should count at once.
+                if !matches!(error, Error::NotConfigured(_)) {
+                    tracing::warn!(%error, title, "no page art from SteamGridDB");
+                }
+                found.is_whole = false;
+            }
+        }
+        found
+    }
+
+    /// What the developer of a Steam game announced lately.
+    pub async fn steam_news(&self, app_id: i64) -> Result<Vec<NewsItem>> {
+        self.steam.news(app_id).await
     }
 
     /// Metadata for a known Steam app.

@@ -3,15 +3,14 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
-    h_flex,
-    tooltip::Tooltip,
-    v_flex,
+    h_flex, v_flex,
 };
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{Game, TimeSource};
 
 use crate::{
     format,
+    hint::Hint as _,
     state::{AppState, Lookup},
     theme::{self, TypeScale as _, color},
     widgets::{ICON_BUTTON_XS, fact_card, icon_only, placeholder, refresh_button},
@@ -73,9 +72,10 @@ pub(super) fn time_to_beat(game: &Game, lookup: Option<Lookup>) -> impl IntoElem
                 .children(times.complete.map(|seconds| row("100%", seconds)))
                 .child(
                     h_flex()
-                        .h(ROW)
+                        .min_h(ROW)
                         .gap_1()
-                        .child(note(origin.into()))
+                        // Two lines for the longest, which would leave the card.
+                        .child(div().flex_1().min_w_0().child(note(origin.into())))
                         .children(page.map(|url| {
                             icon_only(
                                 Button::new("time-source").secondary(),
@@ -103,7 +103,7 @@ pub(super) fn time_to_beat(game: &Game, lookup: Option<Lookup>) -> impl IntoElem
         (None, Some(Lookup::Failed(error))) => v_flex()
             .id("time-error")
             .child(note("Não foi possível buscar agora.".into()))
-            .tooltip(move |window, cx| Tooltip::new(error.clone()).build(window, cx))
+            .hint(error)
             .into_any_element(),
         (None, Some(Lookup::Done)) => {
             note("Nem o IGDB nem o HowLongToBeat têm esse jogo.".into()).into_any_element()

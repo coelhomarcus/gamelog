@@ -17,9 +17,9 @@ use uroboros_shared::{
     AccountArtwork, AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork,
     ArtworkGame, ArtworkKind, ArtworkSource, DownloadLink, ErrorBody, FinishedEntry, FinishedInput,
     FriendOwner, Game, GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
-    MatchReport, Platform, PlatformGame, PlaySession, PlaySessionInput, Provider, SearchResult,
-    Showcase, Store, StoreFile, StoreFileId, StorePrice, StoreShelf, SyncReport, Translation,
-    TranslationRequest, TrendingGame,
+    MatchReport, NewsItem, PageArt, Platform, PlatformGame, PlaySession, PlaySessionInput,
+    Provider, SearchResult, Showcase, Store, StoreFile, StoreFileId, StorePrice, StoreShelf,
+    SyncReport, Translation, TranslationRequest, TrendingGame,
 };
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -207,6 +207,21 @@ impl Api {
         self.decode(request).await
     }
 
+    /// What to draw the top of the page of a game with, when the user chose nothing.
+    pub async fn page_art(self, title: String, steam_app_id: Option<i64>) -> ApiResult<PageArt> {
+        let mut request = self
+            .request(Method::GET, "page-art")?
+            .query(&[("title", &title)]);
+        if let Some(id) = steam_app_id {
+            request = request.query(&[("steam_app_id", &id.to_string())]);
+        }
+        self.decode(request).await
+    }
+
+    pub async fn steam_news(self, app_id: i64) -> ApiResult<Vec<NewsItem>> {
+        self.get(&format!("steam/apps/{app_id}/news")).await
+    }
+
     pub async fn artwork(
         self,
         source: ArtworkSource,
@@ -218,6 +233,7 @@ impl Api {
         let kind = match kind {
             ArtworkKind::Cover => "cover",
             ArtworkKind::Hero => "hero",
+            ArtworkKind::Logo => "logo",
             ArtworkKind::Icon => "icon",
         };
         let mut request = self.request(Method::GET, "artwork")?.query(&[
@@ -249,8 +265,21 @@ impl Api {
             .await
     }
 
-    pub async fn achievements(&self, game_id: i64) -> ApiResult<AchievementReport> {
-        self.get(&format!("games/{game_id}/achievements")).await
+    /// Of every account linked to a game of the catalogue, or of one account. A store has none.
+    pub async fn achievements(self, subject: Subject) -> ApiResult<AchievementReport> {
+        match subject {
+            Subject::Game(id) => self.get(&format!("games/{id}/achievements")).await,
+            Subject::Account(platform, external_id) => {
+                let request = self
+                    .request(Method::GET, "platform-games/achievements")?
+                    .query(&[
+                        ("platform", platform.as_str()),
+                        ("external_id", &external_id),
+                    ]);
+                self.decode(request).await
+            }
+            Subject::Store(..) => Ok(AchievementReport::default()),
+        }
     }
 
     /// Screenshots and description of a game, from the stores that know it.

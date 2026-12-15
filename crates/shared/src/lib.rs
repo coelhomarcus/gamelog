@@ -54,6 +54,9 @@ pub struct GameInput {
     /// The cover was flagged as sexual or violent by its source.
     pub cover_explicit: bool,
     pub hero_url: Option<String>,
+    /// The logo the user chose. Without one, the page looks for it ([`PageArt`]).
+    pub logo_url: Option<String>,
+    pub logo_place: Option<LogoPlace>,
     pub summary: Option<String>,
     pub release_date: Option<NaiveDate>,
     pub developer: Option<String>,
@@ -387,12 +390,104 @@ pub struct ChosenArtwork {
     #[serde(default)]
     pub cover_explicit: bool,
     pub hero_url: Option<String>,
+    #[serde(default)]
+    pub logo_url: Option<String>,
+    #[serde(default)]
+    pub logo_place: Option<LogoPlace>,
 }
 
 impl ChosenArtwork {
     pub fn is_empty(&self) -> bool {
-        self.cover_url.is_none() && self.hero_url.is_none()
+        self.cover_url.is_none()
+            && self.hero_url.is_none()
+            && self.logo_url.is_none()
+            && self.logo_place.is_none()
     }
+}
+
+/// Where on the banner the logo of a game is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogoPosition {
+    TopLeft,
+    Top,
+    TopRight,
+    Left,
+    Center,
+    Right,
+    /// Where Steam puts those nobody moved.
+    #[default]
+    BottomLeft,
+    Bottom,
+    BottomRight,
+}
+
+impl LogoPosition {
+    /// Row by row, as they are on the banner.
+    pub const ALL: [Self; 9] = [
+        Self::TopLeft,
+        Self::Top,
+        Self::TopRight,
+        Self::Left,
+        Self::Center,
+        Self::Right,
+        Self::BottomLeft,
+        Self::Bottom,
+        Self::BottomRight,
+    ];
+}
+
+/// How the user placed a logo over its banner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogoPlace {
+    pub position: LogoPosition,
+    /// In percent of the usual size.
+    pub size: u8,
+}
+
+impl LogoPlace {
+    pub const SIZES: std::ops::RangeInclusive<u8> = 50..=200;
+}
+
+impl Default for LogoPlace {
+    fn default() -> Self {
+        Self {
+            position: LogoPosition::default(),
+            size: 100,
+        }
+    }
+}
+
+/// What the top of the page of a game is drawn with when the user chose nothing: the art Steam made
+/// for its library, or what SteamGridDB has.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageArt {
+    pub logo_url: Option<String>,
+    pub hero_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NewsKind {
+    /// A fix or a patch, which comes without a picture.
+    SmallUpdate,
+    Update,
+    MajorUpdate,
+    Event,
+    News,
+}
+
+/// Something the developer of a Steam game announced.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewsItem {
+    pub kind: NewsKind,
+    pub title: String,
+    pub published_at: DateTime<Utc>,
+    /// How it begins, in plain text.
+    pub summary: Option<String>,
+    pub image_url: Option<String>,
+    /// Its page in the store.
+    pub url: String,
 }
 
 /// Gives an account game its images. Without any, it goes back to those of its store. In a backup,
@@ -515,6 +610,8 @@ fn replace_if_some<T: Clone>(target: &mut Option<T>, source: &Option<T>) {
 pub enum ArtworkKind {
     Cover,
     Hero,
+    /// The name of the game as drawn by its artists, over nothing.
+    Logo,
     /// Square, for a shortcut on the desktop.
     Icon,
 }

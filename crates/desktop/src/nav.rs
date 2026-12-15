@@ -17,20 +17,17 @@ pub enum Route {
     // Store.
     /// The page of a store: what it sells, and only that store.
     Shop(Store),
-    /// What is wished for, in the accounts and in the catalogue.
-    Wishlist,
-    /// The wished games not out yet.
-    Upcoming,
-    // Diary: what the user plays, wants to play and finished.
-    /// What happened, day by day.
-    Activity,
+    // Wishes: what the user wants to have one day. One page, and those of its games.
+    /// What is wished for, in the accounts and in the catalogue, on one of its tabs.
+    Wishlist(Wishes),
+    /// The page of a game of the catalogue, opened from the wishes.
+    Wished(i64),
+    // Diary: what the user plays, wants to play and finished. One page, and those of its games.
     /// The whole catalogue, but for what is only wished for.
     Catalogue,
+    /// The same page on one of its tabs.
     Shelf(Shelf),
     Game(i64),
-    /// The finished games.
-    Finished(Period),
-    Stats,
     // Accounts.
     Platform(Platform),
     /// In none of the tabs: a button of its own opens it.
@@ -48,13 +45,34 @@ pub enum Owned {
     Jast(i64),
 }
 
-/// Where a game of the diary stands. In the order they are listed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// The tabs of the wishes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wishes {
+    All,
+    OnSale,
+    /// Not out yet.
+    Upcoming,
+}
+
+impl Wishes {
+    pub const ALL: [Self; 3] = [Self::All, Self::OnSale, Self::Upcoming];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::All => "Todos",
+            Self::OnSale => "Em promoção",
+            Self::Upcoming => "Lançamentos",
+        }
+    }
+}
+
+/// Where a game of the diary stands. In the order of the tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shelf {
     Playing,
+    Finished,
     Backlog,
     Paused,
-    Finished,
     Dropped,
     NoStatus,
 }
@@ -62,9 +80,9 @@ pub enum Shelf {
 impl Shelf {
     pub const ALL: [Self; 6] = [
         Self::Playing,
+        Self::Finished,
         Self::Backlog,
         Self::Paused,
-        Self::Finished,
         Self::Dropped,
         Self::NoStatus,
     ];
@@ -93,7 +111,7 @@ impl Shelf {
     }
 
     /// Whether a game is here. One being replayed is on two shelves; one that is only wished for
-    /// is on none, for it belongs to the store.
+    /// is on none, for it belongs to the wishes.
     pub fn holds(self, game: &Game, is_finished: bool) -> bool {
         match self {
             Self::Finished => is_finished,
@@ -103,31 +121,35 @@ impl Shelf {
     }
 }
 
-/// Which of the finished games are shown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Period {
-    Every,
-    Year(i32),
-    /// Nobody remembers when.
-    Undated,
-}
-
-/// The parts of the app. Each has its own sidebar.
+/// The parts of the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Store,
+    Wishes,
     Library,
     Diary,
     Accounts,
 }
 
 impl Tab {
-    pub const ALL: [Self; 4] = [Self::Store, Self::Library, Self::Diary, Self::Accounts];
+    pub const ALL: [Self; 5] = [
+        Self::Store,
+        Self::Wishes,
+        Self::Library,
+        Self::Diary,
+        Self::Accounts,
+    ];
+
+    /// The wishes and the diary are walls of covers, and have the whole window.
+    pub fn has_sidebar(self) -> bool {
+        !matches!(self, Self::Wishes | Self::Diary)
+    }
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Library => "Biblioteca",
             Self::Store => "Loja",
+            Self::Wishes => "Desejados",
             Self::Diary => "Diário",
             Self::Accounts => "Contas",
         }
@@ -138,6 +160,7 @@ impl Tab {
         match self {
             Self::Library => Route::Home,
             Self::Store => Route::Shop(Store::Steam),
+            Self::Wishes => Route::Wishlist(Wishes::All),
             Self::Diary => Route::Catalogue,
             Self::Accounts => Route::Platform(Platform::Steam),
         }
@@ -148,13 +171,9 @@ impl Route {
     pub fn tab(self) -> Option<Tab> {
         Some(match self {
             Self::Home | Self::Owned(_) | Self::Downloads => Tab::Library,
-            Self::Shop(_) | Self::Wishlist | Self::Upcoming => Tab::Store,
-            Self::Activity
-            | Self::Catalogue
-            | Self::Shelf(_)
-            | Self::Game(_)
-            | Self::Finished(_)
-            | Self::Stats => Tab::Diary,
+            Self::Shop(_) => Tab::Store,
+            Self::Wishlist(_) | Self::Wished(_) => Tab::Wishes,
+            Self::Catalogue | Self::Shelf(_) | Self::Game(_) => Tab::Diary,
             Self::Platform(_) => Tab::Accounts,
             Self::Settings => return None,
         })
@@ -220,6 +239,19 @@ impl History {
             .unwrap_or(tab.start())
     }
 
+    /// The wall of covers of `tab` the user last saw, which is the one a game was clicked on, and
+    /// whether it is the very page before this one.
+    pub fn wall(&self, tab: Tab) -> (Route, bool) {
+        let is_wall = |route: &Route| {
+            route.tab() == Some(tab) && !matches!(route, Route::Game(_) | Route::Wished(_))
+        };
+        let last = self.back.iter().rposition(is_wall);
+        match last {
+            Some(at) => (self.back[at], at + 1 == self.back.len()),
+            None => (tab.start(), false),
+        }
+    }
+
     /// Takes out a page that has nothing to show any more. What is left never repeats the page it
     /// is next to.
     pub fn forget(&mut self, gone: Route, current: Route) {
@@ -245,7 +277,7 @@ impl History {
 mod tests {
     use uroboros_shared::Store;
 
-    use super::{History, Route, Tab};
+    use super::{History, Route, Shelf, Tab, Wishes};
 
     #[test]
     fn goes_back_and_forward_until_another_page_is_chosen() {
@@ -259,7 +291,7 @@ mod tests {
         assert_eq!(history.back(Route::Game(1)), Some(Route::Catalogue));
         history.leave(Route::Catalogue);
         assert!(!history.can_go_forward());
-        assert_eq!(history.back(Route::Stats), Some(Route::Catalogue));
+        assert_eq!(history.back(Route::Downloads), Some(Route::Catalogue));
     }
 
     #[test]
@@ -267,9 +299,25 @@ mod tests {
         let mut history = History::default();
         let first = Route::Shop(Store::Steam);
         assert_eq!(history.target(Tab::Store, Route::Home), first);
-        history.leave(Route::Wishlist);
-        assert_eq!(history.target(Tab::Store, Route::Home), Route::Wishlist);
-        assert_eq!(history.target(Tab::Store, Route::Wishlist), first);
+        let other = Route::Shop(Store::Jast);
+        history.leave(other);
+        assert_eq!(history.target(Tab::Store, Route::Home), other);
+        assert_eq!(history.target(Tab::Store, other), first);
+    }
+
+    #[test]
+    fn finds_the_wall_a_game_was_opened_from() {
+        let mut history = History::default();
+        let shelf = Route::Shelf(Shelf::Finished);
+        let wishes = Route::Wishlist(Wishes::OnSale);
+        history.leave(wishes);
+        assert_eq!(history.wall(Tab::Diary), (Route::Catalogue, false));
+        assert_eq!(history.wall(Tab::Wishes), (wishes, true));
+        history.leave(shelf);
+        assert_eq!(history.wall(Tab::Diary), (shelf, true));
+        history.leave(Route::Game(1));
+        assert_eq!(history.wall(Tab::Diary), (shelf, false));
+        assert_eq!(history.wall(Tab::Wishes), (wishes, false));
     }
 
     #[test]
@@ -285,7 +333,7 @@ mod tests {
         assert!(!history.can_go_forward());
         assert_eq!(history.back(Route::Catalogue), None);
         assert_eq!(
-            history.target(Tab::Diary, Route::Wishlist),
+            history.target(Tab::Diary, Route::Downloads),
             Route::Catalogue
         );
     }

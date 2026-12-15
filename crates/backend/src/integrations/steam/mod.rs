@@ -9,6 +9,7 @@ use super::shelves::Shelves;
 use crate::config::SteamCredentials;
 
 mod account;
+mod news;
 mod shelves;
 mod social;
 mod store;
@@ -16,7 +17,7 @@ mod store;
 use self::social::RecentGame;
 
 const NAME: &str = "Steam";
-const ASSET_BASE: &str = "https://shared.akamai.steamstatic.com/store_item_assets";
+pub(super) const ASSET_BASE: &str = "https://shared.akamai.steamstatic.com/store_item_assets";
 const ICON_BASE: &str = "https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps";
 /// Ids per store request. They travel in the URL, which must stay short.
 const DETAILS_CHUNK: usize = 50;
@@ -28,6 +29,8 @@ pub struct Steam {
     store: String,
     /// The site of the store, for the lists its API does not give.
     site: String,
+    /// Where [`ASSET_BASE`] is asked whether it has a file.
+    files: String,
     api: String,
     credentials: Option<SteamCredentials>,
     /// Two letters, such as `br`. Prices come in the currency of that store.
@@ -60,6 +63,7 @@ impl Steam {
         http: Client,
         store: String,
         site: String,
+        files: String,
         api: String,
         credentials: Option<SteamCredentials>,
         country: String,
@@ -68,6 +72,7 @@ impl Steam {
             http,
             store,
             site,
+            files,
             api,
             credentials,
             country,

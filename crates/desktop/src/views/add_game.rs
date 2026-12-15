@@ -17,7 +17,7 @@ use crate::{
         game_form::{GameForm, Purpose, text_input},
         search_panel::{SearchPanel, open_known},
     },
-    widgets::{dialog_body_height, dialog_title, open_form_dialog},
+    widgets::{Soft as _, dialog_body_height, dialog_title, open_form_dialog},
 };
 
 pub struct AddGame {
@@ -165,6 +165,7 @@ pub fn type_it_footer(
         )
         .child(
             Button::new("type-it")
+                .soft()
                 .icon(IconName::Pencil)
                 .label(label)
                 .on_click(move |_, window, cx| on_click(window, cx)),

@@ -22,10 +22,10 @@ use uroboros_backend::{
 use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, Artwork, ArtworkGame, Backup,
     DatePrecision, DownloadLink, FinishedEntry, FriendOwner, FriendsProblem, Game, GameStatus,
-    IntegrationStatus, Kinship, Library, MatchReport, Platform, PlatformGame, PlaySession,
-    Presence, Recommendation, SearchResult, ShelfKind, Showcase, SimilarGame, StoreFile,
-    StoreFileKind, StorePrice, StoreShelf, SyncReport, TimeSource, TimeToBeat, Translation,
-    TrendingGame, TrophyGrade,
+    IntegrationStatus, Kinship, Library, LogoPlace, LogoPosition, MatchReport, NewsItem, NewsKind,
+    PageArt, Platform, PlatformGame, PlaySession, Presence, Recommendation, SearchResult,
+    ShelfKind, Showcase, SimilarGame, StoreFile, StoreFileKind, StorePrice, StoreShelf, SyncReport,
+    TimeSource, TimeToBeat, Translation, TrendingGame, TrophyGrade,
 };
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -1714,6 +1714,11 @@ async fn achievements_come_from_steam_and_playstation() {
         .unwrap();
     assert_eq!(psn.achievements[0].grade, Some(TrophyGrade::Platinum));
     assert!(psn.achievements[0].unlocked);
+
+    // Of one account alone, for a game that is not in the catalogue.
+    let uri = "/api/platform-games/achievements?platform=steam&external_id=10";
+    let alone: AchievementReport = app.ok(Method::GET, uri, Value::Null).await;
+    assert_eq!(alone.sets, vec![steam.clone()]);
 }
 
 #[tokio::test]
@@ -3456,4 +3461,133 @@ async fn looks_up_each_icon_once() {
             .await;
         assert_eq!(icon, None);
     }
+}
+
+#[tokio::test]
+async fn draws_the_page_with_the_art_of_steam_and_steamgriddb() {
+    let app = TestApp::new().await;
+    // Its own banner, and no logo.
+    app.mock(
+        "GET",
+        "/steam_api/IStoreBrowseService/GetItems/v1",
+        json!({ "response": { "store_items": [{
+            "appid": 10, "name": "Control", "type": 0,
+            "assets": {
+                "asset_url_format": "steam/apps/10/${FILENAME}?t=1",
+                "library_hero": "library_hero.jpg"
+            }
+        }]}}),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/steamgriddb/logos/steam/10"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [
+            { "url": "https://cdn/nsfw.png", "thumb": "https://cdn/t.png", "nsfw": true },
+            { "url": "https://cdn/logo.png", "thumb": "https://cdn/t.png" }
+        ]})))
+        // Remembered from then on.
+        .expect(1)
+        .mount(&app.providers)
+        .await;
+    app.mock(
+        "GET",
+        "/steamgriddb/heroes/steam/10",
+        json!({ "data": [{ "url": "https://cdn/hero.png", "thumb": "https://cdn/t.png" }] }),
+    )
+    .await;
+    for _ in 0..2 {
+        let uri = "/api/page-art?title=Control&steam_app_id=10";
+        let art: PageArt = app.ok(Method::GET, uri, Value::Null).await;
+        assert_eq!(art.logo_url.as_deref(), Some("https://cdn/logo.png"));
+        let hero = art.hero_url.unwrap();
+        assert!(
+            hero.ends_with("steam/apps/10/library_hero.jpg?t=1"),
+            "{hero}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn takes_the_logo_steam_has() {
+    let app = TestApp::new().await;
+    app.mock(
+        "GET",
+        "/steam_api/IStoreBrowseService/GetItems/v1",
+        json!({ "response": { "store_items": [{
+            "appid": 10, "name": "Control", "type": 0,
+            "assets": {
+                "asset_url_format": "steam/apps/10/${FILENAME}?t=1",
+                "library_hero": "library_hero.jpg"
+            }
+        }]}}),
+    )
+    .await;
+    app.mock("HEAD", "/steam_files/steam/apps/10/logo.png", Value::Null)
+        .await;
+    let uri = "/api/page-art?title=Control&steam_app_id=10";
+    let art: PageArt = app.ok(Method::GET, uri, Value::Null).await;
+    let logo = art.logo_url.unwrap();
+    assert!(logo.starts_with("https://") && logo.ends_with("steam/apps/10/logo.png"));
+}
+
+#[tokio::test]
+async fn keeps_where_the_logo_was_put() {
+    let app = TestApp::new().await;
+    let placed = |size: u8| {
+        json!({ "title": "Control", "logo_url": "https://cdn/logo.png",
+            "logo_place": { "position": "top_right", "size": size } })
+    };
+    let game: Game = app.ok(Method::POST, "/api/games", placed(140)).await;
+    let place = LogoPlace {
+        position: LogoPosition::TopRight,
+        size: 140,
+    };
+    assert_eq!(game.data.logo_place, Some(place));
+    let uri = format!("/api/games/{}", game.id);
+    let game: Game = app.ok(Method::PUT, &uri, placed(60)).await;
+    assert_eq!(game.data.logo_place.map(|place| place.size), Some(60));
+    // A size the page could not draw.
+    let body = Body::from(placed(20).to_string());
+    let (status, _) = app.send(Method::PUT, &uri, body).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let backup: Value = app.ok(Method::GET, "/api/backup", Value::Null).await;
+    let (status, _) = app
+        .send(Method::POST, "/api/restore", Body::from(backup.to_string()))
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(app.library().await.games[0].data, game.data);
+}
+
+#[tokio::test]
+async fn lists_what_a_steam_game_announced() {
+    let app = TestApp::new().await;
+    app.mock(
+        "GET",
+        "/steam_site/events/ajaxgetpartnereventspageable/",
+        json!({ "events": [
+            { "gid": "1", "clan_steamid": "103582791471145455", "event_name": "Hotfix",
+              "event_type": 12, "rtime32_start_time": 100, "jsondata": "",
+              "announcement_body": { "headline": "Hotfix 2", "body": "", "posttime": 100 } },
+            { "gid": "2", "clan_steamid": "103582791471145455", "event_name": "Update",
+              "event_type": 13, "rtime32_start_time": 200,
+              "jsondata": "{\"localized_capsule_image\":[\"abc.jpg\",null]}",
+              "announcement_body": { "headline": "", "body": "[p]New [b]map[/b][/p]", "posttime": 0 } }
+        ]}),
+    )
+    .await;
+    let news: Vec<NewsItem> = app
+        .ok(Method::GET, "/api/steam/apps/10/news", Value::Null)
+        .await;
+    assert_eq!(news[0].title, "Update");
+    assert_eq!(news[0].kind, NewsKind::Update);
+    assert_eq!(news[0].summary.as_deref(), Some("New map"));
+    let image = news[0].image_url.as_deref().unwrap();
+    assert!(
+        image.ends_with("/images/41624047/abc_400x225.jpg"),
+        "{image}"
+    );
+    assert!(news[0].url.ends_with("/news/app/10/view/2"));
+    assert_eq!(news[1].title, "Hotfix 2");
+    assert_eq!(news[1].image_url, None);
 }

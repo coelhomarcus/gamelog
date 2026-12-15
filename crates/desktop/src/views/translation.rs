@@ -1,19 +1,22 @@
 //! A description in English that the user may read in Portuguese. It is translated only when the
 //! user asks, and once translated it opens in Portuguese.
 
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{button::Button, h_flex};
 use gpui_kit::{prelude::*, *};
 
 use crate::{
     format,
     state::{AppState, Translated},
     theme::{self, TypeScale as _, color},
-    widgets::{choice, choices},
+    widgets::Soft as _,
 };
 
 /// A text as the user reads it now.
 pub struct Readable {
     pub text: String,
-    /// "Inglês | Português", when the text can be translated.
+    /// Goes to the other language, when the text can be translated. Small, as the text is what
+    /// matters: it says what a click brings, not which of the two is on.
     pub switch: Option<AnyElement>,
     /// Says the text was translated, is being translated or could not be.
     pub note: Option<AnyElement>,
@@ -49,21 +52,31 @@ pub fn readable(key: &str, text: &str, window: &mut Window, cx: &mut App) -> Rea
             None::<bool>
         });
     let portuguese = chosen.read(cx).unwrap_or(ready.is_some());
-    let language = |label: &'static str, to_portuguese: bool| {
-        let chosen = chosen.clone();
-        let original = original.clone();
-        let id = SharedString::from(format!("language-{key}-{label}"));
-        choice(id, label, portuguese == to_portuguese).on_click(move |_, _, cx| {
-            chosen.update(cx, |chosen, cx| {
-                *chosen = Some(to_portuguese);
-                cx.notify();
-            });
-            if to_portuguese {
-                AppState::global(cx).update(cx, |state, cx| state.translate(&original, cx));
-            }
-        })
+    let failed = matches!(translated, Some(Translated::Failed(_)));
+    // After a failure the text is still in English, so what is left to offer is another try.
+    let to_portuguese = !portuguese || failed;
+    let label = match (portuguese, failed) {
+        (true, true) => "Tentar traduzir de novo",
+        (true, false) => "Ver original",
+        (false, _) => "Ler em português",
     };
-    let switch = choices([language("Inglês", false), language("Português", true)]);
+    let switch = {
+        let original = original.clone();
+        let id = SharedString::from(format!("translate-{key}"));
+        Button::new(id)
+            .soft()
+            .icon(IconName::Languages)
+            .label(label)
+            .on_click(move |_, _, cx| {
+                chosen.update(cx, |chosen, cx| {
+                    *chosen = Some(to_portuguese);
+                    cx.notify();
+                });
+                if to_portuguese {
+                    AppState::global(cx).update(cx, |state, cx| state.translate(&original, cx));
+                }
+            })
+    };
     let note = |text: SharedString| {
         div()
             .text_step(theme::LABEL)
@@ -73,9 +86,7 @@ pub fn readable(key: &str, text: &str, window: &mut Window, cx: &mut App) -> Rea
     };
     let note = match (portuguese, translated) {
         (false, _) => None,
-        (true, Some(Translated::Ready(_))) => {
-            Some(note("Traduzido automaticamente pelo DeepL".into()))
-        }
+        (true, Some(Translated::Ready(_))) => Some(note("Traduzido pelo DeepL".into())),
         (true, Some(Translated::Failed(error))) => {
             Some(note(format!("Não foi possível traduzir: {error}").into()))
         }
@@ -86,7 +97,8 @@ pub fn readable(key: &str, text: &str, window: &mut Window, cx: &mut App) -> Rea
             (true, Some(text)) => text,
             _ => original,
         },
-        switch: Some(switch.into_any_element()),
+        // In a column it would take the whole width.
+        switch: Some(h_flex().flex_none().child(switch).into_any_element()),
         note,
     }
 }

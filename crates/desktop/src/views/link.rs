@@ -320,6 +320,7 @@ impl LinkDialog {
                     .child(names_of(&game, times_finished(times)))
                     .child(
                         Button::new("change-game")
+                            .soft()
                             .label("Trocar")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.game_id = None;
@@ -353,6 +354,7 @@ impl LinkDialog {
                     )
                     .child(
                         Button::new("finish-again")
+                            .soft()
                             .icon(IconName::Trophy)
                             .label(if times == 0 {
                                 "Registrar zerado"

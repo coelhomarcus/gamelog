@@ -19,15 +19,17 @@ use uroboros_shared::{ShelfKind, Store, StoreShelf};
 use crate::{
     format,
     state::{AppState, Loaded},
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     views::{
         section::{self, Section, sections, waiting_sections},
         tiles::{Display, PAGE_PADDING, Tile},
     },
-    widgets::{ICON_BUTTON, Shape, empty_state, icon_only, platform_header},
+    widgets::{ICON_BUTTON, Shape, empty_state, icon_only, platform_icon},
 };
 
 const TRENDING: &str = "trending";
+/// Of the bar with the name of the store.
+const BAR_HEIGHT: Pixels = px(60.);
 
 /// A shelf with its games ready to draw.
 struct Line {
@@ -74,30 +76,64 @@ impl ShopView {
         }
     }
 
-    /// Stays in place while the shelves scroll, so it is always clear which store this is.
+    /// The bar of the store: its name, its pages and the ways out of it, on one line. It stays in
+    /// place while the shelves scroll, so it is always clear which store this is.
     fn header(&self, cx: &mut Context<Self>) -> Div {
-        if self.store == Store::Jast {
-            return self.jast_header(cx);
-        }
+        let platform = self.store.platform();
+        let pages = match self.store {
+            Store::Jast => self.jast_tabs(cx).into_any_element(),
+            Store::Steam => div()
+                .min_w_0()
+                .truncate()
+                .text_color(color(theme::MUTED))
+                .child("O que a loja vende, sem os jogos que você já tem")
+                .into_any_element(),
+        };
+        let downloads = (self.store == Store::Jast).then(|| jast::downloads_button(cx));
         let store = self.store;
-        let name = format::platform(store.platform());
-        platform_header(
-            store.platform(),
-            format!("O que a {name} vende, sem os jogos que você já tem"),
-        )
-        .px(PAGE_PADDING)
-        .py_4()
-        .border_b_1()
-        .border_color(color(theme::BORDER))
-        .child(self.site_button())
-    }
-
-    fn site_button(&self) -> Button {
-        let store = self.store;
-        Button::new("site")
+        let site = Button::new("site")
+            .secondary()
             .icon(IconName::ExternalLink)
-            .label("Abrir no site")
-            .on_click(move |_, _, cx| cx.open_url(site(store)))
+            .tooltip("Abrir o site da loja")
+            .on_click(move |_, _, cx| cx.open_url(site(store)));
+        h_flex()
+            .flex_none()
+            .h(BAR_HEIGHT)
+            .px(PAGE_PADDING)
+            .gap_4()
+            .border_b_1()
+            .border_color(color(theme::BORDER))
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_3()
+                    .child(
+                        h_flex()
+                            .flex_none()
+                            .size(px(34.))
+                            .justify_center()
+                            .rounded(theme::RADIUS)
+                            .bg(color(theme::RAISED))
+                            .text_color(color(theme::STRONG))
+                            .child(platform_icon(platform).size(px(20.))),
+                    )
+                    .child(
+                        div()
+                            .text_step(theme::SUBHEADING)
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(color(theme::STRONG))
+                            .child(format::platform(platform)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w(theme::HAIRLINE)
+                    .h(px(20.))
+                    .bg(color(theme::BORDER)),
+            )
+            .child(h_flex().flex_1().min_w_0().h_full().child(pages))
+            .child(h_flex().flex_none().gap_2().children(downloads).child(site))
     }
 
     fn lines(&self, shelves: &[StoreShelf], state: &AppState) -> Vec<Line> {
