@@ -21,7 +21,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::*, *};
 use uroboros_backend::config::ProviderSettings;
-use uroboros_shared::{BACKUP_VERSION, Backup, IntegrationStatus, PlatformGame, SteamSession};
+use uroboros_shared::{BACKUP_VERSION, Backup, IntegrationStatus, PlatformGame};
 
 use crate::{
     api::{Api, ApiError, runtime},
@@ -34,7 +34,7 @@ use crate::{
     toast, update,
     views::{
         emulators::Emulators, game_form::text_input, platforms::NPSSO_PAGE,
-        profile_settings::ProfileSettings, steam_sign_in::SteamSignInView, tiles::PAGE_PADDING,
+        profile_settings::ProfileSettings, tiles::PAGE_PADDING,
     },
     widgets::{
         Soft as _, block_title, dialog_title, page_header, panel, platform_logo, section_title, tag,
@@ -44,8 +44,7 @@ use crate::{
 pub struct SettingsView {
     /// Every field of the integrations, by the name of its variable in `.env` files.
     providers: Vec<(&'static str, Entity<InputState>)>,
-    /// The session of the QR sign-in to Steam, which has no field: the app keeps it by itself.
-    steam_session: String,
+    steam_country: String,
     saving_providers: bool,
     backing_up: bool,
     restoring: bool,
@@ -131,20 +130,17 @@ const INTEGRATIONS: [Integration; 9] = [
         logo: Logo::Steam,
         group: Group::Accounts,
         is_recommended: false,
-        purpose: "Seus jogos, os da Família Steam, horas, wishlist e amigos. A loja e os preços \
-                  funcionam sem conectar.",
-        setup: "Conecte pelo QR com o app da Steam no celular. A chave só serve para as conquistas.",
+        purpose: "Sincronize seus jogos, sua lista de desejos e as conquistas que você desbloqueou.",
+        setup: "Preencha a chave da API e o SteamID64. Deixe o perfil e os detalhes dos jogos \
+                públicos para sincronizar os dados da conta, incluindo horas jogadas e jogos da \
+                Família Steam. Para ver amigos, deixe também a lista de amigos pública.",
         link: Some((
             "Criar uma chave da Steam",
             "https://steamcommunity.com/dev/apikey",
         )),
         fields: &[
-            ProviderField::secret("STEAM_API_KEY", "Chave da API")
-                .optional("Só ela mostra quais conquistas você desbloqueou."),
-            ProviderField::text("STEAM_ID", "SteamID64", "17 dígitos")
-                .optional("Vem sozinho com o QR. Sem ele, é o número de 17 dígitos do seu perfil."),
-            ProviderField::text("STEAM_COUNTRY", "País da loja", "br")
-                .optional("Duas letras. Vazio, a loja do Brasil."),
+            ProviderField::secret("STEAM_API_KEY", "Chave da API"),
+            ProviderField::text("STEAM_ID", "SteamID64", "17 dígitos"),
         ],
     },
     Integration {
@@ -277,7 +273,7 @@ fn status_of(name: &str, status: &IntegrationStatus) -> (bool, bool) {
     match name {
         "IGDB" => (status.igdb, false),
         "VNDB" => (status.vndb, false),
-        "Steam" => (status.steam && !status.steam_expired, status.steam_expired),
+        "Steam" => (status.steam, false),
         "PlayStation" => (
             status.playstation && !status.playstation_expired,
             status.playstation_expired,
@@ -312,7 +308,7 @@ impl SettingsView {
                 return;
             };
             this.update_in(cx, |this, window, cx| {
-                this.steam_session = std::mem::take(&mut settings.steam.refresh_token);
+                this.steam_country = std::mem::take(&mut settings.steam.country);
                 cx.notify();
                 for (name, value) in settings.fields_mut() {
                     this.fill(name, value, window, cx);
@@ -323,7 +319,7 @@ impl SettingsView {
         .detach();
         Self {
             providers,
-            steam_session: String::new(),
+            steam_country: String::new(),
             saving_providers: false,
             backing_up: false,
             restoring: false,
@@ -357,7 +353,7 @@ impl SettingsView {
                 *field = input.read(cx).value().trim().to_owned();
             }
         }
-        settings.steam.refresh_token = self.steam_session.clone();
+        settings.steam.country = self.steam_country.clone();
         self.saving_providers = true;
         cx.notify();
         let saving = runtime().spawn_blocking({
@@ -385,82 +381,6 @@ impl SettingsView {
             .ok();
         })
         .detach();
-    }
-
-    /// The QR sign-in, which needs neither the key nor the SteamID.
-    fn steam_connection(&self, expired: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let connected = !self.steam_session.is_empty();
-        let (title, description) = match (connected, expired) {
-            (true, true) => (
-                "A conexão com a Steam venceu",
-                "Conecte de novo pelo QR para voltar a ler a conta.",
-            ),
-            (true, false) => (
-                "Conectada pelo QR",
-                "Jogos, Família Steam, horas, wishlist e amigos vêm pela conta, mesmo com o perfil privado.",
-            ),
-            (false, _) => (
-                "Conectar pelo QR",
-                "Leia um QR com o app da Steam no celular. Não precisa de chave nem de SteamID.",
-            ),
-        };
-        let connect = Button::new("steam-connect")
-            .label(if connected {
-                "Conectar de novo"
-            } else {
-                "Conectar com QR"
-            })
-            .disabled(self.saving_providers)
-            .on_click(cx.listener(|_, _, window, cx| {
-                let view = cx.entity().downgrade();
-                SteamSignInView::open(window, cx, move |session, window, cx| {
-                    view.update(cx, |this, cx| this.connect_steam(session, window, cx))
-                        .ok();
-                });
-            }));
-        let connect = if connected && !expired {
-            connect.soft()
-        } else {
-            connect.primary()
-        };
-        setting_row(
-            title,
-            description,
-            h_flex()
-                .gap_2()
-                .when(connected, |this| {
-                    this.child(
-                        Button::new("steam-disconnect")
-                            .soft()
-                            .label("Desconectar")
-                            .disabled(self.saving_providers)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.steam_session.clear();
-                                this.save_providers(window, cx);
-                            })),
-                    )
-                })
-                .child(connect),
-        )
-    }
-
-    /// Keeps the session the user approved, and the account it is of.
-    fn connect_steam(
-        &mut self,
-        session: SteamSession,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.steam_session = session.refresh_token;
-        self.fill("STEAM_ID", &session.steam_id, window, cx);
-        self.save_providers(window, cx);
-        if !session.account_name.is_empty() {
-            toast::success(
-                format!("Steam conectada: {}", session.account_name),
-                window,
-                cx,
-            );
-        }
     }
 
     /// Asks where to save, then writes the backup there.
@@ -734,15 +654,6 @@ impl SettingsView {
             .flex_none()
             .gap_4()
             .child(header)
-            .when(item.name == "Steam", |this| {
-                this.child(
-                    div()
-                        .p_3()
-                        .rounded(theme::RADIUS_LG)
-                        .bg(color(theme::RAISED))
-                        .child(self.steam_connection(expired, cx)),
-                )
-            })
             .children(setup)
             .when(!item.fields.is_empty(), |this| {
                 this.child(h_flex().flex_wrap().items_start().gap_4().children(inputs))

@@ -1536,7 +1536,10 @@ pub fn sync_account(
                 );
                 toast::success(message, window, cx);
                 if let Some(error) = &report.wishlist_error {
-                    let message = format!("A wishlist não foi atualizada. {error}");
+                    let message = match platform {
+                        Platform::Steam => "A lista de desejos da Steam não foi atualizada. Confira se o perfil e os detalhes dos jogos estão públicos.".into(),
+                        _ => format!("A wishlist não foi atualizada. {error}"),
+                    };
                     toast::warning(message, window, cx);
                 }
                 if let Some(error) = &report.family_error {
@@ -1545,8 +1548,10 @@ pub fn sync_account(
                     toast::warning(message, window, cx);
                 }
                 AppState::global(cx).update(cx, |state, cx| state.reload(cx));
-            } else if matches!(result, Err(ApiError::Upstream(_))) {
-                // The server may have just learned that the sign-in expired.
+            } else if platform == Platform::Playstation
+                && matches!(result, Err(ApiError::Upstream(_)))
+            {
+                // The server may have just learned that the PlayStation sign-in expired.
                 AppState::global(cx).update(cx, |state, cx| state.reload(cx));
             }
         },

@@ -39,9 +39,6 @@ pub struct SteamSettings {
     pub steam_id: String,
     /// Two letters, such as `br`.
     pub country: String,
-    /// The session of the QR sign-in, which the app keeps by itself: no field of the settings
-    /// shows it.
-    pub refresh_token: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,19 +119,10 @@ impl ProviderSettings {
     }
 }
 
-/// The session signs in by itself; the key needs the id of the account beside it. Both may be
-/// there, the key then serving what the session cannot read.
 fn steam_credentials(settings: &SteamSettings) -> Option<SteamCredentials> {
-    let refresh_token = value(&settings.refresh_token);
-    // The session names its own account, which wins over an id typed by hand.
-    let steam_id = (refresh_token.as_deref())
-        .and_then(crate::integrations::steam_id_of)
-        .or_else(|| value(&settings.steam_id))?;
-    let api_key = value(&settings.api_key);
-    (api_key.is_some() || refresh_token.is_some()).then_some(SteamCredentials {
-        steam_id,
-        api_key,
-        refresh_token,
+    Some(SteamCredentials {
+        steam_id: value(&settings.steam_id)?,
+        api_key: value(&settings.api_key)?,
     })
 }
 
@@ -189,10 +177,7 @@ pub struct JastAccount {
 #[derive(Clone)]
 pub struct SteamCredentials {
     pub steam_id: String,
-    /// Needed for the achievements the user unlocked, which no session reads.
-    pub api_key: Option<String>,
-    /// The session of the QR sign-in.
-    pub refresh_token: Option<String>,
+    pub api_key: String,
 }
 
 #[cfg(test)]
@@ -208,13 +193,32 @@ mod tests {
         settings.playstation.npsso = "npsso".into();
         let credentials = settings.credentials();
         assert!(credentials.igdb.is_none());
-        assert_eq!(
-            credentials.steam.and_then(|s| s.api_key).as_deref(),
-            Some("key")
-        );
+        assert_eq!(credentials.steam.map(|s| s.api_key).as_deref(), Some("key"));
         assert_eq!(
             credentials.playstation.map(|p| p.locale).as_deref(),
             Some("pt-BR")
         );
+    }
+
+    #[test]
+    fn drops_legacy_steam_tokens_when_settings_are_saved() {
+        for api_key in ["", "key"] {
+            let settings: ProviderSettings = serde_json::from_value(serde_json::json!({
+                "steam": {
+                    "api_key": api_key,
+                    "steam_id": "76561190000000001",
+                    "refresh_token": "old-token"
+                },
+                "vndb": { "user": "reader" }
+            }))
+            .unwrap();
+            assert_eq!(settings.credentials().steam.is_some(), !api_key.is_empty());
+
+            let saved = serde_json::to_value(&settings).unwrap();
+            assert_eq!(saved["steam"]["steam_id"], "76561190000000001");
+            assert_eq!(saved["steam"]["api_key"], api_key);
+            assert!(saved["steam"].get("refresh_token").is_none());
+            assert_eq!(saved["vndb"]["user"], "reader");
+        }
     }
 }

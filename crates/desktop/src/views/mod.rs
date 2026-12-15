@@ -32,7 +32,6 @@ pub mod shop;
 pub mod sidebar;
 pub mod sources;
 pub mod stats;
-pub mod steam_sign_in;
 pub mod system_select;
 pub mod tile_menu;
 pub mod tiles;

@@ -18,8 +18,8 @@ use uroboros_shared::{
     ArtworkGame, ArtworkKind, ArtworkSource, DownloadLink, ErrorBody, FinishedEntry, FinishedInput,
     FriendOwner, Game, GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
     MatchReport, Platform, PlatformGame, PlaySession, PlaySessionInput, Provider, Recommendation,
-    SearchResult, Showcase, SteamSignIn, SteamSignInStatus, Store, StoreFile, StoreFileId,
-    StorePrice, StoreShelf, SyncReport, Translation, TranslationRequest, TrendingGame,
+    SearchResult, Showcase, Store, StoreFile, StoreFileId, StorePrice, StoreShelf, SyncReport,
+    Translation, TranslationRequest, TrendingGame,
 };
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -307,21 +307,6 @@ impl Api {
     /// The Portuguese of a text, or with `cached_only` only one made before, which is free.
     pub async fn translate(self, request: TranslationRequest) -> ApiResult<Option<Translation>> {
         self.with_body(Method::POST, "translations", &request).await
-    }
-
-    /// Starts signing in to Steam by a QR code.
-    pub async fn begin_steam_sign_in(self) -> ApiResult<SteamSignIn> {
-        self.post("steam/sign-in").await
-    }
-
-    pub async fn poll_steam_sign_in(
-        self,
-        client_id: String,
-        request_id: String,
-    ) -> ApiResult<SteamSignInStatus> {
-        let body = serde_json::json!({ "client_id": client_id, "request_id": request_id });
-        self.with_body(Method::POST, "steam/sign-in/poll", &body)
-            .await
     }
 
     /// Prices of the apps Steam sells. Free ones are left out.

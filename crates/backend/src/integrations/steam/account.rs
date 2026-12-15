@@ -6,9 +6,7 @@ use chrono::DateTime;
 use serde::Deserialize;
 use uroboros_shared::{AccountList, Achievement, Platform, PlatformGame};
 
-use super::{
-    ASSET_BASE, DETAILS_CHUNK, Envelope, ICON_BASE, NAME, Steam, session::Auth, store::StoreItem,
-};
+use super::{ASSET_BASE, DETAILS_CHUNK, Envelope, ICON_BASE, NAME, Steam, store::StoreItem};
 use crate::{
     config::SteamCredentials,
     error::{Error, Result},
@@ -42,8 +40,7 @@ pub(super) struct OwnedGame {
 #[derive(Deserialize)]
 struct Wishlist {
     /// Absent when the wishlist is empty or private; Steam does not say which.
-    #[serde(default)]
-    pub(super) items: Vec<WishlistItem>,
+    items: Option<Vec<WishlistItem>>,
 }
 
 #[derive(Deserialize)]
@@ -69,13 +66,12 @@ impl Steam {
                 "STEAM_ID must be the 17-digit SteamID64",
             ));
         }
-        let auth = self.auth(credentials).await?;
-        let mut games = self.owned_games(credentials, &auth, false).await?;
+        let mut games = self.owned_games(credentials, false).await?;
         let mut known: HashSet<String> =
             games.iter().map(|game| game.external_id.clone()).collect();
         // Asked with the family licences, Steam adds the games the family lends. What the plain
-        // list does not have is lent, which the key and the session read alike.
-        let family_error = match self.owned_games(credentials, &auth, true).await {
+        // list does not have is lent.
+        let family_error = match self.owned_games(credentials, true).await {
             Ok(all) => {
                 games.extend(
                     all.into_iter()
@@ -90,17 +86,26 @@ impl Steam {
             Err(error) => Some(error.to_string()),
         };
         // A game the user owns or plays already is not also wished for.
-        let (wishlist, unread_wishes) = self.wishlist(credentials, &auth).await?;
-        games.extend(
-            wishlist
-                .into_iter()
-                .filter(|game| !known.contains(&game.external_id)),
-        );
+        let (unread_wishes, wishlist_error) = match self.wishlist(credentials).await? {
+            Some((wishlist, unread)) => {
+                games.extend(
+                    wishlist
+                        .into_iter()
+                        .filter(|game| !known.contains(&game.external_id)),
+                );
+                (unread, None)
+            }
+            // An omitted list could be private and must not clear the saved wishlist.
+            None => (
+                Vec::new(),
+                Some("Steam did not return a wishlist; check your profile privacy settings".into()),
+            ),
+        };
         self.use_store(&mut games).await;
         Ok(AccountGames {
             games,
             unread_wishes,
-            wishlist_error: None,
+            wishlist_error,
             family_error,
         })
     }
@@ -109,19 +114,22 @@ impl Steam {
     async fn wishlist(
         &self,
         credentials: &SteamCredentials,
-        auth: &Auth,
-    ) -> Result<(Vec<PlatformGame>, Vec<String>)> {
+    ) -> Result<Option<(Vec<PlatformGame>, Vec<String>)>> {
         let reply: Envelope<Wishlist> = fetch_json(
             NAME,
             self.http
                 .get(format!("{}/IWishlistService/GetWishlist/v1/", self.api))
-                .query(&[auth.pair(), ("steamid", credentials.steam_id.as_str())]),
+                .query(&[
+                    ("key", credentials.api_key.as_str()),
+                    ("steamid", credentials.steam_id.as_str()),
+                ]),
         )
         .await?;
-        let added: HashMap<i64, i64> = reply
-            .response
-            .items
-            .iter()
+        let Some(items) = reply.response.items else {
+            return Ok(None);
+        };
+        let added: HashMap<i64, i64> = items
+            .into_iter()
             .map(|item| (item.appid, item.date_added))
             .collect();
         let ids: Vec<i64> = added.keys().copied().collect();
@@ -161,14 +169,13 @@ impl Steam {
             .map(i64::to_string)
             .filter(|id| !read.contains(id.as_str()) && !software.contains(id))
             .collect();
-        Ok((games, unread))
+        Ok(Some((games, unread)))
     }
 
     /// The games of the account. With `family`, also the ones the Steam family lends.
     async fn owned_games(
         &self,
         credentials: &SteamCredentials,
-        auth: &Auth,
         family: bool,
     ) -> Result<Vec<PlatformGame>> {
         let source = if family { FAMILY } else { NAME };
@@ -178,7 +185,7 @@ impl Steam {
                 .get(format!("{}/IPlayerService/GetOwnedGames/v1/", self.api))
                 .query(&[("include_family_licenses", if family { "1" } else { "0" })])
                 .query(&[
-                    auth.pair(),
+                    ("key", credentials.api_key.as_str()),
                     ("steamid", credentials.steam_id.as_str()),
                     ("include_appinfo", "1"),
                     ("include_played_free_games", "1"),
@@ -192,8 +199,8 @@ impl Steam {
         .await?;
         let games = reply.response.games.ok_or_else(|| {
             Error::upstream(
-                NAME,
-                "no games returned; set \"Game details\" to public in the Steam privacy settings",
+                source,
+                "no games returned; set your Steam profile and game details to public",
             )
         })?;
         Ok(games
@@ -292,17 +299,16 @@ impl Steam {
             .credentials
             .as_ref()
             .ok_or(Error::NotConfigured(NAME))?;
-        // Which ones the user unlocked only the key reads: no session does. Shown all locked they
-        // would say what is not so, and an error on every game is noise for a choice the user made.
-        let Some(key) = Self::key(credentials) else {
-            return Ok(vec![]);
-        };
         let app = app_id.to_string();
         let schema: SchemaReply = fetch_json(
             NAME,
             self.http
                 .get(format!("{}/ISteamUserStats/GetSchemaForGame/v2/", self.api))
-                .query(&[key.pair(), ("appid", app.as_str()), ("l", "brazilian")]),
+                .query(&[
+                    ("key", credentials.api_key.as_str()),
+                    ("appid", app.as_str()),
+                    ("l", "brazilian"),
+                ]),
         )
         .await?;
         let schema = schema.game.stats.achievements;
@@ -316,7 +322,7 @@ impl Steam {
                 self.api
             ))
             .query(&[
-                key.pair(),
+                ("key", credentials.api_key.as_str()),
                 ("steamid", credentials.steam_id.as_str()),
                 ("appid", app.as_str()),
             ])

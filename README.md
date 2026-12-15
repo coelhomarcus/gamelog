@@ -50,7 +50,7 @@ should, not before. Every integration is optional and is set up in **Configuraç
 
 | Service     | What it brings                                             | How it signs in                         |
 | ----------- | ---------------------------------------------------------- | --------------------------------------- |
-| Steam       | Games, Steam Family, playtime, wishlist, friends, achievements | QR code with the Steam app; an API key only for unlocked achievements |
+| Steam       | Games, Steam Family, playtime, wishlist, friends, achievements | Steam API key and SteamID64; profile, game details and friends list visibility apply |
 | PlayStation | Games, playtime, trophies, wishlist, friends               | The `npsso` of playstation.com (expires in about two months) |
 | JAST Store  | Games bought there, downloaded and installed by the app    | E-mail and password                     |
 | VNDB        | Your visual novel list, progress and wishlist              | User name, and a token for a private list |

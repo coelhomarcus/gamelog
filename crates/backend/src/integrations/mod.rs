@@ -22,9 +22,8 @@ use tokio::sync::Mutex;
 use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, AchievementSet, Artwork,
     ArtworkGame, ArtworkKind, ArtworkSource, DownloadLink, FriendOwner, FriendsProblem,
-    IntegrationStatus, Platform, PlatformGame, Provider, SearchResult, Showcase, SteamSignIn,
-    SteamSignInStatus, Store, StoreFile, StoreFileId, StorePrice, StoreShelf, TimeToBeat,
-    TrendingGame,
+    IntegrationStatus, Platform, PlatformGame, Provider, SearchResult, Showcase, Store, StoreFile,
+    StoreFileId, StorePrice, StoreShelf, TimeToBeat, TrendingGame,
 };
 
 use crate::{
@@ -34,7 +33,6 @@ use crate::{
 
 pub use hltb::HltbGame;
 pub use igdb::{Kind, Relations, Series};
-pub use steam::steam_id_of;
 
 /// A duration in whole seconds. Providers report a missing one as zero or less.
 fn seconds<T: TryInto<u32>>(value: Option<T>) -> Option<u32> {
@@ -232,7 +230,6 @@ impl Integrations {
             igdb: self.igdb.is_configured(),
             vndb: self.vndb.has_account(),
             steam: self.steam.is_configured(),
-            steam_expired: self.steam.is_refused(),
             playstation: self.playstation.is_configured(),
             playstation_expired: self.playstation.is_refused(),
             jast: self.jast.is_configured(),
@@ -418,7 +415,6 @@ impl Integrations {
                 Some(match self.steam.friends().await {
                     Ok(Some(friends)) => Ok(friends),
                     Ok(None) => Err(FriendsProblem::PrivateList),
-                    Err(_) if self.steam.is_refused() => Err(FriendsProblem::Expired),
                     Err(error) => Err(FriendsProblem::Failed(error.to_string())),
                 })
             },
@@ -524,19 +520,6 @@ impl Integrations {
     /// What Steam charges now for each app it sells.
     pub async fn steam_prices(&self, app_ids: &[i64]) -> Result<Vec<StorePrice>> {
         self.steam.prices(app_ids).await
-    }
-
-    /// Starts signing in to Steam by a QR code, which needs no credentials.
-    pub async fn begin_steam_sign_in(&self) -> Result<SteamSignIn> {
-        self.steam.begin_sign_in().await
-    }
-
-    pub async fn poll_steam_sign_in(
-        &self,
-        client_id: &str,
-        request_id: &str,
-    ) -> Result<SteamSignInStatus> {
-        self.steam.poll_sign_in(client_id, request_id).await
     }
 
     /// How a source presents a game, or `None` when it does not list it.

@@ -847,38 +847,6 @@ pub struct Showcase {
     pub hero_url: Option<String>,
 }
 
-/// A sign-in to Steam that waits for the phone app to read its QR code and approve it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SteamSignIn {
-    pub client_id: String,
-    pub request_id: String,
-    /// What the QR code holds. Steam replaces it now and then while it waits.
-    pub challenge_url: String,
-    /// How long to wait between two questions to Steam.
-    pub interval_secs: f32,
-}
-
-/// Where a [`SteamSignIn`] stands.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SteamSignInStatus {
-    /// To ask with next time: Steam may change it.
-    pub client_id: String,
-    /// The QR code to show from now on, when Steam replaced it.
-    pub challenge_url: Option<String>,
-    /// The phone read the code, and the user has yet to approve.
-    pub scanned: bool,
-    /// Set once the user approved.
-    pub session: Option<SteamSession>,
-}
-
-/// What the user approved: the token that renews the access, kept with the other credentials.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SteamSession {
-    pub refresh_token: String,
-    pub steam_id: String,
-    pub account_name: String,
-}
-
 /// A text to put into Brazilian Portuguese.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TranslationRequest {
@@ -900,9 +868,6 @@ pub struct IntegrationStatus {
     /// The user's list. Searching VNDB needs no configuration.
     pub vndb: bool,
     pub steam: bool,
-    /// Steam refused to renew the session of the QR sign-in, which has to be made again.
-    #[serde(default)]
-    pub steam_expired: bool,
     pub playstation: bool,
     /// Sony refused the last sign-in, so `PSN_NPSSO` is wrong or has expired.
     #[serde(default)]

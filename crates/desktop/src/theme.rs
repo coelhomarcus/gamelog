@@ -157,9 +157,6 @@ pub const BRONZE: Tone = Tone(|_| 0xc4834f);
 pub const SILVER: Tone = Tone(|_| 0xb9c0c9);
 pub const GOLD: Tone = Tone(|_| 0xe2b33c);
 pub const PLATINUM: Tone = Tone(|_| 0x9fc3e6);
-/// A QR code is black on white whatever the theme: that is what scanners read.
-pub const QR_DARK: Tone = Tone(|_| 0x000000);
-pub const QR_LIGHT: Tone = Tone(|_| 0xffffff);
 
 // Corners, from small marks to floating cards. Spacing comes from the steps of GPUI itself
 // (`gap_2`, `p_3`…), so only what those do not cover is here.

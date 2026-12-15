@@ -201,7 +201,7 @@ primary colour.
 | ------------- | ------------------------------------------------------------ | ----------------------------------------- |
 | IGDB          | Metadata, covers, screenshots, time to beat                  | `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET`    |
 | VNDB          | Metadata, covers, screenshots, the user's list               | `VNDB_USER`, `VNDB_TOKEN` (private list)  |
-| Steam         | Store, prices, screenshots, reviews, games, family, wishlist, achievements, friends | QR sign-in (`steam/session.rs`), or `STEAM_API_KEY` and `STEAM_ID`; only the key reads unlocked achievements |
+| Steam         | Store, prices, screenshots, reviews, games, family, wishlist, achievements, friends | `STEAM_API_KEY` and `STEAM_ID` for account data; profile, game details and friends list visibility apply |
 | PlayStation   | Games, trophies, wishlist, friends                           | `PSN_NPSSO` (unofficial API, ~60 days)    |
 | JAST Store    | Store (public), games bought there and their files           | `JAST_EMAIL`, `JAST_PASSWORD` (unofficial API) |
 | SteamGridDB   | Alternative covers and heroes, icons of shortcuts and of the library | `STEAMGRIDDB_API_KEY`             |
@@ -306,9 +306,8 @@ Building needs the MSVC toolchain (Visual Studio Build Tools with the Windows SD
   around a restore (`backup.rs`, the last 14), never of an empty catalogue.
   `config::adopt_roaming_folder` brings over, once, what older versions kept in `%APPDATA%\Uroboros`.
 - The keys of the providers, `ProviderSettings`, are one JSON in Windows Credential Manager
-  (`Uroboros`, `providers`), edited in **Configurações > Integrações**. The session of the Steam QR
-  sign-in (a refresh token good for some seven months) is kept there too; the access token it renews
-  lives only in memory. None of it is ever in a backup.
+  (`Uroboros`, `providers`), edited in **Configurações > Integrações**. Provider settings are
+  excluded from backups.
 - `UROBOROS_CONFIG_DIR` overrides the directory for tests, in which case the keys are read from
   `providers.json` there and Credential Manager is left alone.
 - Never commit `.env`, keys or database files.

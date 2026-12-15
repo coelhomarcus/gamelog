@@ -15,8 +15,6 @@ gpui-kit = "0.13"
 image = { version = "0.25", default-features = false, features = ["gif", "ico", "jpeg", "png", "webp"] }
 jiff.workspace = true
 keyring = { version = "3", features = ["windows-native"] }
-# Draws the QR code of the Steam sign-in; only the matrix, which the window paints itself.
-qrcode = { version = "0.14", default-features = false }
 raw-window-handle = "0.6"
 reqwest.workspace = true
 serde.workspace = true
