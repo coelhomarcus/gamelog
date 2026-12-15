@@ -22,9 +22,9 @@ use crate::{
     nav::Route,
     playing::{self, Played},
     state::{AppState, submit},
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     toast,
-    widgets::{cancel_button, dialog_title, empty_state, open_dialog, placeholder, section_title},
+    widgets::{block_title, cancel_button, dialog_title, empty_state, open_dialog, placeholder},
 };
 
 const LIST_HEIGHT: Pixels = px(380.);
@@ -202,7 +202,7 @@ impl DownloadDialog {
             .children(note.map(|note| {
                 div()
                     .flex_none()
-                    .text_xs()
+                    .text_step(theme::LABEL)
                     .text_color(color(theme::MUTED))
                     .child(note)
             }))
@@ -249,11 +249,12 @@ impl Render for DownloadDialog {
                 v_flex()
                     .max_h(LIST_HEIGHT)
                     .overflow_y_scrollbar()
+                    .pr(theme::SCROLL_GUTTER)
                     .gap_4()
                     .children(groups.into_iter().map(|(name, files)| {
                         v_flex()
                             .gap_1()
-                            .child(section_title(name))
+                            .child(block_title(name))
                             .children(files.iter().map(|file| self.file(file, cx)))
                     }))
                     .into_any_element()
@@ -268,7 +269,7 @@ impl Render for DownloadDialog {
             h_flex()
                 .justify_between()
                 .gap_3()
-                .text_sm()
+                .text_step(theme::CAPTION)
                 .text_color(color(theme::MUTED))
                 .child(
                     div()

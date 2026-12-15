@@ -14,8 +14,8 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::*, *};
 
 use crate::{
-    theme::{self, color},
-    widgets::{ICON_BUTTON, icon_only},
+    theme::{self, TypeScale as _, color},
+    widgets::{ICON_BUTTON, Soft as _, icon_only},
 };
 
 /// How long a toast stays when the pointer is not on it.
@@ -221,13 +221,13 @@ impl Toasts {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_sm()
+                    .text_step(theme::CAPTION)
                     .text_color(color(theme::TEXT))
                     .child(toast.message.clone()),
             )
             .children(toast.action.clone().map(|(label, run)| {
                 Button::new(("toast-action", id))
-                    .ghost()
+                    .soft()
                     .small()
                     .flex_none()
                     .label(label)
@@ -243,7 +243,7 @@ impl Toasts {
                     .group_hover(group, |this| this.visible())
                     .child(
                         icon_only(
-                            Button::new(("toast-close", id)).ghost().small(),
+                            Button::new(("toast-close", id)).secondary().small(),
                             IconName::Close,
                             ICON_BUTTON,
                         )

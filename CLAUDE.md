@@ -3,8 +3,11 @@
 **Uroboros**: a personal game catalogue and launcher ("my own Backloggd"). **Single user,
 forever**: no accounts, no multi-tenancy, no social features. Do not add abstractions for users
 that will never exist.
-The window of friends only shows what Steam and PlayStation say friends are doing. Nothing is stored
-or sent.
+The one exception is the profile (`profile.rs`): a name and a picture over the connected accounts,
+kept in the config. There is one, but the config keeps a list and everything reads it through
+`profile::current`, so more can come without moving what is saved. It never reaches the catalogue.
+The window of friends only shows what Steam and PlayStation say friends are doing, under the profile.
+Nothing is stored or sent.
 
 ## Stack
 
@@ -47,6 +50,7 @@ crates/
                          size, and all of it goes when the window is out of sight.
     src/index.rs         Where each game and what belongs to it is in the library, by id.
     src/emulators.rs     The emulators known by their program: systems, arguments and files.
+    src/grow.rs          A block that eases to the height of its content when the content changes.
     src/jump_list.rs     The games played last, in the menu of the icon in the taskbar.
     src/launcher.rs      How this computer starts each game: Steam's own files, or a program,
                          shortcut or emulator the user chose (paths kept in the local config).
@@ -57,6 +61,7 @@ crates/
     src/nav.rs           The pages, the tab each one belongs to and the history of the arrows.
     src/owned.rs         The library: what this computer starts and what its PC accounts can install.
     src/playing.rs       Where each game stands, from "Jogar" to "Parar de jogar" and its end.
+    src/profile.rs       Who uses the app: a name and a picture over the accounts. One for now.
     src/roms.rs          The games in a folder of ROMs: tracks, discs and the names consoles keep.
     src/shell.rs         The window: tabs at the top, sidebar, page and the bar at the foot.
     src/sessions.rs      Play sessions, measured from the processes of the games.
@@ -197,6 +202,18 @@ takes effect at once (`Providers::reconfigure`).
 - `cargo fmt` and `cargo clippy --workspace --all-targets -- -D warnings` must be clean.
 - No `unwrap()`/`expect()` outside tests and startup code.
 - Never block the GPUI main thread: I/O goes through `api.rs` or `images.rs`.
+- Text takes a step of `theme::TypeScale` by what it is (`theme.rs` lists them): GPUI's `text_xs` and
+  the rest are refused by clippy (`crates/desktop/clippy.toml`). Titles have three steps: the
+  section of a page (`section_title`), a part of a section, card or dialog (`block_title`), and every
+  dialog has `dialog_title`.
+- No button is left bare: one with text is `.soft()` (`widgets::Soft`), one with an icon only
+  `.secondary()`. Only those of the title bar (the arrows, the gear and reloading the catalogue)
+  and of the bar at the foot (adding a game and the friends) are ghosts.
+- What scrolls keeps `theme::SCROLL_GUTTER` free on its right, where its bar shows.
+- What waits for content is that content laid out in blocks, at the same sizes (`Display::waiting`,
+  `section::waiting`): nothing may move when it arrives. Lines of text it replaces have a fixed height.
+  What cannot know its height ahead, such as a description or a card that may not come, goes in
+  `grow::grow`, which eases from the height it had to the new one instead of jumping.
 - A page that lists the catalogue or an account goes through `tiles::page`, which builds only the
   lines in sight and so needs lines of a known height. `tiles::render` builds every tile: only for a few.
 - Every integration is tested against a mock server (`wiremock`), never the live API.
@@ -252,7 +269,8 @@ Building needs the MSVC toolchain (Visual Studio Build Tools with the Windows SD
 ## Configuration and secrets
 
 - In `%APPDATA%\Uroboros`: `config.json` with the theme, how each game opens, the emulators, the
-  folder of the downloads, the place of the friends window and the closed shelves; `sessions.json`
+  folder of the downloads, the place of the friends window, the closed shelves and the profiles,
+  whose chosen picture is copied into `profile\`; `sessions.json`
   with the sessions still running or not recorded yet; `downloads.json` with the queue of downloads;
   `uroboros.db`, the catalogue; and `backups\`, the copies the app makes once a day and around a
   restore (`backup.rs`, the last 14 kept), never of an empty catalogue.

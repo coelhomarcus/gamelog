@@ -8,6 +8,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+use gpui_kit::base::{ScrollbarStyles, Theme as BaseTheme};
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{App, BoxShadow, Hsla, Pixels, Styled, hsla, px, rgb};
 use uroboros_shared::GameStatus;
@@ -172,6 +173,8 @@ pub const RADIUS_XL: Pixels = px(14.);
 /// Height of buttons, inputs and segmented choices.
 pub const CONTROL_HEIGHT: Pixels = px(32.);
 pub const CONTROL_HEIGHT_SM: Pixels = px(26.);
+/// Height of the one action a page leads with, such as "Jogar" or "Instalar", as tall as Steam has it.
+pub const ACTION_HEIGHT: Pixels = px(44.);
 /// Height of a line of a menu, as Steam has them.
 pub const MENU_ROW: Pixels = px(34.);
 /// Width of a divider line.
@@ -188,9 +191,26 @@ pub const DIALOG_FRAME: Pixels = px(34.);
 pub const DIALOG_CHROME: Pixels = px(100.);
 /// What a row of buttons at its foot adds to that.
 pub const DIALOG_FOOTER: Pixels = px(48.);
+/// The strip at the right of whatever scrolls, where its bar shows. What scrolls keeps it free, so the
+/// bar never lies over a line.
+pub const SCROLL_GUTTER: Pixels = px(10.);
+/// The bar itself: thin, and a little wider under the pointer.
+const SCROLL_THUMB: Pixels = px(4.);
+const SCROLL_THUMB_HOVER: Pixels = px(6.);
 
-/// A step of the type scale. The small steps are GPUI's own (`text_xs` to `text_lg`); these are
-/// the ones above and below them.
+/// A step of the type scale. Every text takes one, by what it is to the text around it, so that
+/// the same thing reads the same on every screen:
+///
+/// - [`DISPLAY`], [`TITLE`] and [`HEADING`]: the name of a page and its big figures.
+/// - [`SUBHEADING`]: the title of a dialog. [`SECTION`]: the title of a section of a page.
+/// - [`LEAD`]: the one figure of a card, such as a price.
+/// - [`BODY`]: running text, the name of a line in a list, buttons and fields. The size of the root.
+/// - [`CAPTION`]: what says more about a name: details, dates, a description, a note.
+/// - [`LABEL`]: the smallest that is read: the label of a field or of a card, tags, counts.
+/// - [`MICRO`]: under an icon only.
+///
+/// Titles and names are semibold; the name of a page and figures are bold. GPUI's own steps (`text_xs` and the rest) are
+/// not used: they follow the root size into fractions of a pixel.
 #[derive(Debug, Clone, Copy)]
 pub struct TextStep {
     pub size: Pixels,
@@ -222,10 +242,30 @@ pub const SECTION: TextStep = TextStep {
     size: px(18.),
     line: px(24.),
 };
+/// The figure a card is about.
+pub const LEAD: TextStep = TextStep {
+    size: px(16.),
+    line: px(22.),
+};
 /// The lines of a menu, read at a glance.
 pub const MENU: TextStep = TextStep {
     size: px(15.),
     line: px(20.),
+};
+/// Running text and names. The root size of the app, at the line GPUI gives it.
+pub const BODY: TextStep = TextStep {
+    size: px(14.),
+    line: px(22.),
+};
+/// What says more about a name.
+pub const CAPTION: TextStep = TextStep {
+    size: px(13.),
+    line: px(20.),
+};
+/// Labels, tags and counts.
+pub const LABEL: TextStep = TextStep {
+    size: px(12.),
+    line: px(16.),
 };
 /// Labels under icons, where nothing else fits.
 pub const MICRO: TextStep = TextStep {
@@ -292,6 +332,8 @@ pub fn init(cx: &mut App) {
         theme.radius_lg = RADIUS_XL;
     });
     apply(Scheme::default(), cx);
+    // The kit rebuilds its scrollbars on every change of its theme, the system's own included.
+    cx.observe_global::<Theme>(thin_scrollbars).detach();
 }
 
 /// Paints the app, and the components of the kit, in a theme.
@@ -342,7 +384,42 @@ pub fn apply(scheme: Scheme, cx: &mut App) {
         // The default is a red, which made the X of the window vanish into its red hover.
         colors.danger_foreground = hex(0xffffff);
     });
+    thin_scrollbars(cx);
     cx.refresh_windows();
+}
+
+/// Scrollbars in the colours of the theme, thinner than the kit's and on a clear track, to fit
+/// [`SCROLL_GUTTER`]. When they show is still the kit's, which follows Windows.
+fn thin_scrollbars(cx: &mut App) {
+    if !cx.has_global::<BaseTheme>() {
+        return;
+    }
+    let thumb = color(MUTED).opacity(0.45);
+    let thumb_hover = color(MUTED).opacity(0.8);
+    let clear = hsla(0., 0., 0., 0.);
+    let base = BaseTheme::global_mut(cx);
+    base.scrollbar = base.scrollbar.clone().with_styles(
+        ScrollbarStyles::default()
+            .track(|track| track.bg(clear).border_color(clear).width(SCROLL_GUTTER))
+            .track_hover(|track| track.bg(clear).border_color(clear).width(SCROLL_GUTTER))
+            .track_active(|track| track.bg(clear).border_color(clear).width(SCROLL_GUTTER))
+            .thumb(|bar| {
+                bar.bg(thumb)
+                    .width(SCROLL_THUMB)
+                    .inset(px(3.))
+                    .radius(SCROLL_THUMB)
+            })
+            .thumb_hover(|bar| {
+                (bar.bg(thumb_hover).width(SCROLL_THUMB_HOVER))
+                    .inset(px(2.))
+                    .radius(SCROLL_THUMB_HOVER)
+            })
+            .thumb_active(|bar| {
+                (bar.bg(thumb_hover).width(SCROLL_THUMB_HOVER))
+                    .inset(px(2.))
+                    .radius(SCROLL_THUMB_HOVER)
+            }),
+    );
 }
 
 #[cfg(test)]

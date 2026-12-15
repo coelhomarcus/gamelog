@@ -116,7 +116,7 @@ impl Banner {
     fn controls(&self, count: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let current = self.current;
         let arrow = |id: &'static str, icon, tooltip: &'static str, target, cx: &Context<Self>| {
-            icon_only(Button::new(id).ghost().small(), icon, ICON_BUTTON)
+            icon_only(Button::new(id).secondary().small(), icon, ICON_BUTTON)
                 .tooltip(tooltip)
                 .on_click(cx.listener(move |this, _, _, cx| this.show(target, cx)))
         };
@@ -432,7 +432,7 @@ fn layer(slide: &Slide, button: Option<AnyElement>, space: Size<Pixels>, cx: &mu
         .gap_2()
         .child(
             div()
-                .text_sm()
+                .text_step(theme::CAPTION)
                 .text_color(color(tint))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(label),
@@ -499,6 +499,6 @@ fn totals(state: &AppState) -> Div {
                     .text_color(color(theme::STRONG))
                     .child(number.to_string()),
             )
-            .child(div().text_sm().child(label))
+            .child(div().text_step(theme::CAPTION).child(label))
     }))
 }

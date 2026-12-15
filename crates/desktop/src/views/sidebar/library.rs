@@ -23,7 +23,7 @@ use crate::{
     playing::{Played, Stage},
     state::{AppState, Loaded, Phase, flatten},
     systems::{self, SYSTEMS},
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     views::{game_form::text_input, tile_menu::TileMenu},
     widgets::{Shape, artwork, game_icon, placeholder, system_icon},
 };
@@ -273,7 +273,7 @@ impl LibrarySidebar {
                     h_flex()
                         .id("clear-filters")
                         .gap_1p5()
-                        .text_xs()
+                        .text_step(theme::LABEL)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(color(theme::MUTED))
                         .cursor_pointer()
@@ -338,7 +338,7 @@ fn group(label: &'static str, chips: impl IntoIterator<Item = Stateful<Div>>) ->
         .gap_1p5()
         .child(
             div()
-                .text_xs()
+                .text_step(theme::LABEL)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color(theme::MUTED))
                 .child(label),
@@ -356,7 +356,7 @@ fn chip(id: impl Into<ElementId>, is_on: bool) -> Stateful<Div> {
         .gap_1p5()
         .rounded(theme::RADIUS_SM)
         .border_1()
-        .text_xs()
+        .text_step(theme::LABEL)
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .map(|this| {
@@ -442,7 +442,7 @@ fn entry_line(
             .children(since.map(|since| {
                 div()
                     .flex_none()
-                    .text_xs()
+                    .text_step(theme::LABEL)
                     .child(format::minutes((Utc::now() - since).num_minutes()))
             }))
             .map(|this| lit(this, is_open))
@@ -539,7 +539,7 @@ impl Render for LibrarySidebar {
                     div()
                         .px_5()
                         .py_2()
-                        .text_sm()
+                        .text_step(theme::CAPTION)
                         .text_color(color(theme::MUTED))
                         .child(empty),
                 )
@@ -549,7 +549,12 @@ impl Render for LibrarySidebar {
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .child(list.track_scroll(&self.scroll).size_full().pb_3())
+                    .child(
+                        list.track_scroll(&self.scroll)
+                            .size_full()
+                            .pb_3()
+                            .pr(theme::SCROLL_GUTTER),
+                    )
                     .vertical_scrollbar(&self.scroll),
             )
     }

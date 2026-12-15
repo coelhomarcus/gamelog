@@ -1,10 +1,6 @@
 //! Games under a title, as the first page of a tab and the stores show them.
 
-use gpui_kit::component::{
-    Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
-};
+use gpui_kit::component::{Sizable as _, button::Button, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 
 use crate::{
@@ -12,7 +8,7 @@ use crate::{
     state::AppState,
     theme::{self, TypeScale as _, color},
     views::tiles::{Display, PAGE_PADDING, Tile},
-    widgets::{scroll_area, section_title},
+    widgets::{ICON_BUTTON, Shape, Soft as _, placeholder, scroll_area, section_title},
 };
 
 pub struct Section {
@@ -57,7 +53,7 @@ impl Section {
     /// The button to the page with all of them.
     pub fn link(self, label: &'static str, target: Route) -> Self {
         let button = Button::new("see-all")
-            .ghost()
+            .soft()
             .small()
             .label(label)
             .on_click(move |_, _, cx| AppState::navigate(target, cx));
@@ -77,10 +73,10 @@ impl Section {
                         h_flex()
                             .items_baseline()
                             .gap_3()
-                            .child(section_title(self.title).text_step(theme::SECTION))
+                            .child(section_title(self.title))
                             .children(self.subtitle.map(|subtitle| {
                                 div()
-                                    .text_sm()
+                                    .text_step(theme::CAPTION)
                                     .text_color(color(theme::MUTED))
                                     .child(subtitle)
                             })),
@@ -113,4 +109,36 @@ pub fn sections(
         .children(top)
         .children(sections);
     v_flex().size_full().child(scroll_area(id, scroll, content))
+}
+
+/// A section while its games load: its title and arrows as blocks, over [`Display::waiting`].
+pub fn waiting(display: Display, shape: Shape, window: &Window) -> Div {
+    let arrow = || {
+        placeholder()
+            .size(px(ICON_BUTTON))
+            .rounded(theme::RADIUS_SM)
+    };
+    v_flex()
+        .flex_none()
+        .gap_4()
+        .child(
+            h_flex()
+                .h(theme::SECTION.line)
+                .justify_between()
+                .child(placeholder().w(px(180.)).h(px(16.)))
+                .child(h_flex().gap_1().child(arrow()).child(arrow())),
+        )
+        .child(display.waiting(shape, window))
+}
+
+/// [`sections`] while they load, with the same margins, so the page does not move when they come.
+pub fn waiting_sections(parts: impl IntoIterator<Item = Div>) -> Div {
+    v_flex()
+        .size_full()
+        .overflow_hidden()
+        .px(PAGE_PADDING)
+        .pt_6()
+        .pb_8()
+        .gap_8()
+        .children(parts)
 }

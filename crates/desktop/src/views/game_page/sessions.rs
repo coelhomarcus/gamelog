@@ -13,8 +13,8 @@ use crate::{
     edit::Edit,
     format,
     state::{AppState, change},
-    theme::{self, color},
-    widgets::{confirm_removal, section_title},
+    theme::{self, TypeScale as _, color},
+    widgets::{confirm_removal, section_heading},
 };
 
 /// The latest ones; the total counts them all.
@@ -29,19 +29,19 @@ pub(super) fn sessions(game_id: i64, cx: &App) -> Option<impl IntoElement + use<
         return None;
     }
     let minutes: i64 = sessions.iter().map(|session| session.data.minutes()).sum();
-    let title = match sessions.len() {
-        0 => "Primeira sessão".to_owned(),
-        count => format!(
-            "Jogou {} em {}",
+    let summary = match sessions.len() {
+        0 => None,
+        count => Some(format!(
+            "{} em {}",
             format::minutes(minutes),
             format::count(count, "sessão", "sessões")
-        ),
+        )),
     };
     let now = running.map(|since| {
         let minutes = (Utc::now() - since).num_minutes();
         h_flex()
             .gap_2()
-            .text_sm()
+            .text_step(theme::CAPTION)
             .text_color(color(theme::SUCCESS))
             .child(div().size_2().rounded_full().bg(color(theme::SUCCESS)))
             .child(format!(
@@ -53,10 +53,10 @@ pub(super) fn sessions(game_id: i64, cx: &App) -> Option<impl IntoElement + use<
     Some(
         v_flex()
             .gap_3()
-            .child(section_title(title))
+            .child(section_heading("Sessões", summary))
             .children(now)
             .children(sessions.into_iter().take(SHOWN).map(session))
-            .child(div().text_xs().text_color(color(theme::MUTED)).child(
+            .child(div().text_step(theme::LABEL).text_color(color(theme::MUTED)).child(
                 "Medido enquanto o jogo roda neste computador, aberto pelo Uroboros ou não.",
             )),
     )
@@ -75,7 +75,7 @@ fn session(session: PlaySession) -> impl IntoElement {
         .id(("session", id as u64))
         .group("session")
         .gap_3()
-        .text_sm()
+        .text_step(theme::CAPTION)
         .child(div().flex_1().min_w_0().truncate().child(when))
         .child(
             div()
@@ -89,7 +89,7 @@ fn session(session: PlaySession) -> impl IntoElement {
                 .group_hover("session", |this| this.visible())
                 .child(
                     Button::new(("remove-session", id as u64))
-                        .ghost()
+                        .secondary()
                         .compact()
                         .icon(IconName::Trash)
                         .tooltip("Remover sessão")

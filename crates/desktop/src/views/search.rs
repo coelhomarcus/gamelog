@@ -14,14 +14,14 @@ use crate::{
     format,
     nav::Route,
     state::AppState,
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     views::{
         add_game::{found_game, typed_game},
         game_form::GameForm,
         search_panel::{SearchPanel, open_known},
         tiles::PAGE_PADDING,
     },
-    widgets::{cover, section_title, tag},
+    widgets::{block_title, cover, tag},
 };
 
 const MAX_CATALOGUE_MATCHES: usize = 6;
@@ -85,7 +85,7 @@ impl SearchView {
             v_flex()
                 .flex_none()
                 .gap_3()
-                .child(section_title("No seu catálogo"))
+                .child(block_title("No seu catálogo"))
                 .child(
                     h_flex().flex_wrap().gap_2().children(
                         matches
@@ -97,7 +97,7 @@ impl SearchView {
                 .when(hidden > 0, |this| {
                     this.child(
                         div()
-                            .text_sm()
+                            .text_step(theme::CAPTION)
                             .text_color(color(theme::MUTED))
                             .child(format!("E mais {hidden}. Digite mais para refinar.")),
                     )
@@ -130,7 +130,7 @@ impl Render for SearchView {
                         h_flex()
                             .flex_none()
                             .justify_between()
-                            .child(section_title("Adicionar um jogo novo"))
+                            .child(block_title("Adicionar um jogo novo"))
                             .child(type_it),
                     )
                     .child(div().flex_1().min_h_0().child(self.panel.clone())),
@@ -162,7 +162,7 @@ fn catalogue_match(id: i64, game: GameInput, cx: &mut App) -> impl IntoElement +
                     div()
                         .w_full()
                         .truncate()
-                        .text_sm()
+                        .text_step(theme::CAPTION)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(color(theme::STRONG))
                         .child(game.title),

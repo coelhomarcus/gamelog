@@ -18,7 +18,7 @@ use crate::{
     state::{AppState, change},
     theme::{self, TypeScale as _, color},
     views::artwork_picker::ArtworkPicker,
-    widgets::{Shape, artwork, open_dialog},
+    widgets::{Shape, artwork, dialog_title, open_dialog},
 };
 
 const CHANGED: &str = "Imagem trocada";
@@ -64,7 +64,7 @@ impl Personalize {
         let view = cx.new(|_| Self { target });
         open_dialog(window, cx, move |dialog, _, _| {
             dialog
-                .title("Personalização")
+                .title(dialog_title("Personalização", None))
                 .w(theme::DIALOG_MD)
                 .centered()
                 .child(view.clone())
@@ -237,7 +237,7 @@ impl Personalize {
                         .flex_1()
                         .min_w_0()
                         .self_center()
-                        .text_sm()
+                        .text_step(theme::CAPTION)
                         .text_color(color(theme::MUTED))
                         .child(about),
                 )
@@ -296,7 +296,7 @@ fn empty(text: &'static str, width: Pixels, height: Pixels) -> AnyElement {
         .rounded(theme::RADIUS)
         .border_1()
         .border_color(color(theme::BORDER))
-        .text_xs()
+        .text_step(theme::LABEL)
         .text_center()
         .text_color(color(theme::MUTED))
         .child(Icon::new(IconName::ImageOff).size_5())

@@ -22,7 +22,7 @@ use crate::{
     nav::{Owned, Route},
     state::{AppState, notify_error, submit},
     systems,
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     toast,
     views::{
         add_game::{found_game, type_it_footer, typed_game},
@@ -377,7 +377,7 @@ impl AddPcGame {
                 )
                 .child(
                     div()
-                        .text_sm()
+                        .text_step(theme::CAPTION)
                         .text_center()
                         .text_color(color(theme::MUTED))
                         .child(about),
@@ -420,7 +420,7 @@ impl AddPcGame {
                     .child(
                         div()
                             .truncate()
-                            .text_sm()
+                            .text_step(theme::CAPTION)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(color(theme::STRONG))
                             .child(file_name(file)),
@@ -428,7 +428,7 @@ impl AddPcGame {
                     .child(
                         div()
                             .truncate()
-                            .text_xs()
+                            .text_step(theme::LABEL)
                             .text_color(color(theme::MUTED))
                             .child(folder),
                     ),
@@ -533,7 +533,7 @@ fn played_here(game: GameInput, is_known: bool, file: &Path, system: Option<Stri
 
 fn muted(text: impl Into<SharedString>) -> Div {
     div()
-        .text_xs()
+        .text_step(theme::LABEL)
         .text_color(color(theme::MUTED))
         .child(text.into())
 }

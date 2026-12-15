@@ -28,8 +28,8 @@ use crate::{
     theme::{self, TypeScale as _, color},
     views::{launch_dialog::LaunchDialog, tiles::PAGE_PADDING},
     widgets::{
-        Shape, artwork, confirm_removal, empty_state, group_heading, icon_only, page_header, panel,
-        platform_icon, play_button, scroll_area, tag,
+        Shape, Soft as _, artwork, confirm_removal, empty_state, group_heading, icon_only,
+        page_header, panel, platform_icon, play_button, scroll_area, tag,
     },
 };
 
@@ -111,9 +111,13 @@ impl DownloadsView {
                         .map(|free| figure("ESPAÇO LIVRE", format::bytes(free))),
                 )
                 .child(
-                    icon_only(Button::new("settings").ghost(), IconName::Settings, ACTION)
-                        .tooltip("Pasta e opções dos downloads")
-                        .on_click(|_, _, cx| AppState::open_settings(SettingsTab::Games, cx)),
+                    icon_only(
+                        Button::new("settings").secondary(),
+                        IconName::Settings,
+                        ACTION,
+                    )
+                    .tooltip("Pasta e opções dos downloads")
+                    .on_click(|_, _, cx| AppState::open_settings(SettingsTab::Games, cx)),
                 ),
         )
     }
@@ -267,7 +271,7 @@ fn names(item: &Download) -> Div {
         .child(
             div()
                 .truncate()
-                .text_sm()
+                .text_step(theme::CAPTION)
                 .text_color(color(theme::MUTED))
                 .child(match &item.version {
                     Some(version) => format!("{} · {version}", item.label),
@@ -346,7 +350,7 @@ fn now(item: &Download, cx: &mut App) -> impl IntoElement + use<> {
                 )
                 .child(
                     div()
-                        .text_sm()
+                        .text_step(theme::CAPTION)
                         .text_color(color(theme::MUTED))
                         .child(details.join(" · ")),
                 ),
@@ -379,7 +383,7 @@ fn graph(meter: &Meter) -> impl IntoElement + use<> {
 
 fn cancel_button(id: impl Into<ElementId>, item: &Download) -> Button {
     let item = item.clone();
-    icon_only(Button::new(id).ghost(), IconName::X, ACTION)
+    icon_only(Button::new(id).secondary(), IconName::X, ACTION)
         .tooltip("Cancelar o download")
         .on_click(move |_, window, cx| {
             let file = item.file;
@@ -440,7 +444,7 @@ fn waiting_row(
         _ if is_busy => Some(
             Button::new(("first", index))
                 .small()
-                .ghost()
+                .soft()
                 .icon(IconName::ArrowUp)
                 .label("Baixar agora")
                 .on_click(move |_, _, cx| downloads::prioritize(file, cx)),
@@ -451,9 +455,12 @@ fn waiting_row(
     row(("waiting", index))
         .child(cover)
         .child(
-            names(item)
-                .flex_1()
-                .child(div().text_sm().text_color(color(tint)).child(note)),
+            names(item).flex_1().child(
+                div()
+                    .text_step(theme::CAPTION)
+                    .text_color(color(tint))
+                    .child(note),
+            ),
         )
         .child(
             h_flex()
@@ -513,7 +520,7 @@ fn done_row(index: usize, item: &Download, cx: &mut App) -> AnyElement {
         };
         actions.push(
             Button::new(("backlog", index))
-                .ghost()
+                .soft()
                 .icon(IconName::Layers)
                 .label("Pôr no backlog")
                 .on_click(move |_, window, cx| add_to_catalogue(request.clone(), window, cx))
@@ -558,7 +565,7 @@ fn done_row(index: usize, item: &Download, cx: &mut App) -> AnyElement {
         .child(
             names(item).flex_1().child(
                 div()
-                    .text_sm()
+                    .text_step(theme::CAPTION)
                     .text_color(color(theme::MUTED))
                     .child(details.join(" · ")),
             ),
@@ -570,7 +577,7 @@ fn done_row(index: usize, item: &Download, cx: &mut App) -> AnyElement {
                 .children(actions)
                 .child(
                     icon_only(
-                        Button::new(("folder", index)).ghost(),
+                        Button::new(("folder", index)).secondary(),
                         IconName::FolderOpen,
                         ACTION,
                     )
@@ -578,9 +585,13 @@ fn done_row(index: usize, item: &Download, cx: &mut App) -> AnyElement {
                     .on_click(move |_, _, cx| cx.open_with_system(&folder)),
                 )
                 .child(
-                    icon_only(Button::new(("forget", index)).ghost(), IconName::X, ACTION)
-                        .tooltip("Tirar da lista, sem apagar os arquivos")
-                        .on_click(move |_, _, cx| downloads::remove(file, cx)),
+                    icon_only(
+                        Button::new(("forget", index)).secondary(),
+                        IconName::X,
+                        ACTION,
+                    )
+                    .tooltip("Tirar da lista, sem apagar os arquivos")
+                    .on_click(move |_, _, cx| downloads::remove(file, cx)),
                 ),
         )
         .into_any_element()
@@ -610,14 +621,14 @@ fn steam(games: Vec<Installed>) -> impl IntoElement {
                         )
                         .child(
                             div()
-                                .text_sm()
+                                .text_step(theme::CAPTION)
                                 .text_color(color(theme::MUTED))
                                 .child("Download ou atualização pendente"),
                         ),
                 )
                 .child(
                     Button::new(("open-steam", index))
-                        .ghost()
+                        .soft()
                         .small()
                         .icon(Icon::new(IconName::ExternalLink))
                         .label("Ver na Steam")

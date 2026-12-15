@@ -16,14 +16,14 @@ use uroboros_shared::{Game, GameStatus};
 use crate::{
     format,
     state::AppState,
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     views::{
         add_game::AddGame,
         finished_form::FinishedForm,
         game_form::text_input,
         link::{MAX_RESULTS, names, on_typing, result_list, result_row, times_finished},
     },
-    widgets::cover,
+    widgets::{cover, dialog_title},
 };
 
 pub struct FinishPicker {
@@ -41,7 +41,7 @@ impl FinishPicker {
         });
         crate::widgets::open_dialog(window, cx, move |dialog, _, cx| {
             dialog
-                .title("Registrar jogo zerado")
+                .title(dialog_title("Registrar jogo zerado", None))
                 .w(theme::DIALOG_SM)
                 .centered()
                 .footer(footer(&view.read(cx).search))
@@ -62,7 +62,7 @@ fn footer(search: &Entity<InputState>) -> impl IntoElement + use<> {
         .justify_between()
         .child(
             div()
-                .text_sm()
+                .text_step(theme::CAPTION)
                 .text_color(color(theme::MUTED))
                 .child("O jogo ainda não está no catálogo?"),
         )

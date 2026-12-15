@@ -20,7 +20,7 @@ use crate::{
         game_form::GameForm, game_form::text_input, launch_dialog::LaunchDialog, link::LinkDialog,
         personalize::Personalize, search_panel::SearchPanel,
     },
-    widgets::{confirm_removal, dialog_body_height, icon_only},
+    widgets::{confirm_removal, dialog_body_height, dialog_title, icon_only},
 };
 
 /// Side of the gear, as tall as the title it stands beside has room for.
@@ -195,7 +195,7 @@ fn open_metadata_search(game: Game, window: &mut Window, cx: &mut App) {
     crate::widgets::open_dialog(window, cx, move |dialog, window, _| {
         let height = dialog_body_height(px(540.), false, window);
         dialog
-            .title("Buscar informações")
+            .title(dialog_title("Buscar informações", None))
             .w(theme::DIALOG_LG)
             .centered()
             // Enter searches, so it must not close the dialog as it does by default.

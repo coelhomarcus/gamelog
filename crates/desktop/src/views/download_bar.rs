@@ -16,7 +16,7 @@ use crate::{
     format,
     nav::{Route, Tab},
     state::{AppState, Phase},
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     views::{add_game::AddGame, add_pc_game::AddPcGame, friends},
 };
 
@@ -90,7 +90,7 @@ fn status(downloads: &Downloads) -> AnyElement {
     let muted = |text: String| {
         div()
             .flex_none()
-            .text_xs()
+            .text_step(theme::LABEL)
             .text_color(color(theme::MUTED))
             .child(text)
     };
@@ -100,7 +100,7 @@ fn status(downloads: &Downloads) -> AnyElement {
             .size_full()
             .justify_center()
             .gap_2()
-            .text_sm()
+            .text_step(theme::CAPTION)
             .text_color(color(tint))
             .child(Icon::new(icon).size_4())
             .child(text)
@@ -136,7 +136,7 @@ fn status(downloads: &Downloads) -> AnyElement {
         .child(
             h_flex()
                 .gap_2()
-                .text_sm()
+                .text_step(theme::CAPTION)
                 .child(
                     Icon::new(IconName::Download)
                         .size_3p5()

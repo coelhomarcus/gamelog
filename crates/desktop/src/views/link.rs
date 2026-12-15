@@ -21,9 +21,12 @@ use uroboros_shared::{
 use crate::{
     format,
     state::{AppState, change},
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     views::{finished_form::FinishedForm, game_form::text_input, platforms::account_details},
-    widgets::{Shape, artwork, cover, section_title, stars, system_tag, tag},
+    widgets::{
+        Shape, Soft as _, artwork, block_title, cover, dialog_title, platform_logo, stars,
+        system_tag,
+    },
 };
 
 pub(super) const MAX_RESULTS: usize = 30;
@@ -74,13 +77,14 @@ pub(super) fn result_list(rows: Vec<AnyElement>, is_cut: bool) -> impl IntoEleme
     let hint = |text: &'static str| {
         div()
             .p_3()
-            .text_sm()
+            .text_step(theme::CAPTION)
             .text_color(color(theme::MUTED))
             .child(text)
     };
     v_flex()
         .h(LIST_HEIGHT)
         .overflow_y_scrollbar()
+        .pr(theme::SCROLL_GUTTER)
         .children(rows)
         .when(is_empty, |this| {
             this.child(hint("Nada encontrado com esse nome."))
@@ -117,7 +121,7 @@ pub(super) fn names(title: impl Into<SharedString>, details: impl Into<SharedStr
         .child(
             div()
                 .truncate()
-                .text_sm()
+                .text_step(theme::CAPTION)
                 .text_color(color(theme::MUTED))
                 .child(details.into()),
         )
@@ -171,7 +175,7 @@ impl LinkDialog {
         });
         crate::widgets::open_dialog(window, cx, move |dialog, _, cx| {
             dialog
-                .title("Vincular ao catálogo")
+                .title(dialog_title("Vincular ao catálogo", None))
                 .w(theme::DIALOG_SM)
                 .centered()
                 .footer(view.read(cx).footer())
@@ -231,7 +235,7 @@ impl LinkDialog {
             .collect();
         v_flex()
             .gap_3()
-            .child(section_title("Que jogo é esse no catálogo?"))
+            .child(block_title("Que jogo é esse no catálogo?"))
             .child(
                 Input::new(&self.search)
                     .prefix(Icon::new(IconName::Search).size_4())
@@ -328,7 +332,7 @@ impl LinkDialog {
                 this.child(
                     v_flex()
                         .gap_2()
-                        .child(section_title("Qual dos seus registros é esse?"))
+                        .child(block_title("Qual dos seus registros é esse?"))
                         .children(options)
                         .child(none),
                 )
@@ -339,7 +343,7 @@ impl LinkDialog {
                     .child(
                         div()
                             .flex_1()
-                            .text_sm()
+                            .text_step(theme::CAPTION)
                             .text_color(color(theme::MUTED))
                             .child(if times == 0 {
                                 "Esse jogo ainda não está nos zerados."
@@ -388,13 +392,13 @@ impl LinkDialog {
             .gap_2()
             .children(undo.map(|link| {
                 Button::new("unlink")
-                    .ghost()
+                    .soft()
                     .icon(IconName::Unlink)
                     .label("Desvincular")
                     .on_click(move |_, window, cx| save_link(link.clone(), window, cx))
             }))
             .child(div().flex_1())
-            .child(DialogClose::new().trigger(|button| button.ghost().label("Cancelar")))
+            .child(DialogClose::new().trigger(|button| button.secondary().label("Cancelar")))
             .children(save.map(|link| {
                 Button::new("save")
                     .primary()
@@ -456,7 +460,7 @@ impl AccountPicker {
         });
         crate::widgets::open_dialog(window, cx, move |dialog, _, _| {
             dialog
-                .title("Vincular a um jogo das contas")
+                .title(dialog_title("Vincular a um jogo das contas", None))
                 .w(theme::DIALOG_SM)
                 .centered()
                 .child(view.clone())
@@ -512,7 +516,11 @@ impl Render for AccountPicker {
                             .child(account_image(&item, cx)),
                     )
                     .child(names(item.name.clone(), account_details(&item).join(" · ")))
-                    .child(tag(format::platform(item.platform)))
+                    .child(platform_logo(
+                        ("account-platform", index),
+                        item.platform,
+                        px(18.),
+                    ))
                     .on_click(move |_, window, cx| save_link(link.clone(), window, cx))
                     .into_any_element()
             })
@@ -520,7 +528,7 @@ impl Render for AccountPicker {
         v_flex()
             .pt_2()
             .gap_3()
-            .child(section_title(format!("Qual é {} nas contas?", self.title)))
+            .child(block_title(format!("Qual é {} nas contas?", self.title)))
             .child(
                 Input::new(&self.search)
                     .prefix(Icon::new(IconName::Search).size_4())

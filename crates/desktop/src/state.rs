@@ -55,6 +55,8 @@ const SHELVES_LIFETIME: Duration = Duration::from_secs(30 * 60);
 /// The parts of the settings, one on screen at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
+    /// The name and picture of the user, over the accounts.
+    Profile,
     General,
     Integrations,
     /// Where downloads go and what opens the games.
@@ -83,11 +85,7 @@ pub struct MatchProgress {
 #[derive(Debug, Clone)]
 pub enum Achievements {
     Pending,
-    Ready {
-        report: AchievementReport,
-        /// Show every achievement instead of the first few.
-        expanded: bool,
-    },
+    Ready(AchievementReport),
     Failed(SharedString),
 }
 
@@ -553,10 +551,7 @@ impl AppState {
             let result = flatten(request.await);
             this.update(cx, |this, cx| {
                 let entry = match result {
-                    Ok(report) => Achievements::Ready {
-                        report,
-                        expanded: false,
-                    },
+                    Ok(report) => Achievements::Ready(report),
                     Err(error) => Achievements::Failed(error.to_string().into()),
                 };
                 this.achievements.insert(id, entry);
@@ -662,13 +657,6 @@ impl AppState {
             .ok();
         })
         .detach();
-    }
-
-    pub fn toggle_achievements(&mut self, id: i64, cx: &mut Context<Self>) {
-        if let Some(Achievements::Ready { expanded, .. }) = self.achievements.get_mut(&id) {
-            *expanded = !*expanded;
-            cx.notify();
-        }
     }
 
     /// Asks the server for the time to beat of a game. Unless `again`, only once per run and

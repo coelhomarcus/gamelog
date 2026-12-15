@@ -188,7 +188,15 @@ impl store::StoreItem {
 
 #[cfg(test)]
 mod tests {
-    use super::app_of;
+    use uroboros_shared::Store;
+
+    use super::{SHELVES, app_of};
+
+    #[test]
+    fn answers_in_the_order_the_desktop_lays_out() {
+        let kinds: Vec<_> = SHELVES.iter().map(|(kind, _)| *kind).collect();
+        assert_eq!(kinds, Store::Steam.shelves());
+    }
 
     #[test]
     fn reads_the_app_in_the_address_of_the_art() {

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, Icon, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    button::Button,
     h_flex,
     input::{Input, InputEvent, InputState},
     switch::Switch,
@@ -22,14 +22,14 @@ use crate::{
     images::{self, ImageSize},
     launcher,
     state::{AppState, SettingsTab, notify_error, put_on_desktop},
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     toast,
     views::{
         artwork_picker::ArtworkPicker,
         emulators::{ask_program, set_program},
         game_page::{file_name, program_name},
     },
-    widgets::{form_footer, open_form_dialog, platform_icon},
+    widgets::{Soft as _, dialog_title, form_footer, open_form_dialog, platform_icon},
 };
 
 /// Pictures that can become the icon of a shortcut, and files that already are one.
@@ -83,15 +83,7 @@ impl LaunchDialog {
             move |dialog, _, _| {
                 let save = view.clone();
                 dialog
-                    .title(
-                        v_flex().child("Como abrir").child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::NORMAL)
-                                .text_color(color(theme::MUTED))
-                                .child(title.clone()),
-                        ),
-                    )
+                    .title(dialog_title("Como abrir", Some(title.clone())))
                     .w(theme::DIALOG_MD)
                     .centered()
                     .child(view.clone())
@@ -387,7 +379,7 @@ impl LaunchDialog {
                             .min_w_0()
                             .child(
                                 div()
-                                    .text_sm()
+                                    .text_step(theme::CAPTION)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(color(theme::STRONG))
                                     .child(title),
@@ -395,7 +387,7 @@ impl LaunchDialog {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_xs()
+                                    .text_step(theme::LABEL)
                                     .text_color(color(theme::MUTED))
                                     .child(about),
                             ),
@@ -471,12 +463,12 @@ impl LaunchDialog {
             .child(
                 h_flex()
                     .gap_2()
-                    .text_xs()
+                    .text_step(theme::LABEL)
                     .child(line)
                     .when(has_own, |this| {
                         this.child(
                             Button::new("shared-emulator")
-                                .ghost()
+                                .soft()
                                 .xsmall()
                                 .label("Usar o da plataforma")
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -487,7 +479,7 @@ impl LaunchDialog {
                     })
                     .child(
                         Button::new("own-emulator")
-                            .ghost()
+                            .soft()
                             .xsmall()
                             .label(match has_own {
                                 true => "Trocar…",
@@ -517,7 +509,7 @@ impl LaunchDialog {
             .child(problem)
             .child(
                 Button::new("emulators")
-                    .ghost()
+                    .soft()
                     .xsmall()
                     .label("Configurar emuladores")
                     .on_click(cx.listener(|_, _, window, cx| {
@@ -663,7 +655,7 @@ impl LaunchDialog {
                             .flex_1()
                             .min_w_0()
                             .gap_2()
-                            .child(div().text_sm().text_color(color(theme::TEXT)).child(about))
+                            .child(div().text_step(theme::CAPTION).text_color(color(theme::TEXT)).child(about))
                             .child(
                                 h_flex()
                                     .flex_wrap()
@@ -702,7 +694,7 @@ impl LaunchDialog {
                                         this.child(
                                             Button::new("icon-auto")
                                                 .small()
-                                                .ghost()
+                                                .soft()
                                                 .label("Automático")
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.icon = None;
@@ -756,7 +748,7 @@ impl Render for LaunchDialog {
 fn block(title: &'static str) -> Div {
     v_flex().gap_3().child(
         div()
-            .text_sm()
+            .text_step(theme::CAPTION)
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(color(theme::STRONG))
             .child(title),
@@ -764,14 +756,17 @@ fn block(title: &'static str) -> Div {
 }
 
 fn labelled(label: &'static str) -> Div {
-    v_flex()
-        .gap_1p5()
-        .child(div().text_sm().text_color(color(theme::MUTED)).child(label))
+    v_flex().gap_1p5().child(
+        div()
+            .text_step(theme::CAPTION)
+            .text_color(color(theme::MUTED))
+            .child(label),
+    )
 }
 
 fn note(text: impl Into<SharedString>) -> Div {
     div()
-        .text_xs()
+        .text_step(theme::LABEL)
         .text_color(color(theme::MUTED))
         .child(text.into())
 }
@@ -784,7 +779,12 @@ fn switch_row(title: &'static str, about: &'static str, control: Switch) -> Div 
             v_flex()
                 .flex_1()
                 .min_w_0()
-                .child(div().text_sm().text_color(color(theme::TEXT)).child(title))
+                .child(
+                    div()
+                        .text_step(theme::CAPTION)
+                        .text_color(color(theme::TEXT))
+                        .child(title),
+                )
                 .child(note(about)),
         )
         .child(div().flex_none().child(control))

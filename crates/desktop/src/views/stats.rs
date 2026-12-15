@@ -12,7 +12,7 @@ use crate::{
     state::AppState,
     theme::{self, TypeScale as _, color},
     views::tiles::PAGE_PADDING,
-    widgets::{choice, choices, empty_state, page_header, panel, section_title},
+    widgets::{block_title, choice, choices, empty_state, page_header, panel},
 };
 
 const CHART_HEIGHT: f32 = 150.;
@@ -207,7 +207,7 @@ impl Render for StatsView {
                 .collect();
             panel()
                 .flex_none()
-                .child(section_title("Suas notas"))
+                .child(block_title("Suas notas"))
                 .child(column_chart("rating", data))
         });
 
@@ -223,13 +223,13 @@ impl Render for StatsView {
                 .child(
                     panel()
                         .flex_none()
-                        .child(section_title("Zerados por ano"))
+                        .child(block_title("Zerados por ano"))
                         .child(column_chart("year", by_year)),
                 )
                 .child(
                     panel()
                         .flex_none()
-                        .child(section_title(format!("Mês a mês em {year}")))
+                        .child(block_title(format!("Mês a mês em {year}")))
                         .child(choices(
                             stats
                                 .years
@@ -347,7 +347,7 @@ fn column_chart(id: &'static str, data: Vec<(String, usize)>) -> impl IntoElemen
                         .gap_1()
                         .child(
                             div()
-                                .text_sm()
+                                .text_step(theme::CAPTION)
                                 .text_color(color(if count == 0 {
                                     theme::MUTED
                                 } else {
@@ -370,7 +370,7 @@ fn column_chart(id: &'static str, data: Vec<(String, usize)>) -> impl IntoElemen
                 .child(
                     div()
                         .pt_1p5()
-                        .text_xs()
+                        .text_step(theme::LABEL)
                         .text_color(color(theme::MUTED))
                         .child(label),
                 )
@@ -388,7 +388,7 @@ fn bar_list(title: &'static str, data: Vec<(String, i64, String)>) -> Div {
     panel()
         .min_w_0()
         .gap_3()
-        .child(section_title(title))
+        .child(block_title(title))
         .children(data.into_iter().map(|(label, value, value_label)| {
             v_flex()
                 .gap_1()
@@ -396,7 +396,7 @@ fn bar_list(title: &'static str, data: Vec<(String, i64, String)>) -> Div {
                     h_flex()
                         .justify_between()
                         .gap_4()
-                        .text_sm()
+                        .text_step(theme::CAPTION)
                         .child(div().min_w_0().truncate().child(label))
                         .child(
                             div()

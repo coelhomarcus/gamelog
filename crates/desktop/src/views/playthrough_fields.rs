@@ -93,7 +93,7 @@ impl Render for RatingPicker {
             .child(label)
             .children(self.rating.map(|_| {
                 Button::new("clear-rating")
-                    .ghost()
+                    .secondary()
                     .compact()
                     .icon(IconName::X)
                     .tooltip("Tirar a nota")

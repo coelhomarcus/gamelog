@@ -32,9 +32,10 @@ use crate::{
     theme::{self, TypeScale as _, color},
     toast, update,
     views::{
-        emulators::Emulators, game_form::text_input, platforms::NPSSO_PAGE, tiles::PAGE_PADDING,
+        emulators::Emulators, game_form::text_input, platforms::NPSSO_PAGE,
+        profile_settings::ProfileSettings, tiles::PAGE_PADDING,
     },
-    widgets::{field, page_header, panel, section_title, tag},
+    widgets::{Soft as _, dialog_title, field, page_header, panel, platform_logo, section_title},
 };
 
 pub struct SettingsView {
@@ -49,6 +50,7 @@ pub struct SettingsView {
     hide_search: Entity<InputState>,
     _hide_search_changed: Subscription,
     emulators: Entity<Emulators>,
+    profile: Entity<ProfileSettings>,
 }
 
 /// A provider and what it needs, one section of the integrations.
@@ -231,6 +233,7 @@ impl SettingsView {
             }),
             hide_search,
             emulators: cx.new(|_| Emulators::default()),
+            profile: cx.new(|cx| ProfileSettings::new(window, cx)),
         }
     }
 
@@ -430,7 +433,7 @@ impl SettingsView {
             let (content, view) = (content.clone(), view.clone());
             alert
                 .centered()
-                .title("Restaurar o backup?")
+                .title(dialog_title("Restaurar o backup?", None))
                 .description(description.clone())
                 .button_props(
                     DialogButtonProps::default()
@@ -494,11 +497,11 @@ impl SettingsView {
                 h_flex()
                     .justify_between()
                     .gap_4()
-                    .child(section_title(item.name).text_step(theme::SECTION))
+                    .child(section_title(item.name))
                     .child(
                         h_flex()
                             .gap_1p5()
-                            .text_sm()
+                            .text_step(theme::CAPTION)
                             .text_color(color(tint))
                             .child(Icon::new(icon).size_4())
                             .child(label),
@@ -506,7 +509,7 @@ impl SettingsView {
             )
             .child(div().text_color(color(theme::MUTED)).child(item.purpose))
             .when(!item.setup.is_empty(), |this| {
-                this.child(div().text_sm().child(item.setup).children(
+                this.child(div().text_step(theme::CAPTION).child(item.setup).children(
                     item.link.map(|(label, url)| {
                         div().child(Link::new(item.name).href(url).child(label))
                     }),
@@ -651,7 +654,7 @@ impl SettingsView {
             h_flex()
                 .gap_3()
                 .child(div().flex_1().min_w_0().truncate().child(game.name.clone()))
-                .child(tag(format::platform(game.platform)))
+                .child(platform_logo((id.0, id.1 + 50_000), game.platform, px(16.)))
                 .child(
                     Button::new(id)
                         .small()
@@ -684,7 +687,7 @@ impl SettingsView {
             .when(searching && !has_matches, |this| {
                 this.child(
                     div()
-                        .text_sm()
+                        .text_step(theme::CAPTION)
                         .text_color(color(theme::MUTED))
                         .child("Nenhum jogo visível das contas tem esse nome."),
                 )
@@ -744,6 +747,7 @@ impl Render for SettingsView {
         let state = AppState::get(cx);
         let tab = state.settings_tab;
         let (title, subtitle) = match tab {
+            SettingsTab::Profile => ("Perfil", "Seu nome, sua foto e as contas conectadas"),
             SettingsTab::General => ("Geral", "Como o aplicativo se comporta"),
             SettingsTab::Games => ("Jogos", "Para onde vão os downloads e o que abre cada jogo"),
             SettingsTab::Integrations => ("Integrações", "As chaves e contas de cada serviço"),
@@ -751,6 +755,7 @@ impl Render for SettingsView {
             SettingsTab::Backup => ("Backup", "Uma cópia de tudo, e como voltar a ela"),
         };
         let parts: Vec<AnyElement> = match tab {
+            SettingsTab::Profile => vec![self.profile.clone().into_any_element()],
             SettingsTab::General => vec![
                 appearance(cx).into_any_element(),
                 self.application(cx).into_any_element(),
@@ -857,7 +862,7 @@ fn download_settings(cx: &App) -> impl IntoElement + use<> {
             h_flex()
                 .gap_2()
                 .when(is_chosen, |this| {
-                    this.child(Button::new("default-folder").ghost().label("Usar a padrão").on_click(
+                    this.child(Button::new("default-folder").soft().label("Usar a padrão").on_click(
                         |_, window, cx| {
                             configure(window, cx, |config| config.downloads_dir = None);
                         },
@@ -1036,9 +1041,7 @@ fn updates(cx: &App) -> Div {
 }
 
 fn section(title: &'static str) -> Div {
-    panel()
-        .flex_none()
-        .child(section_title(title).text_step(theme::SECTION))
+    panel().flex_none().child(section_title(title))
 }
 
 fn setting_row(
@@ -1052,7 +1055,7 @@ fn setting_row(
         .child(
             v_flex().flex_1().min_w_0().child(title).child(
                 div()
-                    .text_sm()
+                    .text_step(theme::CAPTION)
                     .text_color(color(theme::MUTED))
                     .child(description.into()),
             ),

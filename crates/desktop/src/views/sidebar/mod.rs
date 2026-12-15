@@ -18,14 +18,14 @@ use crate::{
     format,
     nav::{Route, Tab},
     state::{AppState, Phase, SettingsTab, sync_accounts},
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     views::{
         platforms::overview,
         tiles::Opens,
         upcoming::{today, upcoming},
         wishlist::{Wish, wishes},
     },
-    widgets::{Shape, artwork, avatar, discount_badge, page_icon, platform_icon},
+    widgets::{Shape, account_logo, artwork, discount_badge, page_icon},
 };
 
 pub const WIDTH: Pixels = px(256.);
@@ -193,18 +193,7 @@ impl Sidebar {
                     None if configured.contains(&platform) => "Conectada".to_owned(),
                     None => "Não conectada".to_owned(),
                 };
-                let face = match profile {
-                    Some(profile) => avatar(profile.avatar_url.as_deref(), &profile.name, cx),
-                    None => div()
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .bg(color(theme::RAISED))
-                        .child(platform_icon(platform).size_4())
-                        .into_any_element(),
-                };
+                let face = account_logo(platform);
                 let names = v_flex()
                     .flex_1()
                     .min_w_0()
@@ -216,7 +205,7 @@ impl Sidebar {
                     .child(
                         div()
                             .truncate()
-                            .text_xs()
+                            .text_step(theme::LABEL)
                             .text_color(color(theme::MUTED))
                             .child(details),
                     );
@@ -257,6 +246,7 @@ impl Sidebar {
             .count();
         let expired = state.integrations.playstation_expired;
         let tabs = [
+            (SettingsTab::Profile, IconName::CircleUser, "Perfil", false),
             (SettingsTab::General, IconName::Settings, "Geral", false),
             (SettingsTab::Games, IconName::Gamepad2, "Jogos", false),
             (
@@ -332,7 +322,7 @@ fn row(id: impl Into<ElementId>, active: bool) -> Stateful<Div> {
         .gap_2p5()
         .rounded(theme::RADIUS_SM)
         .cursor_pointer()
-        .text_sm()
+        .text_step(theme::CAPTION)
         .text_color(color(if active { theme::STRONG } else { theme::TEXT }))
         .when(active, |this| this.bg(color(theme::SELECTED)))
         // Set even when it changes nothing, or GPUI misses the pointer leaving the active one.
@@ -376,7 +366,7 @@ fn item(target: Route, label: &'static str, current: Route) -> Stateful<Div> {
 fn count(number: usize) -> Div {
     div()
         .flex_none()
-        .text_xs()
+        .text_step(theme::LABEL)
         .text_color(color(theme::MUTED))
         .when(number > 0, |this| this.child(number.to_string()))
 }
@@ -388,7 +378,7 @@ fn heading(label: &'static str, number: Option<usize>) -> Div {
         .px_2p5()
         .py_1()
         .gap_1p5()
-        .text_xs()
+        .text_step(theme::LABEL)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(color(theme::MUTED))
         .child(label)
@@ -429,7 +419,7 @@ fn listed(id: &'static str, games: &[Listed], cx: &mut App) -> Vec<AnyElement> {
                     Note::Discount(percent) => discount_badge(percent),
                     Note::Release(when) => div()
                         .flex_none()
-                        .text_xs()
+                        .text_step(theme::LABEL)
                         .text_color(color(theme::MUTED))
                         .child(when),
                 })

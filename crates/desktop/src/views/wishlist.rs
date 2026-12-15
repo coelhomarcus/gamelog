@@ -23,7 +23,7 @@ use crate::{
         tiles::{self, Group, PAGE_PADDING, Tile},
     },
     widgets::{
-        Shape, choice, choices, empty_state, group_heading, layout_toggle, page_header,
+        Shape, Soft as _, choice, choices, empty_state, group_heading, layout_toggle, page_header,
         platform_icon, scroll_area, sort_menu, toggle, toolbar,
     },
 };
@@ -321,7 +321,7 @@ impl WishlistView {
                         |this| {
                             this.child(
                                 Button::new(source.title())
-                                    .ghost()
+                                    .soft()
                                     .small()
                                     .label("Ver todos")
                                     .on_click(cx.listener(move |this, _, _, cx| {

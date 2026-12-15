@@ -211,7 +211,7 @@ impl Shell {
                 .rounded(theme::RADIUS_XS)
                 .border_1()
                 .border_color(color(theme::BORDER))
-                .text_xs()
+                .text_step(theme::LABEL)
                 .text_color(color(theme::MUTED))
                 .child("Ctrl K")
         };
@@ -269,7 +269,9 @@ impl Shell {
         )
         .tooltip("Configurações")
         .on_click(|_, _, cx| AppState::navigate(Route::Settings, cx));
+        // In the title bar, with the arrows and the gear: bare as they are.
         let reload = refresh_button(Button::new("reload").small(), self.reloading, ICON_BUTTON)
+            .ghost()
             .tooltip("Recarregar o catálogo")
             .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx)));
         TitleBar::new()
@@ -416,7 +418,7 @@ fn tab_button(tab: Tab, current: Route) -> Stateful<Div> {
         .h(TITLE_BAR_HEIGHT)
         .px_3()
         .cursor_pointer()
-        .text_base()
+        .text_step(theme::BODY)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(color(if active { theme::STRONG } else { theme::MUTED }))
         .hover(|this| this.text_color(color(theme::STRONG)))

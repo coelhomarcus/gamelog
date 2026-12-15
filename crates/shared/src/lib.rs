@@ -692,6 +692,30 @@ impl Store {
             Self::Jast => Platform::Jast,
         }
     }
+
+    /// The shelves of the store, in the order its integration answers with them, so its page can
+    /// be laid out while they come. The integrations test that they agree.
+    pub fn shelves(self) -> &'static [ShelfKind] {
+        match self {
+            Self::Steam => &[
+                ShelfKind::TopSellers,
+                ShelfKind::NewReleases,
+                ShelfKind::Deals,
+                ShelfKind::Upcoming,
+                ShelfKind::HighlyRated,
+                ShelfKind::Free,
+            ],
+            Self::Jast => &[
+                ShelfKind::Featured,
+                ShelfKind::Deals,
+                ShelfKind::Hot,
+                ShelfKind::TopSellers,
+                ShelfKind::NewReleases,
+                ShelfKind::Upcoming,
+                ShelfKind::HighlyRated,
+            ],
+        }
+    }
 }
 
 /// What a game costs in a store now.

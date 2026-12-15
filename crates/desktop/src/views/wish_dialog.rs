@@ -19,6 +19,7 @@ use uroboros_shared::{
 use crate::{
     api::Subject,
     format,
+    grow::grow,
     nav::Route,
     playing,
     state::{AppState, Presentation, add_to_catalogue, install_on_steam, set_hidden, submit},
@@ -35,7 +36,10 @@ use crate::{
         translation,
         wishlist::account_price,
     },
-    widgets::{Shape, artwork, discount_badge, installing, placeholder, platform_icon, tag},
+    widgets::{
+        Shape, Soft as _, artwork, dialog_title, discount_badge, installing, placeholder,
+        platform_icon, tag,
+    },
 };
 
 const MAX_WIDTH: Pixels = px(1140.);
@@ -43,8 +47,9 @@ const SIDE_WIDTH: Pixels = px(310.);
 const GAP: Pixels = px(22.);
 /// What the price and the buttons under the screenshots take, with their gaps.
 const BELOW: Pixels = px(150.);
-/// Kept free on the right of the side column, where its scrollbar shows.
-const SCROLL_ROOM: Pixels = px(10.);
+/// Of a line of the facts and of the description, so what waits for them is as tall.
+const FACT_LINE: Pixels = px(20.);
+const SUMMARY_LINE: Pixels = px(18.);
 
 /// A game the friends are playing, as the store of Steam would list it. Its price is asked apart.
 pub fn on_steam(game: &TrendingGame) -> StoreItem {
@@ -121,7 +126,7 @@ fn show(shown: Shown, window: &mut Window, cx: &mut App) {
     let focus = view.read(cx).gallery.read(cx).focus_handle();
     crate::widgets::open_dialog(window, cx, move |dialog, window, _| {
         dialog
-            .title(title.clone())
+            .title(dialog_title(title.clone(), None))
             .w(content_width(window) + theme::DIALOG_FRAME)
             .centered()
             // Enter would close it, as if something had been confirmed.
@@ -168,7 +173,7 @@ impl WishDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let column = SIDE_WIDTH - SCROLL_ROOM;
+        let column = SIDE_WIDTH - theme::SCROLL_GUTTER;
         let presentation = AppState::get(cx).presentations.get(&self.subject).cloned();
         let pending = matches!(presentation, None | Some(Presentation::Pending));
         let showcase = match presentation {
@@ -195,6 +200,20 @@ impl WishDialog {
         };
         let image = artwork(self.shown.name(), image_url, explicit, shape, width, cx);
         let text = |value: String| div().child(value).into_any_element();
+        // What the store has not answered yet takes its place in blocks of its lines, so nothing
+        // moves when it comes.
+        let waiting = |lines: &[f32]| {
+            (v_flex().children(lines.iter().map(|share| {
+                h_flex()
+                    .h(FACT_LINE)
+                    .child(placeholder().w(relative(*share)).h(px(11.)))
+            })))
+            .into_any_element()
+        };
+        let later = |value: Option<AnyElement>, lines: &[f32]| match value {
+            None if pending => Some(waiting(lines)),
+            value => value,
+        };
         let names = |names: Vec<String>| (!names.is_empty()).then(|| text(names.join(", ")));
         // Which of the stores this is, for one that looks the same whichever it is.
         let store = match &self.shown {
@@ -212,13 +231,19 @@ impl WishDialog {
                         .into_any_element()
                 }),
             ),
-            ("Avaliações", showcase.reviews.map(reviews)),
+            (
+                "Avaliações",
+                later(showcase.reviews.map(reviews), &[0.6, 0.45]),
+            ),
             (
                 "Lançamento",
-                showcase.release_date.map(|date| text(format::date(date))),
+                later(
+                    showcase.release_date.map(|date| text(format::date(date))),
+                    &[0.4],
+                ),
             ),
-            ("Desenvolvedora", names(showcase.developers)),
-            ("Distribuidora", names(showcase.publishers)),
+            ("Desenvolvedora", later(names(showcase.developers), &[0.55])),
+            ("Distribuidora", later(names(showcase.publishers), &[0.5])),
             (
                 "Desejado desde",
                 wished_since.map(|date| text(format::date(date.date_naive()))),
@@ -229,7 +254,8 @@ impl WishDialog {
                 h_flex()
                     .items_start()
                     .gap_3()
-                    .text_sm()
+                    .text_step(theme::CAPTION)
+                    .line_height(FACT_LINE)
                     .child(
                         div()
                             .flex_none()
@@ -255,28 +281,43 @@ impl WishDialog {
                 .children(readable.switch)
                 .child(
                     div()
-                        .text_sm()
-                        .line_height(relative(1.5))
+                        .text_step(theme::CAPTION)
+                        .line_height(SUMMARY_LINE)
                         .child(readable.text),
                 )
                 .children(readable.note)
         });
+        // The description, or the lines that wait for it: as long as it runs, it is eased into.
+        let summary = grow(
+            SharedString::from(format!("{key}-summary")),
+            v_flex().children(summary).when(pending, |this| {
+                // Lines of the description, as tall as its text runs.
+                this.child(v_flex().children([1., 0.95, 1., 0.6].map(|share| {
+                    h_flex()
+                        .h(SUMMARY_LINE)
+                        .child(placeholder().w(column * share).h(px(11.)))
+                })))
+            }),
+            window,
+            cx,
+        );
+        let owners = grow(
+            SharedString::from(format!("{key}-owners")),
+            div().children(friends::owners(self.steam_app, cx)),
+            window,
+            cx,
+        );
         v_flex()
             .flex_none()
             .w(SIDE_WIDTH)
             .h(height)
-            .pr(SCROLL_ROOM)
+            .pr(theme::SCROLL_GUTTER)
             .overflow_y_scrollbar()
             .gap_4()
             .child(image)
-            .children(summary)
-            .when(pending, |this| {
-                this.child(v_flex().gap_2().children(
-                    [1., 0.95, 1., 0.6].map(|share| placeholder().w(column * share).h(px(14.))),
-                ))
-            })
+            .child(summary)
             .child(v_flex().gap_1p5().children(facts))
-            .children(friends::owners(self.steam_app, cx))
+            .child(owners)
             .when(!showcase.tags.is_empty(), |this| {
                 this.child(
                     h_flex()
@@ -388,14 +429,14 @@ impl WishDialog {
             .gap_2()
             .children(page.map(|(label, url)| {
                 Button::new("page")
-                    .ghost()
+                    .soft()
                     .icon(IconName::ExternalLink)
                     .label(label)
                     .on_click(move |_, _, cx| cx.open_url(&url))
             }))
             .children(hide.map(|hide| {
                 Button::new("hide")
-                    .ghost()
+                    .soft()
                     .icon(IconName::EyeOff)
                     .label("Ocultar")
                     .on_click(move |_, window, cx| {
@@ -488,7 +529,7 @@ fn account_actions(game: &PlatformGame, same_title: bool) -> Vec<Button> {
             (add("keep", game, None).label("Adicionar ao Diário"), main)
         }
     };
-    vec![link.ghost().label("Já está no Diário"), keep, main]
+    vec![link.soft().label("Já está no Diário"), keep, main]
 }
 
 fn with_status(game: &PlatformGame, status: GameStatus, label: &'static str) -> Button {
@@ -630,14 +671,14 @@ fn price_tag(price: StoreOffer) -> impl IntoElement {
     h_flex()
         .gap_3()
         .when(on_sale, |this| {
-            this.child(discount_badge(price.discount_percent).text_lg())
+            this.child(discount_badge(price.discount_percent).text_step(theme::LEAD))
         })
         .child(
             v_flex()
                 .when(on_sale, |this| {
                     this.child(
                         div()
-                            .text_xs()
+                            .text_step(theme::LABEL)
                             .text_color(color(theme::MUTED))
                             .line_through()
                             .child(price.initial_formatted),
@@ -670,7 +711,7 @@ pub fn reviews(reviews: Reviews) -> AnyElement {
         )
         .child(
             div()
-                .text_xs()
+                .text_step(theme::LABEL)
                 .text_color(color(theme::MUTED))
                 .child(format!(
                     "{}% de {}",

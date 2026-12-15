@@ -2,40 +2,25 @@
 //! with what the account and its store say about it: start or install it, and bring it into the
 //! diary, on whichever shelf.
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    Icon,
-    button::{Button, ButtonVariants as _},
-    h_flex,
-    scroll::ScrollableElement as _,
-    tooltip::Tooltip,
-    v_flex,
-};
+use gpui_kit::component::{h_flex, scroll::ScrollableElement as _, v_flex};
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{AddPlatformGame, GameInput, GameStatus, Platform, PlatformGame, Showcase};
+use uroboros_shared::{GameInput, Platform, PlatformGame, Showcase};
 
 use super::{
     OVERLAP, SIDE_WIDTH, WIDE_PAGE,
     about::{about_section, screenshots, text_column_width},
-    heading, hero, status_icon, steam_reviews,
+    diary, heading, hero, steam_reviews,
 };
 use crate::{
     api::Subject,
     format,
+    grow::grow,
     shell::page_width,
-    state::{AppState, Presentation, add_to_catalogue},
+    state::{AppState, Presentation},
     theme::{self, TypeScale as _, color},
-    views::{finished_form::FinishedForm, friends, manage, sources::Sources, tiles::PAGE_PADDING},
-    widgets::{cover, panel, play_button, tag},
+    views::{friends, manage, sources::Sources, tiles::PAGE_PADDING},
+    widgets::{page_cover, play_button_large, tag},
 };
-
-/// The shelves a game can go straight to. "Desejado" is for what the user does not have.
-const SHELVES: [GameStatus; 4] = [
-    GameStatus::Playing,
-    GameStatus::Backlog,
-    GameStatus::Paused,
-    GameStatus::Dropped,
-];
 
 pub fn render(game: &PlatformGame, window: &mut Window, cx: &mut App) -> AnyElement {
     let state = AppState::get(cx);
@@ -51,17 +36,20 @@ pub fn render(game: &PlatformGame, window: &mut Window, cx: &mut App) -> AnyElem
     let is_wide = page_width >= WIDE_PAGE;
     let text_width = text_column_width(page_width, is_wide);
 
+    // The description comes with the page of the store, after this one, and eases in over the
+    // screenshots.
+    let about = about_section(&key, data.summary.as_ref(), text_width, window, cx)
+        .map(|about| div().pb_8().child(about));
+    let about = grow(
+        SharedString::from(format!("about-{key}")),
+        div().children(about),
+        window,
+        cx,
+    );
     let text = v_flex()
         .flex_1()
         .min_w_0()
-        .gap_8()
-        .children(about_section(
-            &key,
-            data.summary.as_ref(),
-            text_width,
-            window,
-            cx,
-        ))
+        .child(about)
         .children(presentation.and_then(|entry| screenshots(subject, entry, text_width, cx)));
     let facts = facts(showcase.as_ref()).children(friends::owners(steam_app(game), cx));
 
@@ -153,7 +141,12 @@ fn strip(game: &PlatformGame) -> impl IntoElement + use<> {
             v_flex()
                 .flex_none()
                 .gap_1()
-                .child(div().text_xs().text_color(color(theme::MUTED)).child(label))
+                .child(
+                    div()
+                        .text_step(theme::LABEL)
+                        .text_color(color(theme::MUTED))
+                        .child(label),
+                )
                 .child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
@@ -163,76 +156,16 @@ fn strip(game: &PlatformGame) -> impl IntoElement + use<> {
         }))
 }
 
-/// The cover, how to play it here and the ways into the diary.
+/// The cover, how to play it here and the way into the diary.
 fn side(game: &PlatformGame, data: &GameInput, cx: &mut App) -> impl IntoElement + use<> {
-    let image = cover(data, SIDE_WIDTH, cx).shadow_lg();
-    let request = |status: Option<GameStatus>| AddPlatformGame {
-        platform: game.platform,
-        external_id: game.external_id.clone(),
-        game_id: None,
-        status,
-    };
-    let add = request(None);
-    let shelves = h_flex()
-        .justify_between()
-        .children(SHELVES.into_iter().map(|status| {
-            let request = request(Some(status));
-            let tint = theme::status_color(status);
-            v_flex()
-                .id(status.as_str())
-                .flex_1()
-                .py_1p5()
-                .gap_1()
-                .items_center()
-                .rounded(theme::RADIUS)
-                .cursor_pointer()
-                .text_color(color(theme::MUTED))
-                .hover(|this| this.bg(color(theme::RAISED)).text_color(tint))
-                .tooltip(move |window, cx| {
-                    let hint = format!("Adicionar ao Diário em {}", format::status(status));
-                    Tooltip::new(hint).build(window, cx)
-                })
-                .on_click(move |_, window, cx| add_to_catalogue(request.clone(), window, cx))
-                .child(Icon::new(status_icon(status)).size_5())
-                .child(
-                    div()
-                        .text_step(theme::MICRO)
-                        .whitespace_nowrap()
-                        .child(format::status(status)),
-                )
-        }));
-    let finished = game.clone();
+    let image = page_cover(data, SIDE_WIDTH, cx).shadow_lg();
     v_flex()
         .flex_none()
         .w(SIDE_WIDTH)
         .gap_3()
         .child(image)
         .children(launch(game, cx))
-        .child(
-            panel()
-                .p_3()
-                .child(
-                    Button::new("add-to-diary")
-                        .primary()
-                        .w_full()
-                        .icon(IconName::Plus)
-                        .label("Adicionar ao Diário")
-                        .tooltip("Sem situação: escolha uma prateleira abaixo para pôr nela")
-                        .on_click(move |_, window, cx| add_to_catalogue(add.clone(), window, cx)),
-                )
-                .child(shelves)
-                .child(div().h(theme::HAIRLINE).bg(color(theme::BORDER)))
-                .child(
-                    Button::new("finished")
-                        .ghost()
-                        .w_full()
-                        .icon(IconName::Trophy)
-                        .label("Registrar zerado")
-                        .on_click(move |_, window, cx| {
-                            FinishedForm::open_from_account(&finished, window, cx);
-                        }),
-                ),
-        )
+        .child(diary::of_account(game))
 }
 
 /// "Jogar" when this computer has it, or how to bring it here: through Steam or from JAST Store.
@@ -243,14 +176,14 @@ fn launch(game: &PlatformGame, cx: &App) -> Option<AnyElement> {
     let Some((app_id, installed)) = installed else {
         return sources.buttons(cx);
     };
-    let play = play_button("play", state.played_app(app_id), cx);
+    let play = play_button_large("play", state.played_app(app_id), cx);
     Some(
         v_flex()
             .gap_1p5()
             .child(play.w_full())
             .child(
                 div()
-                    .text_xs()
+                    .text_step(theme::LABEL)
                     .text_center()
                     .text_color(color(theme::MUTED))
                     .child(format!("Instalado · {}", format::bytes(installed.size))),
@@ -262,8 +195,12 @@ fn launch(game: &PlatformGame, cx: &App) -> Option<AnyElement> {
 
 /// What the store says of it, beside the text.
 fn facts(showcase: Option<&Showcase>) -> Div {
-    let heading =
-        |label: &'static str| div().text_sm().text_color(color(theme::MUTED)).child(label);
+    let heading = |label: &'static str| {
+        div()
+            .text_step(theme::CAPTION)
+            .text_color(color(theme::MUTED))
+            .child(label)
+    };
     let group = |label: &'static str, values: Vec<String>| {
         (!values.is_empty()).then(|| {
             v_flex().gap_2().child(heading(label)).child(

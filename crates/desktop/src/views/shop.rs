@@ -18,10 +18,10 @@ use crate::{
     state::{AppState, Loaded},
     theme::{self, color},
     views::{
-        section::{Section, sections},
-        tiles::{self, Display, GRID_GAP, PAGE_PADDING, Tile},
+        section::{self, Section, sections, waiting_sections},
+        tiles::{Display, PAGE_PADDING, Tile},
     },
-    widgets::{ICON_BUTTON, Shape, empty_state, icon_only, placeholder, platform_header},
+    widgets::{ICON_BUTTON, Shape, empty_state, icon_only, platform_header},
 };
 
 const TRENDING: &str = "trending";
@@ -140,7 +140,7 @@ impl ShopView {
         let first = self.firsts.get(line.id).copied().unwrap_or(0).min(last);
         let id = line.id;
         let arrow = |key: &'static str, icon, tooltip, target: usize| {
-            icon_only(Button::new(key).ghost().small(), icon, ICON_BUTTON)
+            icon_only(Button::new(key).secondary().small(), icon, ICON_BUTTON)
                 .tooltip(tooltip)
                 .disabled(target == first)
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -178,9 +178,8 @@ impl Render for ShopView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = AppState::get(cx);
         let store = self.store;
-        let shape = Shape::of_store(store);
         let body = match state.shelves.get(&store) {
-            None | Some((_, Loaded::Pending)) => skeleton(shape, window).into_any_element(),
+            None | Some((_, Loaded::Pending)) => skeleton(store, state, window).into_any_element(),
             Some((_, Loaded::Failed(message))) => empty_state(
                 IconName::ServerOff,
                 format!(
@@ -232,34 +231,22 @@ fn site(store: Store) -> &'static str {
     }
 }
 
-/// The shape of the page while the store answers.
-fn skeleton(shape: Shape, window: &Window) -> Div {
-    let (count, width) = tiles::columns(shape, window);
-    let card = move |_| {
-        v_flex()
-            .w(width)
-            .gap_2()
-            .child(
-                placeholder()
-                    .w_full()
-                    .h(shape.height(width))
-                    .rounded(theme::RADIUS),
-            )
-            .child(placeholder().w(width * 0.7))
-            .child(placeholder().w(width * 0.4).h_3())
-    };
-    let line = move |_| {
-        v_flex()
-            .flex_none()
-            .gap_4()
-            .child(placeholder().w(px(180.)).h(px(24.)))
-            .child(h_flex().gap(GRID_GAP).children((0..count).map(card)))
-    };
-    v_flex()
-        .size_full()
-        .overflow_hidden()
-        .px(PAGE_PADDING)
-        .pt_6()
-        .gap_8()
-        .children((0..4).map(line))
+/// The page while the store answers: its shelves in the order they come, each laid out as it will
+/// be. One the user owns every game of is left out when they come, which nothing can tell before.
+fn skeleton(store: Store, state: &AppState, window: &Window) -> Div {
+    let shape = Shape::of_store(store);
+    let mut displays: Vec<Display> = (store.shelves().iter().enumerate())
+        .map(|(index, kind)| match index {
+            0 => Display::Spotlight,
+            _ => display_of(*kind),
+        })
+        .collect();
+    let has_trending = matches!(&state.trending, Some(Loaded::Ready(games)) if !games.is_empty());
+    if store == Store::Steam && has_trending {
+        displays.insert(displays.len().min(1), Display::Lines(1));
+    }
+    waiting_sections(displays.into_iter().map(|display| {
+        let display = display.fitted(display.capacity(shape, window), shape, window);
+        section::waiting(display, shape, window)
+    }))
 }

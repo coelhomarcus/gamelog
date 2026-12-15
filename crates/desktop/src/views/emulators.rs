@@ -22,7 +22,7 @@ use crate::{
     emulators, format,
     state::{AppState, notify_error},
     systems,
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     toast,
     views::{
         game_form::text_input,
@@ -30,7 +30,7 @@ use crate::{
         rom_import::RomImport,
         system_select::{SystemSelect, chosen_system, system_field, system_select},
     },
-    widgets::{dialog_title, form_footer, open_dialog, system_icon, toggle},
+    widgets::{Soft as _, dialog_title, form_footer, open_dialog, system_icon, toggle},
 };
 
 #[derive(Default)]
@@ -103,7 +103,7 @@ impl Emulators {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_sm()
+                            .text_step(theme::CAPTION)
                             .text_color(color(theme::MUTED))
                             .child(file_name(program))
                             .tooltip(move |window, cx| {
@@ -113,7 +113,7 @@ impl Emulators {
                     .child(
                         Button::new(SharedString::from(format!("import-{code}")))
                             .small()
-                            .ghost()
+                            .soft()
                             .icon(IconName::FolderOpen)
                             .label("Importar ROMs…")
                             .on_click(move |_, window, cx| {
@@ -131,7 +131,7 @@ impl Emulators {
                     .child(
                         Button::new(SharedString::from(format!("remove-{code}")))
                             .small()
-                            .ghost()
+                            .secondary()
                             .icon(IconName::Trash)
                             .tooltip("Remover")
                             .on_click(cx.listener(move |_, _, _, cx| {
@@ -156,7 +156,7 @@ impl Render for Emulators {
             .collect();
         v_flex()
             .gap_3()
-            .child(div().text_sm().text_color(color(theme::MUTED)).child(
+            .child(div().text_step(theme::CAPTION).text_color(color(theme::MUTED)).child(
                 "O programa que abre os jogos de cada plataforma. Escolha o .exe: dos emuladores \
                  conhecidos, o Uroboros já sabe a plataforma e os argumentos. Neles, {rom} marca \
                  onde vai o arquivo do jogo; sem ele, o arquivo vai no fim.",
@@ -198,7 +198,7 @@ pub fn emulator_line(system: Option<String>, cx: &App) -> Div {
     let choose = system.map(|system| {
         Button::new("choose-emulator")
             .small()
-            .when(emulator.is_some(), |this| this.ghost())
+            .when(emulator.is_some(), |this| this.soft())
             .label(match emulator {
                 Some(_) => "Trocar emulador…",
                 None => "Escolher emulador…",
@@ -207,7 +207,7 @@ pub fn emulator_line(system: Option<String>, cx: &App) -> Div {
     });
     h_flex()
         .gap_2()
-        .text_sm()
+        .text_step(theme::CAPTION)
         .text_color(color(tint))
         .child(Icon::new(icon).size_4().flex_none())
         .child(div().flex_1().min_w_0().child(text))
@@ -371,7 +371,7 @@ impl Render for Setup {
                 .children(current.map(|current| {
                     div()
                         .truncate()
-                        .text_xs()
+                        .text_step(theme::LABEL)
                         .text_color(color(theme::MUTED))
                         .child(current)
                 }))
@@ -379,7 +379,12 @@ impl Render for Setup {
         v_flex()
             .pt_2()
             .gap_4()
-            .child(div().text_sm().text_color(color(theme::MUTED)).child(about))
+            .child(
+                div()
+                    .text_step(theme::CAPTION)
+                    .text_color(color(theme::MUTED))
+                    .child(about),
+            )
             .children(self.other.as_ref().map(system_field))
             .child(v_flex().gap_1().children(rows))
     }

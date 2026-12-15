@@ -1,0 +1,11 @@
+# GPUI's own text steps follow the root size into fractions of a pixel, and do not say what a text
+# is. Text takes a step of `theme::TypeScale` instead.
+disallowed-methods = [
+    { path = "gpui_kit::Styled::text_xs", reason = "use .text_step(theme::LABEL)" },
+    { path = "gpui_kit::Styled::text_sm", reason = "use .text_step(theme::CAPTION)" },
+    { path = "gpui_kit::Styled::text_base", reason = "use .text_step(theme::BODY)" },
+    { path = "gpui_kit::Styled::text_lg", reason = "use .text_step(theme::LEAD)" },
+    { path = "gpui_kit::Styled::text_xl", reason = "use a step of theme::TypeScale" },
+    { path = "gpui_kit::Styled::text_2xl", reason = "use a step of theme::TypeScale" },
+    { path = "gpui_kit::Styled::text_3xl", reason = "use a step of theme::TypeScale" },
+]

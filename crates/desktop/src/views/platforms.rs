@@ -20,7 +20,7 @@ use crate::{
     format,
     nav::Route,
     state::{AppState, SettingsTab, add_to_catalogue, set_hidden, sync_account},
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     views::{
         download_dialog::Offer,
         finished_form::FinishedForm,
@@ -29,8 +29,8 @@ use crate::{
         wish_dialog,
     },
     widgets::{
-        ICON_BUTTON, Shape, artwork, choice, choices, empty_state, icon_only, layout_toggle, panel,
-        platform_header, system_tag, toggle, toolbar,
+        ICON_BUTTON, Shape, Soft as _, artwork, choice, choices, empty_state, icon_only,
+        layout_toggle, panel, platform_header, system_tag, toggle, toolbar,
     },
 };
 
@@ -252,7 +252,11 @@ impl PlatformView {
             .relative()
             .flex_1()
             .min_h_0()
-            .child(list.track_scroll(&self.scroll).size_full())
+            .child(
+                list.track_scroll(&self.scroll)
+                    .size_full()
+                    .pr(theme::SCROLL_GUTTER),
+            )
             .vertical_scrollbar(&self.scroll)
             .into_any_element()
     }
@@ -438,7 +442,7 @@ fn render_card(
                     div()
                         .h(px(20.))
                         .truncate()
-                        .text_sm()
+                        .text_step(theme::CAPTION)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(color(theme::STRONG))
                         .child(game.name.clone()),
@@ -447,7 +451,7 @@ fn render_card(
                     div()
                         .h(px(18.))
                         .truncate()
-                        .text_xs()
+                        .text_step(theme::LABEL)
                         .text_color(color(theme::MUTED))
                         .child(account_details(game).join(" · ")),
                 ),
@@ -504,7 +508,7 @@ fn render_row(index: usize, row: &Row, cx: &mut App) -> AnyElement {
                         .child(
                             h_flex()
                                 .gap_3()
-                                .text_sm()
+                                .text_step(theme::CAPTION)
                                 .text_color(color(theme::MUTED))
                                 .children(account_details(game)),
                         ),
@@ -592,7 +596,7 @@ fn row_actions(index: usize, row: &Row, on_card: bool, cx: &App) -> Vec<Button> 
     let hide = if on_card {
         icon_only(hide.small(), IconName::EyeOff, ICON_BUTTON)
     } else {
-        hide.ghost().icon(IconName::EyeOff)
+        hide.secondary().icon(IconName::EyeOff)
     };
     let mut actions = match Offer::of(&row.game, AppState::get(cx)) {
         Some(offer) => store_actions(index, row, offer, on_card),
@@ -624,7 +628,7 @@ fn store_actions(index: usize, row: &Row, offer: Offer, on_card: bool) -> Vec<Bu
     let button = if on_card {
         icon_only(button.small(), icon, ICON_BUTTON)
     } else {
-        button.ghost().icon(icon)
+        button.secondary().icon(icon)
     };
     let same_title = row.same_title;
     let catalogue = button.on_click(move |_, window, cx| match link.game_id {
@@ -654,7 +658,7 @@ fn catalogue_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
         if on_card {
             icon_only(button.small(), icon, ICON_BUTTON).tooltip(label)
         } else {
-            button.ghost().label(label)
+            button.soft().label(label)
         }
     };
     let arrange = |main: Button, others: Vec<Button>| -> Vec<Button> {
@@ -675,7 +679,7 @@ fn catalogue_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
         open_link(if on_card {
             icon_only(button.small(), IconName::Link, ICON_BUTTON)
         } else {
-            button.ghost().icon(IconName::Link)
+            button.secondary().icon(IconName::Link)
         })
     };
 
@@ -693,7 +697,7 @@ fn catalogue_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
             };
             return arrange(main, vec![secondary(open, IconName::ArrowRight, LABEL)]);
         }
-        return arrange(open.ghost().label(LABEL), vec![link_icon("Mudar vínculo")]);
+        return arrange(open.soft().label(LABEL), vec![link_icon("Mudar vínculo")]);
     }
     if row.same_title {
         let main = Button::new(("same-title", index)).label("Vincular ao catálogo");

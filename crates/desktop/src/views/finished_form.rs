@@ -13,9 +13,8 @@ use uroboros_shared::{
 
 use crate::{
     edit::Edit,
-    format,
     state::{AppState, notify_error, submit},
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     toast,
     views::{
         date_field::DateField,
@@ -23,7 +22,9 @@ use crate::{
         playthrough_fields::{RatingPicker, playthrough_dates},
         system_select::{SystemSelect, chosen_system, system_field, system_select},
     },
-    widgets::{cover, cover_image, dialog_title, field, form_footer, open_form_dialog, tag},
+    widgets::{
+        cover, cover_image, dialog_title, field, form_footer, open_form_dialog, platform_logo,
+    },
 };
 
 /// The game that was finished.
@@ -305,7 +306,7 @@ impl FinishedForm {
                     .children(game.as_ref().map(|game| cover(game, COVER_WIDTH, cx)))
                     .children(game.and_then(|game| game.developer).map(|developer| {
                         div()
-                            .text_sm()
+                            .text_step(theme::CAPTION)
                             .text_color(color(theme::MUTED))
                             .child(developer)
                     }))
@@ -318,7 +319,7 @@ impl FinishedForm {
                     COVER_WIDTH,
                     cx,
                 ))
-                .child(h_flex().child(tag(format::platform(source.platform)))),
+                .child(h_flex().child(platform_logo("source-platform", source.platform, px(18.)))),
         }
     }
 }

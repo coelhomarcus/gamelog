@@ -29,7 +29,7 @@ use crate::{
     owned,
     roms::{self, Rom},
     state::{AppState, notify_error, submit},
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     toast,
     views::{
         emulators::emulator_line,
@@ -37,8 +37,8 @@ use crate::{
         system_select::{SystemSelect, chosen_system, system_field, system_select},
     },
     widgets::{
-        ICON_BUTTON, dialog_body_height, dialog_title, empty_state, field, form_footer, icon_only,
-        open_form_dialog, tag,
+        ICON_BUTTON, Soft as _, dialog_body_height, dialog_title, empty_state, field, form_footer,
+        icon_only, open_form_dialog, tag,
     },
 };
 
@@ -161,7 +161,7 @@ impl RomImport {
         };
         let to_folder = view.clone();
         let back = Button::new("back")
-            .ghost()
+            .soft()
             .icon(IconName::ArrowLeft)
             .label("Voltar")
             .on_click(move |_, _, cx| {
@@ -422,7 +422,7 @@ impl RomImport {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_sm()
+                    .text_step(theme::CAPTION)
                     .text_color(color(match self.folder {
                         Some(_) => theme::STRONG,
                         None => theme::MUTED,
@@ -508,7 +508,11 @@ impl RomImport {
                     .min_h_0()
                     .border_t_1()
                     .border_color(color(theme::BORDER))
-                    .child(list.track_scroll(&self.scroll).size_full())
+                    .child(
+                        list.track_scroll(&self.scroll)
+                            .size_full()
+                            .pr(theme::SCROLL_GUTTER),
+                    )
                     .vertical_scrollbar(&self.scroll),
             )
     }
@@ -525,7 +529,7 @@ impl RomImport {
             Some((_, input, _)) => Input::new(input).small().into_any_element(),
             None => div()
                 .truncate()
-                .text_sm()
+                .text_step(theme::CAPTION)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color(match row.is_chosen {
                     true => theme::STRONG,
@@ -564,7 +568,7 @@ impl RomImport {
                     v_flex().flex_1().min_w_0().child(name).child(
                         div()
                             .truncate()
-                            .text_xs()
+                            .text_step(theme::LABEL)
                             .text_color(color(theme::MUTED))
                             .child(shown),
                     ),
@@ -572,7 +576,9 @@ impl RomImport {
                 .when(discs > 1, |this| this.child(tag(format!("{discs} discos"))))
                 .children(place.map(tag))
                 .when(naming.is_none(), |this| {
-                    let pencil = Button::new(("name", at)).ghost().tooltip("Mudar o nome");
+                    let pencil = Button::new(("name", at))
+                        .secondary()
+                        .tooltip("Mudar o nome");
                     this.child(icon_only(pencil, IconName::Pencil, ICON_BUTTON).on_click(
                         cx.listener(move |this, _, window, cx| this.name(at, window, cx)),
                     ))
@@ -692,7 +698,7 @@ fn list(files: &[&str]) -> String {
 
 fn muted(text: impl Into<SharedString>) -> Div {
     div()
-        .text_xs()
+        .text_step(theme::LABEL)
         .text_color(color(theme::MUTED))
         .child(text.into())
 }

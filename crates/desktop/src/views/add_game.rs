@@ -11,13 +11,13 @@ use uroboros_shared::{GameInput, GameStatus, SearchResult};
 
 use crate::{
     systems,
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     views::{
         finished_form::FinishedForm,
         game_form::{GameForm, Purpose, text_input},
         search_panel::{SearchPanel, open_known},
     },
-    widgets::{dialog_body_height, open_form_dialog},
+    widgets::{dialog_body_height, dialog_title, open_form_dialog},
 };
 
 pub struct AddGame {
@@ -98,7 +98,7 @@ impl AddGame {
             dialog
                 .title(match &view.read(cx).form {
                     Some(form) => GameForm::title(form, cx),
-                    None => purpose.action().into_any_element(),
+                    None => dialog_title(purpose.action(), None),
                 })
                 .w(theme::DIALOG_MD)
                 .centered()
@@ -160,7 +160,7 @@ pub fn type_it_footer(
         .justify_between()
         .child(
             div()
-                .text_sm()
+                .text_step(theme::CAPTION)
                 .text_color(color(theme::MUTED))
                 .child("Não achou o jogo?"),
         )

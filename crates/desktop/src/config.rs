@@ -108,6 +108,8 @@ pub struct Config {
     pub downloads_dir: Option<PathBuf>,
     /// Keep the archive of a game after opening it, which takes its space twice.
     pub keep_archives: bool,
+    /// Who uses the app. One for now: see [`crate::profile`].
+    pub profiles: Vec<crate::profile::Profile>,
 }
 
 impl Config {

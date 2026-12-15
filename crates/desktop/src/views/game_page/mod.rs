@@ -3,49 +3,41 @@
 use std::path::Path;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    Icon,
-    button::{Button, ButtonVariants as _},
-    h_flex,
-    scroll::ScrollableElement as _,
-    tooltip::Tooltip,
-    v_flex,
-};
+use gpui_kit::component::{h_flex, scroll::ScrollableElement as _, tooltip::Tooltip, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{
-    FinishedEntry, Game, GameInput, GameStatus, PlatformGame, Reviews, StorePrice,
+    FinishedEntry, Game, GameInput, GameStatus, Platform, PlatformGame, Reviews, StorePrice,
 };
 
 use crate::{
     api::Subject,
     emulators, format,
+    grow::grow,
     launcher::Start,
     playing::Played,
     shell::page_width,
-    state::{AppState, Presentation, change},
+    state::{Achievements, AppState, Presentation},
     theme::{self, TypeScale as _, color},
-    views::{
-        finished_form::FinishedForm, friends, library::show_genre, manage, sources::Sources,
-        tiles::PAGE_PADDING, wish_dialog,
-    },
+    views::{friends, library::show_genre, manage, sources::Sources, tiles::PAGE_PADDING},
     widgets::{
-        Backdrop, aspect_ratio, backdrop, cover, discount_badge, empty_state, no_art, panel,
-        placeholder, play_button, stars, system_tag, tag,
+        Backdrop, aspect_ratio, backdrop, discount_badge, empty_state, fact_card, no_art,
+        page_cover, placeholder, play_button_large, system_tag, tag,
     },
 };
 
 mod about;
 pub mod account;
 mod achievements;
-mod playthroughs;
+mod diary;
+mod history;
 mod sessions;
 mod strip;
 mod time_to_beat;
 
 use self::{
     about::{Around, about_section, screenshots, text_column_width, text_section},
-    achievements::{achievement_columns, achievements_section},
-    playthroughs::{activity, playthroughs},
+    achievements::achievements_card,
+    history::history,
     sessions::sessions,
     strip::strip,
     time_to_beat::time_to_beat,
@@ -86,45 +78,58 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
     let page_width = page_width(window);
     let is_wide = page_width >= WIDE_PAGE;
     let text_width = text_column_width(page_width, is_wide);
-    let achievement_columns = achievement_columns(text_width);
 
     let strip = strip(id, &finished, &accounts, cx);
-    let text = v_flex()
-        .flex_1()
-        .min_w_0()
-        .gap_8()
-        .children(about_section(
-            &id.to_string(),
-            game.data.summary.as_ref(),
-            text_width,
-            window,
-            cx,
-        ))
-        .child(playthroughs(&game, finished.clone(), &accounts))
-        .children(sessions(id, cx))
-        .children(
-            achievements.map(|entry| achievements_section(id, entry, achievement_columns, cx)),
-        )
-        .children(text_section(
-            &id.to_string(),
-            "Anotações",
-            Some(&game.data.notes),
-            Around::default(),
-            text_width,
-            window,
-            cx,
-        ))
-        .child(activity(id, accounts, cx))
-        // Last: the pictures are to look at once the rest is read.
-        .children(
-            presentation.and_then(|entry| screenshots(Subject::Game(id), entry, text_width, cx)),
-        );
-    let facts = facts(&game)
-        .children(price.map(steam_price))
-        .when(price_pending, |this| this.child(price_placeholder()))
-        .children(reviews.map(steam_reviews))
-        .child(time_to_beat(&game, lookup))
-        .children(friends::owners(steam_app, cx));
+    // "Ler mais" opens the text where it is, so it eases open.
+    let about = about_section(
+        &id.to_string(),
+        game.data.summary.as_ref(),
+        text_width,
+        window,
+        cx,
+    )
+    .map(|about| div().pb_8().child(about));
+    let about = grow(("about", id as u64), div().children(about), window, cx);
+    let text = v_flex().flex_1().min_w_0().child(about).child(
+        v_flex()
+            .gap_8()
+            .child(history(&game, finished.clone(), accounts))
+            .children(sessions(id, cx))
+            .children(text_section(
+                &id.to_string(),
+                "Anotações",
+                Some(&game.data.notes),
+                Around::default(),
+                text_width,
+                window,
+                cx,
+            ))
+            // Last: the pictures are to look at once the rest is read.
+            .children(
+                presentation
+                    .and_then(|entry| screenshots(Subject::Game(id), entry, text_width, cx)),
+            ),
+    );
+    // What the stores answer comes in later, and eases into its place.
+    let price = if price_pending {
+        Some(price_placeholder().into_any_element())
+    } else {
+        price.map(|price| steam_price(price).into_any_element())
+    };
+    let reviews = reviews.map(|reviews| steam_reviews(reviews).into_any_element());
+    let time = Some(time_to_beat(&game, lookup).into_any_element());
+    let owners = friends::owners(steam_app, cx).map(IntoElement::into_any_element);
+    let arriving = [
+        ("price", price),
+        ("reviews", reviews),
+        ("time", time),
+        ("owners", owners),
+    ]
+    .map(|(key, card)| {
+        let card = card.map(|card| div().pb_5().child(card));
+        grow((key, id as u64), div().children(card), window, cx)
+    });
+    let facts = facts(&game).child(v_flex().children(arriving));
 
     v_flex()
         .size_full()
@@ -140,7 +145,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
                 .px(PAGE_PADDING)
                 .pb_10()
                 .mt(-OVERLAP)
-                .child(side(&game, &finished, cx))
+                .child(side(&game, &finished, achievements, window, cx))
                 .child(
                     v_flex()
                         .flex_1()
@@ -252,7 +257,7 @@ fn heading(data: &GameInput, gear: impl IntoElement) -> impl IntoElement {
                         .min_w_0()
                         .flex_wrap()
                         .gap_1p5()
-                        .text_base()
+                        .text_step(theme::BODY)
                         .children(
                             data.release_date
                                 .map(|date| fact("Lançado em", format::date(date))),
@@ -267,50 +272,32 @@ fn heading(data: &GameInput, gear: impl IntoElement) -> impl IntoElement {
         )
 }
 
-/// The cover and everything the user does with the game.
-fn side(game: &Game, finished: &[FinishedEntry], cx: &mut App) -> impl IntoElement + use<> {
-    let id = game.id;
-    // The latest opinion is the one that counts.
-    let rating = finished.iter().find_map(|entry| entry.data.rating);
-    let image = cover(&game.data, SIDE_WIDTH, cx).shadow_lg();
+/// The cover, how to play it, where it stands in the diary and how far the user got in it.
+fn side(
+    game: &Game,
+    finished: &[FinishedEntry],
+    achievements: Option<Achievements>,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
+    let image = page_cover(&game.data, SIDE_WIDTH, cx).shadow_lg();
+    let progress = achievements
+        .and_then(|entry| achievements_card(game.id, game.data.title.clone(), entry, cx));
+    // The list arrives after the page, at a height of its own.
+    let progress = grow(
+        ("achievements", game.id as u64),
+        div().children(progress),
+        window,
+        cx,
+    );
     v_flex()
         .flex_none()
         .w(SIDE_WIDTH)
         .gap_3()
         .child(image)
         .children(launch(game, cx))
-        .child(
-            panel()
-                .p_3()
-                .child(
-                    Button::new("finish")
-                        .primary()
-                        .w_full()
-                        .icon(IconName::Trophy)
-                        .label(if finished.is_empty() {
-                            "Registrar zerado"
-                        } else {
-                            "Zerei de novo"
-                        })
-                        .on_click(move |_, window, cx| {
-                            FinishedForm::open_new(id, window, cx);
-                        }),
-                )
-                .child(
-                    v_flex()
-                        .items_center()
-                        .gap_1p5()
-                        .child(stars(rating.unwrap_or(0), px(26.)))
-                        .child(div().text_xs().text_color(color(theme::MUTED)).child(
-                            match rating {
-                                Some(rating) => format!("Sua nota: {rating} de 10"),
-                                None => "Sem nota".to_owned(),
-                            },
-                        )),
-                )
-                .child(div().h(theme::HAIRLINE).bg(color(theme::BORDER)))
-                .child(status_picker(game)),
-        )
+        .child(diary::of_game(game, finished))
+        .child(progress)
 }
 
 /// "Jogar" when this computer can start the game. When it cannot, how to bring it here.
@@ -330,10 +317,10 @@ fn launch(game: &Game, cx: &App) -> Option<AnyElement> {
             // What opens it is set in "Como abrir", and needs no reminder here.
             Start::Program(_) | Start::Emulated { .. } => vec![],
         };
-        let play = play_button("play", Played::Game(id), cx).w_full();
+        let play = play_button_large("play", Played::Game(id), cx).w_full();
         let details = (!details.is_empty()).then(|| {
             div()
-                .text_xs()
+                .text_step(theme::LABEL)
                 .text_center()
                 .text_color(color(theme::MUTED))
                 .child(details.join(" · "))
@@ -351,7 +338,7 @@ fn launch(game: &Game, cx: &App) -> Option<AnyElement> {
         let system = game.data.platform.clone().unwrap_or_default();
         return Some(
             div()
-                .text_xs()
+                .text_step(theme::LABEL)
                 .text_center()
                 .text_color(color(theme::GOLD))
                 .child(format!(
@@ -382,54 +369,6 @@ pub fn program_name(path: &Path) -> String {
     )
 }
 
-/// Changes the status in one click. Clicking the current one clears it.
-fn status_picker(game: &Game) -> impl IntoElement + use<> {
-    let id = game.id;
-    let current = game.data.status;
-    h_flex()
-        .justify_between()
-        .children(GameStatus::ALL.into_iter().map(|status| {
-            let selected = current == Some(status);
-            let mut input = game.data.clone();
-            input.status = (!selected).then_some(status);
-            let tint = theme::status_color(status);
-            v_flex()
-                .id(status.as_str())
-                .flex_1()
-                .py_1p5()
-                .gap_1()
-                .items_center()
-                .rounded(theme::RADIUS)
-                .cursor_pointer()
-                .text_color(color(theme::MUTED))
-                .when(selected, |this| {
-                    this.bg(tint.opacity(0.16)).text_color(tint)
-                })
-                .hover(|this| this.bg(color(theme::RAISED)).text_color(tint))
-                .tooltip(move |window, cx| {
-                    let hint = if selected {
-                        "Tirar a situação"
-                    } else {
-                        format::status(status)
-                    };
-                    Tooltip::new(hint).build(window, cx)
-                })
-                .on_click(move |_, window, cx| {
-                    let input = input.clone();
-                    change(window, cx, "Situação atualizada", move |api| async move {
-                        api.update_game(id, input).await
-                    });
-                })
-                .child(Icon::new(status_icon(status)).size_5())
-                .child(
-                    div()
-                        .text_step(theme::MICRO)
-                        .whitespace_nowrap()
-                        .child(format::status(status)),
-                )
-        }))
-}
-
 pub fn status_icon(status: GameStatus) -> IconName {
     match status {
         GameStatus::Playing => IconName::Play,
@@ -442,8 +381,12 @@ pub fn status_icon(status: GameStatus) -> IconName {
 
 fn facts(game: &Game) -> Div {
     let data = &game.data;
-    let heading =
-        |label: &'static str| div().text_sm().text_color(color(theme::MUTED)).child(label);
+    let heading = |label: &'static str| {
+        div()
+            .text_step(theme::CAPTION)
+            .text_color(color(theme::MUTED))
+            .child(label)
+    };
     let framed = |value: Div| {
         value
             .px_2()
@@ -501,7 +444,7 @@ fn price_placeholder() -> impl IntoElement {
         .gap_1()
         .child(
             div()
-                .text_sm()
+                .text_step(theme::CAPTION)
                 .text_color(color(theme::MUTED))
                 .child("Preço na Steam"),
         )
@@ -514,7 +457,7 @@ fn steam_price(price: StorePrice) -> impl IntoElement {
         .gap_1()
         .child(
             div()
-                .text_sm()
+                .text_step(theme::CAPTION)
                 .text_color(color(theme::MUTED))
                 .child("Preço na Steam"),
         )
@@ -523,7 +466,7 @@ fn steam_price(price: StorePrice) -> impl IntoElement {
                 .gap_2()
                 .child(
                     div()
-                        .text_lg()
+                        .text_step(theme::LEAD)
                         .font_weight(FontWeight::BOLD)
                         .text_color(color(theme::STRONG))
                         .child(price.current_formatted),
@@ -535,7 +478,7 @@ fn steam_price(price: StorePrice) -> impl IntoElement {
         .when(on_sale, |this| {
             this.child(
                 div()
-                    .text_xs()
+                    .text_step(theme::LABEL)
                     .text_color(color(theme::MUTED))
                     .line_through()
                     .child(price.initial_formatted),
@@ -544,13 +487,36 @@ fn steam_price(price: StorePrice) -> impl IntoElement {
 }
 
 fn steam_reviews(reviews: Reviews) -> impl IntoElement {
-    v_flex()
-        .gap_1()
+    // Where Steam itself changes from "positive" to "mixed" to "negative".
+    let tint = color(match reviews.percent_positive {
+        70.. => theme::SUCCESS,
+        40..70 => theme::GOLD,
+        _ => theme::DANGER,
+    });
+    // The label alone on its line: "Extremamente positivas" fills the narrow column by itself.
+    fact_card("Avaliações", Some(Platform::Steam), None)
         .child(
             div()
-                .text_sm()
-                .text_color(color(theme::MUTED))
-                .child("Avaliações na Steam"),
+                .min_w_0()
+                .text_step(theme::LEAD)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(tint)
+                .child(reviews.label),
         )
-        .child(wish_dialog::reviews(reviews))
+        .child(
+            h_flex()
+                .flex_wrap()
+                .gap_x_1()
+                .text_step(theme::CAPTION)
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color(theme::STRONG))
+                        .child(format!("{}%", reviews.percent_positive)),
+                )
+                .child(div().text_color(color(theme::MUTED)).child(format!(
+                    "de {} avaliações",
+                    format::thousands(reviews.count)
+                ))),
+        )
 }

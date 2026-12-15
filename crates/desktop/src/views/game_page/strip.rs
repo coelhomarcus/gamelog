@@ -2,14 +2,15 @@
 //! long, its achievements and when it was finished.
 
 use chrono::Local;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{FinishedEntry, PlatformGame};
 
 use crate::{
     format,
     state::{Achievements, AppState},
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     views::upcoming::today,
 };
 
@@ -33,7 +34,7 @@ pub(super) fn strip(
     let played = (played > 0).then(|| format::minutes(played));
     let achievements = match state.achievements.get(&id) {
         // Of the accounts with the game, the one where the user got further.
-        Some(Achievements::Ready { report, .. }) => (report.sets.iter())
+        Some(Achievements::Ready(report)) => (report.sets.iter())
             .filter(|set| !set.achievements.is_empty())
             .map(|set| {
                 let unlocked = set.achievements.iter().filter(|a| a.unlocked).count();
@@ -54,31 +55,36 @@ pub(super) fn strip(
         return None;
     }
     let cells = [
-        last.map(|last| cell("Última vez", last)),
-        played.map(|played| cell("Tempo de jogo", played)),
+        last.map(|last| cell(IconName::CalendarDays, "Última vez", value(last))),
+        played.map(|played| cell(IconName::Clock, "Tempo de jogo", value(played))),
         achievements.map(|(unlocked, total)| {
             let share = unlocked as f32 / total as f32;
-            cell("Conquistas", format!("{unlocked} de {total}")).child(
-                div()
-                    .w(px(110.))
-                    .h(px(4.))
-                    .rounded_full()
-                    .bg(color(theme::RAISED))
-                    .child(
-                        div()
-                            .h_full()
-                            .w(relative(share))
-                            .rounded_full()
-                            .bg(color(theme::PRIMARY)),
-                    ),
-            )
+            // The bar beside the count, as Steam has it, so the cell is as tall as the others.
+            let count = h_flex()
+                .gap_2()
+                .child(value(format!("{unlocked} de {total}")))
+                .child(
+                    div()
+                        .w(px(72.))
+                        .h(px(4.))
+                        .rounded_full()
+                        .bg(color(theme::RAISED))
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative(share))
+                                .rounded_full()
+                                .bg(color(theme::PRIMARY)),
+                        ),
+                );
+            cell(IconName::Award, "Conquistas", count)
         }),
-        finishes.map(|finishes| cell("Zerado", finishes)),
+        finishes.map(|finishes| cell(IconName::Trophy, "Zerado", value(finishes))),
     ];
     Some(
         h_flex()
             .flex_wrap()
-            .items_start()
+            .items_center()
             .gap_x_8()
             .gap_y_3()
             .px_4()
@@ -91,15 +97,37 @@ pub(super) fn strip(
     )
 }
 
-fn cell(label: &'static str, value: String) -> Div {
-    v_flex()
+/// An icon of what it is, its name over its value: every cell is the same height, whatever its value.
+fn cell(icon: IconName, label: &'static str, value: impl IntoElement) -> Div {
+    h_flex()
         .flex_none()
-        .gap_1()
-        .child(div().text_xs().text_color(color(theme::MUTED)).child(label))
+        .h(CELL)
+        .gap_2p5()
         .child(
-            div()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(color(theme::STRONG))
-                .child(value),
+            Icon::new(icon)
+                .size(px(22.))
+                .flex_none()
+                .text_color(color(theme::MUTED)),
+        )
+        .child(
+            v_flex()
+                .child(
+                    div()
+                        .text_step(theme::LABEL)
+                        .text_color(color(theme::MUTED))
+                        .child(label),
+                )
+                .child(h_flex().h(theme::BODY.line).child(value)),
         )
 }
+
+fn value(text: String) -> Div {
+    div()
+        .text_step(theme::BODY)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(color(theme::STRONG))
+        .child(text)
+}
+
+/// A line of the label and one of the value.
+const CELL: Pixels = px(38.);

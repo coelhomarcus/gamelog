@@ -6,7 +6,7 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     format,
     state::{AppState, Translated},
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     widgets::{choice, choices},
 };
 
@@ -66,7 +66,7 @@ pub fn readable(key: &str, text: &str, window: &mut Window, cx: &mut App) -> Rea
     let switch = choices([language("Inglês", false), language("Português", true)]);
     let note = |text: SharedString| {
         div()
-            .text_xs()
+            .text_step(theme::LABEL)
             .text_color(color(theme::MUTED))
             .child(text)
             .into_any_element()

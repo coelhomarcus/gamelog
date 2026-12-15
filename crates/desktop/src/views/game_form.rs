@@ -7,7 +7,7 @@ use chrono::{Datelike, Local, NaiveDate};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, Icon, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    button::Button,
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     v_flex,
@@ -20,7 +20,7 @@ use crate::{
     format,
     nav::Route,
     state::{AppState, notify_error, submit},
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     toast,
     views::{
         date_field::DateField,
@@ -29,7 +29,7 @@ use crate::{
         playthrough_fields::{RatingPicker, playthrough_dates, with_today},
         system_select::{SystemSelect, chosen_system, system_field, system_select},
     },
-    widgets::{cover, dialog_title, field, form_footer, open_form_dialog, tag},
+    widgets::{Soft as _, cover, dialog_title, field, form_footer, open_form_dialog, tag},
 };
 
 /// Of the cover beside the fields, the same in every form about a game.
@@ -562,7 +562,7 @@ pub fn form_body(game: &GameInput, fields: Div, cx: &mut App) -> Div {
         .when(!details.is_empty(), |this| {
             this.child(
                 div()
-                    .text_sm()
+                    .text_step(theme::CAPTION)
                     .text_color(color(theme::MUTED))
                     .child(details.join(", ")),
             )
@@ -579,7 +579,7 @@ pub fn form_body(game: &GameInput, fields: Div, cx: &mut App) -> Div {
 pub fn about(game: &GameInput) -> Option<Div> {
     let summary = game.summary.as_ref().map(|summary| {
         div()
-            .text_sm()
+            .text_step(theme::CAPTION)
             .line_height(relative(1.5))
             .line_clamp(4)
             .text_ellipsis()
@@ -620,7 +620,7 @@ fn standing_card(
         .child(Icon::new(icon).size_5())
         .child(
             div()
-                .text_xs()
+                .text_step(theme::LABEL)
                 .font_weight(FontWeight::MEDIUM)
                 .whitespace_nowrap()
                 .child(label),
@@ -645,7 +645,7 @@ pub fn namesake_warning(button: Button) -> Div {
     h_flex()
         .justify_between()
         .gap_3()
-        .text_sm()
+        .text_step(theme::CAPTION)
         .text_color(color(theme::GOLD))
         .child(
             div()
@@ -658,7 +658,7 @@ pub fn namesake_warning(button: Button) -> Div {
 
 pub fn back_to_search(disabled: bool, on_back: impl Fn(&mut App) + 'static) -> Button {
     Button::new("back")
-        .ghost()
+        .soft()
         .icon(IconName::ArrowLeft)
         .label("Voltar à busca")
         .disabled(disabled)

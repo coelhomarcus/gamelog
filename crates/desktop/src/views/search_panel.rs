@@ -5,7 +5,7 @@ use std::{rc::Rc, time::Duration};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    button::Button,
     h_flex,
     input::{Input, InputEvent, InputState},
     scroll::ScrollableElement as _,
@@ -20,8 +20,8 @@ use crate::{
     format,
     nav::Route,
     state::{AppState, flatten},
-    theme::{self, color},
-    widgets::{choice, choices, cover_image, empty_state, tag},
+    theme::{self, TypeScale as _, color},
+    widgets::{Soft as _, choice, choices, cover_image, empty_state, tag},
 };
 
 /// Pause in the typing that starts a search.
@@ -218,6 +218,7 @@ impl SearchPanel {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scrollbar()
+                    .pr(theme::SCROLL_GUTTER)
                     .children(rows)
                     .into_any_element()
             }
@@ -244,7 +245,7 @@ impl SearchPanel {
                 let id = ElementId::NamedInteger(pick.label.into(), index as u64);
                 Button::new(id)
                     .label(pick.label)
-                    .when(which > 0, |this| this.ghost())
+                    .when(which > 0, |this| this.soft())
                     .when_some(pick.icon, |this, icon| this.icon(icon))
                     .on_click(move |_, window, cx| run(&result, window, cx))
             })
@@ -281,20 +282,20 @@ impl SearchPanel {
                     .gap_1()
                     .child(
                         div()
-                            .text_base()
+                            .text_step(theme::BODY)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(color(theme::STRONG))
                             .child(result.title),
                     )
                     .child(
                         div()
-                            .text_sm()
+                            .text_step(theme::CAPTION)
                             .text_color(color(theme::MUTED))
                             .child(details.join(", ")),
                     )
                     .children(result.summary.map(|summary| {
                         div()
-                            .text_sm()
+                            .text_step(theme::CAPTION)
                             .text_color(color(theme::MUTED))
                             .line_clamp(2)
                             .text_ellipsis()

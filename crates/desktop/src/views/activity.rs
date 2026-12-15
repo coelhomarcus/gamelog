@@ -4,11 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, Datelike as _, Local, NaiveDate, Utc};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    Icon,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
-};
+use gpui_kit::component::{Icon, button::Button, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{FinishedEntry, GameInput, Library};
 
@@ -16,9 +12,11 @@ use crate::{
     format,
     nav::Route,
     state::AppState,
-    theme::{self, Tone, color},
+    theme::{self, Tone, TypeScale as _, color},
     views::{tiles::PAGE_PADDING, upcoming::today},
-    widgets::{Shape, cover, empty_state, page_header, panel, scroll_area, stars, system_tag},
+    widgets::{
+        Shape, Soft as _, cover, empty_state, page_header, panel, scroll_area, stars, system_tag,
+    },
 };
 
 /// Days with something to tell, shown at first and more at each request.
@@ -201,7 +199,7 @@ impl Render for ActivityView {
                     this.child(
                         h_flex().justify_center().child(
                             Button::new("more-days")
-                                .ghost()
+                                .soft()
                                 .label("Mostrar dias anteriores")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.shown += DAYS;
@@ -253,7 +251,12 @@ fn day_block(date: NaiveDate, today: NaiveDate, lines: Vec<AnyElement>) -> Div {
                         .text_color(color(theme::STRONG))
                         .child(name),
                 )
-                .child(div().text_sm().text_color(color(theme::MUTED)).child(about)),
+                .child(
+                    div()
+                        .text_step(theme::CAPTION)
+                        .text_color(color(theme::MUTED))
+                        .child(about),
+                ),
         )
         .child(panel().flex_1().min_w_0().p_1p5().gap_0().children(lines))
 }
@@ -385,7 +388,7 @@ fn line(key: (NaiveDate, usize), entry: Entry, cx: &mut App) -> AnyElement {
                 .child(
                     h_flex()
                         .gap_2()
-                        .text_sm()
+                        .text_step(theme::CAPTION)
                         .text_color(color(theme::MUTED))
                         .child(
                             Icon::new(entry.icon)
@@ -397,7 +400,12 @@ fn line(key: (NaiveDate, usize), entry: Entry, cx: &mut App) -> AnyElement {
                         .children(entry.system.map(system_tag)),
                 )
                 .when(!entry.notes.is_empty(), |this| {
-                    this.child(div().text_sm().line_clamp(2).child(entry.notes))
+                    this.child(
+                        div()
+                            .text_step(theme::CAPTION)
+                            .line_clamp(2)
+                            .child(entry.notes),
+                    )
                 }),
         )
         .children(entry.end.map(|end| div().flex_none().pr_2().child(end)))

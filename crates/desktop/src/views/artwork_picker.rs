@@ -26,8 +26,8 @@ use crate::{
     api::{ApiError, ApiResult},
     images::{self, ImageSize},
     state::{AppState, change, flatten},
-    theme::{self, color},
-    widgets::{choice, choices, dialog_body_height, empty_state},
+    theme::{self, TypeScale as _, color},
+    widgets::{choice, choices, dialog_body_height, dialog_title, empty_state},
 };
 
 type GameSelect = SelectState<SearchableVec<GameOption>>;
@@ -194,11 +194,14 @@ impl ArtworkPicker {
         });
         crate::widgets::open_dialog(window, cx, move |dialog, _, _| {
             dialog
-                .title(match kind {
-                    ArtworkKind::Cover => "Escolher capa",
-                    ArtworkKind::Hero => "Escolher fundo",
-                    ArtworkKind::Icon => "Escolher ícone",
-                })
+                .title(dialog_title(
+                    match kind {
+                        ArtworkKind::Cover => "Escolher capa",
+                        ArtworkKind::Hero => "Escolher fundo",
+                        ArtworkKind::Icon => "Escolher ícone",
+                    },
+                    None,
+                ))
                 .w(theme::DIALOG_LG)
                 .centered()
                 // Enter searches, so it must not close the dialog as it does by default.
@@ -330,7 +333,7 @@ impl ArtworkPicker {
             .gap_3()
             .child(
                 div()
-                    .text_sm()
+                    .text_step(theme::CAPTION)
                     .text_color(color(theme::MUTED))
                     .child("Imagens do"),
             )
@@ -429,7 +432,7 @@ impl ArtworkPicker {
             ArtworkKind::Hero => (2., 120. / 370.),
             ArtworkKind::Icon => (8., 1.),
         };
-        let room = theme::DIALOG_LG - theme::DIALOG_FRAME - SCROLLBAR_ROOM;
+        let room = theme::DIALOG_LG - theme::DIALOG_FRAME - theme::SCROLL_GUTTER;
         let width = ((room - GAP * (columns - 1.)) / columns).floor();
         let height = (width * ratio).floor();
         let tiles: Vec<_> = images
@@ -461,6 +464,7 @@ impl ArtworkPicker {
             .flex_1()
             .min_h_0()
             .overflow_y_scrollbar()
+            .pr(theme::SCROLL_GUTTER)
             .child(h_flex().flex_none().flex_wrap().gap(GAP).children(tiles))
             .into_any_element()
     }
@@ -482,8 +486,6 @@ impl Render for ArtworkPicker {
 }
 
 const GAP: Pixels = px(12.);
-/// Kept free on the right, where the scrollbar of the gallery shows.
-const SCROLLBAR_ROOM: Pixels = px(8.);
 
 fn source_name(source: ArtworkSource) -> &'static str {
     match source {

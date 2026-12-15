@@ -14,7 +14,7 @@ use uroboros_shared::{Game, GameStatus};
 use crate::{
     format,
     state::AppState,
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     views::{
         add_game::AddGame,
         tiles::{self, Group, PAGE_PADDING, Tile},
@@ -161,7 +161,7 @@ impl Render for BacklogView {
                 toolbar(
                     h_flex()
                         .h(theme::CONTROL_HEIGHT)
-                        .text_sm()
+                        .text_step(theme::CAPTION)
                         .text_color(color(theme::MUTED))
                         .child(shown),
                     h_flex()

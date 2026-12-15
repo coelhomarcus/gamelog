@@ -25,7 +25,7 @@ use crate::{
     format,
     nav::{Period, Route, Shelf},
     state::{AppState, Phase, notify_error},
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     views::{finish_picker::FinishPicker, game_form::text_input, tile_menu::TileMenu},
     widgets::{Shape, artwork, placeholder},
 };
@@ -190,7 +190,7 @@ fn shelf_line(shelf: Shelf, games: usize, is_open: bool, cx: &App) -> Stateful<D
         .h(LINE)
         .pl_0()
         .gap_0()
-        .text_xs()
+        .text_step(theme::LABEL)
         .font_weight(FontWeight::SEMIBOLD)
         .on_click(move |_, _, cx| AppState::navigate(target, cx))
         .child(
@@ -242,7 +242,7 @@ fn game_line(shelf: Shelf, game: &Game, cx: &mut App) -> AnyElement {
             .children(since.map(|since| {
                 div()
                     .flex_none()
-                    .text_xs()
+                    .text_step(theme::LABEL)
                     .child(format::minutes((Utc::now() - since).num_minutes()))
             }))
     })
@@ -272,12 +272,12 @@ impl Render for DiarySidebar {
                     .disabled(state.phase != Phase::Ready)
                     .on_click(|_, window, cx| FinishPicker::open(window, cx)),
             )
-            .child(item(Route::Activity, "Atividade", route))
             .child(
                 item(Route::Catalogue, "Todos os jogos", route)
                     .child(count(state.library.games.len())),
             )
             .child(item(Route::Finished(Period::Every), "Zerados", route).child(count(finished)))
+            .child(item(Route::Activity, "Atividade", route))
             .child(item(Route::Stats, "Estatísticas", route));
         let filters = h_flex()
             .flex_none()
@@ -337,7 +337,7 @@ impl Render for DiarySidebar {
                     div()
                         .px_5()
                         .py_2()
-                        .text_sm()
+                        .text_step(theme::CAPTION)
                         .text_color(color(theme::MUTED))
                         .child("Nenhum jogo com esse filtro."),
                 )
@@ -347,7 +347,12 @@ impl Render for DiarySidebar {
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .child(list.track_scroll(&self.scroll).size_full().pb_3())
+                    .child(
+                        list.track_scroll(&self.scroll)
+                            .size_full()
+                            .pb_3()
+                            .pr(theme::SCROLL_GUTTER),
+                    )
                     .vertical_scrollbar(&self.scroll),
             )
     }

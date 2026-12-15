@@ -4,7 +4,7 @@ use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Icon, Selectable as _, WindowExt as _,
+    Disableable as _, Icon, Selectable as _, Sizable as _, Size, WindowExt as _,
     button::{Button, ButtonCustomVariant, ButtonVariant, ButtonVariants as _},
     dialog::{Dialog, DialogButtonProps, DialogClose, DialogEntrance, DialogId},
     h_flex,
@@ -22,6 +22,7 @@ use crate::{
     menu::{Dropdown, Menu, MenuItem},
     nav::Route,
     playing::{self, Played, Stage},
+    profile,
     state::{AppState, notify_error},
     systems,
     theme::{self, Tone, TypeScale as _, color},
@@ -157,7 +158,7 @@ fn confirm_discard(form: DialogId, window: &mut Window, cx: &mut App) {
     window.open_alert_dialog(cx, move |alert, _, _| {
         alert
             .centered()
-            .title("Descartar alterações?")
+            .title(dialog_title("Descartar alterações?", None))
             .description("O que você mudou neste formulário será perdido.")
             .button_props(
                 DialogButtonProps::default()
@@ -203,7 +204,24 @@ pub fn cancel_button() -> Div {
     // By itself it would take all the room of the row.
     div()
         .flex_none()
-        .child(DialogClose::new().trigger(|button| button.ghost().label("Cancelar")))
+        .child(DialogClose::new().trigger(|button| button.secondary().label("Cancelar")))
+}
+
+/// An action that is not the main one of where it is, by its text: tinted with the colour of the
+/// theme, so it reads as something to click. A button with an icon only is `secondary()` instead,
+/// on a raised square. No button is left bare, only those of the title bar, which sit with the buttons
+/// of the window, and those of the bar at the foot.
+pub trait Soft {
+    fn soft(self) -> Self;
+}
+
+impl Soft for Button {
+    // Over the ghost, whose hover and press stay: those of the kit read well on every theme.
+    fn soft(self) -> Self {
+        self.ghost()
+            .bg(color(theme::PRIMARY).opacity(0.16))
+            .text_color(color(theme::ACCENT))
+    }
 }
 
 pub fn cover(game: &GameInput, width: Pixels, cx: &mut App) -> Div {
@@ -214,6 +232,41 @@ pub fn cover(game: &GameInput, width: Pixels, cx: &mut App) -> Div {
         width,
         cx,
     )
+}
+
+/// The cover beside a page, in the shape of its own image. Steam, IGDB and SteamGridDB give boxes of
+/// different ratios, from the tall box of Steam to the square of the consoles, and a frame of one
+/// would crop or shrink the others. Art outside that range, such as a banner, keeps the box of
+/// [`cover`], where it shows whole over a blur of itself.
+pub fn page_cover(game: &GameInput, width: Pixels, cx: &mut App) -> Div {
+    // Width over height: a tall box of 2:3 and a square, with some room around them.
+    const RATIOS: std::ops::RangeInclusive<f32> = 0.6..=1.05;
+    let hidden = game.cover_explicit && !AppState::get(cx).config.show_explicit_covers;
+    let size = if width <= px(ImageSize::Cover as u32 as f32) {
+        ImageSize::Cover
+    } else {
+        ImageSize::Large
+    };
+    let picture = (game.cover_url.as_deref())
+        .filter(|_| !hidden)
+        .map(|url| images::picture(url, size, cx));
+    match picture {
+        Some(Picture::Ready(image)) if RATIOS.contains(&aspect_ratio(&image)) => div()
+            .flex_none()
+            .w(width)
+            .h((width / aspect_ratio(&image)).round())
+            .rounded(theme::RADIUS)
+            .overflow_hidden()
+            .bg(color(theme::RAISED))
+            // GPUI clips to a rectangle, so the image keeps the corners itself.
+            .child(
+                img(image)
+                    .size_full()
+                    .rounded(theme::RADIUS)
+                    .object_fit(ObjectFit::Cover),
+            ),
+        _ => cover(game, width, cx),
+    }
 }
 
 pub fn cover_image(
@@ -337,7 +390,7 @@ pub fn artwork(
         })
         .child(
             div()
-                .text_sm()
+                .text_step(theme::CAPTION)
                 .font_weight(FontWeight::SEMIBOLD)
                 .line_clamp(4)
                 .child(title.to_owned()),
@@ -476,6 +529,65 @@ pub fn system_choice(
         .child(label.into())
 }
 
+/// Tabs over what they switch, on a line that runs the whole width.
+pub fn tab_bar(tabs: impl IntoIterator<Item = impl IntoElement>) -> Div {
+    h_flex()
+        .flex_none()
+        .gap_1()
+        .border_b_1()
+        .border_color(color(theme::BORDER))
+        .children(tabs)
+}
+
+/// One of a [`tab_bar`]: its icon before its name, as everywhere else, and what it counts after,
+/// quieter. The chosen one is underlined in the colour of the theme.
+pub fn tab(
+    id: impl Into<ElementId>,
+    icon: Option<Icon>,
+    label: impl Into<SharedString>,
+    count: Option<String>,
+    selected: bool,
+) -> Stateful<Div> {
+    let text = if selected {
+        theme::STRONG
+    } else {
+        theme::MUTED
+    };
+    h_flex()
+        .id(id)
+        .flex_none()
+        .h(px(40.))
+        .px_3()
+        .gap_2()
+        // Over the line of the bar, which the underline replaces.
+        .mb(-theme::HAIRLINE)
+        .border_b_2()
+        .border_color(if selected {
+            color(theme::PRIMARY)
+        } else {
+            hsla(0., 0., 0., 0.)
+        })
+        .text_color(color(text))
+        .cursor_pointer()
+        .hover(|this| this.text_color(color(theme::STRONG)))
+        .children(icon.map(|icon| icon.size_4().flex_none()))
+        .child(
+            div()
+                .text_step(theme::BODY)
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(label.into()),
+        )
+        .children(count.map(|count| {
+            div()
+                .px_1p5()
+                .rounded(theme::RADIUS_XS)
+                .bg(color(theme::RAISED))
+                .text_step(theme::LABEL)
+                .text_color(color(theme::MUTED))
+                .child(count)
+        }))
+}
+
 fn bare_choice(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
     h_flex()
         .id(id)
@@ -483,7 +595,7 @@ fn bare_choice(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
         .h(theme::CONTROL_HEIGHT_SM)
         .px_3()
         .rounded(theme::RADIUS_SM)
-        .text_sm()
+        .text_step(theme::CAPTION)
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .map(|this| {
@@ -515,7 +627,7 @@ pub fn toggle(
         .px_2()
         .gap_2()
         .rounded(theme::RADIUS)
-        .text_sm()
+        .text_step(theme::CAPTION)
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .text_color(color(if checked { theme::STRONG } else { theme::MUTED }))
@@ -700,7 +812,7 @@ fn bare_tag() -> Div {
         .py_0p5()
         .rounded(theme::RADIUS_XS)
         .bg(color(theme::RAISED))
-        .text_xs()
+        .text_step(theme::LABEL)
         .text_color(color(theme::MUTED))
 }
 
@@ -755,7 +867,7 @@ pub fn status_badge(status: GameStatus) -> Div {
     h_flex()
         .flex_none()
         .gap_1p5()
-        .text_xs()
+        .text_step(theme::LABEL)
         .text_color(color(theme::TEXT))
         .child(
             div()
@@ -804,11 +916,36 @@ pub fn avatar(url: Option<&str>, name: &str, cx: &mut App) -> AnyElement {
             .justify_center()
             .rounded_full()
             .bg(color(theme::RAISED))
-            .text_xs()
+            .text_step(theme::LABEL)
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(color(theme::STRONG))
             .child(name.chars().next().unwrap_or('?').to_string())
             .into_any_element(),
+    }
+}
+
+/// The logo of a platform where its name would be a badge, with the name on hover.
+pub fn platform_logo(id: impl Into<ElementId>, platform: Platform, size: Pixels) -> Stateful<Div> {
+    let name = format::platform(platform);
+    div()
+        .id(id)
+        .flex_none()
+        .child(platform_icon(platform).size(size))
+        .tooltip(move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(name).build(window, cx)
+        })
+}
+
+/// The picture of the profile, round, filling what it is put in.
+pub fn profile_picture(shown: &profile::Shown, cx: &mut App) -> AnyElement {
+    match &shown.picture {
+        profile::Shows::Url(url) => avatar(Some(url), &shown.name, cx),
+        profile::Shows::File(path) => img(path.clone())
+            .size_full()
+            .rounded_full()
+            .object_fit(ObjectFit::Cover)
+            .into_any_element(),
+        profile::Shows::Initial => avatar(None, &shown.name, cx),
     }
 }
 
@@ -835,7 +972,7 @@ pub fn discount_badge(percent: u8) -> Div {
         .px_1p5()
         .rounded(theme::RADIUS_XS)
         .bg(color(theme::SUCCESS))
-        .text_xs()
+        .text_step(theme::LABEL)
         .font_weight(FontWeight::BOLD)
         .text_color(color(theme::BACKGROUND))
         .child(format!("-{percent}%"))
@@ -845,7 +982,7 @@ pub fn rating_badge(rating: u8) -> Div {
     h_flex()
         .flex_none()
         .gap_1()
-        .text_xs()
+        .text_step(theme::LABEL)
         .text_color(color(theme::TEXT))
         .child(
             Icon::new(IconName::StarFill)
@@ -892,11 +1029,20 @@ pub fn platform_header(platform: Platform, subtitle: impl Into<SharedString>) ->
         )
 }
 
-/// The title of a dialog about one game: what is being done, over the name of the game. The name
-/// is not repeated in the body.
-pub fn dialog_title(action: &'static str, name: Option<SharedString>) -> AnyElement {
+/// The title of every dialog, at the step of a section. One about a game puts what is being done
+/// over the name of the game, which is not repeated in the body.
+pub fn dialog_title(action: impl Into<SharedString>, name: Option<SharedString>) -> AnyElement {
+    let title = |text: SharedString| {
+        div()
+            .text_step(theme::SECTION)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(color(theme::STRONG))
+            .truncate()
+            .child(text)
+    };
+    let action = action.into();
     let Some(name) = name else {
-        return action.into_any_element();
+        return title(action).pr_8().into_any_element();
     };
     v_flex()
         // Clear of the close button in the corner.
@@ -904,28 +1050,47 @@ pub fn dialog_title(action: &'static str, name: Option<SharedString>) -> AnyElem
         .gap_0p5()
         .child(
             div()
-                .text_xs()
+                .text_step(theme::LABEL)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(color(theme::MUTED))
                 .child(action),
         )
-        .child(
-            div()
-                .text_step(theme::SECTION)
-                .font_weight(FontWeight::BOLD)
-                .text_color(color(theme::STRONG))
-                .truncate()
-                .child(name),
-        )
+        .child(title(name))
         .into_any_element()
 }
 
+/// The title of a section of a page. Of the three steps of titles, the middle one: under the name of
+/// the page, over [`block_title`].
 pub fn section_title(title: impl Into<SharedString>) -> Div {
     div()
-        .text_base()
+        .text_step(theme::SECTION)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(color(theme::STRONG))
         .child(title.into())
+}
+
+/// The title of a part of a section, a card or a dialog: the smallest of the titles, at the size of
+/// the text, which its weight sets apart.
+pub fn block_title(title: impl Into<SharedString>) -> Div {
+    div()
+        .text_step(theme::BODY)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(color(theme::STRONG))
+        .child(title.into())
+}
+
+/// [`section_title`] with what sums the section up beside it, quieter, so the title stays a name.
+pub fn section_heading(title: impl Into<SharedString>, summary: Option<String>) -> Div {
+    h_flex()
+        .gap_2p5()
+        .items_baseline()
+        .child(section_title(title))
+        .children(summary.map(|summary| {
+            div()
+                .text_step(theme::CAPTION)
+                .text_color(color(theme::MUTED))
+                .child(summary)
+        }))
 }
 
 /// The name of a group of games, how many they are, and a line to the end of the page. `icon` says
@@ -955,7 +1120,7 @@ pub fn field(label: impl Into<SharedString>, control: impl IntoElement) -> Div {
         .gap_1p5()
         .child(
             div()
-                .text_sm()
+                .text_step(theme::CAPTION)
                 .text_color(color(theme::MUTED))
                 .child(label.into()),
         )
@@ -998,7 +1163,7 @@ pub fn confirm_removal(
         let on_confirm = on_confirm.clone();
         alert
             .centered()
-            .title(title.clone())
+            .title(dialog_title(title.clone(), None))
             .description(description.clone())
             .button_props(
                 DialogButtonProps::default()
@@ -1032,7 +1197,7 @@ pub fn icon_only(button: Button, icon: IconName, side: f32) -> Button {
 
 /// The ↻ of something that can be read again. It turns, and takes no clicks, while `pending`.
 pub fn refresh_button(button: Button, pending: bool, side: f32) -> Button {
-    let button = button.ghost();
+    let button = button.secondary();
     if !pending {
         return icon_only(button, IconName::RefreshCw, side);
     }
@@ -1057,12 +1222,33 @@ pub fn play_button(id: impl Into<ElementId>, game: Played, cx: &App) -> Stateful
     play_face(id, game, cx).h(theme::CONTROL_HEIGHT).px_4()
 }
 
+/// [`play_button`] as the action a page leads with.
+pub fn play_button_large(id: impl Into<ElementId>, game: Played, cx: &App) -> Stateful<Div> {
+    play_face(id, game, cx)
+        .h(theme::ACTION_HEIGHT)
+        .px_5()
+        .gap_2p5()
+        .text_size(ACTION_TEXT)
+}
+
+/// A button as the action a page leads with, beside or in place of [`play_button_large`].
+pub fn action_button(button: Button) -> Button {
+    // The kit sizes the label from this, at seven eighths of it.
+    button
+        .with_size(Size::Size(ACTION_TEXT / 0.875))
+        .h(theme::ACTION_HEIGHT)
+        .px_5()
+}
+
+/// Of the label of the action a page leads with.
+const ACTION_TEXT: Pixels = px(16.);
+
 /// [`play_button`] for a card or a line of a list.
 pub fn play_button_small(id: impl Into<ElementId>, game: Played, cx: &App) -> Stateful<Div> {
     play_face(id, game, cx)
         .h(theme::CONTROL_HEIGHT_SM)
         .px_2p5()
-        .text_sm()
+        .text_step(theme::CAPTION)
 }
 
 fn gradient(start: Tone, end: Tone) -> Background {
@@ -1134,4 +1320,48 @@ fn play_face(id: impl Into<ElementId>, game: Played, cx: &App) -> Stateful<Div> 
         })
         .child(icon)
         .child(stage.label())
+}
+
+/// A box of the column of facts beside a page, so each reads as a thing of its own: a small title,
+/// with where it comes from and what can be done with it, over what it says.
+pub fn fact_card(title: &'static str, source: Option<Platform>, action: Option<AnyElement>) -> Div {
+    panel().flex_none().p_3p5().gap_3().child(
+        h_flex()
+            .gap_2()
+            .min_h(theme::BODY.line)
+            .children(source.map(|platform| {
+                platform_icon(platform)
+                    .size_4()
+                    .text_color(color(theme::STRONG))
+            }))
+            .child(block_title(title).flex_1())
+            .children(action),
+    )
+}
+
+/// A bar of how far a value goes, as the boxes of facts draw their numbers.
+pub fn meter(share: f32, tint: Hsla) -> Div {
+    div()
+        .h(px(4.))
+        .w_full()
+        .rounded_full()
+        .bg(color(theme::RAISED))
+        .child(
+            div()
+                .h_full()
+                .w(relative(share.clamp(0., 1.)))
+                .rounded_full()
+                .bg(tint),
+        )
+}
+
+/// An account as the app shows it: the logo of its platform on a rounded square, filling what it is
+/// put in. Not the picture of the user there, since the profile is who the user is in the app.
+pub fn account_logo(platform: Platform) -> Div {
+    h_flex()
+        .size_full()
+        .justify_center()
+        .rounded(theme::RADIUS_SM)
+        .bg(color(theme::RAISED))
+        .child(platform_icon(platform).size(px(18.)))
 }

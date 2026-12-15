@@ -732,6 +732,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn answers_in_the_order_the_desktop_lays_out() {
+        let kinds: Vec<_> = SHELVES.iter().map(|(kind, _)| *kind).collect();
+        assert_eq!(kinds, uroboros_shared::Store::Jast.shelves());
+    }
+
+    #[test]
     fn drops_what_the_store_adds_to_the_title() {
         assert_eq!(clean_title("(Pre-Order) Yumi™ no Uta"), "Yumi no Uta");
         assert_eq!(clean_title("静寂 [PRE-ORDER]"), "静寂");

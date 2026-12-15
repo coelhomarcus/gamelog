@@ -11,7 +11,7 @@ use crate::{
     format,
     state::AppState,
     systems::{self, SYSTEMS},
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     widgets::field,
 };
 
@@ -111,7 +111,7 @@ pub fn system_field(select: &Entity<SystemSelect>) -> Div {
             .empty(|_, _| {
                 div()
                     .p_3()
-                    .text_sm()
+                    .text_step(theme::CAPTION)
                     .text_color(color(theme::MUTED))
                     .child("Nenhuma plataforma com esse nome.")
             }),

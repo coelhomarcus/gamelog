@@ -2,11 +2,7 @@
 //! on Steam with its extra content on JAST Store, and only the user knows which one they want.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    Selectable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
-};
+use gpui_kit::component::{Selectable as _, button::Button, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{Game, Platform, PlatformGame};
 
@@ -15,9 +11,9 @@ use crate::{
     menu::{Dropdown, Menu, MenuItem},
     owned,
     state::{AppState, install_on_steam},
-    theme::{self, color},
+    theme::{self, TypeScale as _, color},
     views::download_dialog::{DownloadDialog, Offer},
-    widgets::{installing, platform_icon, play_button},
+    widgets::{Soft as _, action_button, installing, platform_icon, play_button_large},
 };
 
 /// Where a game can be brought from.
@@ -68,7 +64,7 @@ impl Sources {
                 steam: Some(steam),
                 jast: Some((game, Offer::Choose)),
             } => Some({
-                let button = installing(Button::new("download"), cx)
+                let button = action_button(installing(Button::new("download"), cx))
                     .w_full()
                     .icon(IconName::Download)
                     .label("Baixar")
@@ -102,10 +98,10 @@ impl Sources {
                     .gap_1p5()
                     .children(jast.map(|(game, offer)| {
                         match offer {
-                            Offer::Play(played, _) => play_button("download", played, cx)
+                            Offer::Play(played, _) => play_button_large("download", played, cx)
                                 .w_full()
                                 .into_any_element(),
-                            _ => Button::new("download")
+                            _ => action_button(Button::new("download"))
                                 .when(matches!(offer, Offer::Choose), |this| installing(this, cx))
                                 .w_full()
                                 .icon(offer.icon())
@@ -114,7 +110,9 @@ impl Sources {
                                 .into_any_element(),
                         }
                     }))
-                    .children(steam.map(|steam| installing(install(steam), cx).w_full()))
+                    .children(
+                        steam.map(|steam| action_button(installing(install(steam), cx)).w_full()),
+                    )
                     .into_any_element(),
             ),
         }
@@ -127,12 +125,12 @@ impl Sources {
             return vec![];
         };
         let files = Button::new("store-files")
-            .ghost()
+            .soft()
             .w_full()
             .icon(IconName::Download)
             .label("Arquivos da JAST Store")
             .on_click(move |_, window, cx| DownloadDialog::open(game.clone(), window, cx));
-        let steam = self.steam.map(|steam| install(steam).ghost().w_full());
+        let steam = self.steam.map(|steam| install(steam).soft().w_full());
         std::iter::once(files).chain(steam).collect()
     }
 
@@ -183,7 +181,7 @@ fn option(platform: Platform, name: String) -> MenuItem {
             .child(
                 v_flex().child(format::platform(platform)).child(
                     div()
-                        .text_xs()
+                        .text_step(theme::LABEL)
                         .text_color(color(theme::MUTED))
                         .child(name.clone()),
                 ),

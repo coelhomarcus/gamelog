@@ -658,6 +658,48 @@ impl Display {
         }
     }
 
+    /// How it looks while its games load: [`Self::render`] laid out with blocks, at the same sizes,
+    /// so nothing moves when they come.
+    pub fn waiting(self, shape: Shape, window: &Window) -> Div {
+        let (count, width) = columns(shape, window);
+        let tiles = self.capacity(shape, window);
+        match self {
+            Self::Lines(_) => h_flex()
+                .flex_none()
+                .items_start()
+                .flex_wrap()
+                .gap_x(GRID_GAP)
+                .gap_y(LINE_GAP)
+                .children((0..tiles).map(|_| waiting_card(shape, width))),
+            Self::Spotlight => div()
+                .flex()
+                .flex_none()
+                .items_stretch()
+                .gap(GRID_GAP)
+                .child(waiting_feature(shape, width * 2. + GRID_GAP))
+                .child(
+                    h_flex()
+                        .flex_none()
+                        .w((width + GRID_GAP) * (count - 2) as f32 - GRID_GAP)
+                        .flex_wrap()
+                        .items_start()
+                        .gap_x(GRID_GAP)
+                        .gap_y(LINE_GAP)
+                        .children((1..tiles).map(|_| waiting_card(shape, width))),
+                ),
+            Self::Rows => {
+                let columns = row_columns(count) as f32;
+                let width = ((content_width(window) + GRID_GAP) / columns - GRID_GAP).floor();
+                h_flex()
+                    .flex_none()
+                    .flex_wrap()
+                    .gap_x(GRID_GAP)
+                    .gap_y_2()
+                    .children((0..tiles).map(|_| waiting_compact(shape, width)))
+            }
+        }
+    }
+
     /// Give it at most as many as [`Self::capacity`] says.
     pub fn render(self, tiles: Vec<Tile>, window: &Window, cx: &mut App) -> Div {
         match self {
@@ -679,6 +721,83 @@ impl Display {
             }
         }
     }
+}
+
+/// A line of text of `height` while it loads: a block of `width`, as tall as `text` is.
+fn waiting_text(height: Pixels, width: Pixels, text: Pixels) -> Div {
+    h_flex().h(height).child(placeholder().w(width).h(text))
+}
+
+/// [`card`] while it loads.
+fn waiting_card(shape: Shape, width: Pixels) -> Div {
+    v_flex()
+        .flex_none()
+        .w(width)
+        .gap(CARD_GAP)
+        .child(
+            placeholder()
+                .w(width)
+                .h(shape.height(width))
+                .rounded(theme::RADIUS),
+        )
+        .child(
+            v_flex()
+                .child(waiting_text(CARD_NAME, width * 0.7, px(12.)))
+                .child(waiting_text(CARD_DETAILS, width * 0.4, px(10.))),
+        )
+}
+
+/// [`feature`] while it loads.
+fn waiting_feature(shape: Shape, width: Pixels) -> Div {
+    let inner = width - theme::HAIRLINE * 2.;
+    v_flex()
+        .flex_none()
+        .w(width)
+        .rounded(theme::RADIUS_LG)
+        .border_1()
+        .border_color(color(theme::BORDER))
+        .bg(color(theme::SURFACE))
+        .child(
+            placeholder()
+                .w(inner)
+                .h(shape.height(inner))
+                .rounded(theme::RADIUS),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .justify_center()
+                .px_5()
+                .py_3()
+                .gap_1()
+                .child(waiting_text(theme::SECTION.line, inner * 0.55, px(16.)))
+                .child(waiting_text(CARD_DETAILS, inner * 0.25, px(12.))),
+        )
+}
+
+/// [`compact`] while it loads.
+fn waiting_compact(shape: Shape, width: Pixels) -> Div {
+    h_flex()
+        .flex_none()
+        .w(width)
+        .p_2()
+        .gap_4()
+        .rounded(theme::RADIUS_LG)
+        .bg(color(theme::SURFACE))
+        .child(
+            placeholder()
+                .flex_none()
+                .w(ROW_ART)
+                .h(shape.height(ROW_ART))
+                .rounded(theme::RADIUS),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(waiting_text(CARD_NAME, px(150.), px(12.)))
+                .child(waiting_text(CARD_DETAILS, px(90.), px(10.))),
+        )
 }
 
 /// A compact row is as wide as two cards.
@@ -725,10 +844,14 @@ fn feature(tile: Tile, width: Pixels, cx: &mut App) -> AnyElement {
         width - theme::HAIRLINE * 2.,
         cx,
     );
-    let details = h_flex().gap_2().text_color(color(theme::MUTED)).children(
-        tile.discount
-            .map(|percent| discount_badge(percent).text_sm()),
-    );
+    let details = h_flex()
+        .h(CARD_DETAILS)
+        .gap_2()
+        .text_color(color(theme::MUTED))
+        .children(
+            tile.discount
+                .map(|percent| discount_badge(percent).text_step(theme::CAPTION)),
+        );
     menu.on(tile.key.clone(), move |is_open| {
         v_flex()
             .id(tile.key)
@@ -774,7 +897,12 @@ fn compact(tile: Tile, width: Pixels, cx: &mut App) -> AnyElement {
         ROW_ART,
         cx,
     );
-    let details = h_flex().gap_2().text_xs().text_color(color(theme::MUTED));
+    // Lines of a known height, as [`waiting_compact`] draws them.
+    let details = h_flex()
+        .h(CARD_DETAILS)
+        .gap_2()
+        .text_step(theme::LABEL)
+        .text_color(color(theme::MUTED));
     menu.on(tile.key.clone(), move |is_open| {
         h_flex()
             .id(tile.key)
@@ -794,7 +922,9 @@ fn compact(tile: Tile, width: Pixels, cx: &mut App) -> AnyElement {
                     .min_w_0()
                     .child(
                         div()
-                            .text_sm()
+                            .h(CARD_NAME)
+                            .line_height(CARD_NAME)
+                            .text_step(theme::CAPTION)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(color(theme::STRONG))
                             .truncate()
@@ -849,7 +979,7 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
     let details = h_flex()
         .h(CARD_DETAILS)
         .gap_2()
-        .text_xs()
+        .text_step(theme::LABEL)
         .text_color(color(theme::MUTED));
     let details = caption(details, tile.details, tile.system);
     let outline = move |is_open| match is_open {
@@ -893,7 +1023,7 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
                         div()
                             .h(CARD_NAME)
                             .line_height(CARD_NAME)
-                            .text_sm()
+                            .text_step(theme::CAPTION)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(color(theme::STRONG))
                             .truncate()
@@ -1020,7 +1150,7 @@ fn list_heading(details: &Details) -> impl IntoElement + use<> {
         .gap_4()
         .border_b_1()
         .border_color(color(theme::BORDER))
-        .text_xs()
+        .text_step(theme::LABEL)
         .text_color(color(theme::MUTED))
         .child(div().flex_1().child("Jogo"))
         .children(
@@ -1039,7 +1169,7 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
         h_flex()
             .flex_none()
             .w(COLUMN)
-            .text_sm()
+            .text_step(theme::CAPTION)
             .text_color(color(theme::MUTED))
     };
     let height = row_height(tile.shape);
@@ -1083,7 +1213,7 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
                         .children(tile.developer.map(|developer| {
                             div()
                                 .truncate()
-                                .text_xs()
+                                .text_step(theme::LABEL)
                                 .text_color(color(theme::MUTED))
                                 .child(developer)
                         })),
@@ -1143,15 +1273,7 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
 /// The shape of a screen of covers while the catalogue loads, so it does not pop in.
 pub fn skeleton(window: &Window) -> Div {
     let (count, width) = columns(Shape::Portrait, window);
-    let height = Shape::Portrait.height(width);
-    let card = move |_| {
-        v_flex()
-            .w(width)
-            .gap_2()
-            .child(placeholder().w_full().h(height).rounded(theme::RADIUS))
-            .child(placeholder().w(width * 0.75))
-            .child(placeholder().w(width * 0.45).h_3())
-    };
+    let card = move |_| waiting_card(Shape::Portrait, width);
     v_flex()
         .size_full()
         .overflow_hidden()

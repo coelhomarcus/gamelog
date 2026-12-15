@@ -4,26 +4,26 @@
 use chrono::Utc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon, Sizable as _, TitleBar,
+    Icon, Sizable as _, TITLE_BAR_HEIGHT, TitleBar,
     button::{Button, ButtonVariants as _},
     h_flex,
     tooltip::Tooltip,
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{AccountProfile, Friend, FriendsProblem, Platform, Presence};
+use uroboros_shared::{Friend, FriendsProblem, Platform, Presence};
 
 use crate::{
     format,
     nav::Route,
-    state::{AppState, Friends, Loaded, Phase, in_main_window},
-    theme::{self, color},
+    profile,
+    state::{AppState, Friends, Loaded, Phase, SettingsTab, in_main_window},
+    theme::{self, TypeScale as _, color},
     tray,
-    widgets::{avatar, placeholder, platform_icon},
+    widgets::{Soft as _, avatar, fact_card, placeholder, platform_icon, profile_picture},
 };
 
 const WINDOW_SIZE: Size<Pixels> = size(px(300.), px(620.));
-const MIN_SIZE: Size<Pixels> = size(px(240.), px(320.));
 /// Between this window and the corner of the main one, the first time it opens.
 const MARGIN: Pixels = px(24.);
 const AVATAR_SIZE: Pixels = px(32.);
@@ -77,7 +77,8 @@ fn open(cx: &mut App) {
     }
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(place(cx))),
-        window_min_size: Some(MIN_SIZE),
+        is_resizable: false,
+        is_minimizable: true,
         ..TitleBar::window_options()
     };
     gpui_kit::open_window(options, cx, |window, cx| {
@@ -95,8 +96,9 @@ fn open(cx: &mut App) {
 /// Where the window was left, unless that screen is gone. At first, the corner of the main window
 /// beside the button.
 fn place(cx: &mut App) -> Bounds<Pixels> {
-    if let Some([x, y, width, height]) = AppState::get(cx).config.friends_window {
-        let left = Bounds::new(point(px(x), px(y)), size(px(width), px(height)));
+    // Only where it was left counts: its size is fixed.
+    if let Some([x, y, ..]) = AppState::get(cx).config.friends_window {
+        let left = Bounds::new(point(px(x), px(y)), WINDOW_SIZE);
         // By its top, which is what the user drags it by.
         let handle = left.origin + point(left.size.width / 2., px(10.));
         if (cx.displays().iter()).any(|display| display.bounds().contains(&handle)) {
@@ -196,7 +198,8 @@ impl FriendsWindow {
 impl Render for FriendsWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let friends = AppState::get(cx).friends.clone();
-        let profiles = AppState::get(cx).profiles.clone();
+        let state = AppState::get(cx);
+        let me = profile::shown(&profile::current(&state.config), &state.profiles);
         let everybody: Vec<(Platform, Friend)> = match &friends {
             Friends::Ready(accounts) => accounts
                 .iter()
@@ -212,18 +215,26 @@ impl Render for FriendsWindow {
             .bg(color(theme::BACKGROUND))
             .text_color(color(theme::TEXT))
             .child(
+                // Of a fixed size, so it is minimised or closed and never maximised.
                 TitleBar::new()
+                    .window_controls(false)
                     .bg(color(theme::SIDEBAR))
                     .border_color(color(theme::SIDEBAR))
                     .child(
                         div()
-                            .text_sm()
+                            .text_step(theme::CAPTION)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(color(theme::STRONG))
                             .child("Amigos"),
+                    )
+                    .child(
+                        h_flex()
+                            .h_full()
+                            .child(control("minimize", IconName::WindowMinimize, false))
+                            .child(control("close", IconName::WindowClose, true)),
                     ),
             )
-            .children(me(&profiles, cx))
+            .child(header(&me, &platforms_of(&friends), cx))
             .child(
                 v_flex()
                     .id("friends")
@@ -242,41 +253,85 @@ impl Render for FriendsWindow {
     }
 }
 
-/// The user, as the first of the accounts that have friends knows them.
-fn me(profiles: &[AccountProfile], cx: &mut App) -> Option<impl IntoElement + use<>> {
-    let profile = profiles
-        .iter()
-        .find(|profile| matches!(profile.platform, Platform::Steam | Platform::Playstation))?;
-    let face = avatar(profile.avatar_url.as_deref(), &profile.name, cx);
-    Some(
-        h_flex()
-            .flex_none()
-            .px_4()
-            .pt_1()
-            .pb_3()
-            .gap_3()
-            .bg(color(theme::SIDEBAR))
-            .border_b_1()
-            .border_color(color(theme::BORDER))
-            .child(div().flex_none().size(px(40.)).child(face))
-            .child(
-                v_flex()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(color(theme::STRONG))
-                            .child(profile.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(color(theme::MUTED))
-                            .child(format::platform(profile.platform)),
-                    ),
-            ),
-    )
+/// The user, as the profile has them: the friends come from every account, so no one store's
+/// name is theirs here. Its button opens the profile in the settings.
+fn header(me: &profile::Shown, platforms: &[Platform], cx: &mut App) -> impl IntoElement + use<> {
+    let face = profile_picture(me, cx);
+    let accounts = platforms.iter().map(|platform| {
+        platform_icon(*platform)
+            .size_3p5()
+            .text_color(color(theme::MUTED))
+    });
+    let edit = Button::new("edit-profile")
+        .soft()
+        .small()
+        .icon(IconName::Pencil)
+        .label("Editar perfil")
+        .on_click(|_, _, cx| {
+            AppState::open_settings(SettingsTab::Profile, cx);
+            tray::show(cx);
+        });
+    h_flex()
+        .flex_none()
+        .px_4()
+        .pt_1()
+        .pb_3()
+        .gap_3()
+        .bg(color(theme::SIDEBAR))
+        .border_b_1()
+        .border_color(color(theme::BORDER))
+        .child(div().flex_none().size(px(40.)).child(face))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .truncate()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color(theme::STRONG))
+                        .child(me.name.clone()),
+                )
+                .child(h_flex().gap_1p5().pt_0p5().children(accounts)),
+        )
+        .child(edit)
+}
+
+/// A button of the window, drawn as the kit draws its own. It acts on the click itself: in a window
+/// that cannot be resized, the area Windows reads for the buttons answers to nothing.
+fn control(id: &'static str, icon: IconName, closes: bool) -> impl IntoElement {
+    let hover = if closes { theme::DANGER } else { theme::RAISED };
+    h_flex()
+        .id(id)
+        .w(TITLE_BAR_HEIGHT)
+        .h_full()
+        .flex_none()
+        .justify_center()
+        .text_color(color(theme::TEXT))
+        .hover(move |this| this.bg(color(hover)).text_color(color(theme::STRONG)))
+        // Taken here, so the title bar does not start moving the window.
+        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+        })
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            if closes {
+                save_place(cx);
+                window.remove_window();
+            } else {
+                window.minimize_window();
+            }
+        })
+        .child(Icon::new(icon).small())
+}
+
+/// The accounts the friends come from, in the order they are listed.
+fn platforms_of(friends: &Friends) -> Vec<Platform> {
+    match friends {
+        Friends::Ready(accounts) => accounts.iter().map(|account| account.platform).collect(),
+        Friends::Pending | Friends::Failed(_) => vec![],
+    }
 }
 
 impl FriendsWindow {
@@ -398,7 +453,7 @@ fn note(text: impl Into<SharedString>) -> Div {
         .flex_none()
         .px_2()
         .py_2()
-        .text_xs()
+        .text_step(theme::LABEL)
         .text_color(color(theme::MUTED))
         .child(text.into())
 }
@@ -410,7 +465,7 @@ fn heading(label: &'static str, count: usize) -> Div {
         .pt_3()
         .pb_1()
         .gap_1p5()
-        .text_xs()
+        .text_step(theme::LABEL)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(color(theme::MUTED))
         .child(label)
@@ -532,7 +587,7 @@ fn row(platform: Platform, friend: Friend, cx: &mut App) -> impl IntoElement + u
                 .child(
                     div()
                         .truncate()
-                        .text_sm()
+                        .text_step(theme::CAPTION)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(color(if group == Group::Offline {
                             theme::MUTED
@@ -544,7 +599,7 @@ fn row(platform: Platform, friend: Friend, cx: &mut App) -> impl IntoElement + u
                 .child(
                     div()
                         .truncate()
-                        .text_xs()
+                        .text_step(theme::LABEL)
                         .text_color(color(if group == Group::Playing {
                             theme::SUCCESS
                         } else {
@@ -566,6 +621,7 @@ const OWNER_AVATAR: Pixels = px(24.);
 
 /// The Steam friends who own `app_id`, the ones who played it most first. Nothing while they are
 /// read, when none has it, or when Steam cannot say: friends with private profiles are not there.
+/// Framed as the other boxes of the column of facts.
 pub fn owners(app_id: Option<i64>, cx: &mut App) -> Option<Div> {
     let state = AppState::get(cx);
     let Some(Loaded::Ready(owners)) = state.owners.get(&app_id?) else {
@@ -582,7 +638,7 @@ pub fn owners(app_id: Option<i64>, cx: &mut App) -> Option<Div> {
         .map(|owner| {
             h_flex()
                 .gap_2()
-                .text_sm()
+                .text_step(theme::CAPTION)
                 .child(div().flex_none().size(OWNER_AVATAR).child(avatar(
                     owner.avatar_url.as_deref(),
                     &owner.name,
@@ -599,36 +655,26 @@ pub fn owners(app_id: Option<i64>, cx: &mut App) -> Option<Div> {
                 .child(
                     div()
                         .flex_none()
-                        .text_xs()
+                        .text_step(theme::LABEL)
                         .text_color(color(theme::MUTED))
                         .child(format::playtime(owner.playtime_minutes)),
                 )
         })
         .collect();
+    let count = div()
+        .text_step(theme::LABEL)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(color(theme::STRONG))
+        .child(owners.len().to_string())
+        .into_any_element();
     Some(
-        v_flex()
-            .gap_2()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(platform_icon(Platform::Steam).size_4())
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(color(theme::STRONG))
-                            .child(format::count(
-                                owners.len(),
-                                "amigo tem este jogo",
-                                "amigos têm este jogo",
-                            )),
-                    ),
-            )
+        fact_card("Amigos com o jogo", Some(Platform::Steam), Some(count))
+            .gap_2p5()
             .children(rows)
             .when(rest > 0, |this| {
                 this.child(
                     div()
-                        .text_xs()
+                        .text_step(theme::LABEL)
                         .text_color(color(theme::MUTED))
                         .child(format!("e mais {rest}")),
                 )

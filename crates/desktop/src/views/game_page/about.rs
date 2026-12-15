@@ -1,10 +1,6 @@
 //! The description, the notes and the screenshots of the game.
 
-use gpui_kit::component::{
-    Sizable as _, Theme,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
-};
+use gpui_kit::component::{Sizable as _, Theme, button::Button, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 
 use super::SIDE_WIDTH;
@@ -16,7 +12,7 @@ use crate::{
         tiles::PAGE_PADDING,
         translation,
     },
-    widgets::{placeholder, section_title},
+    widgets::{Soft as _, placeholder, section_title},
 };
 
 /// Lines of a long text shown before "Ler mais".
@@ -101,7 +97,7 @@ pub(super) fn text_section(
                 this.child(
                     div().child(
                         Button::new(SharedString::from(format!("read-more-{title}")))
-                            .ghost()
+                            .soft()
                             .small()
                             .label(if is_open { "Ler menos" } else { "Ler mais" })
                             .on_click(move |_, _, cx| {
@@ -205,7 +201,7 @@ pub(super) fn screenshots(
                     .when(count > first, |this| {
                         this.child(
                             Button::new("all-screenshots")
-                                .ghost()
+                                .soft()
                                 .small()
                                 .label(format!("Ver todas ({count})"))
                                 .on_click(move |_, window, cx| {

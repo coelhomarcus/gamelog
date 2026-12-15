@@ -9,8 +9,8 @@ use crate::{
     api::Subject,
     images::{self, ImageSize, Picture},
     state::{AppState, Presentation},
-    theme::{self, color},
-    widgets::placeholder,
+    theme::{self, TypeScale as _, color},
+    widgets::{dialog_title, placeholder},
 };
 
 const RATIO: f32 = 16. / 9.;
@@ -43,7 +43,7 @@ pub fn open_viewer(
     let focus = gallery.read(cx).focus_handle.clone();
     crate::widgets::open_dialog(window, cx, move |dialog, window, _| {
         dialog
-            .title(title.clone())
+            .title(dialog_title(title.clone(), None))
             .w(viewer_width(window) + theme::DIALOG_FRAME)
             .centered()
             .child(gallery.clone())
@@ -241,7 +241,7 @@ impl Gallery {
                     .px_2()
                     .py_0p5()
                     .rounded_full()
-                    .text_xs()
+                    .text_step(theme::LABEL)
                     .text_color(color(theme::STRONG))
                     .bg(color(theme::BACKGROUND).opacity(0.7))
                     .child(label),
@@ -353,7 +353,12 @@ impl Render for Gallery {
             .flex_none()
             .w(width)
             .gap(GAP);
-        let note = |text: String| div().text_sm().text_color(color(theme::MUTED)).child(text);
+        let note = |text: String| {
+            div()
+                .text_step(theme::CAPTION)
+                .text_color(color(theme::MUTED))
+                .child(text)
+        };
         let hidden_note = (hidden > 0).then(|| {
             note(format!(
                 "{hidden} com conteúdo explícito. Dá para mostrar em Configurações."
