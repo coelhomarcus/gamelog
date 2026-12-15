@@ -1,5 +1,9 @@
 # CLAUDE.md
 
+> **Do not change this file on your own.** No AI agent edits, adds to or removes anything from
+> `CLAUDE.md` without asking the owner first and getting a yes, every time, for that very change,
+> even when the change seems to follow from the work at hand.
+
 **Uroboros**: a personal game catalogue and launcher ("my own Backloggd") for Windows. **Single
 user, forever**: no accounts, no multi-tenancy, no social features. Do not add abstractions for
 users that will never exist.
@@ -46,7 +50,9 @@ crates/
     src/api.rs           The calls to the backend, run on a Tokio runtime, awaited from GPUI tasks.
     src/backup.rs        The copies of the catalogue the app makes by itself.
     src/downloads/       The queue of downloads from JAST Store: `mod.rs` the queue, `transfer.rs`
-                         one file with resume, `unpack.rs` its archive and the program in it.
+                         one file over HTTP with resume, `unpack.rs` its archive (zip directly,
+                         other formats with 7-Zip or Windows tar), `install.rs` where an installer
+                         put the game.
     src/emulators.rs     The supported emulators (see "Emulators") and the options of each.
     src/grow.rs          A block that eases to the height of its content when the content changes.
     src/images.rs        Cover download, downscale and disk cache. Memory is limited by size, and
@@ -103,18 +109,21 @@ Two exceptions, both of this computer:
   processes and what Steam has installed stay in the local config.
 - For a file bought on JAST Store the backend asks the store for a signed, short-lived address, and
   the desktop downloads from it with resume, as its own queue.
+  An installer runs only when the user clicks "Instalar". The app compares the installation
+  folders before and after to find the program that "Jogar" should open.
 
 ## Screens
 
 The desktop is divided as Steam is: the tab at the top decides what the sidebar lists. A new page
 goes in `nav::Route`, with its tab.
 
-- **Loja**: a page for each store (`Route::Shop(Store)`), whose name never leaves the screen, and
-  what matters wherever it is sold: "Para você", the wishes and their releases. Two stores never
-  share a page. No shelf shows a game the user has in any account (`storefront.rs`: on Steam by app
-  id, across accounts by title), nor one on another shelf of the page. How a shelf is laid out
-  (`tiles::Display`) goes by what it is for. A new store is a variant of `Store`, a `shelves()` in its
-  integration answering in the kinds of `ShelfKind`, and what the compiler then asks for.
+- **Loja**: each store has a page
+  of its own (`Route::Shop(Store)`), whose name never leaves the screen, and what matters wherever
+  it is sold: the wishes and their releases, each release with the wishlists it is on. Two stores
+  never share a page. No shelf shows a game the user has in any account (`storefront.rs`: on Steam
+  by app id, across accounts by title), nor one on another shelf of the page. How a shelf is laid
+  out (`tiles::Display`) goes by what it is for. A new store is a variant of `Store`, a `shelves()`
+  in its integration answering in the kinds of `ShelfKind`, and what the compiler then asks for.
 - **Biblioteca**: only what this computer plays: the games it starts and those the Steam and JAST
   Store accounts can install, listed beside the page of the one chosen (`Route::Owned`). It has no
   page of its own: it opens on the game played last (`Route::Home` only waits for one), and a button

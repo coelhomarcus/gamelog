@@ -244,6 +244,59 @@ fn run_as_admin(program: &Path, arguments: Option<&str>, folder: Option<&Path>) 
     }
 }
 
+/// Opens an installer as the shell would, which asks the user for the rights its manifest wants,
+/// and waits for it to close. Blocks: run it off the main thread.
+pub fn install_and_wait(installer: &Path) -> io::Result<()> {
+    use windows::{
+        Win32::{
+            Foundation::CloseHandle,
+            System::Threading::{INFINITE, WaitForSingleObject},
+            UI::{
+                Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW},
+                WindowsAndMessaging::SW_SHOWNORMAL,
+            },
+        },
+        core::{HRESULT, HSTRING, PCWSTR, w},
+    };
+    /// What Windows answers when the user says no.
+    const CANCELLED: HRESULT = HRESULT(0x8007_04C7_u32 as i32);
+    if !installer.is_file() {
+        return Err(missing(installer));
+    }
+    let file = HSTRING::from(installer.as_os_str());
+    let directory = installer
+        .parent()
+        .map(|folder| HSTRING::from(folder.as_os_str()));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        lpVerb: w!("open"),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpDirectory: directory
+            .as_ref()
+            .map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: the strings outlive the call, and the handle of the process it gives back is closed
+    // once the process ends.
+    unsafe {
+        ShellExecuteExW(&mut info).map_err(|error| match error.code() {
+            CANCELLED => io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "o Windows não recebeu permissão para instalar",
+            ),
+            _ => io::Error::other(error),
+        })?;
+        if info.hProcess.is_invalid() {
+            return Ok(());
+        }
+        WaitForSingleObject(info.hProcess, INFINITE);
+        let _ = CloseHandle(info.hProcess);
+    }
+    Ok(())
+}
+
 /// Where `path` is now: an external disk gets another letter from one day to the next, so a file that
 /// is gone is looked for at the same place of the others. `path` itself when it is nowhere. Blocks.
 pub fn anywhere(path: &Path) -> PathBuf {

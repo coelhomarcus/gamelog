@@ -30,6 +30,7 @@ use crate::{
 };
 
 pub mod disk;
+mod install;
 mod transfer;
 mod unpack;
 
@@ -224,6 +225,8 @@ pub struct Downloads {
     pub items: Vec<Download>,
     pub meter: Meter,
     active: Option<Active>,
+    /// The download whose installer is open. Only one can run at a time.
+    installing: Option<StoreFileId>,
     /// Grows with each save, so that a late one does not write over a newer one.
     saves: u64,
 }
@@ -520,6 +523,23 @@ impl Downloads {
         })
     }
 
+    pub fn is_installing(&self, file: StoreFileId) -> bool {
+        self.installing == Some(file)
+    }
+
+    /// An installer closed and left `outcome` in `folder`: that is now what came.
+    fn installed(&mut self, file: StoreFileId, outcome: Outcome, folder: PathBuf) {
+        if let Some(item) = self.get_mut(file) {
+            item.stage = Stage::Done {
+                at: Utc::now(),
+                outcome,
+                folder,
+            };
+            // The program found is the game's, which may not know it yet.
+            item.adopted = false;
+        }
+    }
+
     /// Writes the queue, out of the main thread.
     fn save(&mut self) {
         self.saves += 1;
@@ -683,7 +703,20 @@ impl AppState {
 
     /// The catalogue game a download belongs to.
     pub fn catalogued(&self, item: &Download) -> Option<i64> {
-        self.store_game(item)?.game_id
+        let linked = self.store_game(item).and_then(|game| game.game_id);
+        linked.or_else(|| {
+            // Added to the library from its program, the game opens with it.
+            let Stage::Done {
+                outcome: Outcome::Program(program),
+                ..
+            } = &item.stage
+            else {
+                return None;
+            };
+            (self.config.launches.iter())
+                .find(|(_, launch)| launch.path.as_ref() == Some(program))
+                .map(|(id, _)| *id)
+        })
     }
 
     /// The account game a download belongs to.
@@ -880,6 +913,82 @@ pub fn remove(file: StoreFileId, cx: &mut App) {
             runtime().spawn_blocking(move || cancelled.clean_up());
         }
     });
+}
+
+/// Opens the installer a download brought and, once it closes, looks for where the game went.
+pub fn install(file: StoreFileId, window: &mut Window, cx: &mut App) {
+    let state = AppState::get(cx);
+    let Some(item) = state.downloads.get(file) else {
+        return;
+    };
+    let Stage::Done {
+        outcome: Outcome::Installer(installer),
+        ..
+    } = &item.stage
+    else {
+        return;
+    };
+    if state.downloads.installing.is_some() {
+        let message = "Outro instalador está aberto. Termine aquele antes de começar este.";
+        return notify_error(message, window, cx);
+    }
+    let (installer, game, apart) = (installer.clone(), item.game.clone(), item.dir.clone());
+    let downloads = root(&state.config);
+    AppState::global(cx).update(cx, |state, cx| {
+        state.downloads.installing = Some(file);
+        cx.notify();
+    });
+    let task = runtime().spawn_blocking({
+        let game = game.clone();
+        move || {
+            let places = install::places(&downloads);
+            let before = install::snapshot(&places);
+            launcher::install_and_wait(&installer)?;
+            let changed = install::changed(&before, &install::snapshot(&places));
+            Ok::<_, std::io::Error>(install::found(&changed, &game, &apart))
+        }
+    });
+    window
+        .spawn(cx, async move |cx| {
+            let result = (task.await)
+                .map_err(std::io::Error::other)
+                .and_then(|result| result);
+            cx.update(|window, cx| {
+                AppState::global(cx).update(cx, |state, cx| {
+                    state.downloads.installing = None;
+                    if let Ok(Some((outcome, folder))) = &result {
+                        (state.downloads).installed(file, outcome.clone(), folder.clone());
+                    }
+                    state.downloads_changed(cx);
+                });
+                match result {
+                    Ok(Some((Outcome::Program(_), _))) => toast::offer(
+                        format!("{game} foi instalado"),
+                        "Jogar",
+                        move |window, cx| play_download(file, window, cx),
+                        window,
+                        cx,
+                    ),
+                    Ok(Some(_)) => {
+                        let message = format!("{game} foi instalado. Escolha o programa do jogo.");
+                        toast::success(message, window, cx);
+                    }
+                    Ok(None) => {
+                        let message = format!(
+                            "O instalador fechou, mas não achei onde {game} foi instalado. \
+                             Se ele terminou, escolha o programa do jogo."
+                        );
+                        notify_error(message, window, cx);
+                    }
+                    Err(error) => {
+                        let message = format!("Não foi possível instalar {game}: {error}");
+                        notify_error(message, window, cx);
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
 }
 
 /// Starts a downloaded game: as the catalogue knows it, which measures the session, or else the

@@ -82,6 +82,12 @@ fn is_damage(error: &io::Error) -> bool {
 
 pub fn is_archive(path: &Path) -> bool {
     let extension = extension(path);
+    if extension == "001" {
+        // The first part of an archive split by 7-Zip, which opens the others with it.
+        return path
+            .file_stem()
+            .is_some_and(|stem| is_archive(Path::new(stem)));
+    }
     extension == "zip" || OTHER_ARCHIVES.contains(&extension.as_str())
 }
 
@@ -108,7 +114,7 @@ pub fn extract(
         }
     }
     progress.set(0, None);
-    extract_with_tar(archive, into, stop)
+    extract_with_tools(archive, into, stop)
 }
 
 fn extract_zip(
@@ -165,26 +171,58 @@ fn extract_zip(
 }
 
 /// Windows 11 reads RAR and 7-Zip by itself; older ones refuse the file, and it stays as it is.
-fn extract_with_tar(archive: &Path, into: &Path, stop: &Stop) -> Result<(), UnpackError> {
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// 7-Zip, when the computer has it, comes first: it also reads archives in parts and every kind
+/// of RAR.
+fn extract_with_tools(archive: &Path, into: &Path, stop: &Stop) -> Result<(), UnpackError> {
+    if let Some(seven) = seven_zip() {
+        let mut command = Command::new(seven);
+        // `-y` answers yes to writing over what a cut attempt left; `-bso0` and `-bsp0` keep it
+        // quiet, with no window to write to.
+        command
+            .arg("x")
+            .arg("-y")
+            .arg("-bso0")
+            .arg("-bsp0")
+            .arg(format!("-o{}", into.display()))
+            .arg(archive);
+        match wait_for(command, stop) {
+            Err(UnpackError::Unsupported) => {}
+            done => return done,
+        }
+    }
     let windows = std::env::var_os("SystemRoot").ok_or(UnpackError::Unsupported)?;
     // By its full path: another `tar` on the computer may not know these formats.
-    let program = PathBuf::from(windows).join(r"System32\tar.exe");
-    let mut tar = Command::new(program)
-        .arg("-xf")
-        .arg(archive)
-        .arg("-C")
-        .arg(into)
+    let mut command = Command::new(PathBuf::from(windows).join(r"System32\tar.exe"));
+    command.arg("-xf").arg(archive).arg("-C").arg(into);
+    wait_for(command, stop)
+}
+
+/// The `7z.exe` of the 7-Zip installed on this computer, as its installer records it.
+fn seven_zip() -> Option<PathBuf> {
+    let key = windows_registry::LOCAL_MACHINE
+        .open(r"SOFTWARE\7-Zip")
+        .ok()?;
+    ["Path64", "Path"]
+        .iter()
+        .filter_map(|name| key.get_string(name).ok())
+        .map(|dir| PathBuf::from(dir).join("7z.exe"))
+        .find(|program| program.is_file())
+}
+
+/// Runs a tool that extracts, without a window, until it ends or is asked to stop.
+fn wait_for(mut command: Command, stop: &Stop) -> Result<(), UnpackError> {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut tool = command
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .map_err(|_| UnpackError::Unsupported)?;
     loop {
         if *stop.borrow() {
-            tar.kill().ok();
-            tar.wait().ok();
+            tool.kill().ok();
+            tool.wait().ok();
             return Err(UnpackError::Stopped);
         }
-        match tar.try_wait()? {
+        match tool.try_wait()? {
             Some(status) if status.success() => return Ok(()),
             Some(_) => return Err(UnpackError::Unsupported),
             None => thread::sleep(Duration::from_millis(200)),

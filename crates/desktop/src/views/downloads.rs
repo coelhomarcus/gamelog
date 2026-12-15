@@ -9,7 +9,7 @@ use std::{
 use chrono::Utc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon,
+    Disableable as _, Icon,
     button::{Button, ButtonVariants as _},
     h_flex,
     progress::Progress,
@@ -26,7 +26,7 @@ use crate::{
     nav::Route,
     state::{AppState, SettingsTab, add_to_catalogue},
     theme::{self, TypeScale as _, color},
-    views::{launch_dialog::LaunchDialog, tiles::PAGE_PADDING},
+    views::{add_pc_game::AddPcGame, launch_dialog::LaunchDialog, tiles::PAGE_PADDING},
     widgets::{
         Shape, Soft as _, artwork, confirm_removal, empty_state, group_heading, icon_only,
         page_header, panel, platform_icon, play_button, scroll_area, tag,
@@ -488,7 +488,10 @@ fn done_row(index: usize, item: &Download, cx: &mut App) -> AnyElement {
     let note = match outcome {
         Outcome::Choice(_) if is_game && !can_play => Some("Há mais de um programa na pasta"),
         Outcome::Installer(_) if is_game && !can_play => {
-            Some("Depois de instalar, escolha o programa do jogo")
+            Some(match state.downloads.is_installing(file) {
+                true => "Instalando: termine no instalador",
+                false => "Precisa ser instalado",
+            })
         }
         Outcome::Archive(_) => Some("Este formato precisa ser extraído por outro programa"),
         Outcome::Program(_) | Outcome::Choice(_) | Outcome::Files
@@ -525,6 +528,39 @@ fn done_row(index: usize, item: &Download, cx: &mut App) -> AnyElement {
         );
     }
     match outcome {
+        // The game is looked for once its installer closes.
+        Outcome::Installer(_) if is_game && !can_play => {
+            let installing = state.downloads.is_installing(file);
+            actions.push(
+                Button::new(("install", index))
+                    .soft()
+                    .label(if installing { "Instalando" } else { "Instalar" })
+                    .loading(installing)
+                    .disabled(installing)
+                    .on_click(move |_, window, cx| downloads::install(file, window, cx))
+                    .into_any_element(),
+            );
+        }
+        // Out of an account, a game that came reaches the library from its program.
+        Outcome::Program(_) | Outcome::Choice(_)
+            if is_game && game_id.is_none() && state.store_game(item).is_none() =>
+        {
+            let program = match outcome {
+                Outcome::Program(program) => Some(program.clone()),
+                _ => None,
+            };
+            let title = item.game.clone();
+            actions.push(
+                Button::new(("library", index))
+                    .soft()
+                    .icon(IconName::Plus)
+                    .label("Adicionar à biblioteca")
+                    .on_click(move |_, window, cx| {
+                        AddPcGame::open_with(program.clone(), Some(title.clone()), window, cx);
+                    })
+                    .into_any_element(),
+            );
+        }
         Outcome::Installer(path) | Outcome::Archive(path) if !can_play => {
             let label = match outcome {
                 Outcome::Installer(_) => "Abrir instalador",

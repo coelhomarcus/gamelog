@@ -67,6 +67,17 @@ struct Chosen {
 
 impl AddPcGame {
     pub fn open(window: &mut Window, cx: &mut App) {
+        Self::open_with(None, None, window, cx);
+    }
+
+    /// Starts from a program already found, such as the one a download brought, and searches for
+    /// the game by `title` when it is known.
+    pub fn open_with(
+        file: Option<PathBuf>,
+        title: Option<String>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let query = text_input("", "Nome do jogo", window, cx);
         let view = cx.new(|cx| {
             let found = cx.entity().downgrade();
@@ -102,6 +113,16 @@ impl AddPcGame {
                 _state_changed: cx.observe(&AppState::global(cx), |_, _, cx| cx.notify()),
             }
         });
+        if let Some(file) = file {
+            view.update(cx, |this, cx| {
+                this.set_file(file, window, cx);
+                if let Some(title) = title {
+                    this.query
+                        .update(cx, |query, cx| query.set_value(title, window, cx));
+                    this.search.update(cx, SearchPanel::run);
+                }
+            });
+        }
         let edited = view.clone();
         // Choosing the file again takes a moment; what was filled in after it does not come back.
         let is_dirty = move |cx: &App| edited.read(cx).chosen.is_some();
