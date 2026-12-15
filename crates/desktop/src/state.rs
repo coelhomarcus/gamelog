@@ -68,7 +68,10 @@ pub enum SettingsTab {
     Downloads,
     /// The emulators supported, one card each.
     Emulators,
+    /// The games hidden from their accounts, which leave everything but the catalogue.
     Hidden,
+    /// The games taken out of the library list only.
+    HiddenFromLibrary,
     Backup,
 }
 
@@ -1526,6 +1529,15 @@ impl AppState {
         if hidden {
             list.push(owned);
         }
+        self.revision += 1;
+        cx.notify();
+        self.config.save()
+    }
+
+    /// Puts back in the library list every game taken out of it.
+    pub fn show_all_in_library(&mut self, cx: &mut Context<Self>) -> anyhow::Result<()> {
+        self.config.hidden_from_library.clear();
+        self.revision += 1;
         cx.notify();
         self.config.save()
     }
@@ -1840,7 +1852,8 @@ pub fn hide_from_library(
     if !hidden {
         return toast::success(format!("{name} voltou para a biblioteca."), window, cx);
     }
-    let message = format!("{name} saiu da biblioteca. Ele fica em Filtros > Ocultos.");
+    let message =
+        format!("{name} saiu da biblioteca. Ele fica em Configurações > Ocultos da biblioteca.");
     let undo = move |window: &mut Window, cx: &mut App| {
         hide_from_library(owned, name.clone(), false, window, cx);
     };
@@ -1862,11 +1875,48 @@ pub fn set_hidden(game: &PlatformGame, hidden: bool, window: &mut Window, cx: &m
         if !hidden {
             return toast::success(format!("{} voltou a aparecer.", game.name), window, cx);
         }
-        let message = format!("{} foi ocultado. Ele fica em Configurações.", game.name);
+        let message = format!(
+            "{} foi ocultado da conta. Ele fica em Configurações > Ocultos das contas.",
+            game.name
+        );
         // A hidden game leaves the list, so undoing is the quick way to get it back.
         let shown = game.clone();
         let undo = move |window: &mut Window, cx: &mut App| set_hidden(&shown, false, window, cx);
         toast::success_with_undo(message, undo, window, cx);
+    });
+}
+
+/// Brings back every game hidden from its account, with one message for them all. Should one fail,
+/// those shown before it are still shown.
+pub fn show_all_hidden(games: Vec<PlatformGame>, window: &mut Window, cx: &mut App) {
+    let request = move |api: Api| async move {
+        let mut shown = Vec::new();
+        for game in games {
+            let request = HidePlatformGame {
+                platform: game.platform,
+                external_id: game.external_id,
+                hidden: false,
+            };
+            match api.hide_platform_game(request).await {
+                Ok(game) => shown.push(game),
+                Err(error) => return Ok((shown, Some(error.to_string()))),
+            }
+        }
+        Ok((shown, None))
+    };
+    submit(window, cx, request, move |result, window, cx| {
+        let Ok((shown, failed)) = result else { return };
+        let count = shown.len();
+        AppState::global(cx).update(cx, |state, cx| {
+            for game in shown {
+                state.apply(game.into_edits(), cx);
+            }
+        });
+        match failed {
+            Some(error) => notify_error(error, window, cx),
+            None if count == 1 => toast::success("1 jogo voltou a aparecer.", window, cx),
+            None => toast::success(format!("{count} jogos voltaram a aparecer."), window, cx),
+        }
     });
 }
 

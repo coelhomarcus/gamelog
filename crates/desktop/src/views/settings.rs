@@ -31,8 +31,12 @@ use crate::{
     config::{self, Scheme},
     downloads, export, format, images,
     logos::Logo,
-    nav::Tab,
-    state::{AppState, Phase, SettingsTab, notify_error, set_hidden, submit},
+    nav::{Owned, Tab},
+    owned,
+    state::{
+        AppState, Phase, SettingsTab, hide_from_library, notify_error, set_hidden, show_all_hidden,
+        submit,
+    },
     theme::{self, TypeScale as _, color},
     toast, update,
     views::{
@@ -910,45 +914,124 @@ impl SettingsView {
         };
         let has_matches = !matches.is_empty();
         let searching = !query.trim().is_empty();
-        section("Jogos ocultos")
-            .child(div().text_color(color(theme::MUTED)).child(
-                "Não aparecem nas páginas das contas nem nas contagens, mas continuam sincronizados e vinculados.",
-            ))
-            .child(
-                Input::new(&self.hide_search)
-                    .prefix(Icon::new(IconName::Search).size_4())
-                    .cleanable(true),
+        let all = hidden.clone();
+        let show_all = Button::new("show-all-hidden")
+            .soft()
+            .icon(IconName::Eye)
+            .label("Mostrar todos")
+            .disabled(hidden.is_empty())
+            .on_click(move |_, window, cx| show_all_hidden(all.clone(), window, cx));
+        hidden_section(
+            "Ocultos das contas",
+            "Para jogos que você não quer ver de jeito nenhum, como demos, ferramentas e jogos de \
+             graça que nunca vai jogar. Um jogo oculto da conta some da página da conta, das \
+             contagens e da Biblioteca, como se você não o tivesse. Ele continua sincronizado e \
+             vinculado ao Diário. Para só tirar um jogo da lista da Biblioteca, use Ocultar da \
+             biblioteca.",
+            show_all,
+        )
+        .child(
+            div()
+                .text_step(theme::BODY)
+                .text_color(color(theme::MUTED))
+                .child("Busque um jogo das contas para ocultar:"),
+        )
+        .child(
+            Input::new(&self.hide_search)
+                .prefix(Icon::new(IconName::Search).size_4())
+                .cleanable(true),
+        )
+        .children(
+            matches
+                .into_iter()
+                .enumerate()
+                .map(|(index, game)| row(("hide-match", index), game, true)),
+        )
+        .when(searching && !has_matches, |this| {
+            this.child(
+                div()
+                    .text_step(theme::BODY)
+                    .text_color(color(theme::MUTED))
+                    .child("Nenhum jogo visível das contas tem esse nome."),
             )
-            .children(
-                matches
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, game)| row(("hide-match", index), game, true)),
+        })
+        .when(has_matches || searching, |this| {
+            this.child(div().h(theme::HAIRLINE).bg(color(theme::BORDER)))
+        })
+        .when(hidden.is_empty(), |this| {
+            this.child(
+                div()
+                    .text_color(color(theme::MUTED))
+                    .child("Nenhum jogo oculto."),
             )
-            .when(searching && !has_matches, |this| {
-                this.child(
-                    div()
-                        .text_step(theme::BODY)
-                        .text_color(color(theme::MUTED))
-                        .child("Nenhum jogo visível das contas tem esse nome."),
+        })
+        .children(
+            hidden
+                .into_iter()
+                .enumerate()
+                .map(|(index, game)| row(("show-hidden", index), game, false)),
+        )
+    }
+
+    /// The games taken out of the library list, each to put back, or all of them.
+    fn hidden_from_library(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let state = AppState::get(cx);
+        let mut hidden: Vec<_> = (owned::entries(state).into_iter())
+            .filter(|entry| entry.is_hidden)
+            .collect();
+        hidden.sort_by_key(|entry| format::fold(&entry.title));
+        let show_all = Button::new("show-all-in-library")
+            .soft()
+            .icon(IconName::Eye)
+            .label("Mostrar todos")
+            .disabled(hidden.is_empty())
+            .on_click(|_, window, cx| {
+                let saved =
+                    AppState::global(cx).update(cx, |state, cx| state.show_all_in_library(cx));
+                match saved {
+                    Ok(()) => toast::success("Todos voltaram para a biblioteca.", window, cx),
+                    Err(error) => {
+                        notify_error(format!("Não foi possível salvar: {error}"), window, cx)
+                    }
+                }
+            });
+        hidden_section(
+            "Ocultos da biblioteca",
+            "Só saem da lista da Biblioteca, para ela mostrar o que você joga. Nada mais muda: eles \
+             continuam abrindo, as sessões continuam sendo medidas, e as contas e o Diário ficam \
+             como estão. Na Biblioteca, também aparecem em Filtros > Mostrar ocultos.",
+            show_all,
+        )
+        .when(hidden.is_empty(), |this| {
+            this.child(
+                div()
+                    .text_color(color(theme::MUTED))
+                    .child("Nenhum jogo oculto da biblioteca. Para ocultar um, clique nele com o botão direito na Biblioteca."),
+            )
+        })
+        .children(hidden.into_iter().enumerate().map(|(index, entry)| {
+            let (owned, name) = (entry.owned, entry.title.clone());
+            let platform = match owned {
+                Owned::Steam(_) => Some(uroboros_shared::Platform::Steam),
+                Owned::Jast(_) => Some(uroboros_shared::Platform::Jast),
+                Owned::Game(_) => None,
+            };
+            h_flex()
+                .gap_3()
+                .child(div().flex_1().min_w_0().truncate().child(entry.title))
+                .children(platform.map(|platform| {
+                    platform_logo(("library-hidden-logo", index), platform, px(16.))
+                }))
+                .child(
+                    Button::new(("library-hidden", index))
+                        .soft()
+                        .icon(IconName::Eye)
+                        .label("Mostrar")
+                        .on_click(move |_, window, cx| {
+                            hide_from_library(owned, name.clone(), false, window, cx);
+                        }),
                 )
-            })
-            .when(has_matches || searching, |this| {
-                this.child(div().h(theme::HAIRLINE).bg(color(theme::BORDER)))
-            })
-            .when(hidden.is_empty(), |this| {
-                this.child(
-                    div()
-                        .text_color(color(theme::MUTED))
-                        .child("Nenhum jogo oculto."),
-                )
-            })
-            .children(
-                hidden
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, game)| row(("show-hidden", index), game, false)),
-            )
+        }))
     }
 
     fn application(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -996,7 +1079,14 @@ impl Render for SettingsView {
             }
             SettingsTab::Emulators => ("Emuladores", "Os emuladores que o Uroboros sabe abrir"),
             SettingsTab::Integrations => ("Integrações", "As chaves e contas de cada serviço"),
-            SettingsTab::Hidden => ("Jogos ocultos", "O que você não quer ver nas contas"),
+            SettingsTab::Hidden => (
+                "Ocultos das contas",
+                "Jogos que você tirou das contas, como se não os tivesse",
+            ),
+            SettingsTab::HiddenFromLibrary => (
+                "Ocultos da biblioteca",
+                "Jogos que você só tirou da lista da Biblioteca",
+            ),
             SettingsTab::Backup => (
                 "Backup",
                 "Uma cópia de tudo, como voltar a ela, e a lista dos seus jogos",
@@ -1024,6 +1114,7 @@ impl Render for SettingsView {
                 .chain(self.integration_group(Group::Metadata, cx))
                 .collect(),
             SettingsTab::Hidden => vec![self.hidden_games(cx).into_any_element()],
+            SettingsTab::HiddenFromLibrary => vec![self.hidden_from_library(cx).into_any_element()],
             SettingsTab::Backup => vec![
                 self.backup(cx).into_any_element(),
                 automatic_backups().into_any_element(),
@@ -1363,6 +1454,25 @@ fn updates(cx: &App) -> Div {
                     }
                 }),
         ))
+}
+
+/// A page of hidden games: what hiding there does, and a button to bring them all back.
+fn hidden_section(title: &'static str, explanation: &'static str, show_all: Button) -> Div {
+    panel()
+        .flex_none()
+        .child(
+            h_flex()
+                .justify_between()
+                .gap_4()
+                .child(section_title(title))
+                .child(show_all),
+        )
+        .child(
+            div()
+                .text_step(theme::BODY)
+                .text_color(color(theme::MUTED))
+                .child(explanation),
+        )
 }
 
 fn section(title: &'static str) -> Div {

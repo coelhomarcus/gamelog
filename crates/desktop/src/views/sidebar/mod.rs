@@ -15,6 +15,7 @@ use crate::{
     format,
     hint::Hint as _,
     nav::{Route, Tab},
+    owned,
     state::{AppState, Phase, SettingsTab, sync_accounts},
     theme::{self, TypeScale as _, color},
     views::{
@@ -184,6 +185,9 @@ impl Sidebar {
         let hidden = (state.library.platform_games.iter())
             .filter(|game| game.hidden)
             .count();
+        let hidden_from_library = (state.config.hidden_from_library.iter())
+            .filter(|owned| owned::resolve(**owned, state).is_some())
+            .count();
         let expired = state.integrations.playstation_expired;
         let tabs = [
             (SettingsTab::Profile, IconName::CircleUser, "Perfil", false),
@@ -215,7 +219,13 @@ impl Sidebar {
             (
                 SettingsTab::Hidden,
                 IconName::EyeOff,
-                "Jogos ocultos",
+                "Ocultos das contas",
+                false,
+            ),
+            (
+                SettingsTab::HiddenFromLibrary,
+                IconName::EyeOff,
+                "Ocultos da biblioteca",
                 false,
             ),
             (SettingsTab::Backup, IconName::Archive, "Backup", false),
@@ -236,6 +246,9 @@ impl Sidebar {
                     .on_click(move |_, _, cx| AppState::open_settings(tab, cx))
                     .when(needs_attention, |this| this.child(warning()))
                     .when(tab == SettingsTab::Hidden, |this| this.child(count(hidden)))
+                    .when(tab == SettingsTab::HiddenFromLibrary, |this| {
+                        this.child(count(hidden_from_library))
+                    })
             }))
             .into_any_element()
     }
