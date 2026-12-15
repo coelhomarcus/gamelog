@@ -132,6 +132,7 @@ pub enum Tab {
 }
 
 impl Tab {
+    #[cfg(test)]
     pub const ALL: [Self; 5] = [
         Self::Store,
         Self::Wishes,
@@ -139,6 +140,10 @@ impl Tab {
         Self::Diary,
         Self::Accounts,
     ];
+
+    /// Those named at the top. The accounts are looked at now and then, so they open from an icon
+    /// beside the gear instead.
+    pub const NAMED: [Self; 4] = [Self::Store, Self::Wishes, Self::Library, Self::Diary];
 
     /// The wishes and the diary are walls of covers, and have the whole window.
     pub fn has_sidebar(self) -> bool {

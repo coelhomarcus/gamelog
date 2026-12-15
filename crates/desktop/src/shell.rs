@@ -201,6 +201,15 @@ impl Shell {
         )
         .tooltip("Configurações")
         .on_click(|_, _, cx| AppState::navigate(Route::Settings, cx));
+        let accounts = icon_only(
+            Button::new("accounts")
+                .ghost()
+                .selected(route.tab() == Some(Tab::Accounts)),
+            IconName::CircleUser,
+            ICON_BUTTON,
+        )
+        .tooltip("Contas")
+        .on_click(|_, _, cx| AppState::open_tab(Tab::Accounts, cx));
         // In the title bar, with the arrows and the gear: bare as they are.
         let reload = refresh_button(Button::new("reload").small(), self.reloading, ICON_BUTTON)
             .ghost()
@@ -218,7 +227,7 @@ impl Shell {
                     .occlude()
                     .flex_none()
                     .h_full()
-                    .children(Tab::ALL.map(|tab| tab_button(tab, route))),
+                    .children(Tab::NAMED.map(|tab| tab_button(tab, route))),
             )
             // Empty: what drags the window.
             .child(div().flex_1())
@@ -230,6 +239,7 @@ impl Shell {
                     .gap_2()
                     .children(update::ready_button(cx))
                     .child(reload)
+                    .child(accounts)
                     .child(settings),
             )
     }
