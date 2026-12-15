@@ -39,6 +39,20 @@ const UNDER_BUTTON: Pixels = px(60.);
 const SIZE_STEP: u8 = 10;
 /// How far down the colours of the banner go, under it.
 const GLOW: Pixels = px(280.);
+/// Of what does not fit of a banner, the part left out at the top: faces are up. A blurred cover is
+/// only colour, and is centred.
+const BANNER_SHIFT: f32 = 0.35;
+const BLUR_SHIFT: f32 = 0.5;
+/// The part of the banner, from the bottom, where the art turns into its blurred colours, and in
+/// how many steps: fine enough that no step shows.
+const FADE: f32 = 0.45;
+const FADE_STEPS: usize = 14;
+/// The part of the banner, from the bottom, whose colours the glow stretches under it.
+const STRIP: f32 = 0.2;
+/// How dark the bottom of the banner is, and so the top of the glow: the two meet there. A name
+/// written over the art needs more than a logo, which is drawn to stand out by itself.
+const SEAM: f32 = 0.7;
+const SEAM_NAMED: f32 = 0.9;
 
 /// What the banner of a game is drawn from.
 pub(super) struct Art {
@@ -146,14 +160,18 @@ pub(super) fn render(
     let height = height(window, cx);
     let backdrop = art.backdrop(cx);
     let is_loading = matches!(backdrop, Backdrop::Loading);
-    let image = match backdrop {
-        // As wide as the page. Of what does not fit, more is left out at the bottom: faces are up.
-        Backdrop::Banner(image, _) => {
-            let whole = (width / aspect_ratio(&image)).max(height);
-            Some((image, whole, (height - whole) * 0.35))
+    // The blurred banner comes after the banner, and its colours ease in only once it is there.
+    let (image, blurred) = match backdrop {
+        Backdrop::Banner(image, url) => {
+            let lies = lay(aspect_ratio(&image), width, height, BANNER_SHIFT);
+            let blurred = images::load(&url, ImageSize::Blur, cx);
+            (Some((image, lies)), blurred.map(|blurred| (blurred, lies)))
         }
-        Backdrop::Blur(image) => Some((image, height, px(0.))),
-        Backdrop::Loading | Backdrop::None => None,
+        Backdrop::Blur(image) => {
+            let lies = lay(aspect_ratio(&image), width, height, BLUR_SHIFT);
+            (Some((image, lies)), None)
+        }
+        Backdrop::Loading | Backdrop::None => (None, None),
     };
     let logo = art.logo(cx);
     let is_named = matches!(logo, Logo::None);
@@ -204,20 +222,16 @@ pub(super) fn render(
                     .rounded_none(),
             )
         })
-        .children(image.map(|(image, height, top)| {
-            img(image)
-                .absolute()
-                .top(top)
-                .left_0()
-                .w_full()
-                .h(height)
-                .object_fit(ObjectFit::Cover)
-        }))
-        // A logo is drawn to stand out by itself. Written over the art, a name needs more.
+        .children(image.map(|(image, lies)| laid(img(image), lies)))
+        .children(
+            blurred
+                .into_iter()
+                .flat_map(|(blurred, lies)| fade(blurred, lies, height)),
+        )
         .child(div().absolute().inset_0().bg(linear_gradient(
             180.,
-            linear_color_stop(black.opacity(0.), if is_named { 0.3 } else { 0.6 }),
-            linear_color_stop(black.opacity(if is_named { 0.9 } else { 0.5 }), 1.),
+            linear_color_stop(black.opacity(0.), if is_named { 0.3 } else { 0.4 }),
+            linear_color_stop(black.opacity(seam(is_named)), 1.),
         )))
         .child(
             div()
@@ -226,6 +240,51 @@ pub(super) fn render(
                 .child(centered(room).h_full().pt(top).pb(MARGIN).child(name)),
         )
         .children(placing.map(|place| spots(subject, place)))
+}
+
+/// How the art lies under a banner of `width` and `height`: as wide as the page, and as tall as its
+/// shape makes it, but never shorter than the banner. `shift` is the part of what does not fit that
+/// is left out at the top. Gives its height and where its top is, over the banner's.
+fn lay(ratio: f32, width: Pixels, height: Pixels, shift: f32) -> (Pixels, Pixels) {
+    let whole = (width / ratio).max(height);
+    (whole, (height - whole) * shift)
+}
+
+fn laid(image: Img, (whole, top): (Pixels, Pixels)) -> Img {
+    image
+        .absolute()
+        .top(top)
+        .left_0()
+        .w_full()
+        .h(whole)
+        .object_fit(ObjectFit::Cover)
+}
+
+fn seam(is_named: bool) -> f32 {
+    if is_named { SEAM_NAMED } else { SEAM }
+}
+
+/// The blurred art over the bottom of the banner, in bands each less see-through than the one above
+/// it: GPUI has no gradient of opacity. At the bottom only the colours are left, as under it.
+fn fade(
+    blurred: Arc<RenderImage>,
+    (whole, top): (Pixels, Pixels),
+    height: Pixels,
+) -> impl Iterator<Item = Div> {
+    let band = (height * FADE / FADE_STEPS as f32).ceil();
+    let start = height - band * FADE_STEPS as f32;
+    (0..FADE_STEPS).map(move |step| {
+        let at = start + band * step as f32;
+        div()
+            .absolute()
+            .top(at)
+            .left_0()
+            .w_full()
+            .h(band)
+            .overflow_hidden()
+            .opacity((step + 1) as f32 / FADE_STEPS as f32)
+            .child(laid(img(blurred.clone()), (whole, top - at)))
+    })
 }
 
 /// As large as fits in its part of the banner, then as much larger or smaller as the user said, and
@@ -364,18 +423,29 @@ pub(super) fn controls(subject: Subject, place: LogoPlace) -> impl IntoElement {
         )
 }
 
-/// The colours of the banner going on behind what is under it, as light that falls on the page.
+/// The colours of the banner going on behind what is under it, as light that falls on the page. The
+/// last strip of the art is stretched down, so they go on from where the banner ends, and as dark.
 pub(super) fn glow(art: &Art, window: &Window, cx: &mut App) -> Option<Div> {
-    let image = match art.backdrop(cx) {
-        Backdrop::Banner(_, url) => images::load(&url, ImageSize::Blur, cx)?,
-        Backdrop::Blur(image) => image,
+    let (image, shift) = match art.backdrop(cx) {
+        Backdrop::Banner(_, url) => (images::load(&url, ImageSize::Blur, cx)?, BANNER_SHIFT),
+        Backdrop::Blur(image) => (image, BLUR_SHIFT),
         Backdrop::Loading | Backdrop::None => return None,
     };
+    let is_named = matches!(art.logo(cx), Logo::None);
+    let height = height(window, cx);
+    let (whole, top) = lay(
+        aspect_ratio(&image),
+        game_page_width(window, cx),
+        height,
+        shift,
+    );
+    let strip = height * STRIP;
+    let stretch = GLOW / strip;
     let black = color(theme::BACKGROUND);
     Some(
         div()
             .absolute()
-            .top(height(window, cx))
+            .top(height)
             .left_0()
             .right_0()
             .h(GLOW)
@@ -383,13 +453,15 @@ pub(super) fn glow(art: &Art, window: &Window, cx: &mut App) -> Option<Div> {
             .child(
                 img(image)
                     .absolute()
-                    .inset_0()
-                    .size_full()
-                    .object_fit(ObjectFit::Cover),
+                    .top((top - (height - strip)) * stretch)
+                    .left_0()
+                    .w_full()
+                    .h(whole * stretch)
+                    .object_fit(ObjectFit::Fill),
             )
             .child(div().absolute().inset_0().bg(linear_gradient(
                 180.,
-                linear_color_stop(black.opacity(0.62), 0.),
+                linear_color_stop(black.opacity(seam(is_named)), 0.),
                 linear_color_stop(black, 1.),
             ))),
     )
