@@ -76,32 +76,94 @@ pub fn init(cx: &mut App) {
     }
 }
 
-/// Removes the images used least lately until the cache is well under `limit`, so that it is not
-/// trimmed again on every start. Leftovers of an interrupted write go first.
-fn trim_disk_cache(dir: &Path, limit: u64) -> Result<()> {
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
+/// The cache is flat. Never descend into a subdirectory or follow a redirected cache folder.
+fn visit_cache(
+    dir: &Path,
+    mut visit: impl FnMut(PathBuf, fs::Metadata) -> Result<()>,
+) -> Result<()> {
+    let root = match fs::symlink_metadata(dir) {
+        Ok(root) => root,
         // Nothing was cached yet.
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error.into()),
     };
+    ensure!(root.is_dir(), "invalid image cache directory");
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        ensure!(
+            root.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0,
+            "redirected image cache directory"
+        );
+    }
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let metadata = match entry.metadata() {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        if metadata.is_file() {
+            visit(entry.path(), metadata)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn cache_size() -> Result<u64> {
+    config::image_cache_dir()
+        .as_deref()
+        .map_or(Ok(0), disk_size)
+}
+
+fn disk_size(dir: &Path) -> Result<u64> {
+    let mut bytes = 0;
+    visit_cache(dir, |_, metadata| {
+        bytes += metadata.len();
+        Ok(())
+    })?;
+    Ok(bytes)
+}
+
+pub fn clear_cache() -> Result<()> {
+    if let Some(dir) = config::image_cache_dir() {
+        clear_files(&dir)?;
+    }
+    Ok(())
+}
+
+fn clear_files(dir: &Path) -> Result<()> {
+    let mut failed = None;
+    visit_cache(dir, |path, _| {
+        if let Err(error) = fs::remove_file(path)
+            && error.kind() != ErrorKind::NotFound
+        {
+            failed = Some(error);
+        }
+        Ok(())
+    })?;
+    if let Some(error) = failed {
+        return Err(error.into());
+    }
+    Ok(())
+}
+
+/// Removes the images used least lately until the cache is well under `limit`, so that it is not
+/// trimmed again on every start. Leftovers of an interrupted write go first.
+fn trim_disk_cache(dir: &Path, limit: u64) -> Result<()> {
     let mut files = Vec::new();
     let mut total = 0;
-    for entry in entries {
-        let entry = entry?;
-        let metadata = entry.metadata()?;
-        if !metadata.is_file() {
-            continue;
-        }
-        let path = entry.path();
+    visit_cache(dir, |path, metadata| {
         if path.extension().is_some_and(|extension| extension == "tmp") {
             // An image being written right now is only missed until the next start.
             let _ = fs::remove_file(path);
-            continue;
+            return Ok(());
         }
         total += metadata.len();
         files.push((metadata.modified()?, metadata.len(), path));
-    }
+        Ok(())
+    })?;
     if total <= limit {
         return Ok(());
     }
@@ -512,5 +574,30 @@ mod tests {
     fn a_missing_disk_cache_is_not_an_error() {
         let dir = std::env::temp_dir().join("uroboros-no-such-cache");
         assert!(trim_disk_cache(&dir, 1).is_ok());
+        assert_eq!(disk_size(&dir).unwrap(), 0);
+        clear_files(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_files_inside_the_image_cache_are_counted_and_cleared() {
+        let root = std::env::temp_dir().join(format!("uroboros-clear-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let dir = root.join("images");
+        let protected = ["icons", "profile", "backups", "images/nested"];
+        for folder in protected {
+            fs::create_dir_all(root.join(folder)).unwrap();
+            fs::write(root.join(folder).join("keep"), b"keep").unwrap();
+        }
+        fs::write(dir.join("cover"), [0; 17]).unwrap();
+        fs::write(dir.join("partial.tmp"), [0; 5]).unwrap();
+        fs::write(dir.join("empty"), []).unwrap();
+        assert_eq!(disk_size(&dir).unwrap(), 22);
+        clear_files(&dir).unwrap();
+        assert_eq!(disk_size(&dir).unwrap(), 0);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        for folder in protected {
+            assert_eq!(fs::read(root.join(folder).join("keep")).unwrap(), b"keep");
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 }

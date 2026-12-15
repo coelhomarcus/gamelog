@@ -27,7 +27,7 @@ use crate::{
     api::{Api, ApiError, runtime},
     autostart, backup,
     config::{self, Scheme},
-    downloads, format,
+    downloads, format, images,
     logos::Logo,
     state::{AppState, Phase, SettingsTab, notify_error, set_hidden, submit},
     theme::{self, TypeScale as _, color},
@@ -37,7 +37,8 @@ use crate::{
         profile_settings::ProfileSettings, tiles::PAGE_PADDING,
     },
     widgets::{
-        Soft as _, block_title, dialog_title, page_header, panel, platform_logo, section_title, tag,
+        Soft as _, block_title, dialog_title, page_header, panel, placeholder, platform_logo,
+        section_title, tag,
     },
 };
 
@@ -46,6 +47,8 @@ pub struct SettingsView {
     providers: Vec<(&'static str, Entity<InputState>)>,
     steam_country: String,
     saving_providers: bool,
+    clearing_cache: bool,
+    cache_revision: usize,
     backing_up: bool,
     restoring: bool,
     /// Read from the registry when the screen is built, since Windows settings can change it too.
@@ -321,6 +324,8 @@ impl SettingsView {
             providers,
             steam_country: String::new(),
             saving_providers: false,
+            clearing_cache: false,
+            cache_revision: 0,
             backing_up: false,
             restoring: false,
             autostart: autostart::is_enabled(),
@@ -734,6 +739,91 @@ impl SettingsView {
         ))
     }
 
+    fn image_cache(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        // Measure on each visit and again after clearing, even when a file was in use.
+        let size = window.use_keyed_state(("cache-size", self.cache_revision), cx, |_, cx| {
+            let request = runtime().spawn_blocking(images::cache_size);
+            cx.spawn(async move |this, cx| {
+                let label = match request.await {
+                    Ok(Ok(bytes)) => format!("{} em disco", format::bytes(bytes)),
+                    _ => "Tamanho indisponível".into(),
+                };
+                this.update(cx, |size, cx| {
+                    *size = Some(label);
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+            None::<String>
+        });
+        let size = match size.read(cx) {
+            Some(label) => div()
+                .text_step(theme::CAPTION)
+                .text_color(color(theme::MUTED))
+                .child(label.clone())
+                .into_any_element(),
+            None => h_flex()
+                .h(theme::CAPTION.line)
+                .child(placeholder().w(px(115.)).h(px(11.)))
+                .into_any_element(),
+        };
+        section("Cache de imagens").child(
+            h_flex()
+                .justify_between()
+                .gap_6()
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(size)
+                        .child("As imagens serão baixadas de novo quando aparecerem na tela."),
+                )
+                .child(
+                    Button::new("clear-image-cache")
+                        .soft()
+                        .label("Limpar cache de imagens")
+                        .disabled(self.clearing_cache)
+                        .loading(self.clearing_cache)
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.clear_image_cache(window, cx)),
+                        ),
+                ),
+        )
+    }
+
+    fn clear_image_cache(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.clearing_cache {
+            return;
+        }
+        self.clearing_cache = true;
+        cx.notify();
+        let request = runtime().spawn_blocking(images::clear_cache);
+        cx.spawn_in(window, async move |this, cx| {
+            let result = request
+                .await
+                .map_err(anyhow::Error::from)
+                .and_then(|result| result);
+            this.update_in(cx, |this, window, cx| {
+                this.clearing_cache = false;
+                this.cache_revision += 1;
+                images::release_all(cx);
+                images::forget_failures(cx);
+                cx.notify();
+                match result {
+                    Ok(()) => toast::success("Cache de imagens limpo", window, cx),
+                    Err(error) => notify_error(
+                        format!("Não foi possível limpar todo o cache de imagens: {error:#}"),
+                        window,
+                        cx,
+                    ),
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn backup(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let state = AppState::get(cx);
         let matching = state.matching;
@@ -887,7 +977,7 @@ impl SettingsView {
 }
 
 impl Render for SettingsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = AppState::get(cx);
         let tab = state.settings_tab;
         let (title, subtitle) = match tab {
@@ -908,6 +998,7 @@ impl Render for SettingsView {
                 self.application(cx).into_any_element(),
                 updates(cx).into_any_element(),
                 self.covers(cx).into_any_element(),
+                self.image_cache(window, cx).into_any_element(),
             ],
             SettingsTab::Downloads => vec![download_settings(cx).into_any_element()],
             SettingsTab::Emulators => vec![self.emulators.clone().into_any_element()],
