@@ -231,15 +231,26 @@ pub struct Downloads {
     saves: u64,
 }
 
+/// Older queues can mix store files with entries that the app no longer supports.
+/// Read each independently so one obsolete entry cannot hide the rest of the queue.
+fn read_queue(text: &str) -> Vec<Download> {
+    serde_json::from_str::<Vec<serde_json::Value>>(text)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|entry| serde_json::from_value(entry).ok())
+        .map(interrupted)
+        .collect()
+}
+
 impl Downloads {
     /// A missing or damaged file is an empty queue. What was interrupted goes on by itself.
     pub fn load() -> Self {
-        let items: Vec<Download> = config::data_dir()
+        let items = config::data_dir()
             .and_then(|dir| fs::read_to_string(dir.join(FILE)).ok())
-            .and_then(|text| serde_json::from_str(&text).ok())
+            .map(|text| read_queue(&text))
             .unwrap_or_default();
         Self {
-            items: items.into_iter().map(interrupted).collect(),
+            items,
             ..Self::default()
         }
     }
@@ -1095,6 +1106,18 @@ mod tests {
             folder: r"D:\Games\1".into(),
             size: 10,
         })
+    }
+
+    #[test]
+    fn restores_store_files_in_order_from_a_mixed_queue() {
+        let mut first = item(1);
+        first.stage = Stage::Downloading;
+        let mut obsolete = serde_json::json!(item(2));
+        obsolete["file"] = serde_json::json!({ "link": 42 });
+        let mut last = item(3);
+        last.stage = Stage::Paused;
+        let saved = serde_json::json!([first, obsolete, last]);
+        assert_eq!(read_queue(&saved.to_string()), [item(1), last]);
     }
 
     #[test]
