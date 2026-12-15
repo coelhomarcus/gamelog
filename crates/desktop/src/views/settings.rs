@@ -334,7 +334,7 @@ impl SettingsView {
                 }
             }),
             hide_search,
-            emulators: cx.new(|_| Emulators::default()),
+            emulators: cx.new(|cx| Emulators::new(window, cx)),
             profile: cx.new(|cx| ProfileSettings::new(window, cx)),
         }
     }

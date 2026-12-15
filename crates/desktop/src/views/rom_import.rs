@@ -4,7 +4,7 @@
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
@@ -239,7 +239,7 @@ impl RomImport {
         let of = system.clone();
         let read = runtime().spawn_blocking(move || {
             let files = emulators::files_of(&emulator.program, &of);
-            roms::scan(&folder, &of, &files)
+            roms::scan(&folder, &of, &files, true)
         });
         cx.spawn_in(window, async move |this, cx| {
             let read = read.await.map_err(std::io::Error::other).flatten();
@@ -331,7 +331,7 @@ impl RomImport {
                 .ok();
                 let Ok((kept, failed)) = result else { return };
                 if let Some((path, system, left)) = watched {
-                    watch_folder(path, system, left, cx);
+                    watch_folder(path, system, left, true, cx);
                 }
                 let count = format::count(kept.len(), "jogo", "jogos");
                 let saved = keep(kept, cx);
@@ -631,7 +631,13 @@ async fn send(api: Api, chosen: Vec<(Step, PathBuf)>) -> ApiResult<(Vec<Kept>, O
 }
 
 /// Keeps `path` among the folders read again, with the files the user `left` out of it.
-pub fn watch_folder(path: PathBuf, system: String, left: BTreeSet<String>, cx: &mut App) {
+pub fn watch_folder(
+    path: PathBuf,
+    system: String,
+    left: BTreeSet<String>,
+    subfolders: bool,
+    cx: &mut App,
+) {
     let saved = AppState::global(cx).update(cx, |state, _| {
         let folders = &mut state.config.rom_folders;
         let key = roms::key(&path);
@@ -639,17 +645,38 @@ pub fn watch_folder(path: PathBuf, system: String, left: BTreeSet<String>, cx: &
             Some(folder) => {
                 folder.system = system;
                 folder.ignored.extend(left);
+                folder.subfolders = subfolders;
             }
             None => folders.push(RomFolder {
                 path,
                 system,
                 ignored: left,
+                subfolders,
+                scanned_at: None,
             }),
         }
         state.config.save()
     });
     if let Err(error) = saved {
         eprintln!("cannot save the folders of roms: {error:#}");
+    }
+}
+
+/// Notes that the folder at `path` was just read.
+fn scanned(path: &Path, cx: &mut App) {
+    let key = roms::key(path);
+    let saved = AppState::global(cx).update(cx, |state, cx| {
+        let folder =
+            (state.config.rom_folders.iter_mut()).find(|folder| roms::key(&folder.path) == key);
+        let Some(folder) = folder else {
+            return Ok(());
+        };
+        folder.scanned_at = Some(chrono::Utc::now());
+        cx.notify();
+        state.config.save()
+    });
+    if let Err(error) = saved {
+        eprintln!("cannot save when the folder was read: {error:#}");
     }
 }
 
@@ -684,15 +711,20 @@ pub fn look_again(asked: bool, cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut added = Vec::new();
         for (folder, emulator) in folders {
-            let (path, system) = (folder.path.clone(), folder.system.clone());
+            let (path, system, deep) = (
+                folder.path.clone(),
+                folder.system.clone(),
+                folder.subfolders,
+            );
             let read = runtime().spawn_blocking(move || {
                 let files = emulators::files_of(&emulator.program, &system);
-                roms::scan(&path, &system, &files)
+                roms::scan(&path, &system, &files, deep)
             });
             // A folder on a disk that is not there now is read again next time.
             let Ok(Ok(roms)) = read.await else {
                 continue;
             };
+            cx.update(|cx| scanned(&folder.path, cx));
             let chosen = cx.update(|cx| {
                 let state = AppState::get(cx);
                 let found = Found::of(folder.system.clone(), roms, state);
@@ -951,6 +983,7 @@ mod tests {
             path: r"D:\PS2".into(),
             system: "PS2".into(),
             ignored: [roms::key(Path::new(r"d:\ps2\ico.ISO"))].into(),
+            ..RomFolder::default()
         };
         let found = Found::of("PS2".into(), roms, &state);
         let titles: Vec<&str> = found

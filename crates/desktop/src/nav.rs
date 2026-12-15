@@ -24,8 +24,6 @@ pub enum Route {
     Wishlist,
     /// The wished games not out yet.
     Upcoming,
-    /// Results of the search bar.
-    Search,
     // Diary: what the user plays, wants to play and finished.
     /// What happened, day by day.
     Activity,
@@ -153,9 +151,7 @@ impl Route {
     pub fn tab(self) -> Option<Tab> {
         Some(match self {
             Self::Home | Self::Owned(_) | Self::Downloads => Tab::Library,
-            Self::Shop(_) | Self::ForYou | Self::Wishlist | Self::Upcoming | Self::Search => {
-                Tab::Store
-            }
+            Self::Shop(_) | Self::ForYou | Self::Wishlist | Self::Upcoming => Tab::Store,
             Self::Activity
             | Self::Catalogue
             | Self::Shelf(_)

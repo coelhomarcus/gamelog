@@ -190,7 +190,6 @@ fn open_metadata_search(game: Game, window: &mut Window, cx: &mut App) {
             },
             cx,
         )
-        .with_input()
     });
     crate::widgets::open_dialog(window, cx, move |dialog, window, _| {
         let height = dialog_body_height(px(540.), false, window);

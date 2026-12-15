@@ -47,8 +47,8 @@ impl Scheme {
 #[serde(default)]
 pub struct Emulator {
     pub program: PathBuf,
-    /// What it is given, as in [`crate::launcher::arguments`].
-    pub arguments: String,
+    /// The folder of the BIOS the user chose. `None`: the one its own settings name.
+    pub bios: Option<PathBuf>,
 }
 
 /// A folder of ROMs the user imported, read again from time to time.
@@ -60,6 +60,15 @@ pub struct RomFolder {
     pub system: String,
     /// The files the user left out when importing it (`roms::key`), never added by themselves.
     pub ignored: BTreeSet<String>,
+    /// Its folders are read too, as when each game has its own.
+    #[serde(default = "yes")]
+    pub subfolders: bool,
+    /// When it was last read.
+    pub scanned_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// How this computer opens one game, as the user set it. Paths of this computer, so they stay out
@@ -69,12 +78,7 @@ pub struct RomFolder {
 pub struct Launch {
     /// A program, a shortcut, or the file an emulator reads. `None`: Steam starts it.
     pub path: Option<PathBuf>,
-    /// Opens this game in place of the emulator of its system, such as one that runs it better.
-    pub emulator: Option<Emulator>,
-    /// What the emulator of its system is given for this game alone, in place of what it is given
-    /// for all. One of this game alone has its own.
-    pub emulator_arguments: Option<String>,
-    /// Given to the program, or to the emulator before its own.
+    /// Given to the program. An emulator is given only what opens the game.
     pub arguments: String,
     /// Where it starts. `None`: the folder of the program.
     pub folder: Option<PathBuf>,

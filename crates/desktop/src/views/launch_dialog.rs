@@ -1,6 +1,6 @@
-//! "Inicialização": how this computer starts a game, in tabs: what opens it, the options of its
-//! emulator, its arguments and folder, and the shortcut that starts it from the desktop. All of it
-//! stays on this computer.
+//! "Inicialização": how this computer starts a game, in tabs: what opens it, the arguments and folder
+//! of a program, and the shortcut that starts it from the desktop. A file opens in the emulator of
+//! its system, set in its settings. All of it stays on this computer.
 
 use std::path::{Path, PathBuf};
 
@@ -18,20 +18,14 @@ use gpui_kit::{prelude::*, *};
 use uroboros_shared::{GameInput, Platform};
 
 use crate::{
-    config::{Emulator, IconSource, Launch},
-    emulators::{self, SUPPORTED, Supported},
+    config::{IconSource, Launch},
     format,
     images::{self, ImageSize},
     launcher,
     state::{AppState, notify_error, put_on_desktop},
-    systems,
     theme::{self, TypeScale as _, color},
     toast,
-    views::{
-        artwork_picker::ArtworkPicker,
-        emulators::{choose as choose_emulator_program, emulator_options},
-        game_page::file_name,
-    },
+    views::{artwork_picker::ArtworkPicker, emulators::emulator_line, game_page::file_name},
     widgets::{Soft as _, dialog_title, form_footer, open_form_dialog, platform_icon},
 };
 
@@ -42,7 +36,6 @@ const PREVIEW: Pixels = px(64.);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
     General,
-    Emulator,
     Advanced,
     Shortcut,
 }
@@ -64,11 +57,6 @@ pub struct LaunchDialog {
     mode: Mode,
     page: Page,
     path: Entity<InputState>,
-    /// The program of an emulator for this game alone, and what it is given.
-    emulator: Option<PathBuf>,
-    emulator_arguments: Entity<InputState>,
-    /// What the emulator of the system is given for this game alone, chosen in its options.
-    shared_arguments: Option<String>,
     arguments: Entity<InputState>,
     folder: Entity<InputState>,
     as_admin: bool,
@@ -131,8 +119,6 @@ impl LaunchDialog {
         };
         let path = text(shown(&launch.path), r"C:\Jogos\...", window, cx);
         let arguments = text(launch.arguments.clone(), "Opcional", window, cx);
-        let own = launch.emulator.clone().unwrap_or_default();
-        let emulator_arguments = text(own.arguments, "Argumentos (opcional)", window, cx);
         let folder = text(shown(&launch.folder), "A pasta do programa", window, cx);
         // What is below the fields follows what they hold.
         let redraw =
@@ -145,7 +131,6 @@ impl LaunchDialog {
             cx.subscribe(&path, redraw),
             cx.subscribe(&folder, redraw),
             cx.subscribe(&arguments, redraw),
-            cx.subscribe(&emulator_arguments, redraw),
         ];
         Self {
             game_id,
@@ -159,9 +144,6 @@ impl LaunchDialog {
             },
             page: Page::General,
             path,
-            emulator: launch.emulator.as_ref().map(|own| own.program.clone()),
-            emulator_arguments,
-            shared_arguments: launch.emulator_arguments.clone(),
             arguments,
             folder,
             as_admin: launch.as_admin,
@@ -187,15 +169,7 @@ impl LaunchDialog {
                 true => Self::typed_path(&self.path, cx),
                 false => None,
             },
-            emulator: (self.emulator.clone())
-                .filter(|_| self.mode == Mode::File)
-                .map(|program| Emulator {
-                    program,
-                    arguments: (self.emulator_arguments.read(cx).value().trim()).to_owned(),
-                }),
-            emulator_arguments: (self.shared_arguments.clone())
-                .filter(|_| self.mode == Mode::File && self.emulator.is_none()),
-            arguments: match starts_program {
+            arguments: match self.mode == Mode::Program {
                 true => self.arguments.read(cx).value().trim().to_owned(),
                 false => String::new(),
             },
@@ -420,193 +394,6 @@ impl LaunchDialog {
         )
     }
 
-    /// The supported emulators side by side, the one that opens the game chosen.
-    fn emulators(&self, cx: &mut Context<Self>) -> Div {
-        let chosen = (self.emulator_program(cx).as_deref()).and_then(emulators::supported);
-        let state = AppState::get(cx);
-        let system = self.game.platform.clone().unwrap_or_default();
-        let cards = SUPPORTED.iter().enumerate().map(|(at, emulator)| {
-            let is_chosen = chosen.is_some_and(|chosen| chosen.name == emulator.name);
-            let systems: Vec<&str> = (emulator.systems.iter())
-                .map(|code| systems::find(code).map_or(*code, |system| system.name))
-                .collect();
-            let about = match program_of(emulator, &system, state) {
-                Some(_) => systems.join(", "),
-                None => "Falta escolher o programa".to_owned(),
-            };
-            h_flex()
-                .id(("emulator", at))
-                .flex_1()
-                .min_w(px(200.))
-                .gap_3()
-                .p_3()
-                .rounded(theme::RADIUS_LG)
-                .border_1()
-                .border_color(color(if is_chosen {
-                    theme::PRIMARY
-                } else {
-                    theme::BORDER
-                }))
-                .when(is_chosen, |this| {
-                    this.bg(color(theme::PRIMARY).opacity(0.1))
-                })
-                .cursor_pointer()
-                .hover(|this| this.border_color(color(theme::PRIMARY)))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.use_emulator(emulator, window, cx);
-                }))
-                .child(emulator.logo.tile(px(32.)))
-                .child(
-                    v_flex()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .text_step(theme::CAPTION)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(color(theme::STRONG))
-                                .child(emulator.name),
-                        )
-                        .child(
-                            div()
-                                .truncate()
-                                .text_step(theme::LABEL)
-                                .text_color(color(theme::MUTED))
-                                .child(about),
-                        ),
-                )
-        });
-        let problem = match chosen {
-            Some(_) => None,
-            None if self.emulator_program(cx).is_some() => Some(
-                "Este jogo abre num programa que o Uroboros não suporta. Escolha um emulador acima.",
-            ),
-            None => Some("Escolha o emulador que abre este jogo."),
-        };
-        labelled("Emulador")
-            .child(h_flex().flex_wrap().gap_3().children(cards))
-            .children(problem.map(warning))
-    }
-
-    /// Makes `emulator` open this game: that of its system when it is the one, else the program it
-    /// has on this computer. One not set up yet asks for its program first.
-    fn use_emulator(
-        &mut self,
-        emulator: &'static Supported,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let system = self.game.platform.clone().unwrap_or_default();
-        let state = AppState::get(cx);
-        let is_systems = (state.emulator_for(&system))
-            .is_some_and(|set| emulators::name_of(&set.program) == Some(emulator.name));
-        if is_systems {
-            self.emulator = None;
-        } else if let Some(program) = program_of(emulator, &system, state) {
-            let arguments = emulators::arguments_for(&program, &system)
-                .unwrap_or_else(|| emulator.arguments.to_owned());
-            self.emulator = Some(program);
-            self.emulator_arguments
-                .update(cx, |input, cx| input.set_value(arguments, window, cx));
-        } else {
-            let system = emulator.opens(&system).then_some(system);
-            choose_emulator_program(emulator, system, window, cx);
-        }
-        cx.notify();
-    }
-
-    /// The program that opens the file: this game's own emulator, or that of its system.
-    fn emulator_program(&self, cx: &App) -> Option<PathBuf> {
-        if let Some(own) = &self.emulator {
-            return Some(own.clone());
-        }
-        let system = self.game.platform.as_deref()?;
-        Some(AppState::get(cx).emulator_for(system)?.program.clone())
-    }
-
-    /// The tab of the emulator: its options for this game.
-    fn emulator_page(&self, cx: &mut Context<Self>) -> Div {
-        if self.emulator_program(cx).is_none() {
-            return v_flex().child(note(
-                "Escolha o emulador em Geral para ver as opções dele aqui.",
-            ));
-        }
-        self.options(cx).unwrap_or_else(|| {
-            v_flex().child(note(
-                "O Uroboros não conhece as opções deste programa. Os argumentos dele ficam em \
-                 Avançado.",
-            ))
-        })
-    }
-    /// What the user may choose about how the emulator starts this game, when its options are
-    /// known. With the emulator of the system, choosing makes them this game's own.
-    fn options(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let view = cx.entity().downgrade();
-        let (program, arguments, is_own) = match &self.emulator {
-            Some(own) => (
-                own.clone(),
-                self.emulator_arguments.read(cx).value().to_string(),
-                true,
-            ),
-            None => {
-                let system = self.game.platform.as_deref()?;
-                let shared = AppState::get(cx).emulator_for(system)?;
-                let arguments =
-                    (self.shared_arguments.clone()).unwrap_or_else(|| shared.arguments.clone());
-                (shared.program.clone(), arguments, false)
-            }
-        };
-        let options = emulator_options(
-            "game",
-            &program,
-            &arguments,
-            move |arguments, window, cx| {
-                view.update(cx, |this, cx| {
-                    match is_own {
-                        true => this.emulator_arguments.update(cx, |input, cx| {
-                            input.set_value(arguments, window, cx);
-                        }),
-                        false => this.shared_arguments = Some(arguments),
-                    }
-                    cx.notify();
-                })
-                .ok();
-            },
-        )?;
-        let has_shared = !is_own && self.shared_arguments.is_some();
-        let unknown = unknown_options(&program, &arguments);
-        Some(
-            v_flex()
-                .gap_3()
-                .pt_2()
-                .when(!is_own, |this| {
-                    this.child(
-                        h_flex()
-                            .gap_2()
-                            .child(div().flex_1().child(note(match has_shared {
-                                true => "Só deste jogo. Os outros seguem as do emulador.",
-                                false => {
-                                    "As mesmas de todos os jogos, em Configurações > Emuladores. \
-                                     Mudar aqui vale só para este."
-                                }
-                            })))
-                            .when(has_shared, |this| {
-                                this.child(
-                                    Button::new("shared-options")
-                                        .soft()
-                                        .label("Usar as do emulador")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.shared_arguments = None;
-                                            cx.notify();
-                                        })),
-                                )
-                            }),
-                    )
-                })
-                .child(options)
-                .children(unknown),
-        )
-    }
-
     /// What few games need: what the program is given, where it starts, its rights and the window
     /// of Uroboros while it runs.
     fn advanced(&self, cx: &mut Context<Self>) -> Div {
@@ -662,32 +449,8 @@ impl LaunchDialog {
                         })),
                 ))
             }
-            Mode::File => {
-                let program = self.emulator_program(cx);
-                let typed = self.arguments.read(cx).value().to_string();
-                let unknown =
-                    (program.as_deref()).and_then(|program| unknown_options(program, &typed));
-                let own = (program.as_deref())
-                    .filter(|_| self.emulator.is_some())
-                    .map(|program| {
-                        let arguments = self.emulator_arguments.read(cx).value().to_string();
-                        labelled("Argumentos do emulador")
-                        .child(Input::new(&self.emulator_arguments).cleanable(true))
-                        .child(note(
-                            "Os que as opções escrevem. {rom} marca onde vai o arquivo do jogo.",
-                        ))
-                        .children(unknown_options(program, &arguments))
-                    });
-                page.child(
-                    labelled("Argumentos extras")
-                        .child(Input::new(&self.arguments).cleanable(true))
-                        .child(note(
-                            "Só para este jogo, além das opções do emulador. Quase nunca é preciso.",
-                        ))
-                        .children(unknown),
-                )
-                .children(own)
-            }
+            // An emulator is given only what opens the game.
+            Mode::File => page,
         };
         page.child(switch_row(
             "Minimizar o Uroboros",
@@ -817,17 +580,12 @@ impl LaunchDialog {
 }
 
 impl LaunchDialog {
-    /// The tabs this game has: the emulator's only for a file, the folder's only for a program.
-    fn pages(&self, cx: &App) -> Vec<(Page, SharedString)> {
-        let emulator = (self.mode == Mode::File).then(|| {
-            let name = (self.emulator_program(cx).as_deref()).and_then(emulators::name_of);
-            let label = name.map_or("Opções".to_owned(), |name| format!("Opções do {name}"));
-            (Page::Emulator, SharedString::from(label))
-        });
+    /// The tabs every game has.
+    fn pages(&self) -> Vec<(Page, SharedString)> {
         let advanced = Some((Page::Advanced, "Avançado".into()));
         [Some((Page::General, "Geral".into()))]
             .into_iter()
-            .chain([emulator, advanced, Some((Page::Shortcut, "Atalho".into()))])
+            .chain([advanced, Some((Page::Shortcut, "Atalho".into()))])
             .flatten()
             .collect()
     }
@@ -837,7 +595,8 @@ impl LaunchDialog {
             .gap_5()
             .child(block("Como o jogo abre").child(self.modes(cx)))
             .when(self.mode == Mode::File, |this| {
-                this.child(self.emulators(cx))
+                let system = self.game.platform.clone();
+                this.child(labelled("Emulador").child(emulator_line(system, cx)))
             })
             .children(self.file(cx))
     }
@@ -845,7 +604,7 @@ impl LaunchDialog {
 
 impl Render for LaunchDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let pages = self.pages(cx);
+        let pages = self.pages();
         // A tab that left, as when the game stops opening in an emulator, gives way to the first.
         let selected = (pages.iter())
             .position(|(page, _)| *page == self.page)
@@ -864,7 +623,6 @@ impl Render for LaunchDialog {
             }));
         let content = match page {
             Page::General => self.general(cx),
-            Page::Emulator => self.emulator_page(cx),
             Page::Advanced => self.advanced(cx),
             Page::Shortcut => self.shortcut(cx),
         };
@@ -904,29 +662,6 @@ fn note(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-/// Where `emulator` is on this computer: the program of `system` when it is this emulator, else any
-/// program set up as it.
-fn program_of(emulator: &Supported, system: &str, state: &AppState) -> Option<PathBuf> {
-    let is_it = |program: &Path| emulators::name_of(program) == Some(emulator.name);
-    let of_system = state.emulator_for(system).map(|set| &set.program);
-    (of_system.filter(|program| is_it(program)))
-        .or_else(|| {
-            (state.config.emulators.values())
-                .map(|set| &set.program)
-                .find(|program| is_it(program))
-        })
-        .cloned()
-}
-
-fn warning(text: &'static str) -> Div {
-    h_flex()
-        .gap_1p5()
-        .text_step(theme::LABEL)
-        .text_color(color(theme::GOLD))
-        .child(Icon::new(IconName::TriangleAlert).size_3p5().flex_none())
-        .child(text)
-}
-
 fn switch_row(title: &'static str, about: &'static str, control: Switch) -> Div {
     h_flex()
         .justify_between()
@@ -954,34 +689,4 @@ fn has_extension(path: &Path, extensions: &[&str]) -> bool {
                 .iter()
                 .any(|known| known.eq_ignore_ascii_case(extension))
         })
-}
-
-/// A warning for the options of `arguments` that `program` would stop at, if any.
-fn unknown_options(program: &Path, arguments: &str) -> Option<Div> {
-    let unknown = emulators::unknown_options(program, arguments);
-    if unknown.is_empty() {
-        return None;
-    }
-    let name = emulators::name_of(program).unwrap_or("emulador");
-    let take_out = match unknown.len() {
-        1 => "Tire-a",
-        _ => "Tire-as",
-    };
-    Some(
-        h_flex()
-            .gap_1p5()
-            .items_start()
-            .text_step(theme::LABEL)
-            .text_color(color(theme::GOLD))
-            .child(
-                Icon::new(IconName::TriangleAlert)
-                    .size_3p5()
-                    .flex_none()
-                    .mt_0p5(),
-            )
-            .child(div().flex_1().min_w_0().child(format!(
-                "O {name} não conhece {}: ele mostra um erro e não abre o jogo. {take_out} daqui.",
-                unknown.join(", ")
-            ))),
-    )
 }

@@ -19,6 +19,7 @@ mod logos;
 mod menu;
 mod nav;
 mod owned;
+mod pcsx2;
 mod playing;
 mod profile;
 mod roms;

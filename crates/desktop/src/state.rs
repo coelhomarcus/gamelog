@@ -1352,14 +1352,7 @@ impl AppState {
         if launcher::is_program(path) {
             return Some(Start::Program(path.clone()));
         }
-        let mut emulator = self.emulator_of(game_id)?.clone();
-        let launch = self.config.launches.get(&game_id);
-        if let Some(arguments) = launch
-            .filter(|launch| launch.emulator.is_none())
-            .and_then(|launch| launch.emulator_arguments.clone())
-        {
-            emulator.arguments = arguments;
-        }
+        let emulator = self.emulator_of(game_id)?.clone();
         Some(Start::Emulated {
             emulator,
             file: path.clone(),
@@ -1411,10 +1404,9 @@ impl AppState {
             .map(|(_, emulator)| emulator)
     }
 
-    /// The emulator set for the game, or else for the system it is played on.
+    /// The emulator set for the system the game is played on.
     pub fn emulator_of(&self, game_id: i64) -> Option<&Emulator> {
-        let own = (self.config.launches.get(&game_id)).and_then(|launch| launch.emulator.as_ref());
-        own.or_else(|| self.emulator_for(self.game(game_id)?.data.platform.as_deref()?))
+        self.emulator_for(self.game(game_id)?.data.platform.as_deref()?)
     }
 
     /// Steam would install `app_id`: the account owns it, or the Steam family lends it.
@@ -1637,31 +1629,47 @@ pub fn play(game_id: i64, window: &mut Window, cx: &mut App) {
         }
         Start::Program(path) => (path, None),
         Start::Emulated { emulator, file } => {
-            let arguments = crate::emulators::with_required(&emulator.program, &emulator.arguments);
-            (emulator.program, Some((arguments, file)))
+            let Some(supported) = crate::emulators::supported(&emulator.program) else {
+                let problem = format!(
+                    "O Uroboros não abre jogos em {}. Configure o PCSX2 em Configurações > \
+                     Emuladores.",
+                    launcher::title_of(&emulator.program)
+                );
+                playing::failed(played, cx);
+                return notify_error(problem, window, cx);
+            };
+            let opens = (supported.arguments.to_owned(), file, emulator.bios);
+            (emulator.program, Some(opens))
         }
     };
     let (folder, as_admin) = (launch.folder.clone(), launch.as_admin);
     let started = runtime().spawn_blocking(move || {
         let own = match file {
-            Some((arguments, file)) => {
+            Some((arguments, file, bios)) => {
                 let file = launcher::anywhere(&file);
                 // An emulator would open with nothing in it, and say nothing.
                 if !file.exists() {
                     return Err(launcher::missing(&file));
                 }
-                Some(launcher::arguments(&arguments, &file))
+                // Nor would PCSX2 without a BIOS: it closes at once.
+                let program = launcher::anywhere(&program);
+                if crate::pcsx2::bios_dir(Some(&program), bios.as_deref()).is_none() {
+                    return Err(std::io::Error::other(
+                        "a BIOS do PS2 não foi encontrada. Adicione a pasta da BIOS em \
+                         Configurações > Emuladores",
+                    ));
+                }
+                Some(launcher::arguments(
+                    &arguments,
+                    &crate::pcsx2::boot_file(&file),
+                ))
             }
             None => None,
         };
         launcher::run(&Run {
             program: launcher::anywhere(&program),
-            arguments: match (own, extra) {
-                // Before the emulator's own, which end with the file: PCSX2 reads all that follows `--`
-                // as its name.
-                (Some(own), Some(extra)) => Some(format!("{extra} {own}")),
-                (own, extra) => own.or(extra),
-            },
+            // An emulator is given only what opens the game, as Hydra Launcher gives it.
+            arguments: own.or(extra),
             folder: folder.map(|folder| launcher::anywhere(&folder)),
             as_admin,
         })

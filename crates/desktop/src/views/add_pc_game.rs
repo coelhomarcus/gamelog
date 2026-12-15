@@ -85,7 +85,6 @@ impl AddPcGame {
                     },
                     cx,
                 )
-                .with_input()
                 .asking("Que jogo esse arquivo abre?")
                 // The diary may have had it for years: here it only learns how to open.
                 .when_known("É este, do catálogo", move |id, window, cx| {

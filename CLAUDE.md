@@ -61,6 +61,8 @@ crates/
                          as Steam draws its own: the kit's lines are too small.
     src/nav.rs           The pages, the tab each one belongs to and the history of the arrows.
     src/owned.rs         The library: what this computer starts and what its PC accounts install.
+    src/pcsx2.rs         Where PCSX2 is, its version, its BIOS and its folders of games, read as
+                         Hydra Launcher does.
     src/playing.rs       Where each game stands, from "Jogar" to "Parar de jogar" and its end.
     src/profile.rs       Who uses the app: a name and a picture over the accounts.
     src/roms.rs          The games in a folder of ROMs: tracks, discs and the names consoles keep.
@@ -214,14 +216,11 @@ in **Configurações > Integrações** says what it brings and which of its fiel
 ## Emulators
 
 Only emulators in `emulators::SUPPORTED` open games, one added at a time once it works well: for now
-**PCSX2 2.x** (PlayStation 2). Each one says the program it is known by, its systems, its default
-arguments (`{rom}` is the file), the files it reads and the options the user switches in its
-arguments (`Opt`), what it is always given (`required`: PCSX2 closes with the game only with `-batch`)
-and every option it takes, taken from the emulator's own sources and not guessed: one it does not
-take stops it, so the screens warn of it. **Configurações > Emuladores** has a card for each, with
-its program, its options for all games and its folders of ROMs; the "Inicialização" of a game has
-its own (`Launch::emulator_arguments`). The arguments of a game come before those of the emulator,
-whose file is last.
+**PCSX2** (PlayStation 2). Each opens its games as Hydra Launcher does, with fixed arguments and
+nothing for the user to switch: PCSX2 gets `-batch -fullscreen -- {rom}`, and a game does not start
+without a BIOS (`pcsx2.rs`), which the app never brings or copies. **Configurações > Emuladores**
+has, for each system, a setup in steps (emulator, BIOS, folders of ROMs) and a page with the tabs
+Emulador, Pastas de ROM and Biblioteca.
 
 ## Conventions
 

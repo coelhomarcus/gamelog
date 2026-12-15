@@ -848,7 +848,6 @@ pub fn page_icon(page: Route) -> Icon {
         Route::ForYou => IconName::Sparkles,
         Route::Wishlist => IconName::Heart,
         Route::Upcoming => IconName::CalendarDays,
-        Route::Search => IconName::Search,
         Route::Activity => IconName::NotebookText,
         Route::Catalogue => IconName::LayoutGrid,
         Route::Shelf(_) => IconName::Layers,

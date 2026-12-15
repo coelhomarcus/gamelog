@@ -8,11 +8,9 @@ use std::{
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Icon, Selectable as _, Sizable as _, TitleBar, WindowExt as _,
+    Disableable as _, Selectable as _, Sizable as _, TitleBar, WindowExt as _,
     button::{Button, ButtonVariants as _},
-    h_flex,
-    input::{Input, InputState},
-    v_flex,
+    h_flex, v_flex,
 };
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{Platform, Store};
@@ -31,11 +29,9 @@ use crate::{
         downloads::DownloadsView,
         finished::FinishedView,
         for_you::ForYouView,
-        game_form::text_input,
         game_page,
         library::LibraryView,
         platforms::PlatformView,
-        search::SearchView,
         settings::SettingsView,
         shop::ShopView,
         sidebar::{self, Sidebar},
@@ -48,8 +44,7 @@ use crate::{
 };
 
 const TITLE_BAR_HEIGHT: Pixels = px(40.);
-const SEARCH_WIDTH: Pixels = px(420.);
-/// Narrower, the name of the app gives its place to the search.
+/// Narrower, the name of the app gives its place to the tabs.
 const ROOMY_WINDOW: Pixels = px(1180.);
 /// How long the window is out of sight, in the notification area or minimised, before its images
 /// leave the memory. One that comes back at once keeps them.
@@ -69,9 +64,8 @@ static LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
 const LOGO_SIZE: Pixels = px(24.);
 
 pub struct Shell {
-    /// Takes the focus on a click outside any field, so the search bar lets go of it.
+    /// Takes the focus on a click outside any field, so the field lets go of it.
     focus_handle: FocusHandle,
-    search_input: Entity<InputState>,
     sidebar: Entity<Sidebar>,
     library: Entity<LibraryView>,
     backlog: Entity<BacklogView>,
@@ -81,7 +75,6 @@ pub struct Shell {
     for_you: Entity<ForYouView>,
     wishlist: Entity<WishlistView>,
     upcoming: Entity<UpcomingView>,
-    search: Entity<SearchView>,
     activity: Entity<ActivityView>,
     finished: Entity<FinishedView>,
     stats: Entity<StatsView>,
@@ -90,7 +83,6 @@ pub struct Shell {
     vndb: Entity<PlatformView>,
     jast: Entity<PlatformView>,
     settings: Entity<SettingsView>,
-    last_route: Route,
     /// The user asked to reload the catalogue and the answer has not arrived.
     reloading: bool,
     /// The wait before the images go, while nobody sees the window. Dropping it keeps them.
@@ -102,17 +94,12 @@ pub struct Shell {
 
 impl Shell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search_input = text_input("", "Buscar ou adicionar um jogo", window, cx);
-        let input = search_input.downgrade();
         let shortcuts = cx.observe_keystrokes(move |_, event, window, cx| {
             if window.has_active_dialog(cx) {
                 return;
             }
             let key = &event.keystroke;
             match key.key.as_str() {
-                "k" if key.modifiers.control => {
-                    input.update(cx, |input, cx| input.focus(window, cx)).ok();
-                }
                 "left" if key.modifiers.alt => AppState::back(cx),
                 "right" if key.modifiers.alt => AppState::forward(cx),
                 _ => {}
@@ -137,7 +124,6 @@ impl Shell {
             for_you: cx.new(|_| ForYouView::new()),
             wishlist: cx.new(|_| WishlistView::new()),
             upcoming: cx.new(|_| UpcomingView::new()),
-            search: cx.new(|cx| SearchView::new(search_input.clone(), cx)),
             activity: cx.new(|_| ActivityView::new()),
             finished: cx.new(|_| FinishedView::new()),
             stats: cx.new(|_| StatsView::default()),
@@ -146,21 +132,14 @@ impl Shell {
             vndb: cx.new(|cx| PlatformView::new(Platform::Vndb, window, cx)),
             jast: cx.new(|cx| PlatformView::new(Platform::Jast, window, cx)),
             settings: cx.new(|cx| SettingsView::new(window, cx)),
-            _state_changed: cx.observe_in(
-                &AppState::global(cx),
-                window,
-                |this, state, window, cx| {
-                    this.clear_stale_search(state.read(cx).route, window, cx);
-                    // Every screen reads the state while rendering, so redraw them all.
-                    cx.refresh_windows();
-                },
-            ),
-            last_route: AppState::get(cx).route,
+            _state_changed: cx.observe_in(&AppState::global(cx), window, |_, _, _, cx| {
+                // Every screen reads the state while rendering, so redraw them all.
+                cx.refresh_windows();
+            }),
             reloading: false,
             unseen: None,
             _visibility_changed: visibility_changed,
             _shortcuts: shortcuts,
-            search_input,
         }
     }
 
@@ -172,43 +151,12 @@ impl Shell {
         })
     }
 
-    /// Empties and leaves the search bar once the user moves on. A game opened from the results keeps
-    /// the query, so that going back finds them again.
-    fn clear_stale_search(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::replace(&mut self.last_route, route) == route {
-            return;
-        }
-        if route != Route::Search && self.search_input.focus_handle(cx).is_focused(window) {
-            window.blur(cx);
-        }
-        let in_use = matches!(route, Route::Search | Route::Game(_));
-        if !in_use && !self.search_input.read(cx).value().is_empty() {
-            self.search_input
-                .update(cx, |input, cx| input.set_value("", window, cx));
-            // Its results went with it, so there is nothing to go back to.
-            AppState::global(cx).update(cx, |state, _| {
-                state.history.forget(Route::Search, route);
-            });
-        }
-    }
-
     fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let state = AppState::get(cx);
         let route = state.route;
         let (can_go_back, can_go_forward) =
             (state.history.can_go_back(), state.history.can_go_forward());
         let is_roomy = window.viewport_size().width >= ROOMY_WINDOW;
-        let is_empty = self.search_input.read(cx).value().is_empty();
-        let shortcut = || {
-            div()
-                .px_1p5()
-                .rounded(theme::RADIUS_XS)
-                .border_1()
-                .border_color(color(theme::BORDER))
-                .text_step(theme::LABEL)
-                .text_color(color(theme::MUTED))
-                .child("Ctrl K")
-        };
         // Without `occlude`, Windows takes the clicks as window dragging.
         let brand = h_flex()
             .id("brand")
@@ -282,16 +230,8 @@ impl Shell {
                     .h_full()
                     .children(Tab::ALL.map(|tab| tab_button(tab, route))),
             )
-            .child(
-                h_flex().flex_1().min_w_0().px_4().justify_end().child(
-                    div().occlude().w_full().max_w(SEARCH_WIDTH).child(
-                        Input::new(&self.search_input)
-                            .prefix(Icon::new(IconName::Search).size_4())
-                            .cleanable(true)
-                            .when(is_empty && is_roomy, |this| this.suffix(shortcut())),
-                    ),
-                ),
-            )
+            // Empty: what drags the window.
+            .child(div().flex_1())
             .child(
                 h_flex()
                     .occlude()
@@ -372,7 +312,6 @@ impl Shell {
                 Route::ForYou => self.for_you.clone().into_any_element(),
                 Route::Wishlist => self.wishlist.clone().into_any_element(),
                 Route::Upcoming => self.upcoming.clone().into_any_element(),
-                Route::Search => self.search.clone().into_any_element(),
                 Route::Activity => self.activity.clone().into_any_element(),
                 Route::Finished(_) => self.finished.clone().into_any_element(),
                 Route::Stats => self.stats.clone().into_any_element(),
@@ -443,7 +382,7 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         images::begin_frame(cx);
         // GPUI moves the focus only to an element that tracks it, so without this a click on
-        // empty space leaves the search bar focused.
+        // empty space leaves the field focused.
         v_flex()
             .track_focus(&self.focus_handle)
             .size_full()

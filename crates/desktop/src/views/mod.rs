@@ -25,7 +25,6 @@ pub mod platforms;
 pub mod playthrough_fields;
 pub mod profile_settings;
 pub mod rom_import;
-pub mod search;
 pub mod search_panel;
 pub mod section;
 pub mod settings;

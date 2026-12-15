@@ -62,8 +62,7 @@ impl AddGame {
                             .ok();
                     },
                     cx,
-                )
-                .with_input();
+                );
                 match purpose {
                     Purpose::Finished => panel.asking("Que jogo você zerou?").when_known(
                         "Registrar neste",

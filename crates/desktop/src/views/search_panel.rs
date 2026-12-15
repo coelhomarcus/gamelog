@@ -21,7 +21,7 @@ use crate::{
     nav::Route,
     state::{AppState, flatten},
     theme::{self, TypeScale as _, color},
-    widgets::{Soft as _, choice, choices, cover_image, empty_state, tag},
+    widgets::{choice, choices, cover_image, empty_state, tag},
 };
 
 /// Pause in the typing that starts a search.
@@ -33,19 +33,16 @@ type OnKnown = Rc<dyn Fn(i64, &mut Window, &mut App)>;
 /// A button beside each result.
 struct Pick {
     label: &'static str,
-    icon: Option<IconName>,
     run: OnPick,
 }
 
 pub struct SearchPanel {
     input: Entity<InputState>,
-    /// Draw the input here. The search screen draws it in the title bar instead.
-    show_input: bool,
     /// `None` until the user picks one; see [`Self::provider`].
     provider: Option<Provider>,
     results: Results,
-    picks: Vec<Pick>,
-    /// Takes the place of the picks in a result that is already in the catalogue.
+    pick: Pick,
+    /// Takes the place of the pick in a result that is already in the catalogue.
     known: Option<(&'static str, OnKnown)>,
     /// Asked while nothing is typed.
     question: &'static str,
@@ -75,14 +72,12 @@ impl SearchPanel {
                 _ => {}
             }),
             input,
-            show_input: false,
             provider: None,
             results: Results::Idle,
-            picks: vec![Pick {
+            pick: Pick {
                 label: pick_label,
-                icon: None,
                 run: Rc::new(on_pick),
-            }],
+            },
             known: None,
             question: "Procure um jogo",
             search: None,
@@ -91,28 +86,8 @@ impl SearchPanel {
         panel
     }
 
-    pub fn with_input(mut self) -> Self {
-        self.show_input = true;
-        self
-    }
-
     pub fn asking(mut self, question: &'static str) -> Self {
         self.question = question;
-        self
-    }
-
-    /// Something else to do with a result, less likely than what the panel is for.
-    pub fn or(
-        mut self,
-        label: &'static str,
-        icon: IconName,
-        on_pick: impl Fn(&SearchResult, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.picks.push(Pick {
-            label,
-            icon: Some(icon),
-            run: Rc::new(on_pick),
-        });
         self
     }
 
@@ -238,18 +213,14 @@ impl SearchPanel {
                     .on_click(move |_, window, cx| run(id, window, cx)),
             ];
         }
-        (self.picks.iter().enumerate().rev())
-            .map(|(which, pick)| {
-                let run = pick.run.clone();
-                let result = result.clone();
-                let id = ElementId::NamedInteger(pick.label.into(), index as u64);
-                Button::new(id)
-                    .label(pick.label)
-                    .when(which > 0, |this| this.soft())
-                    .when_some(pick.icon, |this, icon| this.icon(icon))
-                    .on_click(move |_, window, cx| run(&result, window, cx))
-            })
-            .collect()
+        let run = self.pick.run.clone();
+        let result = result.clone();
+        let id = ElementId::NamedInteger(self.pick.label.into(), index as u64);
+        vec![
+            Button::new(id)
+                .label(self.pick.label)
+                .on_click(move |_, window, cx| run(&result, window, cx)),
+        ]
     }
 
     fn row(&self, index: usize, result: SearchResult, cx: &mut App) -> AnyElement {
@@ -320,17 +291,15 @@ impl Render for SearchPanel {
         v_flex()
             .size_full()
             .min_h_0()
-            .when(self.show_input, |this| this.pt_2())
+            .pt_2()
             .gap_3()
             .child(
                 h_flex()
                     .flex_none()
                     .gap_2()
-                    .when(self.show_input, |this| {
-                        this.child(div().flex_1().min_w_0().child(
-                            Input::new(&self.input).prefix(Icon::new(IconName::Search).size_4()),
-                        ))
-                    })
+                    .child(div().flex_1().min_w_0().child(
+                        Input::new(&self.input).prefix(Icon::new(IconName::Search).size_4()),
+                    ))
                     .child(choices(providers.into_iter().map(|provider| {
                         choice(
                             provider.as_str(),

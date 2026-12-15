@@ -33,11 +33,11 @@ pub struct Rom {
     pub discs: Vec<PathBuf>,
 }
 
-/// The games in `dir` for an emulator of `system` that reads `extensions`, by title. Blocks: run it
-/// off the main thread.
-pub fn scan(dir: &Path, system: &str, extensions: &[&str]) -> io::Result<Vec<Rom>> {
+/// The games in `dir` for an emulator of `system` that reads `extensions`, by title, in its
+/// folders too when `deep`. Blocks: run it off the main thread.
+pub fn scan(dir: &Path, system: &str, extensions: &[&str], deep: bool) -> io::Result<Vec<Rom>> {
     let mut files = Vec::new();
-    walk(dir, DEPTH, &mut files)?;
+    walk(dir, if deep { DEPTH } else { 0 }, &mut files)?;
     let mut roms = Vec::new();
     let is_installed = Installed::of(system);
     if let Some(system) = &is_installed {
@@ -467,7 +467,7 @@ mod tests {
 
         /// The title, the file opened and how many discs.
         fn scan(&self, system: &str, extensions: &[&str]) -> Vec<(String, String, usize)> {
-            (scan(&self.0, system, extensions).unwrap().into_iter())
+            (scan(&self.0, system, extensions, true).unwrap().into_iter())
                 .map(|rom| {
                     let path = rom.path.strip_prefix(&self.0).unwrap();
                     let path = path.to_string_lossy().replace('\\', "/");
