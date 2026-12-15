@@ -1484,6 +1484,27 @@ impl AppState {
         self.config.save()
     }
 
+    pub fn is_hidden_from_library(&self, owned: Owned) -> bool {
+        self.config.hidden_from_library.contains(&owned)
+    }
+
+    /// Takes a game out of the library list, or puts it back, in the config file. Nothing else
+    /// changes: it still starts, its sessions are still measured, and its accounts keep it.
+    pub fn set_hidden_from_library(
+        &mut self,
+        owned: Owned,
+        hidden: bool,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        let list = &mut self.config.hidden_from_library;
+        list.retain(|other| *other != owned);
+        if hidden {
+            list.push(owned);
+        }
+        cx.notify();
+        self.config.save()
+    }
+
     /// [`Self::set_launch`] for many games, written once.
     pub fn set_launches(
         &mut self,
@@ -1775,6 +1796,30 @@ pub fn sync_accounts(window: &mut Window, cx: &mut App) {
     for platform in platforms {
         sync_account(platform, window, cx, |_| {});
     }
+}
+
+/// Takes a game out of the library list, or puts it back, and says so with a way to undo.
+pub fn hide_from_library(
+    owned: Owned,
+    name: String,
+    hidden: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let saved = AppState::global(cx).update(cx, |state, cx| {
+        state.set_hidden_from_library(owned, hidden, cx)
+    });
+    if let Err(error) = saved {
+        return toast::error(format!("Não deu para salvar: {error}"), window, cx);
+    }
+    if !hidden {
+        return toast::success(format!("{name} voltou para a biblioteca."), window, cx);
+    }
+    let message = format!("{name} saiu da biblioteca. Ele fica em Filtros > Ocultos.");
+    let undo = move |window: &mut Window, cx: &mut App| {
+        hide_from_library(owned, name.clone(), false, window, cx);
+    };
+    toast::success_with_undo(message, undo, window, cx);
 }
 
 /// Hides an account game from its account, or brings it back.

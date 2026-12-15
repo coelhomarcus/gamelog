@@ -12,7 +12,6 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::Platform;
 
 use super::{THUMB, lit, row};
 use crate::{
@@ -57,6 +56,10 @@ pub struct LibrarySidebar {
     icons: HashMap<IconOf, Loaded<Option<String>>>,
     /// How many of the games are installed, whatever the filter.
     installed: usize,
+    /// The games taken out of the list are listed too, to bring them back.
+    show_hidden: bool,
+    /// How many games were taken out of the list.
+    hidden: usize,
     scroll: UniformListScrollHandle,
     _filter_changed: Subscription,
     _state_changed: Subscription,
@@ -84,6 +87,8 @@ impl LibrarySidebar {
             stale: true,
             icons: HashMap::new(),
             installed: 0,
+            show_hidden: false,
+            hidden: 0,
             scroll: UniformListScrollHandle::new(),
         }
     }
@@ -102,6 +107,10 @@ impl LibrarySidebar {
         let query = self.filter.read(cx).value();
         let is_filtered = !query.trim().is_empty();
         let mut entries = owned::entries(state);
+        self.hidden = entries.iter().filter(|entry| entry.is_hidden).count();
+        // With none left to show, the chip goes, and so must what it turned on.
+        self.show_hidden &= self.hidden > 0;
+        entries.retain(|entry| self.show_hidden || !entry.is_hidden);
         self.installed = entries.iter().filter(|entry| entry.is_installed).count();
         self.found_sources = (Source::ALL.into_iter())
             .map(|source| {
@@ -208,12 +217,13 @@ impl LibrarySidebar {
 
     /// Whether anything beyond the name narrows the list.
     fn has_filters(&self) -> bool {
-        !self.sources.is_empty() || !self.systems.is_empty()
+        !self.sources.is_empty() || !self.systems.is_empty() || self.show_hidden
     }
 
     fn clear_filters(&mut self, cx: &mut Context<Self>) {
         self.sources.clear();
         self.systems.clear();
+        self.show_hidden = false;
         self.back_to_top(cx);
     }
 
@@ -258,6 +268,19 @@ impl LibrarySidebar {
             })
             .when(self.found_systems.len() > 1, |this| {
                 this.child(group("Sistema", systems))
+            })
+            .when(self.hidden > 0, |this| {
+                let is_on = self.show_hidden;
+                let hidden = chip("hidden", is_on)
+                    .child(Icon::new(IconName::EyeOff).size_3p5())
+                    .child("Mostrar ocultos")
+                    .child(chip_count(self.hidden, is_on))
+                    .hint("Os jogos que você tirou da biblioteca")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_hidden = !this.show_hidden;
+                        this.back_to_top(cx);
+                    }));
+                this.child(group("Ocultos", [hidden]))
             })
             .when(has_filters, |this| {
                 this.child(
@@ -386,11 +409,7 @@ fn entry_line(
             cx,
         )
     });
-    let menu = match owned {
-        Owned::Game(id) => TileMenu::game(id),
-        Owned::Steam(id) => TileMenu::account(Platform::Steam, id.to_string()),
-        Owned::Jast(id) => TileMenu::account(Platform::Jast, id.to_string()),
-    };
+    let menu = TileMenu::in_library(owned);
     let (title, is_installed) = (entry.title.clone(), entry.is_installed);
     menu.on(("owned", index).into(), move |is_open| {
         row(("owned", index), active)

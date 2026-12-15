@@ -1,6 +1,7 @@
 //! Where the user is: the pages, the tabs at the top of the window that group them, and the way
 //! back through them.
 
+use serde::{Deserialize, Serialize};
 use uroboros_shared::{Game, GameStatus, Platform, Store};
 
 use crate::format;
@@ -34,8 +35,10 @@ pub enum Route {
     Settings,
 }
 
-/// A game of the library: this computer has it, or an account it can be installed from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// A game of the library: this computer has it, or an account it can be installed from. Kept in the
+/// config for the games hidden from the library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Owned {
     /// One of the catalogue, with its page.
     Game(i64),

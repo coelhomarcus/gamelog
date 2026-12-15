@@ -36,6 +36,8 @@ pub struct Entry {
     /// The system it is played on, as `systems` knows it.
     pub system: Option<&'static str>,
     pub last_played: Option<DateTime<Utc>>,
+    /// The user took it out of the list. It is listed only when asked for.
+    pub is_hidden: bool,
 }
 
 /// How a game of the library comes to this computer.
@@ -62,7 +64,8 @@ pub enum Resolved<'a> {
 /// Every game of the library, in no order.
 /// The game the library opens on: the one played last, else the first by name.
 pub fn first(state: &AppState) -> Option<Owned> {
-    let entries = entries(state);
+    let mut entries = entries(state);
+    entries.retain(|entry| !entry.is_hidden);
     let latest = (entries.iter())
         .filter(|entry| entry.last_played.is_some())
         .max_by_key(|entry| entry.last_played);
@@ -117,6 +120,7 @@ pub fn entries(state: &AppState) -> Vec<Entry> {
             sources,
             system,
             last_played: state.last_played(game.id),
+            is_hidden: state.is_hidden_from_library(Owned::Game(game.id)),
         });
     }
     let mut seen = HashSet::new();
@@ -167,6 +171,7 @@ pub fn entries(state: &AppState) -> Vec<Entry> {
             last_played: installed
                 .and_then(|installed| installed.last_played)
                 .or(game.last_played_at),
+            is_hidden: state.is_hidden_from_library(owned),
         });
     }
     entries

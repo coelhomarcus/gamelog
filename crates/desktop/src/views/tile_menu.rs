@@ -7,8 +7,9 @@ use uroboros_shared::{AddPlatformGame, GameStatus, Platform, PlatformGame};
 use crate::{
     format,
     menu::{Menu, MenuItem, context_menu},
+    nav::Owned,
     playing::{self, Played},
-    state::{AppState, add_to_catalogue, change, set_hidden},
+    state::{AppState, add_to_catalogue, change, hide_from_library, set_hidden},
     views::{manage, sources::Sources},
 };
 
@@ -24,6 +25,8 @@ pub struct TileMenu {
     account: Option<(Platform, String)>,
     /// The same game in other accounts, to hide there too.
     others: Vec<(Platform, String)>,
+    /// What the tile is in the library list, which the menu takes out of it or puts back.
+    library: Option<Owned>,
 }
 
 impl TileMenu {
@@ -56,6 +59,19 @@ impl TileMenu {
             account: copies.next(),
             others: copies.collect(),
             ..Self::default()
+        }
+    }
+
+    /// The menu of a line of the library list, which can also take it out of the list.
+    pub fn in_library(owned: Owned) -> Self {
+        let menu = match owned {
+            Owned::Game(id) => Self::game(id),
+            Owned::Steam(id) => Self::account(Platform::Steam, id.to_string()),
+            Owned::Jast(id) => Self::account(Platform::Jast, id.to_string()),
+        };
+        Self {
+            library: Some(owned),
+            ..menu
         }
     }
 
@@ -92,6 +108,9 @@ impl TileMenu {
         let account = self.account.as_ref().and_then(in_account);
         let others = self.others.iter().filter_map(in_account);
         let hideable: Vec<_> = account.clone().into_iter().chain(others).collect();
+        let name = (game.as_ref().map(|game| game.data.title.clone()))
+            .or_else(|| account.as_ref().map(|account| account.name.clone()))
+            .unwrap_or_default();
 
         let mut menu = Menu::new().min_w(px(220.));
         // What the tile starts: the game, or the Steam app of an account that is not in the catalogue.
@@ -197,9 +216,21 @@ impl TileMenu {
             menu = manage::installed_items(menu, account, cx);
         }
 
-        if !hideable.is_empty() {
+        let in_library = self.library.map(|owned| {
+            let hidden = state.is_hidden_from_library(owned);
+            let (label, icon) = match hidden {
+                true => ("Mostrar na biblioteca", IconName::Eye),
+                false => ("Ocultar da biblioteca", IconName::EyeOff),
+            };
+            MenuItem::new(label).icon(icon).on_click(move |window, cx| {
+                hide_from_library(owned, name.clone(), !hidden, window, cx);
+            })
+        });
+        if in_library.is_some() || !hideable.is_empty() {
             menu = menu.separator();
         }
+        menu = menu.when_some(in_library, Menu::item);
+        // Unlike the library, an account forgets the game: it leaves every list of that account.
         hideable.into_iter().fold(menu, |menu, account| {
             let label = format!("Ocultar da conta {}", format::platform(account.platform));
             menu.item(

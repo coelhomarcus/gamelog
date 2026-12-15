@@ -137,6 +137,9 @@ pub struct Config {
     pub rom_folders: Vec<RomFolder>,
     /// Who uses the app. One for now: see [`crate::profile`].
     pub profiles: Vec<crate::profile::Profile>,
+    /// Games the user took out of the library list. Only the list: they still start, are measured
+    /// and stay in their accounts, unlike a game hidden from an account.
+    pub hidden_from_library: Vec<crate::nav::Owned>,
 }
 
 impl Config {
@@ -349,6 +352,25 @@ fn config_dir() -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::nav::Owned;
+
+    #[test]
+    fn keeps_the_games_hidden_from_the_library_by_what_they_are() {
+        let config = Config {
+            hidden_from_library: vec![Owned::Game(3), Owned::Steam(440), Owned::Jast(79)],
+            ..Config::default()
+        };
+        let text = serde_json::to_value(&config).unwrap();
+        assert_eq!(
+            text["hidden_from_library"],
+            serde_json::json!([{ "game": 3 }, { "steam": 440 }, { "jast": 79 }])
+        );
+        let back: Config = serde_json::from_value(text).unwrap();
+        assert_eq!(back.hidden_from_library, config.hidden_from_library);
+        // A config of an older version has none.
+        let old: Config = serde_json::from_str(r#"{ "quit_on_close": true }"#).unwrap();
+        assert!(old.hidden_from_library.is_empty());
+    }
 
     #[test]
     fn the_folder_comes_over_whole_and_the_config_follows_it() {
