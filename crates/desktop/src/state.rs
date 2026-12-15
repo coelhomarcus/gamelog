@@ -220,10 +220,15 @@ impl AppState {
         let launched = (journal.launched.iter())
             .map(|(game_id, launched)| (Played::Game(*game_id), *launched))
             .collect();
+        // Without the library, the app opens on the diary.
+        let route = match config.tabs_off.contains(&Tab::Library) {
+            true => Route::Catalogue,
+            false => Route::Home,
+        };
         let state = cx.new(|_| Self {
             config,
             phase: Phase::Loading,
-            route: Route::Home,
+            route,
             history: History::default(),
             settings_tab: SettingsTab::General,
             library: Library::default(),
@@ -386,6 +391,9 @@ impl AppState {
 
     fn show(&mut self, route: Route, cx: &mut Context<Self>) {
         let route = match route {
+            // The history, a game started from the taskbar or a link may still lead to a tab the user
+            // turned off.
+            route if route.tab().is_some_and(|tab| !self.is_tab_on(tab)) => Route::Catalogue,
             Route::Home => owned::first(self).map_or(Route::Home, Route::Owned),
             route => route,
         };
@@ -1480,6 +1488,23 @@ impl AppState {
         };
         // What can be played here changed.
         self.revision += 1;
+        cx.notify();
+        self.config.save()
+    }
+
+    pub fn is_tab_on(&self, tab: Tab) -> bool {
+        !self.config.tabs_off.contains(&tab)
+    }
+
+    /// Turns a tab on or off, and leaves it if it was open.
+    pub fn set_tab_on(&mut self, tab: Tab, on: bool, cx: &mut Context<Self>) -> anyhow::Result<()> {
+        self.config.tabs_off.retain(|other| *other != tab);
+        if !on {
+            self.config.tabs_off.push(tab);
+        }
+        if self.route.tab() == Some(tab) {
+            self.show(self.route, cx);
+        }
         cx.notify();
         self.config.save()
     }

@@ -125,7 +125,8 @@ impl Shelf {
 }
 
 /// The parts of the app.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Tab {
     Store,
     Wishes,
@@ -147,6 +148,9 @@ impl Tab {
     /// Those named at the top. The accounts are looked at now and then, so they open from an icon
     /// beside the gear instead.
     pub const NAMED: [Self; 4] = [Self::Store, Self::Wishes, Self::Library, Self::Diary];
+
+    /// The tabs the user may turn off. The diary and the wishes are what the app is for.
+    pub const OPTIONAL: [Self; 2] = [Self::Store, Self::Library];
 
     /// The wishes and the diary are walls of covers, and have the whole window.
     pub fn has_sidebar(self) -> bool {

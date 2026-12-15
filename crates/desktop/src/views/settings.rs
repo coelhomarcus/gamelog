@@ -31,6 +31,7 @@ use crate::{
     config::{self, Scheme},
     downloads, format, images,
     logos::Logo,
+    nav::Tab,
     state::{AppState, Phase, SettingsTab, notify_error, set_hidden, submit},
     theme::{self, TypeScale as _, color},
     toast, update,
@@ -962,7 +963,7 @@ impl Render for SettingsView {
         let (title, subtitle) = match tab {
             SettingsTab::Profile => ("Perfil", "Seu nome, sua foto e as contas conectadas"),
             SettingsTab::General => ("Geral", "Como o aplicativo se comporta"),
-            SettingsTab::Appearance => ("Aparência", "As cores e o que a janela mostra"),
+            SettingsTab::Appearance => ("Aparência", "As cores, e as abas que a janela mostra"),
             SettingsTab::Downloads => {
                 ("Downloads", "Para onde vão os jogos baixados da JAST Store")
             }
@@ -1101,6 +1102,39 @@ fn appearance(themes: &Entity<ThemeSelect>, cx: &App) -> Div {
                     configure(window, cx, |config| config.hide_app_name = hide);
                 }),
         ))
+        .children(Tab::OPTIONAL.map(|tab| tab_switch(tab, cx)))
+}
+
+/// Turns off a tab the user has no use for: it leaves the top of the window, and the diary opens
+/// in its place.
+fn tab_switch(tab: Tab, cx: &App) -> Div {
+    let (id, title, description) = match tab {
+        Tab::Library => (
+            "tab-library",
+            "Biblioteca",
+            "Os jogos deste computador e os downloads. Desligada, o Uroboros abre no Diário. \
+             Os jogos continuam abrindo e as sessões continuam sendo medidas.",
+        ),
+        _ => (
+            "tab-store",
+            "Loja",
+            "As vitrines das lojas. Desligada, a aba some do topo.",
+        ),
+    };
+    setting_row(
+        title,
+        description,
+        Switch::new(id)
+            .checked(AppState::get(cx).is_tab_on(tab))
+            .on_click(move |checked, window, cx| {
+                let on = *checked;
+                let saved =
+                    AppState::global(cx).update(cx, |state, cx| state.set_tab_on(tab, on, cx));
+                if let Err(error) = saved {
+                    notify_error(format!("Não foi possível salvar: {error}"), window, cx);
+                }
+            }),
+    )
 }
 
 fn download_settings(cx: &App) -> Div {

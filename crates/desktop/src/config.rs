@@ -113,6 +113,9 @@ pub struct Config {
     pub theme: Scheme,
     /// Only the logo in the title bar, without the name of the app.
     pub hide_app_name: bool,
+    /// Tabs the user turned off, of those that can be: the store and the library. Their pages are not
+    /// opened, and the diary takes their place.
+    pub tabs_off: Vec<crate::nav::Tab>,
     /// Where the window of the friends was left: its corner, width and height.
     pub friends_window: Option<[f32; 4]>,
     /// Do not look for new versions of the app.

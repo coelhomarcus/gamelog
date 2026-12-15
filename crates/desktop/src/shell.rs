@@ -144,6 +144,9 @@ impl Shell {
     fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let state = AppState::get(cx);
         let route = state.route;
+        let tabs: Vec<Tab> = (Tab::NAMED.into_iter())
+            .filter(|tab| state.is_tab_on(*tab))
+            .collect();
         let (can_go_back, can_go_forward) =
             (state.history.can_go_back(), state.history.can_go_forward());
         let is_roomy = window.viewport_size().width >= ROOMY_WINDOW;
@@ -227,7 +230,7 @@ impl Shell {
                     .occlude()
                     .flex_none()
                     .h_full()
-                    .children(Tab::NAMED.map(|tab| tab_button(tab, route))),
+                    .children(tabs.into_iter().map(|tab| tab_button(tab, route))),
             )
             // Empty: what drags the window.
             .child(div().flex_1())

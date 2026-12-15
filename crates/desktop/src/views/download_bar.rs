@@ -69,20 +69,23 @@ pub fn render(cx: &App) -> impl IntoElement + use<> {
                 .flex_1()
                 .children(add_button(state.route.tab()).filter(|_| is_ready)),
         )
-        .child(
-            div()
-                .id("bar-downloads")
-                .flex_none()
-                .w(STATUS_WIDTH)
-                .h(px(32.))
-                .px_3()
-                .rounded(theme::RADIUS)
-                .cursor_pointer()
-                .when(active, |this| this.bg(color(theme::RAISED)))
-                .hover(|this| this.bg(color(theme::SURFACE)))
-                .on_click(|_, _, cx| AppState::navigate(Route::Downloads, cx))
-                .child(status(&state.downloads)),
-        )
+        // The downloads are of the library, and go with it.
+        .when(state.is_tab_on(Tab::Library), |this| {
+            this.child(
+                div()
+                    .id("bar-downloads")
+                    .flex_none()
+                    .w(STATUS_WIDTH)
+                    .h(px(32.))
+                    .px_3()
+                    .rounded(theme::RADIUS)
+                    .cursor_pointer()
+                    .when(active, |this| this.bg(color(theme::RAISED)))
+                    .hover(|this| this.bg(color(theme::SURFACE)))
+                    .on_click(|_, _, cx| AppState::navigate(Route::Downloads, cx))
+                    .child(status(&state.downloads)),
+            )
+        })
         .child(
             h_flex()
                 .flex_1()
