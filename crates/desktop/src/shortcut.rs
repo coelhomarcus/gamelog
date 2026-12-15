@@ -129,6 +129,22 @@ pub fn file_name(title: &str) -> String {
         .collect();
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
     let name = name.trim_end_matches(['.', ' ']);
+    // Windows device names stay reserved even with a file extension.
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    if matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || ["COM", "LPT"].iter().any(|prefix| {
+        stem.strip_prefix(prefix)
+            .is_some_and(|s| s.chars().count() == 1 && "0123456789¹²³".contains(s))
+    }) {
+        return format!("_{name}");
+    }
     if name.is_empty() {
         "Jogo".to_owned()
     } else {
