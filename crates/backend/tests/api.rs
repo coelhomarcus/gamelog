@@ -3224,6 +3224,121 @@ async fn shows_the_store_page_of_a_game_of_jast_store() {
 }
 
 #[tokio::test]
+async fn reads_the_wishlist_of_jast_store() {
+    let app = TestApp::new().await;
+    mock_jast(&app).await;
+    Mock::given(method("GET"))
+        .and(path("/jast/shop/wishlists"))
+        .and(query_param("page", "1"))
+        .and(has_header("Authorization", "Bearer fresh"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "products": [
+                // As a product page has its pictures.
+                { "code": "srvn9_v", "price": 5970, "product": {
+                    "code": "srvn9", "state": "released",
+                    "releaseDate": "2024-03-08 12:00:00",
+                    "translations": { "en_US": { "name": "Tide Clock™", "slug": "tide-clock" } },
+                    "images": [
+                        { "type": "PRODUCT_MAIN_CAPSULE", "path": "aa/main.jpg",
+                          "matureContent": false },
+                        { "type": "PRODUCT_LIBRARY_CAPSULE", "path": "bb/library.jpg",
+                          "matureContent": true },
+                        { "type": "", "path": "cc/shot.jpg", "matureContent": false },
+                    ],
+                } },
+                // As the catalogue has them, and only announced.
+                { "product": {
+                    "code": "srvn10", "name": "Tide Clock - Bonus DLC", "state": "preview",
+                    "releaseDate": "2030-01-01 12:00:00",
+                    "images": { "PRODUCT_MAIN_CAPSULE_en_US": {
+                        "url": "https://cdn.example/media/image/ost.jpg" } },
+                } },
+                // Taken off the store.
+                { "product": null },
+            ],
+            "total": 3,
+        })))
+        .expect(1)
+        .mount(&app.providers)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/jast/shop/products/srvn9"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "name": "Tide Clock",
+            "shortDescription": "<p>Every hour, the sea.</p>",
+            "images": [],
+        })))
+        .expect(1)
+        .mount(&app.providers)
+        .await;
+
+    let report: SyncReport = app
+        .ok(Method::POST, "/api/platform-games/sync/jast", Value::Null)
+        .await;
+    assert_eq!((report.total, report.wishlist_error), (4, None));
+    let library = app.library().await;
+    let wishes: Vec<&PlatformGame> = (library.platform_games.iter())
+        .filter(|game| game.list == AccountList::Wishlist)
+        .collect();
+    let [wish, addition] = wishes[..] else {
+        panic!("two wishes: {wishes:?}");
+    };
+    assert_eq!(
+        (wish.platform, wish.external_id.as_str(), wish.name.as_str()),
+        (Platform::Jast, "srvn9", "Tide Clock"),
+        "known by its product, never bought"
+    );
+    assert_eq!(
+        (
+            wish.cover_url.as_deref(),
+            wish.image_url.as_deref(),
+            wish.image_explicit
+        ),
+        (
+            Some("https://miyuki.jast.moe/media/image/bb/library.jpg"),
+            Some("https://miyuki.jast.moe/media/image/aa/main.jpg"),
+            true
+        )
+    );
+    assert_eq!(
+        wish.release.unwrap().date.unwrap().to_string(),
+        "2024-03-08"
+    );
+    assert_eq!(
+        (addition.is_addition, addition.cover_url.as_deref()),
+        (true, None)
+    );
+    assert_eq!(
+        addition.image_url.as_deref(),
+        Some("https://cdn.example/media/image/ost.jpg")
+    );
+    let coming = addition.release.unwrap();
+    assert!(coming.date.is_none(), "an announced date is made up");
+
+    let uri = "/api/platform-games/showcase?platform=jast&external_id=srvn9";
+    let showcase: Showcase = app.ok(Method::GET, uri, Value::Null).await;
+    assert_eq!(showcase.summary.as_deref(), Some("Every hour, the sea."));
+}
+
+#[tokio::test]
+async fn keeps_the_games_of_jast_store_when_only_its_wishlist_fails() {
+    let app = TestApp::new().await;
+    mock_jast(&app).await;
+    Mock::given(method("GET"))
+        .and(path("/jast/shop/wishlists"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&app.providers)
+        .await;
+
+    let report: SyncReport = app
+        .ok(Method::POST, "/api/platform-games/sync/jast", Value::Null)
+        .await;
+    assert_eq!(report.total, 2);
+    assert!(report.wishlist_error.is_some());
+    assert_eq!(app.library().await.platform_games.len(), 2);
+}
+
+#[tokio::test]
 async fn shows_the_shelves_of_jast_store_without_what_the_user_has() {
     let app = TestApp::new().await;
     mock_jast(&app).await;

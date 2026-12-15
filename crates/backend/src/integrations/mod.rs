@@ -269,7 +269,7 @@ impl Integrations {
             Platform::Steam => self.steam.account_games().await,
             Platform::Playstation => self.playstation.account_games().await,
             Platform::Vndb => self.vndb.account_games().await.map(AccountGames::from),
-            Platform::Jast => self.jast.account_games().await.map(AccountGames::from),
+            Platform::Jast => self.jast.account_games().await,
         }
     }
 

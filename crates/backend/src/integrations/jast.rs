@@ -15,7 +15,7 @@ use uroboros_shared::{
 };
 
 use super::{
-    fetch_json, fetch_known, read_known,
+    AccountGames, fetch_json, fetch_known, read_known,
     shelves::{Shelves, gather},
 };
 use crate::{
@@ -53,6 +53,8 @@ const SHELVES: [(ShelfKind, &[(&str, &str)]); 7] = [
 ];
 /// Products asked of each list. More than are shown, for the user may have many of them.
 const LISTED: &str = "40";
+/// Wishes asked at once, as many as the site asks.
+const WISHES_PAGE: usize = 100;
 /// The site of the store, for the pages of its products.
 const SITE: &str = "https://jaststore.com/en/games";
 /// Where the pictures of a product page are, by their path. Their cuts in `media/cache` are WebP
@@ -93,8 +95,53 @@ impl Jast {
         self.account.is_some()
     }
 
+    /// Every game bought and every one wished for. The games bought matter more: when only the
+    /// wishlist fails, they still come, and the wishes kept from before stay.
+    pub async fn account_games(&self) -> Result<AccountGames> {
+        let mut games = self.library().await?;
+        let wishlist_error = match self.wishlist().await {
+            Ok(wishes) => {
+                games.extend(wishes);
+                None
+            }
+            Err(error) => Some(error.to_string()),
+        };
+        Ok(AccountGames {
+            wishlist_error,
+            ..AccountGames::from(games)
+        })
+    }
+
+    /// The wishlist, by the code of each product: a wish was never bought, so it has no game id.
+    /// The codes have letters and the ids of games do not, so the two never meet.
+    async fn wishlist(&self) -> Result<Vec<PlatformGame>> {
+        let mut wishes = Vec::new();
+        for page in 1..=MAX_PAGES {
+            let request = || {
+                self.http
+                    .get(format!("{}/shop/wishlists", self.base))
+                    .query(&[
+                        ("localeCode", "en_US"),
+                        ("limit", &WISHES_PAGE.to_string()),
+                        ("page", &page.to_string()),
+                        ("sort", "product_name_asc"),
+                    ])
+            };
+            // An account that never wished for anything has no wishlist at all.
+            let Some(found) = self.read::<Wishes>(request).await? else {
+                break;
+            };
+            let listed = found.products.len();
+            wishes.extend(found.products.into_iter().filter_map(Wished::into_game));
+            if listed < WISHES_PAGE || page as usize * WISHES_PAGE >= found.total {
+                break;
+            }
+        }
+        Ok(wishes)
+    }
+
     /// Every game bought. Merchandise is left out: it has no game to download.
-    pub async fn account_games(&self) -> Result<Vec<PlatformGame>> {
+    async fn library(&self) -> Result<Vec<PlatformGame>> {
         let mut games: BTreeMap<i64, PlatformGame> = BTreeMap::new();
         let mut owned: HashMap<i64, Owned> = HashMap::new();
         for page in 1..=MAX_PAGES {
@@ -279,7 +326,7 @@ impl Jast {
         if let Some(known) = self.owned.lock().await.get(&game_id) {
             return Ok(Some(known.clone()));
         }
-        self.account_games().await?;
+        self.library().await?;
         Ok(self.owned.lock().await.get(&game_id).cloned())
     }
 
@@ -416,6 +463,113 @@ impl Variant {
     fn image(&self) -> Option<(String, bool)> {
         best_image(&self.product_images, &COVERS)
     }
+}
+
+/// A page of the wishlist. Read as the site reads it, which is all that tells its shape.
+#[derive(Deserialize)]
+struct Wishes {
+    #[serde(default)]
+    products: Vec<Wished>,
+    #[serde(default)]
+    total: usize,
+}
+
+/// A variant wished for, with the product it is of.
+#[derive(Deserialize)]
+struct Wished {
+    product: Option<WishedProduct>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WishedProduct {
+    code: Option<String>,
+    name: Option<String>,
+    /// By language, with the name in each, where `name` is missing.
+    #[serde(default)]
+    translations: Value,
+    /// `released`, `pre_order`, or `preview` when it is only announced.
+    state: Option<String>,
+    /// As `2011-05-13 12:00:00`.
+    release_date: Option<String>,
+    /// As a product page has them, or by kind as the catalogue has them.
+    #[serde(default)]
+    images: Value,
+}
+
+impl WishedProduct {
+    fn name(&self) -> Option<String> {
+        let translated = |translation: &Value| translation["name"].as_str().map(str::to_owned);
+        let translations = &self.translations;
+        let first = match translations {
+            Value::Object(by_language) => by_language.values().next(),
+            Value::Array(all) => (all.iter())
+                .find(|translation| translation["locale"] == "en_US")
+                .or(all.first()),
+            _ => None,
+        };
+        (self.name.clone())
+            .or_else(|| translated(&translations["en_US"]))
+            .or_else(|| translated(first?))
+            .filter(|name| !name.trim().is_empty())
+    }
+
+    fn release(&self) -> Option<Release> {
+        let date = (self.release_date.as_deref())
+            .and_then(|date| NaiveDate::parse_from_str(date.get(..10)?, "%Y-%m-%d").ok());
+        match (self.state.as_deref(), date) {
+            // What is only announced has no date yet, whatever it says.
+            (Some("preview"), _) | (Some("pre_order"), None) => Some(Release::coming()),
+            (_, date) => date.map(Release::on),
+        }
+    }
+}
+
+impl Wished {
+    fn into_game(self) -> Option<PlatformGame> {
+        let product = self.product?;
+        let name = product.name()?;
+        let mut game = PlatformGame::new(Platform::Jast, product.code.clone()?, clean_title(&name));
+        game.list = AccountList::Wishlist;
+        game.system = Some("PC".into());
+        game.alternative_titles = base_title(&name).into_iter().collect();
+        game.is_addition = !game.alternative_titles.is_empty();
+        game.release = product.release();
+        let cover = picture(&product.images, &COVERS[..2]);
+        let wide = picture(&product.images, &WIDE);
+        game.image_explicit = cover
+            .as_ref()
+            .or(wide.as_ref())
+            .is_some_and(|(_, flag)| *flag);
+        game.cover_url = cover.map(|(url, _)| url);
+        game.image_url = wide.map(|(url, _)| url);
+        Some(game)
+    }
+}
+
+/// The best picture of a product of the first of `kinds` it has, and whether it was flagged. A
+/// product page lists them with a path; the catalogue keeps them by kind and language.
+fn picture(images: &Value, kinds: &[&str]) -> Option<(String, bool)> {
+    let Value::Array(images) = images else {
+        // Only of these kinds: a wide picture would be a poor box art.
+        let wanted: serde_json::Map<String, Value> = (images.as_object()?.iter())
+            .filter(|(key, _)| kinds.iter().any(|kind| key.starts_with(kind)))
+            .map(|(key, image)| (key.clone(), image.clone()))
+            .collect();
+        return best_image(&Value::Object(wanted), kinds);
+    };
+    let rank = |image: &&Value| {
+        let kind = image["type"].as_str()?;
+        kinds.iter().position(|wanted| kind.starts_with(wanted))
+    };
+    let image = (images.iter())
+        .filter(|image| rank(image).is_some())
+        .min_by_key(rank)?;
+    let url = match image["path"].as_str() {
+        Some(path) => format!("{IMAGES}{path}"),
+        None => whole_image(image)?.to_owned(),
+    };
+    Some((url, image["matureContent"].as_bool().unwrap_or(false)))
 }
 
 /// The best picture of a product, and whether it was flagged: of the first of `kinds` it has, in
