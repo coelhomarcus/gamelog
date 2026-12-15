@@ -115,7 +115,7 @@ impl Page {
             window,
             cx,
         );
-        let glow = banner::glow(&self.art, window, cx);
+        let glow = banner::glow(&self.art, BAR, window, cx);
         let bar = match placing {
             Some(place) => banner::controls(self.subject.clone(), place).into_any_element(),
             None => h_flex()

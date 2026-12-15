@@ -43,16 +43,15 @@ const GLOW: Pixels = px(280.);
 /// only colour, and is centred.
 const BANNER_SHIFT: f32 = 0.35;
 const BLUR_SHIFT: f32 = 0.5;
-/// The part of the banner, from the bottom, where the art turns into its blurred colours, and in
-/// how many steps: fine enough that no step shows.
-const FADE: f32 = 0.45;
-const FADE_STEPS: usize = 14;
 /// The part of the banner, from the bottom, whose colours the glow stretches under it.
 const STRIP: f32 = 0.2;
-/// How dark the bottom of the banner is, and so the top of the glow: the two meet there. A name
-/// written over the art needs more than a logo, which is drawn to stand out by itself.
-const SEAM: f32 = 0.7;
-const SEAM_NAMED: f32 = 0.9;
+/// How dark the band under the banner is, where "Jogar" and its facts are: as Steam has it, a dark
+/// glass over the colours of the art.
+const GLASS: f32 = 0.6;
+/// How dark the colours are where the glow under that band starts. It ends in the page.
+const UNDER_GLASS: f32 = 0.72;
+/// How dark the bottom of the art is under a name written over it, which a logo does not need.
+const UNDER_NAME: f32 = 0.6;
 
 /// What the banner of a game is drawn from.
 pub(super) struct Art {
@@ -155,26 +154,23 @@ pub(super) fn render(
     window: &Window,
     cx: &mut App,
 ) -> Div {
-    let black = color(theme::BACKGROUND);
     let width = game_page_width(window, cx);
     let height = height(window, cx);
     let backdrop = art.backdrop(cx);
     let is_loading = matches!(backdrop, Backdrop::Loading);
-    // The blurred banner comes after the banner, and its colours ease in only once it is there.
-    let (image, blurred) = match backdrop {
-        Backdrop::Banner(image, url) => {
+    let image = match backdrop {
+        Backdrop::Banner(image, _) => {
             let lies = lay(aspect_ratio(&image), width, height, BANNER_SHIFT);
-            let blurred = images::load(&url, ImageSize::Blur, cx);
-            (Some((image, lies)), blurred.map(|blurred| (blurred, lies)))
+            Some((image, lies))
         }
         Backdrop::Blur(image) => {
             let lies = lay(aspect_ratio(&image), width, height, BLUR_SHIFT);
-            (Some((image, lies)), None)
+            Some((image, lies))
         }
-        Backdrop::Loading | Backdrop::None => (None, None),
+        Backdrop::Loading | Backdrop::None => None,
     };
     let logo = art.logo(cx);
-    let is_named = matches!(logo, Logo::None);
+    let is_named = matches!(logo, Logo::None) && image.is_some();
     let place = placing.or(art.place).unwrap_or_default();
     let top = if has_button { UNDER_BUTTON } else { MARGIN };
     let name = match logo {
@@ -223,16 +219,14 @@ pub(super) fn render(
             )
         })
         .children(image.map(|(image, lies)| laid(img(image), lies)))
-        .children(
-            blurred
-                .into_iter()
-                .flat_map(|(blurred, lies)| fade(blurred, lies, height)),
-        )
-        .child(div().absolute().inset_0().bg(linear_gradient(
-            180.,
-            linear_color_stop(black.opacity(0.), if is_named { 0.3 } else { 0.4 }),
-            linear_color_stop(black.opacity(seam(is_named)), 1.),
-        )))
+        .when(is_named, |this| {
+            let black = color(theme::BACKGROUND);
+            this.child(div().absolute().inset_0().bg(linear_gradient(
+                180.,
+                linear_color_stop(black.opacity(0.), 0.4),
+                linear_color_stop(black.opacity(UNDER_NAME), 1.),
+            )))
+        })
         .child(
             div()
                 .absolute()
@@ -258,33 +252,6 @@ fn laid(image: Img, (whole, top): (Pixels, Pixels)) -> Img {
         .w_full()
         .h(whole)
         .object_fit(ObjectFit::Cover)
-}
-
-fn seam(is_named: bool) -> f32 {
-    if is_named { SEAM_NAMED } else { SEAM }
-}
-
-/// The blurred art over the bottom of the banner, in bands each less see-through than the one above
-/// it: GPUI has no gradient of opacity. At the bottom only the colours are left, as under it.
-fn fade(
-    blurred: Arc<RenderImage>,
-    (whole, top): (Pixels, Pixels),
-    height: Pixels,
-) -> impl Iterator<Item = Div> {
-    let band = (height * FADE / FADE_STEPS as f32).ceil();
-    let start = height - band * FADE_STEPS as f32;
-    (0..FADE_STEPS).map(move |step| {
-        let at = start + band * step as f32;
-        div()
-            .absolute()
-            .top(at)
-            .left_0()
-            .w_full()
-            .h(band)
-            .overflow_hidden()
-            .opacity((step + 1) as f32 / FADE_STEPS as f32)
-            .child(laid(img(blurred.clone()), (whole, top - at)))
-    })
 }
 
 /// As large as fits in its part of the banner, then as much larger or smaller as the user said, and
@@ -423,15 +390,15 @@ pub(super) fn controls(subject: Subject, place: LogoPlace) -> impl IntoElement {
         )
 }
 
-/// The colours of the banner going on behind what is under it, as light that falls on the page. The
-/// last strip of the art is stretched down, so they go on from where the banner ends, and as dark.
-pub(super) fn glow(art: &Art, window: &Window, cx: &mut App) -> Option<Div> {
+/// The colours of the banner going on under it, as Steam has them: behind the band of "Jogar" (`bar`
+/// tall) under a dark glass, then fading into the page. The last strip of the art is stretched down,
+/// so they go on from where the banner ends.
+pub(super) fn glow(art: &Art, bar: Pixels, window: &Window, cx: &mut App) -> Option<Div> {
     let (image, shift) = match art.backdrop(cx) {
         Backdrop::Banner(_, url) => (images::load(&url, ImageSize::Blur, cx)?, BANNER_SHIFT),
         Backdrop::Blur(image) => (image, BLUR_SHIFT),
         Backdrop::Loading | Backdrop::None => return None,
     };
-    let is_named = matches!(art.logo(cx), Logo::None);
     let height = height(window, cx);
     let (whole, top) = lay(
         aspect_ratio(&image),
@@ -440,7 +407,7 @@ pub(super) fn glow(art: &Art, window: &Window, cx: &mut App) -> Option<Div> {
         shift,
     );
     let strip = height * STRIP;
-    let stretch = GLOW / strip;
+    let stretch = (bar + GLOW) / strip;
     let black = color(theme::BACKGROUND);
     Some(
         div()
@@ -448,7 +415,7 @@ pub(super) fn glow(art: &Art, window: &Window, cx: &mut App) -> Option<Div> {
             .top(height)
             .left_0()
             .right_0()
-            .h(GLOW)
+            .h(bar + GLOW)
             .overflow_hidden()
             .child(
                 img(image)
@@ -459,11 +426,28 @@ pub(super) fn glow(art: &Art, window: &Window, cx: &mut App) -> Option<Div> {
                     .h(whole * stretch)
                     .object_fit(ObjectFit::Fill),
             )
-            .child(div().absolute().inset_0().bg(linear_gradient(
-                180.,
-                linear_color_stop(black.opacity(seam(is_named)), 0.),
-                linear_color_stop(black, 1.),
-            ))),
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(bar)
+                    .bg(black.opacity(GLASS)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(bar)
+                    .left_0()
+                    .right_0()
+                    .h(GLOW)
+                    .bg(linear_gradient(
+                        180.,
+                        linear_color_stop(black.opacity(UNDER_GLASS), 0.),
+                        linear_color_stop(black, 1.),
+                    )),
+            ),
     )
 }
 
