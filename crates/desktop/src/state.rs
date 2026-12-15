@@ -18,8 +18,8 @@ use uroboros_backend::{Backend, config::ProviderSettings};
 use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, AddPlatformGame, ArtworkKind,
     ArtworkSource, FinishedEntry, FriendOwner, Game, GameStatus, HidePlatformGame,
-    IntegrationStatus, Library, Platform, PlatformGame, PlaySession, Recommendation, Showcase,
-    Store, StorePrice, StoreShelf, TranslationRequest, TrendingGame,
+    IntegrationStatus, Library, Platform, PlatformGame, PlaySession, Showcase, Store, StorePrice,
+    StoreShelf, TranslationRequest, TrendingGame,
 };
 
 use crate::{
@@ -163,8 +163,6 @@ pub struct AppState {
     pub presentations: HashMap<Subject, Presentation>,
     /// Descriptions put into Portuguese, by their original text.
     pub translations: HashMap<String, Translated>,
-    /// Games to play next. Read once per run: they change only with new ratings.
-    pub recommendations: Option<Loaded<Vec<Recommendation>>>,
     /// The Steam friends who own each app looked at since the app started. Only in memory.
     pub owners: HashMap<i64, Loaded<Vec<FriendOwner>>>,
     /// What the Steam friends played lately, without what the user has. Only in memory.
@@ -229,7 +227,6 @@ impl AppState {
             achievements: HashMap::new(),
             presentations: HashMap::new(),
             translations: HashMap::new(),
-            recommendations: None,
             owners: HashMap::new(),
             trending: None,
             shelves: HashMap::new(),
@@ -278,7 +275,6 @@ impl AppState {
             achievements: HashMap::new(),
             presentations: HashMap::new(),
             translations: HashMap::new(),
-            recommendations: None,
             owners: HashMap::new(),
             trending: None,
             shelves: HashMap::new(),
@@ -460,28 +456,6 @@ impl AppState {
                     Err(error) => Loaded::Failed(error.to_string().into()),
                 };
                 this.shelves.insert(store, (Instant::now(), shelves));
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// Reads the games to play next, once per run unless it failed.
-    fn load_recommendations(&mut self, cx: &mut Context<Self>) {
-        if let Some(Loaded::Pending | Loaded::Ready(_)) = self.recommendations {
-            return;
-        }
-        let Some(api) = self.api.clone() else { return };
-        self.recommendations = Some(Loaded::Pending);
-        let request = api.spawn(Api::recommendations);
-        cx.spawn(async move |this, cx| {
-            let result = flatten(request.await);
-            this.update(cx, |this, cx| {
-                this.recommendations = Some(match result {
-                    Ok(found) => Loaded::Ready(found),
-                    Err(error) => Loaded::Failed(error.to_string().into()),
-                });
                 cx.notify();
             })
             .ok();
@@ -766,7 +740,6 @@ impl AppState {
         self.friends = Friends::Pending;
         self.profiles.clear();
         self.trending = None;
-        self.recommendations = None;
         // The currency of Steam is one of the settings.
         self.shelves.clear();
         self.reload(cx);
@@ -828,7 +801,6 @@ impl AppState {
                         this.load_prices(cx);
                         this.load_profiles(cx);
                         this.load_friends(cx).detach();
-                        this.load_recommendations(cx);
                         this.load_trending(cx);
                         // The user may have since bought what a store shows.
                         let opened: Vec<Store> = this.shelves.keys().copied().collect();

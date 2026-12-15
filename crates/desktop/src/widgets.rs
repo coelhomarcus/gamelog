@@ -826,6 +826,16 @@ pub fn system_tag(system: impl Into<SharedString>) -> Div {
     }
 }
 
+/// A `tag` for an account, with its logo. `named` is false where only the logo fits.
+pub fn platform_tag(platform: Platform, named: bool) -> Div {
+    bare_tag().child(
+        h_flex()
+            .gap_1()
+            .child(platform_icon(platform).size_3())
+            .when(named, |this| this.child(format::platform(platform))),
+    )
+}
+
 /// The logo of a platform, in the colour of the text. VNDB has none.
 pub fn platform_icon(platform: Platform) -> Icon {
     let logo: &[u8] = match platform {
@@ -845,7 +855,6 @@ pub fn page_icon(page: Route) -> Icon {
         Route::Home => IconName::House,
         Route::Owned(_) | Route::Game(_) => IconName::Gamepad2,
         Route::Downloads => IconName::Download,
-        Route::ForYou => IconName::Sparkles,
         Route::Wishlist => IconName::Heart,
         Route::Upcoming => IconName::CalendarDays,
         Route::Activity => IconName::NotebookText,

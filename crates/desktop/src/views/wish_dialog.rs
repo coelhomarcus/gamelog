@@ -45,8 +45,8 @@ use crate::{
 const MAX_WIDTH: Pixels = px(1140.);
 const SIDE_WIDTH: Pixels = px(310.);
 const GAP: Pixels = px(22.);
-/// What the price and the buttons under the screenshots take, with their gaps.
-const BELOW: Pixels = px(150.);
+/// What the line of the price and the buttons under the screenshots takes, with its gaps.
+const BELOW: Pixels = px(96.);
 /// Of a line of the facts and of the description, so what waits for them is as tall.
 const FACT_LINE: Pixels = px(20.);
 const SUMMARY_LINE: Pixels = px(18.);
@@ -328,7 +328,8 @@ impl WishDialog {
             })
     }
 
-    /// The price and the ways into the catalogue.
+    /// The price with the page of the game beside it, and the ways into the catalogue. One line:
+    /// a line of its own for the page of the store was mostly empty.
     fn offer(&self, cx: &App) -> impl IntoElement + use<> {
         let state = AppState::get(cx);
         let title = format::fold(self.shown.name());
@@ -378,6 +379,13 @@ impl WishDialog {
                 },
             ),
         };
+        let price = match price {
+            Some(price) => price_tag(price).into_any_element(),
+            None => div()
+                .text_color(color(theme::MUTED))
+                .child(unpriced)
+                .into_any_element(),
+        };
         h_flex()
             .flex_wrap()
             .justify_between()
@@ -385,17 +393,18 @@ impl WishDialog {
             .p_4()
             .rounded(theme::RADIUS_LG)
             .bg(color(theme::RAISED))
-            .child(match price {
-                Some(price) => price_tag(price).into_any_element(),
-                None => div()
-                    .text_color(color(theme::MUTED))
-                    .child(unpriced)
-                    .into_any_element(),
-            })
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_4()
+                    .child(price)
+                    .child(h_flex().gap_2().children(self.links())),
+            )
             .child(h_flex().flex_wrap().gap_2().children(actions))
     }
 
-    fn footer(&self) -> impl IntoElement + use<> {
+    /// The store page and the option to hide a game from its account.
+    fn links(&self) -> Vec<Button> {
         let (page, hide) = match &self.shown {
             Shown::Account(game) => (
                 match game.platform {
@@ -425,25 +434,24 @@ impl WishDialog {
                 None,
             ),
         };
-        h_flex()
-            .gap_2()
-            .children(page.map(|(label, url)| {
-                Button::new("page")
-                    .soft()
-                    .icon(IconName::ExternalLink)
-                    .label(label)
-                    .on_click(move |_, _, cx| cx.open_url(&url))
-            }))
-            .children(hide.map(|hide| {
-                Button::new("hide")
-                    .soft()
-                    .icon(IconName::EyeOff)
-                    .label("Ocultar")
-                    .on_click(move |_, window, cx| {
-                        window.close_dialog(cx);
-                        set_hidden(&hide, true, window, cx);
-                    })
-            }))
+        let page = page.map(|(label, url)| {
+            Button::new("page")
+                .soft()
+                .icon(IconName::ExternalLink)
+                .label(label)
+                .on_click(move |_, _, cx| cx.open_url(&url))
+        });
+        let hide = hide.map(|hide| {
+            Button::new("hide")
+                .soft()
+                .icon(IconName::EyeOff)
+                .label("Ocultar")
+                .on_click(move |_, window, cx| {
+                    window.close_dialog(cx);
+                    set_hidden(&hide, true, window, cx);
+                })
+        });
+        page.into_iter().chain(hide).collect()
     }
 }
 
@@ -648,7 +656,6 @@ impl Render for WishDialog {
                     .child(self.side(height, window, cx)),
             )
             .child(self.offer(cx))
-            .child(self.footer())
     }
 }
 

@@ -17,9 +17,6 @@ pub enum Route {
     // Store.
     /// The page of a store: what it sells, and only that store.
     Shop(Store),
-    /// What the stores and the ratings have for this user: deals and releases among the wishes, and
-    /// games like those rated well.
-    ForYou,
     /// What is wished for, in the accounts and in the catalogue.
     Wishlist,
     /// The wished games not out yet.
@@ -151,7 +148,7 @@ impl Route {
     pub fn tab(self) -> Option<Tab> {
         Some(match self {
             Self::Home | Self::Owned(_) | Self::Downloads => Tab::Library,
-            Self::Shop(_) | Self::ForYou | Self::Wishlist | Self::Upcoming => Tab::Store,
+            Self::Shop(_) | Self::Wishlist | Self::Upcoming => Tab::Store,
             Self::Activity
             | Self::Catalogue
             | Self::Shelf(_)
@@ -287,7 +284,10 @@ mod tests {
         history.forget(Route::Game(1), Route::Catalogue);
         assert!(!history.can_go_forward());
         assert_eq!(history.back(Route::Catalogue), None);
-        assert_eq!(history.target(Tab::Diary, Route::ForYou), Route::Catalogue);
+        assert_eq!(
+            history.target(Tab::Diary, Route::Wishlist),
+            Route::Catalogue
+        );
     }
 
     #[test]

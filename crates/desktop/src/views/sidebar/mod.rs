@@ -161,7 +161,6 @@ impl Sidebar {
                 item(Route::Shop(store), format::platform(platform), route)
             }))
             .child(heading("Suas listas", None))
-            .child(item(Route::ForYou, "Para você", route))
             .child(item(Route::Wishlist, "Desejados", route).child(count(wished)))
             .child(item(Route::Upcoming, "Lançamentos", route).child(count(coming)))
             .when(!deals.is_empty(), |this| {

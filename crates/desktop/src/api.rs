@@ -17,9 +17,9 @@ use uroboros_shared::{
     AccountArtwork, AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork,
     ArtworkGame, ArtworkKind, ArtworkSource, DownloadLink, ErrorBody, FinishedEntry, FinishedInput,
     FriendOwner, Game, GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
-    MatchReport, Platform, PlatformGame, PlaySession, PlaySessionInput, Provider, Recommendation,
-    SearchResult, Showcase, Store, StoreFile, StoreFileId, StorePrice, StoreShelf, SyncReport,
-    Translation, TranslationRequest, TrendingGame,
+    MatchReport, Platform, PlatformGame, PlaySession, PlaySessionInput, Provider, SearchResult,
+    Showcase, Store, StoreFile, StoreFileId, StorePrice, StoreShelf, SyncReport, Translation,
+    TranslationRequest, TrendingGame,
 };
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -272,11 +272,6 @@ impl Api {
                 self.decode(request).await
             }
         }
-    }
-
-    /// Games to play next, from what IGDB says of the best rated ones.
-    pub async fn recommendations(self) -> ApiResult<Vec<Recommendation>> {
-        self.get("recommendations").await
     }
 
     /// The Steam friends who own an app, and how long each played it.

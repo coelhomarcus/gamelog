@@ -9,8 +9,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{
-    FinishedEntry, Game, GameStatus, PlatformGame, Recommendation, Release, SearchResult,
-    StoreItem, TrendingGame,
+    FinishedEntry, Game, GameStatus, Platform, PlatformGame, Release, StoreItem, TrendingGame,
 };
 
 use crate::{
@@ -22,11 +21,9 @@ use crate::{
     shell::page_width,
     state::AppState,
     theme::{self, TypeScale as _, color},
-    views::{
-        add_game::found_game, game_form::GameForm, tile_menu::TileMenu, wish_dialog, wishlist::Wish,
-    },
+    views::{tile_menu::TileMenu, wish_dialog, wishlist::Wish},
     widgets::{
-        Shape, artwork, discount_badge, group_heading, installed_badge, placeholder,
+        Shape, artwork, discount_badge, group_heading, installed_badge, placeholder, platform_tag,
         play_button_small, rating_badge, stars, status_badge, system_tag, tag,
     },
 };
@@ -58,8 +55,6 @@ pub enum Opens {
     Game(i64),
     /// A wished game of an account that is not in the catalogue, so it has no page.
     Wish(Box<PlatformGame>),
-    /// A game of IGDB not in the catalogue: the form to add it, filled in.
-    Found(Box<SearchResult>),
     /// A game of a store that is in none of the accounts.
     Store(Box<StoreItem>),
 }
@@ -75,9 +70,6 @@ impl Opens {
                 }
                 _ => wish_dialog::open((**game).clone(), window, cx),
             },
-            Self::Found(result) => {
-                GameForm::open_new(found_game(result, GameStatus::Wishlist), window, cx);
-            }
             Self::Store(game) => wish_dialog::open_store((**game).clone(), window, cx),
         }
     }
@@ -132,13 +124,13 @@ enum Details {
         /// When it comes out, for one that did not yet.
         release: Option<String>,
     },
-    /// A game the user may like, and why.
-    Recommended { because: Option<String> },
     /// A wished game not out yet.
     Upcoming {
         /// As precise as the store says.
         release: String,
         price: Option<String>,
+        /// The accounts on whose wishlist it is. None when only the diary wishes for it.
+        on: Vec<Platform>,
     },
 }
 
@@ -238,41 +230,18 @@ impl Tile {
         }
     }
 
-    /// A wished game in the calendar of releases.
-    pub fn upcoming(wish: &Wish, release: Release, state: &AppState) -> Self {
+    /// A wished game in the calendar of releases, and the wishlists it is `on`.
+    pub fn upcoming(wish: &Wish, release: Release, on: Vec<Platform>, state: &AppState) -> Self {
         let details = Details::Upcoming {
             release: format::release(release),
             price: wish
                 .price(state)
                 .map(|price| price.current_formatted.clone()),
+            on,
         };
         Self {
             details,
             ..Self::wished(wish, state)
-        }
-    }
-
-    /// A game of IGDB recommended from the games the user rated well.
-    pub fn recommended(recommendation: &Recommendation, state: &AppState) -> Self {
-        let found = &recommendation.game;
-        let because = recommendation
-            .because
-            .first()
-            .and_then(|id| state.game(*id))
-            .map(|game| format!("Como {}", game.data.title));
-        Self {
-            key: SharedString::from(format!("found-{}", found.external_id)).into(),
-            opens: Opens::Found(Box::new(found.clone())),
-            shape: Shape::Portrait,
-            title: found.title.clone(),
-            developer: found.developer.clone(),
-            cover_url: found.cover_url.clone(),
-            cover_explicit: found.cover_explicit,
-            system: None,
-            discount: None,
-            details: Details::Recommended { because },
-            menu: TileMenu::default(),
-            play: None,
         }
     }
 
@@ -927,8 +896,12 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
         | Details::Wished { .. }
         | Details::Upcoming { .. }
         | Details::ForSale { .. }
-        | Details::Recommended { .. }
         | Details::Trending { .. } => tile.discount.map(discount_badge),
+    };
+    // Which wishlist a release is on matters as much as when it comes, and the line below is full.
+    let wished = match &tile.details {
+        Details::Upcoming { on, .. } => Some(wished_on(on, true)),
+        _ => None,
     };
     let details = h_flex()
         .h(CARD_DETAILS)
@@ -953,6 +926,7 @@ fn card(tile: Tile, width: Pixels, cx: &mut App) -> impl IntoElement + use<> {
                     .relative()
                     .child(image)
                     .children(badge.map(|badge| badge.absolute().top_2().left_2()))
+                    .children(wished.map(|wished| wished.absolute().bottom_2().left_2()))
                     .children(
                         installed
                             .then(|| installed_badge("installed").absolute().top_2().right_2()),
@@ -1006,7 +980,7 @@ fn caption(line: Div, details: Details, system: Option<String>) -> Div {
                 (None, since) => since.map(|date| format!("Desde {}", format::date(date))),
             })
             .children(system.map(system_tag)),
-        Details::Upcoming { release, price } => line
+        Details::Upcoming { release, price, .. } => line
             .child(release_badge(release))
             .child(div().flex_1())
             .children(price),
@@ -1023,9 +997,6 @@ fn caption(line: Div, details: Details, system: Option<String>) -> Div {
                     .text_color(color(theme::STRONG))
                     .child(price)
             })),
-        Details::Recommended { because } => {
-            line.children(because.map(|because| div().truncate().child(because)))
-        }
         Details::Trending { players, minutes } => line
             .child(
                 h_flex()
@@ -1047,6 +1018,15 @@ fn is_installed(tile: &Tile, cx: &App) -> bool {
 
 fn replay(time: usize) -> Option<Div> {
     (time > 1).then(|| tag(format!("{time}ª vez")).text_color(color(theme::ACCENT)))
+}
+
+/// The wishlists a game is on, or the diary when it is wished for there alone.
+fn wished_on(on: &[Platform], named: bool) -> Div {
+    let line = h_flex().flex_none().gap_1();
+    if on.is_empty() {
+        return line.child(tag("Diário"));
+    }
+    line.children(on.iter().map(|platform| platform_tag(*platform, named)))
 }
 
 fn release_badge(release: String) -> Div {
@@ -1084,7 +1064,6 @@ fn list_heading(details: &Details) -> impl IntoElement + use<> {
         Details::Wished { .. } => ["Plataforma", "Preço", "Desejado desde", ""],
         Details::Upcoming { .. } => ["Plataforma", "Lançamento", "Preço", ""],
         Details::ForSale { .. } => ["Plataforma", "Preço", "Lançamento", ""],
-        Details::Recommended { .. } => ["Plataforma", "Por quê", "", ""],
         Details::Trending { .. } => ["Plataforma", "Amigos", "Em duas semanas", ""],
     };
     h_flex()
@@ -1166,6 +1145,11 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
                 cell()
                     .gap_2()
                     .children(tile.system.map(system_tag))
+                    // Two names do not fit in the column: then only the logos say it.
+                    .children(match &tile.details {
+                        Details::Upcoming { on, .. } => Some(wished_on(on, on.len() < 2)),
+                        _ => None,
+                    })
                     .children(tile.discount.map(discount_badge))
                     .children(match tile.details {
                         Details::Finished { time, .. } => replay(time),
@@ -1173,7 +1157,6 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
                         | Details::Wished { .. }
                         | Details::Upcoming { .. }
                         | Details::ForSale { .. }
-                        | Details::Recommended { .. }
                         | Details::Trending { .. } => None,
                     }),
             )
@@ -1190,7 +1173,7 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
                 Details::Wished { price, since } => this
                     .child(cell().children(price))
                     .child(cell().children(since.map(format::date))),
-                Details::Upcoming { release, price } => this
+                Details::Upcoming { release, price, .. } => this
                     .child(cell().text_color(color(theme::TEXT)).child(release))
                     .child(cell().children(price)),
                 Details::Trending { players, minutes } => this
@@ -1199,10 +1182,6 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
                 Details::ForSale { price, release, .. } => this
                     .child(cell().children(price))
                     .child(cell().children(release)),
-                Details::Recommended { because } => this
-                    .child(cell().children(
-                        because.map(|because| div().min_w_0().truncate().child(because)),
-                    )),
             })
             .when(is_open, |this| this.bg(color(theme::SURFACE)))
     })

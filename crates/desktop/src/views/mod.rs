@@ -11,7 +11,6 @@ pub mod emulators;
 pub mod finish_picker;
 pub mod finished;
 pub mod finished_form;
-pub mod for_you;
 pub mod friends;
 pub mod gallery;
 pub mod game_form;

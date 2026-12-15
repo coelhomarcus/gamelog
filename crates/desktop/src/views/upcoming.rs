@@ -1,12 +1,12 @@
 //! "Lançamentos": the wished games that are not out yet, in the order they come out.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{Local, NaiveDate};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::v_flex;
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::Release;
+use uroboros_shared::{Platform, Release};
 
 use crate::{
     format,
@@ -34,13 +34,7 @@ pub fn upcoming(state: &AppState, today: NaiveDate) -> Vec<(Wish<'_>, Release)> 
     // The most precise date first, so that the copy kept of a game is the one that says the most.
     found.sort_by_key(|(_, release)| (release.date.is_none(), release.precision));
     let mut seen = HashSet::new();
-    found.retain(|(wish, _)| {
-        let key = match wish.game_id() {
-            Some(id) => id.to_string(),
-            None => format::fold(wish.title()),
-        };
-        seen.insert(key)
-    });
+    found.retain(|(wish, _)| seen.insert(same_game(wish)));
     found.sort_by_key(|(wish, release)| {
         (
             release.last_day().is_none(),
@@ -49,6 +43,34 @@ pub fn upcoming(state: &AppState, today: NaiveDate) -> Vec<(Wish<'_>, Release)> 
             format::fold(wish.title()),
         )
     });
+    found
+}
+
+/// What the copies of one game on several wishlists have in common: the catalogue game they are
+/// linked to, else their name.
+fn same_game(wish: &Wish) -> String {
+    match wish.game_id() {
+        Some(id) => id.to_string(),
+        None => format::fold(wish.title()),
+    }
+}
+
+/// The accounts on whose wishlist each game is, by [`same_game`], in the order of `Platform::ALL`.
+/// `upcoming` keeps one copy of a game, so the others are only known here.
+fn wished_on(state: &AppState) -> HashMap<String, Vec<Platform>> {
+    let mut found: HashMap<String, Vec<Platform>> = HashMap::new();
+    for wish in wishes(state) {
+        if let Wish::Account(game) = wish {
+            found
+                .entry(same_game(&wish))
+                .or_default()
+                .push(game.platform);
+        }
+    }
+    for platforms in found.values_mut() {
+        platforms.sort_by_key(|platform| Platform::ALL.iter().position(|each| each == platform));
+        platforms.dedup();
+    }
     found
 }
 
@@ -73,10 +95,12 @@ impl Render for UpcomingView {
         let state = AppState::get(cx);
         // One period after the other, in the order `upcoming` gives.
         let mut periods: Vec<(String, Vec<Tile>)> = Vec::new();
+        let mut on = wished_on(state);
         for (wish, release) in upcoming(state, today()) {
             let period = format::release_period(release);
+            let wished = on.remove(&same_game(&wish)).unwrap_or_default();
             // Steam has most wishes, and its art is wide.
-            let tile = Tile::upcoming(&wish, release, state).shaped(Shape::Wide);
+            let tile = Tile::upcoming(&wish, release, wished, state).shaped(Shape::Wide);
             match periods.last_mut() {
                 Some((last, tiles)) if *last == period => tiles.push(tile),
                 _ => periods.push((period, vec![tile])),
@@ -110,7 +134,7 @@ impl Render for UpcomingView {
             .child(
                 page_header(
                     "Lançamentos",
-                    "Os desejados que ainda vão sair, com a data que a loja dá",
+                    "Os desejados que ainda vão sair, com a data que a loja dá e a lista de cada um",
                 )
                 .px(PAGE_PADDING),
             )
@@ -127,7 +151,7 @@ mod tests {
         Release,
     };
 
-    use super::{AppState, NaiveDate, upcoming};
+    use super::{AppState, NaiveDate, upcoming, wished_on};
 
     fn day(text: &str) -> NaiveDate {
         text.parse().unwrap()
@@ -198,5 +222,10 @@ mod tests {
             titles,
             ["linked", "Catalogue Only", "day", "quarter", "year", "tba"]
         );
+        // Only one copy of the linked game is listed, but both of its wishlists are known.
+        let on = wished_on(&state);
+        assert_eq!(on["1"], [Platform::Steam, Platform::Playstation]);
+        assert_eq!(on["day"], [Platform::Steam]);
+        assert!(!on.contains_key("2"));
     }
 }
