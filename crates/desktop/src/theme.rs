@@ -124,6 +124,8 @@ pub const SURFACE: Tone = Tone(|p| p.surface);
 pub const RAISED: Tone = Tone(|p| p.raised);
 /// A raised surface under the pointer.
 pub const RAISED_HOVER: Tone = Tone(|p| p.raised_hover);
+/// A raised surface being pressed.
+pub const RAISED_ACTIVE: Tone = Tone(|p| p.raised_active);
 pub const BORDER: Tone = Tone(|p| p.border);
 pub const TEXT: Tone = Tone(|p| p.text);
 /// Titles and numbers that lead a screen.

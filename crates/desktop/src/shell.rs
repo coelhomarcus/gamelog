@@ -7,9 +7,10 @@ use std::{
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Selectable as _, TitleBar, WindowExt as _,
+    Disableable as _, Icon, Selectable as _, Sizable as _, TITLE_BAR_HEIGHT as WINDOW_BUTTON,
+    TitleBar, WindowExt as _,
     button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
+    h_flex, v_flex, window_corner_radii,
 };
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{GameStatus, Platform};
@@ -212,6 +213,7 @@ impl Shell {
             .tooltip("Recarregar o catálogo")
             .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx)));
         TitleBar::new()
+            .window_controls(false)
             .h(TITLE_BAR_HEIGHT)
             .pl_0()
             .bg(color(theme::SIDEBAR))
@@ -240,6 +242,7 @@ impl Shell {
                     .child(accounts)
                     .child(settings),
             )
+            .children(window_buttons(window, cx))
     }
 
     /// Reads the catalogue again because the user asked, and says how it went.
@@ -405,4 +408,51 @@ impl Render for Shell {
                     ),
             )
     }
+}
+
+/// The buttons of the window, on Windows. The kit's close button turns red under the pointer; these
+/// three are the same as the rest of the bar.
+fn window_buttons(window: &Window, cx: &App) -> Option<Div> {
+    if !cfg!(target_os = "windows") {
+        return None;
+    }
+    let corner = window_corner_radii(window, cx).top_right;
+    let maximize = match window.is_maximized() {
+        true => IconName::WindowRestore,
+        false => IconName::WindowMaximize,
+    };
+    Some(
+        h_flex()
+            // Above the area that drags the window, which would take the press otherwise.
+            .occlude()
+            .flex_none()
+            .h_full()
+            .child(window_button(
+                "minimize",
+                IconName::WindowMinimize,
+                WindowControlArea::Min,
+            ))
+            .child(window_button("maximize", maximize, WindowControlArea::Max))
+            .child(
+                window_button("close", IconName::WindowClose, WindowControlArea::Close)
+                    .rounded_tr(corner),
+            ),
+    )
+}
+
+/// Windows itself answers the pointer over the area, which gives snapping its menu on maximize.
+fn window_button(id: &'static str, icon: IconName, area: WindowControlArea) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .w(WINDOW_BUTTON)
+        .h_full()
+        .items_center()
+        .justify_center()
+        .text_color(color(theme::TEXT))
+        .hover(|style| style.bg(color(theme::RAISED_HOVER)))
+        .active(|style| style.bg(color(theme::RAISED_ACTIVE)))
+        .window_control_area(area)
+        .child(Icon::new(icon).small())
 }
