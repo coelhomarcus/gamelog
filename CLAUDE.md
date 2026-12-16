@@ -64,11 +64,13 @@ crates/
     src/profile.rs       Who uses the app: a name and a picture over the accounts.
     src/shell.rs         The window: the title bar (tabs, and the icons to add a game, open the
                          friends, the accounts and the settings), the sidebar and the page.
-    src/state.rs         `AppState` entity: the in-memory copy of the library.
+    src/state/           `AppState` entity: the in-memory copy of the library. `actions.rs` has what
+                         the user changes; each other file, one concern (navigation, the page of
+                         a game, prices, matching, friends).
     src/systems.rs       The systems games are played on, and their icons.
     src/theme.rs         The themes (`Palette`) and typography. Colours come from here, never inline.
     src/update.rs        Updates from the releases on GitHub, installed when the app closes.
-    src/widgets.rs       Covers, stars, chips and other pieces the screens share.
+    src/widgets/         Covers, stars, chips and other pieces the screens share, one file per kind.
     src/views/           One module per screen or dialog. `sidebar/` has the bar of the accounts
                          and of the settings; the diary (`diary.rs`) and the wishes (`wishlist.rs`)
                          have none and share the head of their walls (`page_head.rs`),
@@ -76,7 +78,8 @@ crates/
                          banner and logo),
                          `friends.rs` a window of its own, `manage.rs` the menu of a game (its gear
                          and a right click: what is done now and then goes there, not on the page),
-                         `personalize.rs` its art and `artwork_picker.rs` the images of one kind.
+                         `personalize.rs` its art and `artwork_picker.rs` the images of one kind,
+                         `settings/` the settings, one file per tab.
     assets/              `logo.svg` and `logo_24.svg` (pixel art of 16 and 24 pixels) and the
                          `icon.ico` made from them by `examples/render_icon.rs`; `systems/` the icons
                          we drew for the consoles; `platforms/` the logos of the accounts, one colour
@@ -259,6 +262,14 @@ cargo build --release -p uroboros-desktop    # target/release/uroboros-desktop.e
 ```
 
 Building needs the MSVC toolchain (Visual Studio Build Tools with the Windows SDK).
+
+The app also runs on a Mac, only to work on it. What is Windows only (the registry, restoring a
+minimised window, the hook of the uninstaller) is left out there, and it never updates. Point it at a
+folder of its own, so that it starts with an empty catalogue and reads the keys from `providers.json`:
+
+```sh
+UROBOROS_CONFIG_DIR=/tmp/uroboros-dev cargo run -p uroboros-desktop
+```
 
 ## Releases
 
