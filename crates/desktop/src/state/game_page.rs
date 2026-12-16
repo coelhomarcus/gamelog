@@ -1,0 +1,343 @@
+//! What the page of a game shows that is read when it opens: its art, news, achievements,
+//! description, translation and time to beat.
+
+use std::time::Instant;
+
+use gpui_kit::{App, Context};
+use uroboros_shared::{AccountList, Library, LogoPlace, PageArt, Platform, TranslationRequest};
+
+use super::{
+    Achievements, AppState, Loaded, Lookup, NEWS_LIFETIME, Presentation, Translated, flatten,
+};
+use crate::api::Subject;
+
+impl AppState {
+    /// What the page of a game shows besides the catalogue. Each is read once.
+    pub(super) fn load_game_page(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.look_up_time_to_beat(id, false, cx);
+        self.load_achievements(Subject::Game(id), false, cx);
+        self.load_presentation(Subject::Game(id), cx);
+        let app = self.steam_app_of(id);
+        if let Some(title) = self.game(id).map(|game| game.data.title.clone()) {
+            self.load_page_art(title, app, cx);
+        }
+        if let Some(app_id) = app {
+            self.load_owners(app_id, cx);
+            self.load_news(app_id, cx);
+        }
+    }
+
+    /// Looks for the logo and the banner of a game. Once per run, unless it failed.
+    fn load_page_art(&mut self, title: String, app: Option<i64>, cx: &mut Context<Self>) {
+        let key = (title, app);
+        if let Some(Loaded::Pending | Loaded::Ready(_)) = self.page_art.get(&key) {
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        self.page_art.insert(key.clone(), Loaded::Pending);
+        cx.notify();
+        let title = key.0.clone();
+        let request = api.spawn(move |api| api.page_art(title, app));
+        cx.spawn(async move |this, cx| {
+            let result = flatten(request.await);
+            this.update(cx, |this, cx| {
+                let entry = match result {
+                    Ok(art) => Loaded::Ready(art),
+                    Err(error) => Loaded::Failed(error.to_string().into()),
+                };
+                this.page_art.insert(key, entry);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Reads what the developer of a Steam game announced, unless it was read a moment ago.
+    fn load_news(&mut self, app_id: i64, cx: &mut Context<Self>) {
+        let is_fresh = |(since, news): &(Instant, Loaded<_>)| match news {
+            Loaded::Pending => true,
+            Loaded::Ready(_) => since.elapsed() < NEWS_LIFETIME,
+            Loaded::Failed(_) => false,
+        };
+        if self.news.get(&app_id).is_some_and(is_fresh) {
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        // What was shown stays until the new answer arrives.
+        let shown = match self.news.remove(&app_id) {
+            Some((_, news @ Loaded::Ready(_))) => news,
+            _ => Loaded::Pending,
+        };
+        self.news.insert(app_id, (Instant::now(), shown));
+        cx.notify();
+        let request = api.spawn(move |api| api.steam_news(app_id));
+        cx.spawn(async move |this, cx| {
+            let result = flatten(request.await);
+            this.update(cx, |this, cx| {
+                let news = match result {
+                    Ok(news) => Loaded::Ready(news),
+                    Err(_) if matches!(this.news.get(&app_id), Some((_, Loaded::Ready(_)))) => {
+                        return;
+                    }
+                    Err(error) => Loaded::Failed(error.to_string().into()),
+                };
+                this.news.insert(app_id, (Instant::now(), news));
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The game whose page is open.
+    pub fn page_subject(&self) -> Option<Subject> {
+        self.page_game(self.route).map(Subject::Game)
+    }
+
+    /// The logo on the page open now: the one the user chose, or the one found for the game.
+    pub fn page_logo(&self) -> Option<String> {
+        let Subject::Game(id) = self.page_subject()? else {
+            return None;
+        };
+        let data = &self.game(id)?.data;
+        let (title, app, chosen) = (&data.title, self.steam_app_of(id), &data.logo_url);
+        (chosen.clone()).or_else(|| self.art_found(title, app).logo_url)
+    }
+
+    /// What was found for a game the user chose nothing for, as far as it has been looked for.
+    pub fn art_found(&self, title: &str, app: Option<i64>) -> PageArt {
+        match self.page_art.get(&(title.to_owned(), app)) {
+            Some(Loaded::Ready(art)) => art.clone(),
+            _ => PageArt::default(),
+        }
+    }
+
+    /// Lets the user place the logo on the page open now.
+    pub fn place_logo(place: LogoPlace, cx: &mut App) {
+        Self::global(cx).update(cx, |state, cx| {
+            state.placing_logo = state.page_subject().map(|subject| (subject, place));
+            cx.notify();
+        });
+    }
+
+    pub fn stop_placing_logo(cx: &mut App) {
+        Self::global(cx).update(cx, |state, cx| {
+            state.placing_logo = None;
+            cx.notify();
+        });
+    }
+
+    /// The Steam app of a catalogue game: its own, or that of a Steam game linked to it.
+    pub fn steam_app_of(&self, game_id: i64) -> Option<i64> {
+        self.game(game_id)?.data.steam_app_id.or_else(|| {
+            self.platform_games_of(game_id)
+                .filter(|game| game.platform == Platform::Steam)
+                .find_map(|game| game.external_id.parse().ok())
+        })
+    }
+
+    /// Reads which Steam friends own an app. Once per run unless it failed, and only with Steam
+    /// connected.
+    pub fn load_owners(&mut self, app_id: i64, cx: &mut Context<Self>) {
+        if !self.integrations.steam
+            || matches!(
+                self.owners.get(&app_id),
+                Some(Loaded::Pending | Loaded::Ready(_))
+            )
+        {
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        self.owners.insert(app_id, Loaded::Pending);
+        cx.notify();
+        let request = api.spawn(move |api| api.friends_owning(app_id));
+        cx.spawn(async move |this, cx| {
+            let result = flatten(request.await);
+            this.update(cx, |this, cx| {
+                let entry = match result {
+                    Ok(found) => Loaded::Ready(found),
+                    Err(error) => Loaded::Failed(error.to_string().into()),
+                };
+                this.owners.insert(app_id, entry);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Reads the achievements of a game from its accounts. Once per run unless `again`,
+    /// and only for a game linked to an account that has them.
+    pub fn load_achievements(&mut self, subject: Subject, again: bool, cx: &mut Context<Self>) {
+        // An account no longer connected would only answer that it is not.
+        let is_read = |platform| match platform {
+            Platform::Steam => self.integrations.steam,
+            Platform::Playstation => self.integrations.playstation,
+            Platform::Vndb => false,
+        };
+        let has_source = match &subject {
+            Subject::Game(id) => self
+                .platform_games_of(*id)
+                .any(|game| game.list != AccountList::Wishlist && is_read(game.platform)),
+            Subject::Account(platform, _) => is_read(*platform),
+        };
+        let known = self.achievements.get(&subject);
+        if !has_source
+            || matches!(known, Some(Achievements::Pending))
+            || (!again && known.is_some())
+        {
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        self.achievements
+            .insert(subject.clone(), Achievements::Pending);
+        cx.notify();
+        let asked = subject.clone();
+        let request = api.spawn(move |api| api.achievements(asked));
+        cx.spawn(async move |this, cx| {
+            let result = flatten(request.await);
+            this.update(cx, |this, cx| {
+                let entry = match result {
+                    Ok(report) => Achievements::Ready(report),
+                    Err(error) => Achievements::Failed(error.to_string().into()),
+                };
+                this.achievements.insert(subject, entry);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Reads the screenshots and the description of a game. Once per run, unless it failed.
+    pub fn load_presentation(&mut self, subject: Subject, cx: &mut Context<Self>) {
+        if let Some(Presentation::Pending | Presentation::Ready(_)) =
+            self.presentations.get(&subject)
+        {
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        self.presentations
+            .insert(subject.clone(), Presentation::Pending);
+        cx.notify();
+        let asked = subject.clone();
+        let request = api.spawn(move |api| api.showcase(asked));
+        cx.spawn(async move |this, cx| {
+            let result = flatten(request.await);
+            this.update(cx, |this, cx| {
+                let entry = match result {
+                    Ok(showcase) => Presentation::Ready(showcase),
+                    Err(error) => Presentation::Failed(error.to_string().into()),
+                };
+                this.presentations.insert(subject, entry);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Forgets the presentations of games that now point to another page of a store.
+    pub(super) fn forget_old_presentations(&mut self, before: &Library, cx: &mut Context<Self>) {
+        let pages = |library: &Library, id: i64| {
+            let game = library.games.iter().find(|game| game.id == id)?;
+            let data = &game.data;
+            Some((data.steam_app_id, data.igdb_id, data.vndb_id.clone()))
+        };
+        let library = &self.library;
+        self.presentations.retain(|subject, _| match subject {
+            Subject::Game(id) => pages(before, *id) == pages(library, *id),
+            Subject::Account(..) => true,
+        });
+        // A game of an account the user just added to the diary has its page now.
+        if let Some(id) = self.page_game(self.route) {
+            self.load_game_page(id, cx);
+        }
+    }
+
+    /// Looks for a translation of a text made before, which costs nothing.
+    pub fn look_up_translation(&mut self, text: &str, cx: &mut Context<Self>) {
+        let text = text.trim();
+        if self.integrations.deepl && !self.translations.contains_key(text) {
+            self.request_translation(text.to_owned(), true, cx);
+        }
+    }
+
+    /// Puts a text into Portuguese, through the translator only if it never was.
+    pub fn translate(&mut self, text: &str, cx: &mut Context<Self>) {
+        let text = text.trim().to_owned();
+        if !matches!(
+            self.translations.get(&text),
+            Some(Translated::Ready(_) | Translated::Pending)
+        ) {
+            self.request_translation(text, false, cx);
+        }
+    }
+
+    fn request_translation(&mut self, text: String, cached_only: bool, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else { return };
+        let entry = if cached_only {
+            Translated::Checking
+        } else {
+            Translated::Pending
+        };
+        self.translations.insert(text.clone(), entry);
+        cx.notify();
+        let request = TranslationRequest {
+            text: text.clone(),
+            cached_only,
+        };
+        let request = api.spawn(move |api| api.translate(request));
+        cx.spawn(async move |this, cx| {
+            let result = flatten(request.await);
+            this.update(cx, |this, cx| {
+                let entry = match result {
+                    Ok(Some(found)) => Translated::Ready(found.text),
+                    Ok(None) => Translated::Untranslated,
+                    // Only a look in the cache failed: the user can still ask.
+                    Err(_) if cached_only => Translated::Untranslated,
+                    Err(error) => Translated::Failed(error.to_string().into()),
+                };
+                this.translations.insert(text, entry);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Asks the server for the time to beat of a game. Unless `again`, only once per run and
+    /// only for a game without one, so that opening a page does not cost a lookup every time.
+    pub fn look_up_time_to_beat(&mut self, id: i64, again: bool, cx: &mut Context<Self>) {
+        let asked = self.time_lookups.get(&id);
+        let known = self
+            .game(id)
+            .is_some_and(|game| game.time_to_beat.is_some());
+        if asked == Some(&Lookup::Pending) || (!again && (asked.is_some() || known)) {
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        self.time_lookups.insert(id, Lookup::Pending);
+        cx.notify();
+        let request = api.spawn(move |api| async move { api.find_time_to_beat(id).await });
+        cx.spawn(async move |this, cx| {
+            let result = flatten(request.await);
+            this.update(cx, |this, cx| {
+                let outcome = match result {
+                    Ok(found) => {
+                        if let Some(game) = this.library.games.iter_mut().find(|g| g.id == id) {
+                            game.time_to_beat = found.time_to_beat;
+                        }
+                        Lookup::Done
+                    }
+                    Err(error) => Lookup::Failed(error.to_string().into()),
+                };
+                this.time_lookups.insert(id, outcome);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+}
