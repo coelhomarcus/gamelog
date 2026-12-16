@@ -110,16 +110,17 @@ the accounts and the settings.
   "Todos", the filters and a wall of covers, which all scroll together. A cover has only the rating
   or where the game stands under it; its name shows under the pointer. "Zerados" is one of the tabs,
   with a cover for each time a game was finished, by year. There is no page for the log nor for
-  statistics. The page of a game has a button back to the shelf it was opened on.
+  statistics.
 - **Wishlist** (`Tab::Wishes`): the wishlists of every account and the wishes of the catalogue, on
   one page without a sidebar (`views/wishlist.rs`), laid out as the diary: the tabs "Todos", "Em
   promoção" and "Lançamentos" (`Route::Wishlist`), the filters and a wall of covers. A game is there
   once, with the logos of the wishlists it is on, and when it comes out or what it costs. One of the
-  catalogue opens its page in this tab (`Route::Wished`), with a button back; any other, the dialog
-  of its account (`views/wish_dialog.rs`).
+  catalogue opens its page in this tab (`Route::Wished`); any other, the dialog of its account
+  (`views/wish_dialog.rs`).
 - **Contas**: the games of each account, ready to add.
 
-A game opens in the tab it was clicked in.
+A game opens in the tab it was clicked in. Its page has no button back: the arrows of the title bar
+are the way back.
 
 The page of a game is one and the same in every tab (`game_page/layout.rs`), laid out as that of the
 library of Steam: the banner with the logo over it, the shelf of the game and "Registrar zerado"

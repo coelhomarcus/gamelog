@@ -45,14 +45,6 @@ impl AppState {
         Self::navigate(page, cx);
     }
 
-    /// From a game to the wall of covers of `tab` it was opened on, as the user left it.
-    pub fn back_to_wall(tab: Tab, cx: &mut App) {
-        match Self::get(cx).history.wall(tab) {
-            (_, true) => Self::back(cx),
-            (route, false) => Self::navigate(route, cx),
-        }
-    }
-
     pub fn forward(cx: &mut App) {
         Self::global(cx).update(cx, |state, cx| {
             if let Some(route) = state.history.forward(state.route) {

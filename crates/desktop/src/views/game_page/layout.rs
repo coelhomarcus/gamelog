@@ -16,12 +16,10 @@ use crate::{
     api::Subject,
     grow::grow,
     menu::Menu,
-    nav::Tab,
     shell::game_page_width,
     state::AppState,
     theme::{self, TypeScale as _, color},
     views::{manage, tiles::PAGE_PADDING},
-    widgets::Soft as _,
 };
 
 /// From this width of the page on, the cards get a column of their own.
@@ -106,16 +104,7 @@ impl Page {
             .filter(|(subject, _)| *subject == self.subject)
             .map(|(_, place)| place);
 
-        let way_back = way_back(cx).filter(|_| placing.is_none());
-        let banner = banner::render(
-            &self.subject,
-            &self.art,
-            placing,
-            way_back.is_some(),
-            room,
-            window,
-            cx,
-        );
+        let banner = banner::render(&self.subject, &self.art, placing, room, window, cx);
         let glow = banner::glow(&self.art, BAR, window, cx);
         let bar = match placing {
             Some(place) => banner::controls(self.subject.clone(), place).into_any_element(),
@@ -202,14 +191,7 @@ impl Page {
                         v_flex()
                             .relative()
                             .children(glow)
-                            .child(banner.children(way_back.map(|button| {
-                                div()
-                                    .absolute()
-                                    .top(px(20.))
-                                    .left_0()
-                                    .right_0()
-                                    .child(centered(room).flex().child(button))
-                            })))
+                            .child(banner)
                             .child(centered(room).h(BAR).child(bar))
                             .child(centered(room).py_4().child(columns)),
                     ),
@@ -278,28 +260,4 @@ fn facts(cells: Vec<Div>) -> Div {
 
 fn gear(items: Items) -> impl IntoElement {
     manage::gear(move |menu, cx| items(menu, cx))
-}
-
-/// Over the banner, in line with the text. Not in the accounts: their list is beside the page, so
-/// there is nowhere to go back to.
-fn way_back(cx: &App) -> Option<Div> {
-    let tab = AppState::get(cx).route.tab()?;
-    let label = match tab {
-        Tab::Diary => "Voltar ao Backlog",
-        Tab::Wishes => "Voltar à Wishlist",
-        Tab::Accounts => return None,
-    };
-    Some(
-        // The button lets what is behind it through, and a banner may be white.
-        div()
-            .rounded(theme::RADIUS)
-            .bg(color(theme::BACKGROUND).opacity(0.75))
-            .child(
-                Button::new("back-to-wall")
-                    .soft()
-                    .icon(IconName::ArrowLeft)
-                    .label(label)
-                    .on_click(move |_, _, cx| AppState::back_to_wall(tab, cx)),
-            ),
-    )
 }

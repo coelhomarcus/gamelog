@@ -33,8 +33,6 @@ const LOGO_WIDTH: f32 = 0.36;
 const LOGO_HEIGHT: f32 = 0.56;
 /// Between the logo and the edges of the banner.
 const MARGIN: Pixels = px(24.);
-/// Of the button over the banner, which a logo at the top stays clear of.
-const UNDER_BUTTON: Pixels = px(60.);
 /// How much a click changes the size, in percent.
 const SIZE_STEP: u8 = 10;
 /// How far down the colours of the banner go, under it.
@@ -149,7 +147,6 @@ pub(super) fn render(
     subject: &Subject,
     art: &Art,
     placing: Option<LogoPlace>,
-    has_button: bool,
     room: Room,
     window: &Window,
     cx: &mut App,
@@ -172,10 +169,9 @@ pub(super) fn render(
     let logo = art.logo(cx);
     let is_named = matches!(logo, Logo::None) && image.is_some();
     let place = placing.or(art.place).unwrap_or_default();
-    let top = if has_button { UNDER_BUTTON } else { MARGIN };
     let name = match logo {
         Logo::Ready(image) => {
-            let space = size(room.page - PAGE_PADDING * 2., height - MARGIN - top);
+            let space = size(room.page - PAGE_PADDING * 2., height - MARGIN * 2.);
             let drawn = logo_size(aspect_ratio(&image), place.size, space);
             at(place.position, div().size_full().flex())
                 .child(
@@ -231,7 +227,7 @@ pub(super) fn render(
             div()
                 .absolute()
                 .inset_0()
-                .child(centered(room).h_full().pt(top).pb(MARGIN).child(name)),
+                .child(centered(room).h_full().py(MARGIN).child(name)),
         )
         .children(placing.map(|place| spots(subject, place)))
 }

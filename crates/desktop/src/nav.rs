@@ -209,19 +209,6 @@ impl History {
             .unwrap_or(tab.start())
     }
 
-    /// The wall of covers of `tab` the user last saw, which is the one a game was clicked on, and
-    /// whether it is the very page before this one.
-    pub fn wall(&self, tab: Tab) -> (Route, bool) {
-        let is_wall = |route: &Route| {
-            route.tab() == Some(tab) && !matches!(route, Route::Game(_) | Route::Wished(_))
-        };
-        let last = self.back.iter().rposition(is_wall);
-        match last {
-            Some(at) => (self.back[at], at + 1 == self.back.len()),
-            None => (tab.start(), false),
-        }
-    }
-
     /// Takes out a page that has nothing to show any more. What is left never repeats the page it
     /// is next to.
     pub fn forget(&mut self, gone: Route, current: Route) {
@@ -247,7 +234,7 @@ impl History {
 mod tests {
     use uroboros_shared::Platform;
 
-    use super::{History, Route, Shelf, Tab, Wishes};
+    use super::{History, Route, Tab, Wishes};
 
     #[test]
     fn goes_back_and_forward_until_another_page_is_chosen() {
@@ -274,21 +261,6 @@ mod tests {
         history.leave(other);
         assert_eq!(history.target(Tab::Accounts, Route::Catalogue), other);
         assert_eq!(history.target(Tab::Accounts, other), first);
-    }
-
-    #[test]
-    fn finds_the_wall_a_game_was_opened_from() {
-        let mut history = History::default();
-        let shelf = Route::Shelf(Shelf::Finished);
-        let wishes = Route::Wishlist(Wishes::OnSale);
-        history.leave(wishes);
-        assert_eq!(history.wall(Tab::Diary), (Route::Catalogue, false));
-        assert_eq!(history.wall(Tab::Wishes), (wishes, true));
-        history.leave(shelf);
-        assert_eq!(history.wall(Tab::Diary), (shelf, true));
-        history.leave(Route::Game(1));
-        assert_eq!(history.wall(Tab::Diary), (shelf, false));
-        assert_eq!(history.wall(Tab::Wishes), (wishes, false));
     }
 
     #[test]
