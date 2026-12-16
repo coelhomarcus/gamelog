@@ -7,8 +7,8 @@ use std::{
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Icon, Selectable as _, Sizable as _, TITLE_BAR_HEIGHT as WINDOW_BUTTON,
-    TitleBar, WindowExt as _,
+    Disableable as _, Icon, Sizable as _, TITLE_BAR_HEIGHT as WINDOW_BUTTON, TitleBar,
+    WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex, window_corner_radii,
 };
@@ -32,7 +32,8 @@ use crate::{
         wishlist::WishlistView,
     },
     widgets::{
-        REFRESH_TURN, Shape, bar_button, bar_icons, bar_reload_button, empty_state, icon_only,
+        Glassy as _, REFRESH_TURN, Shape, bar_button, bar_icons, bar_reload_button, empty_state,
+        icon_only,
     },
 };
 
@@ -192,11 +193,11 @@ impl Shell {
                 .on_click(|_, _, cx| AppState::forward(cx)),
             );
         let settings = bar_button("settings", bar_icons::SETTINGS)
-            .selected(route == Route::Settings)
+            .glassy_open(route == Route::Settings)
             .tooltip("Configurações")
             .on_click(|_, _, cx| AppState::navigate(Route::Settings, cx));
         let accounts = bar_button("accounts", bar_icons::ACCOUNTS)
-            .selected(route.tab() == Some(Tab::Accounts))
+            .glassy_open(route.tab() == Some(Tab::Accounts))
             .tooltip("Contas")
             .on_click(|_, _, cx| AppState::open_tab(Tab::Accounts, cx));
         let add = (state.phase == Phase::Ready).then(|| {

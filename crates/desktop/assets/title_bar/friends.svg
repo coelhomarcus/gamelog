@@ -1,9 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 15 15">
-  <mask id="face">
-    <rect width="15" height="15" fill="#fff"/>
-    <rect x="4" y="4" width="2" height="3" rx="1"/>
-    <rect x="9" y="4" width="2" height="3" rx="1"/>
-    <path d="M4.25 9C5 10.6 6.1 11.25 7.5 11.25S10 10.6 10.75 9" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/>
-  </mask>
-  <rect width="15" height="15" rx="4" fill="#fff" mask="url(#face)"/>
+  <rect x="4" y="4" width="2" height="3" rx="1" fill="#fff"/>
+  <rect x="9" y="4" width="2" height="3" rx="1" fill="#fff"/>
+  <path d="M4.25 9C5 10.6 6.1 11.25 7.5 11.25S10 10.6 10.75 9" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/>
 </svg>

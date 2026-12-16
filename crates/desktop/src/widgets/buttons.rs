@@ -9,7 +9,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::*, *};
 
-use crate::theme::{self};
+use crate::{
+    theme::{self},
+    widgets::Glassy as _,
+};
 
 /// An action that is not the main one of where it is, by its text: tinted with the colour of the
 /// theme, so it reads as something to click. A button with an icon only is `secondary()` instead,
@@ -59,8 +62,8 @@ pub fn refresh_button(button: Button, pending: bool, side: f32) -> Button {
     sized_icon_button(button.disabled(true), side).child(icon)
 }
 
-/// The icons of the title bar, drawn for it: a rounded square with the symbol cut out of it, on a
-/// grid of the size they are shown at, [`BAR_ICON`].
+/// The symbols of the title bar, drawn for it on a grid of the size they are shown at,
+/// [`BAR_ICON`]. The button around them is the square of glass they sit in.
 pub mod bar_icons {
     pub const ADD: &[u8] = include_bytes!("../../assets/title_bar/add.svg");
     pub const RELOAD: &[u8] = include_bytes!("../../assets/title_bar/reload.svg");
@@ -96,8 +99,9 @@ pub fn bar_reload_button(pending: bool) -> Button {
 
 fn bar_button_with(id: impl Into<ElementId>, icon: impl IntoElement) -> Button {
     Button::new(id)
-        .ghost()
+        .glassy()
         .size(px(ICON_BUTTON))
+        .rounded(theme::RADIUS_SM)
         .p_0()
         .child(icon)
 }

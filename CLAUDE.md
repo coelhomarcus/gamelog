@@ -223,10 +223,10 @@ in **Configurações > Integrações** says what it brings and which of its fiel
 - No button is left bare: one with text is `.soft()` (`widgets::Soft`), one with an icon only
   `.secondary()`. On the page of a game, whose cards are glass over the colours of its art
   (`widgets::glass_panel`), both are `.glassy()` (`widgets::Glassy`); only the action it leads
-  with stays `.primary()`. Only those of the title bar (the arrows, reloading the catalogue, adding
-  a game, the friends, the accounts and the gear) are ghosts. Buttons have two sizes: the kit's own in
-  pages, cards and dialogs, and `.small()` only where room is short (the title bar, toasts, tiles
-  and the window of friends). No `.xsmall()`.
+  with stays `.primary()`. The icons of the title bar (reloading the catalogue, adding a game, the
+  friends, the accounts and the gear) are `.glassy()` too (`widgets::bar_button`); only its arrows
+  are ghosts. Buttons have two sizes: the kit's own in pages, cards and dialogs, and `.small()` only
+  where room is short (the title bar, toasts, tiles and the window of friends). No `.xsmall()`.
 - A tooltip on anything but a button of the kit is `.hint()` (`hint::Hint`): GPUI's `.tooltip()`
   opens at the pointer, not on the element.
 - What scrolls keeps `theme::SCROLL_GUTTER` free on its right, where its bar shows.

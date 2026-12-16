@@ -1,8 +1,4 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 15 15">
-  <mask id="reload">
-    <rect width="15" height="15" fill="#fff"/>
-    <path d="M10.28 6.02A3.15 3.15 0 1 1 6.85 4.42" fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round"/>
-    <path d="M9.25 4.35L7.15 2.60L7.15 6.10Z" stroke="#000" stroke-width="0.5" stroke-linejoin="round"/>
-  </mask>
-  <rect width="15" height="15" rx="4" fill="#fff" mask="url(#reload)"/>
+  <path d="M10.28 6.02A3.15 3.15 0 1 1 6.85 4.42" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/>
+  <path d="M9.25 4.35L7.15 2.60L7.15 6.10Z" fill="#fff" stroke="#fff" stroke-width="0.5" stroke-linejoin="round"/>
 </svg>
