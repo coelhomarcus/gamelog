@@ -7,7 +7,7 @@ use gpui_kit::component::{
     Icon, Sizable as _, TITLE_BAR_HEIGHT, TitleBar, button::Button, h_flex, v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{Friend, FriendsProblem, Platform, Presence};
+use uroboros_shared::{Friend, FriendOwner, FriendsProblem, Platform, Presence};
 
 use crate::{
     format,
@@ -16,8 +16,7 @@ use crate::{
     state::{AppState, Friends, Loaded, Phase, SettingsTab, in_main_window},
     theme::{self, TypeScale as _, color},
     widgets::{
-        Soft as _, avatar, bar_button, bar_icons, fact_card, placeholder, platform_icon,
-        profile_picture,
+        Soft as _, avatar, bar_button, bar_icons, placeholder, platform_icon, profile_picture,
     },
 };
 
@@ -612,23 +611,40 @@ fn row(platform: Platform, friend: Friend, cx: &mut App) -> impl IntoElement + u
 const SHOWN_OWNERS: usize = 6;
 const OWNER_AVATAR: Pixels = px(24.);
 
-/// The Steam friends who own `app_id`, the ones who played it most first. Nothing while they are
-/// read, when none has it, or when Steam cannot say: friends with private profiles are not there.
-/// Framed as the other boxes of the column of facts.
-pub fn owners(app_id: Option<i64>, cx: &mut App) -> Option<Div> {
+/// The friends who have the game: on Steam those who own `app_id`, the ones who played it most
+/// first, then on PlayStation those who played `title_id`, the ones who got furthest first. Nothing
+/// while they are read, when none has it, or when the platforms cannot say: friends who hide their
+/// games are not there. Framed by `card`, as the other boxes beside it.
+pub fn owners(
+    app_id: Option<i64>,
+    title_id: Option<&str>,
+    card: fn(&'static str, Option<Platform>, Option<AnyElement>) -> Div,
+    cx: &mut App,
+) -> Option<Div> {
     let state = AppState::get(cx);
-    let Some(Loaded::Ready(owners)) = state.owners.get(&app_id?) else {
-        return None;
+    let ready = |entry: Option<&Loaded<Vec<FriendOwner>>>| match entry {
+        Some(Loaded::Ready(found)) => found.clone(),
+        _ => vec![],
     };
-    if owners.is_empty() {
-        return None;
-    }
-    let owners = owners.clone();
+    let steam = ready(app_id.and_then(|id| state.owners.get(&id)));
+    let playstation = ready(title_id.and_then(|id| state.players.get(id)));
+    // The logo of the box says where they are from, when it is one place only.
+    let source = match (steam.is_empty(), playstation.is_empty()) {
+        (true, true) => return None,
+        (false, true) => Some(Platform::Steam),
+        (true, false) => Some(Platform::Playstation),
+        (false, false) => None,
+    };
+    let owners: Vec<FriendOwner> = steam.into_iter().chain(playstation).collect();
     let rest = owners.len().saturating_sub(SHOWN_OWNERS);
     let rows: Vec<_> = owners
         .iter()
         .take(SHOWN_OWNERS)
         .map(|owner| {
+            let how_far = match owner.trophy_progress {
+                Some(progress) => format!("{progress}% dos troféus"),
+                None => format::playtime(owner.playtime_minutes),
+            };
             h_flex()
                 .gap_2()
                 .text_step(theme::CAPTION)
@@ -645,12 +661,19 @@ pub fn owners(app_id: Option<i64>, cx: &mut App) -> Option<Div> {
                         .text_color(color(theme::STRONG))
                         .child(owner.name.clone()),
                 )
+                .when(source.is_none(), |this| {
+                    this.child(
+                        platform_icon(owner.platform)
+                            .size_3p5()
+                            .text_color(color(theme::MUTED)),
+                    )
+                })
                 .child(
                     div()
                         .flex_none()
                         .text_step(theme::LABEL)
                         .text_color(color(theme::MUTED))
-                        .child(format::playtime(owner.playtime_minutes)),
+                        .child(how_far),
                 )
         })
         .collect();
@@ -661,7 +684,7 @@ pub fn owners(app_id: Option<i64>, cx: &mut App) -> Option<Div> {
         .child(owners.len().to_string())
         .into_any_element();
     Some(
-        fact_card("Amigos com o jogo", Some(Platform::Steam), Some(count))
+        card("Amigos com o jogo", source, Some(count))
             .gap_2p5()
             .children(rows)
             .when(rest > 0, |this| {

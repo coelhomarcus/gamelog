@@ -31,7 +31,8 @@ use crate::{
         wishlist::account_price,
     },
     widgets::{
-        Shape, Soft as _, artwork, dialog_title, discount_badge, placeholder, platform_icon, tag,
+        Shape, Soft as _, artwork, dialog_title, discount_badge, fact_card, placeholder,
+        platform_icon, tag,
     },
 };
 
@@ -235,7 +236,7 @@ impl WishDialog {
         );
         let owners = grow(
             SharedString::from(format!("{key}-owners")),
-            div().children(friends::owners(self.steam_app, cx)),
+            div().children(friends::owners(self.steam_app, None, fact_card, cx)),
             window,
             cx,
         );

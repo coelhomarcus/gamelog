@@ -161,6 +161,8 @@ pub struct AppState {
     pub translations: HashMap<String, Translated>,
     /// The Steam friends who own each app looked at since the app started. Only in memory.
     pub owners: HashMap<i64, Loaded<Vec<FriendOwner>>>,
+    /// The PlayStation friends who played a title, by its title id.
+    pub players: HashMap<String, Loaded<Vec<FriendOwner>>>,
     /// Grows whenever the library or the prices change, so that what is worked out from them
     /// can be kept until then.
     pub revision: u64,
@@ -198,6 +200,7 @@ impl AppState {
             presentations: HashMap::new(),
             translations: HashMap::new(),
             owners: HashMap::new(),
+            players: HashMap::new(),
             revision: 0,
             api: None,
         });

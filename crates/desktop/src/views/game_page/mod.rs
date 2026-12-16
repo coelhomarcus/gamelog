@@ -65,6 +65,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
     let achievements = state.achievements.get(&subject).cloned();
     let presentation = state.presentations.get(&subject).cloned();
     let steam_app = state.steam_app_of(id);
+    let playstation_title = state.playstation_title_of(id);
     let reviews = match &presentation {
         Some(Presentation::Ready(showcase)) => showcase.reviews.clone(),
         _ => None,
@@ -118,7 +119,8 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         ),
         (
             "owners",
-            friends::owners(steam_app, cx).map(IntoElement::into_any_element),
+            friends::owners(steam_app, playstation_title.as_deref(), glass_card, cx)
+                .map(IntoElement::into_any_element),
         ),
         ("details", details(rows(&game))),
     ];

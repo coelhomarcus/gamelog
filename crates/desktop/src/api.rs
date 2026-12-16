@@ -268,6 +268,12 @@ impl Api {
         self.get(&format!("steam/apps/{app_id}/friends")).await
     }
 
+    /// The PlayStation friends who played a title, such as `PPSA01234_00`.
+    pub async fn friends_playing(self, title_id: String) -> ApiResult<Vec<FriendOwner>> {
+        self.get(&format!("playstation/titles/{title_id}/friends"))
+            .await
+    }
+
     /// Name and avatar of the connected accounts that have them.
     pub async fn account_profiles(self) -> ApiResult<Vec<AccountProfile>> {
         self.get("accounts/profiles").await

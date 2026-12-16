@@ -25,6 +25,50 @@ impl AppState {
             self.load_owners(app_id, cx);
             self.load_news(app_id, cx);
         }
+        if let Some(title_id) = self.playstation_title_of(id) {
+            self.load_players(title_id, cx);
+        }
+    }
+
+    /// The title id of the game on the PlayStation account, which played games have and wishes
+    /// do not: they have the id of the store.
+    pub fn playstation_title_of(&self, id: i64) -> Option<String> {
+        self.platform_games_of(id)
+            .find(|game| {
+                game.platform == Platform::Playstation && game.list != AccountList::Wishlist
+            })
+            .map(|game| game.external_id.clone())
+    }
+
+    /// Reads which PlayStation friends played a title. Once per run unless it failed, and only
+    /// with PlayStation connected.
+    fn load_players(&mut self, title_id: String, cx: &mut Context<Self>) {
+        if !self.integrations.playstation
+            || matches!(
+                self.players.get(&title_id),
+                Some(Loaded::Pending | Loaded::Ready(_))
+            )
+        {
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        self.players.insert(title_id.clone(), Loaded::Pending);
+        cx.notify();
+        let asked = title_id.clone();
+        let request = api.spawn(move |api| api.friends_playing(asked));
+        cx.spawn(async move |this, cx| {
+            let result = flatten(request.await);
+            this.update(cx, |this, cx| {
+                let entry = match result {
+                    Ok(found) => Loaded::Ready(found),
+                    Err(error) => Loaded::Failed(error.to_string().into()),
+                };
+                this.players.insert(title_id, entry);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Looks for the logo and the banner of a game. Once per run, unless it failed.
