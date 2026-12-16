@@ -38,6 +38,13 @@ use crate::{
 pub const TITLE_BAR_HEIGHT: Pixels = px(40.);
 /// Narrower, the name of the app gives its place to the tabs.
 const ROOMY_WINDOW: Pixels = px(1180.);
+/// Before the logo. On a Mac, where the app only runs to be worked on, the buttons of the window
+/// are there.
+const BRAND_INSET: Pixels = if cfg!(target_os = "macos") {
+    px(84.)
+} else {
+    px(16.)
+};
 /// How long the window is out of sight, minimised or behind another, before its images leave the
 /// memory. One that comes back at once keeps them.
 const UNSEEN_FOR: Duration = Duration::from_secs(10);
@@ -143,7 +150,7 @@ impl Shell {
             .id("brand")
             .occlude()
             .flex_none()
-            .pl_4()
+            .pl(BRAND_INSET)
             .pr_2()
             .gap_2p5()
             .cursor_pointer()

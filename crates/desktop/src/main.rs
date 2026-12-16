@@ -29,8 +29,6 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::{
     AppContext as _, Bounds, TaskExt as _, Window, WindowBounds, WindowOptions, px, size,
 };
-use raw_window_handle::RawWindowHandle;
-use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, SW_RESTORE, ShowWindow};
 
 use crate::{
     shell::Shell,
@@ -96,6 +94,15 @@ fn main() {
 
 /// Shows the window over the others, out of the taskbar if it was minimised there.
 pub fn bring_to_front(window: &mut Window) {
+    #[cfg(windows)]
+    restore(window);
+    window.activate_window();
+}
+
+#[cfg(windows)]
+fn restore(window: &Window) {
+    use raw_window_handle::RawWindowHandle;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, SW_RESTORE, ShowWindow};
     // By its trait: GPUI has a `window_handle` of its own.
     if let Ok(handle) = raw_window_handle::HasWindowHandle::window_handle(window)
         && let RawWindowHandle::Win32(handle) = handle.as_raw()
@@ -108,5 +115,4 @@ pub fn bring_to_front(window: &mut Window) {
             }
         }
     }
-    window.activate_window();
 }

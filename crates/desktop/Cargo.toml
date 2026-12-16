@@ -19,11 +19,14 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "sync"] }
+# The same version as the `vpk` of `packaging/package.ps1`, which makes what this reads.
+velopack = "=1.2.161"
+
+# The app is made for Windows. Without these it also runs elsewhere, for working on it.
+[target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Win32_Storage_FileSystem"] }
 windows-registry = "0.6"
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
-# The same version as the `vpk` of `packaging/package.ps1`, which makes what this reads.
-velopack = "=1.2.161"
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["ico", "png"] }

@@ -13,8 +13,6 @@ use gpui_kit::{prelude::*, *};
 use tokio::sync::mpsc::unbounded_channel;
 use velopack::{UpdateCheck, UpdateManager, VelopackApp, VelopackAsset, sources::GithubSource};
 
-use windows_registry::CURRENT_USER;
-
 use crate::{config, state::AppState};
 
 const REPOSITORY: &str = "https://github.com/coelhomarcus/uroboros";
@@ -53,13 +51,18 @@ impl Global for GlobalUpdates {}
 /// Nothing else may happen before this. True when an update has just been installed.
 pub fn startup() -> bool {
     let mut updated = false;
-    VelopackApp::build()
+    let mut app = VelopackApp::build()
         // Opened while another Uroboros is, updating from this one would close the first. See
         // `install_pending`.
         .set_auto_apply_on_startup(false)
-        .on_restarted(|_| updated = true)
-        .on_before_uninstall_fast_callback(|_| forget_autostart())
-        .run();
+        .on_restarted(|_| updated = true);
+    // Velopack has the hook only on Windows, the only system the app is installed on.
+    #[cfg(windows)]
+    {
+        app = app.on_before_uninstall_fast_callback(|_| forget_autostart());
+    }
+    app.run();
+    drop(app);
     updated
 }
 
@@ -222,6 +225,13 @@ impl Updates {
 /// Older versions could start with Windows, to wait in the notification area for a game to start.
 /// The entry they left would now open the window at every sign-in.
 fn forget_autostart() {
+    #[cfg(windows)]
+    forget_autostart_on_windows();
+}
+
+#[cfg(windows)]
+fn forget_autostart_on_windows() {
+    use windows_registry::CURRENT_USER;
     const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
     const APPROVED_KEY: &str =
         r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
