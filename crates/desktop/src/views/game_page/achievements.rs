@@ -16,7 +16,8 @@ use crate::{
     theme::{self, TypeScale as _, color},
     widgets::{
         Glassy as _, ICON_BUTTON, block_title, choice, choices, dialog_body_height, dialog_title,
-        glass_panel, meter, open_dialog, placeholder, platform_icon, refresh_button, tab, tab_bar,
+        glass_card, glass_panel, meter, open_dialog, placeholder, platform_icon, refresh_button,
+        tab, tab_bar,
     },
 };
 
@@ -131,6 +132,129 @@ pub(super) fn achievements_card(
             )
             .child(body),
     )
+}
+
+/// The rarest the user unlocked, shown in the box of rarity.
+const RAREST: usize = 3;
+/// Of the icon of one of them.
+const RAREST_ICON: Pixels = px(36.);
+
+/// How rare what the user got is: how many trophies of each grade, and the rarest unlocked. Nothing
+/// until the achievements are read, or when they say neither.
+pub(super) fn rarity_card(entry: &Achievements, cx: &mut App) -> Option<impl IntoElement + use<>> {
+    let Achievements::Ready(report) = entry else {
+        return None;
+    };
+    let every = || report.sets.iter().flat_map(|set| set.achievements.iter());
+    // As the console counts them.
+    let grades: Vec<_> = [
+        TrophyGrade::Platinum,
+        TrophyGrade::Gold,
+        TrophyGrade::Silver,
+        TrophyGrade::Bronze,
+    ]
+    .into_iter()
+    .filter_map(|grade| {
+        let of_grade = || every().filter(move |a| a.grade == Some(grade));
+        let total = of_grade().count();
+        (total > 0).then(|| grade_count(grade, of_grade().filter(|a| a.unlocked).count(), total))
+    })
+    .collect();
+    let mut rarest: Vec<&Achievement> = every()
+        .filter(|a| a.unlocked && a.rarity.is_some())
+        .collect();
+    rarest.sort_by(|a, b| {
+        a.rarity
+            .unwrap_or(100.)
+            .total_cmp(&b.rarity.unwrap_or(100.))
+    });
+    let rarest: Vec<_> = rarest
+        .into_iter()
+        .take(RAREST)
+        .map(|achievement| rare_line(achievement, cx))
+        .collect();
+    if grades.is_empty() && rarest.is_empty() {
+        return None;
+    }
+    Some(
+        glass_card("Raridade", None, None)
+            .when(!grades.is_empty(), |this| {
+                this.child(h_flex().gap_2().children(grades))
+            })
+            .when(!rarest.is_empty(), |this| {
+                this.child(
+                    v_flex()
+                        .gap_2p5()
+                        .child(
+                            div()
+                                .text_step(theme::LABEL)
+                                .text_color(color(theme::MUTED))
+                                .child("As mais raras que você pegou"),
+                        )
+                        .children(rarest),
+                )
+            }),
+    )
+}
+
+/// The trophies of one grade the user has, of all there are.
+fn grade_count(grade: TrophyGrade, unlocked: usize, total: usize) -> Div {
+    h_flex()
+        .flex_1()
+        .justify_center()
+        .gap_1p5()
+        .py_1p5()
+        .rounded(theme::RADIUS_SM)
+        .bg(color(theme::STRONG).opacity(0.06))
+        .text_step(theme::CAPTION)
+        .child(
+            Icon::new(IconName::Trophy)
+                .size_4()
+                .text_color(color(grade_tint(grade))),
+        )
+        .child(
+            div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color(theme::STRONG))
+                .child(unlocked.to_string()),
+        )
+        .child(
+            div()
+                .text_color(color(theme::MUTED))
+                .child(format!("/{total}")),
+        )
+}
+
+/// One of the rarest: its icon, its name and how few have it.
+fn rare_line(achievement: &Achievement, cx: &mut App) -> Div {
+    let shown = Shown::of(achievement);
+    let rarity = achievement.rarity.unwrap_or_default();
+    h_flex()
+        .gap_2p5()
+        .child(icon(achievement, &shown, cx).flex_none().size(RAREST_ICON))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .truncate()
+                        .text_step(theme::CAPTION)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color(theme::STRONG))
+                        .child(shown.name),
+                )
+                .child(
+                    div()
+                        .text_step(theme::LABEL)
+                        .text_color(color(if is_rare(achievement) {
+                            theme::GOLD
+                        } else {
+                            theme::MUTED
+                        }))
+                        .child(format!("{rarity:.1}% dos jogadores").replace('.', ",")),
+                ),
+        )
 }
 
 fn grid() -> Div {

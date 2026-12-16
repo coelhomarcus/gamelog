@@ -33,7 +33,7 @@ mod time_to_beat;
 
 use self::{
     about::{Around, about_section, screenshots, text_section},
-    achievements::achievements_card,
+    achievements::{achievements_card, rarity_card},
     banner::Art,
     facts::{details, facts_of},
     history::history,
@@ -119,12 +119,16 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
     } else {
         price.map(|price| steam_price(price).into_any_element())
     };
+    let rarity = achievements
+        .as_ref()
+        .and_then(|entry| rarity_card(entry, cx));
     let progress = achievements.and_then(|entry| {
         achievements_card(subject.clone(), data.title.clone(), entry, room.side, cx)
     });
     let cards = vec![
         ("price", price),
         ("achievements", progress.map(IntoElement::into_any_element)),
+        ("rarity", rarity.map(IntoElement::into_any_element)),
         ("languages", languages.map(IntoElement::into_any_element)),
         ("time", Some(time_to_beat(&game, lookup).into_any_element())),
         (
