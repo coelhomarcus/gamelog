@@ -4,11 +4,7 @@
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    Disableable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
-};
+use gpui_kit::component::{Disableable as _, button::Button, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{LogoPlace, LogoPosition, PageArt};
 
@@ -382,7 +378,7 @@ pub(super) fn controls(subject: Subject, place: LogoPlace) -> impl IntoElement {
         )
         .child(
             Button::new("logo-save")
-                .primary()
+                .accented()
                 .label("Salvar")
                 .on_click(move |_, window, cx| save_logo_place(subject.clone(), place, window, cx)),
         )

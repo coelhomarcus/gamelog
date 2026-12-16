@@ -6,7 +6,7 @@ use gpui_kit::{prelude::*, *};
 use uroboros_shared::Platform;
 
 use super::badges::{platform_icon, tag};
-use super::{glass_panel, panel};
+use super::{panel, sheen};
 use crate::{
     format,
     theme::{self, TypeScale as _, color},
@@ -38,7 +38,7 @@ pub fn platform_header(platform: Platform, subtitle: impl Into<SharedString>) ->
                 .size(px(48.))
                 .justify_center()
                 .rounded(theme::RADIUS_LG)
-                .bg(color(theme::RAISED))
+                .bg(sheen())
                 .text_color(color(theme::STRONG))
                 .child(platform_icon(platform).size(px(28.))),
         )
@@ -141,25 +141,7 @@ pub fn empty_state(
 /// A box of the column of facts beside a page, so each reads as a thing of its own: a small title,
 /// with where it comes from and what can be done with it, over what it says.
 pub fn fact_card(title: &'static str, source: Option<Platform>, action: Option<AnyElement>) -> Div {
-    titled(panel(), title, source, action)
-}
-
-/// A [`fact_card`] of glass, for the page of a game.
-pub fn glass_card(
-    title: &'static str,
-    source: Option<Platform>,
-    action: Option<AnyElement>,
-) -> Div {
-    titled(glass_panel(), title, source, action)
-}
-
-fn titled(
-    card: Div,
-    title: &'static str,
-    source: Option<Platform>,
-    action: Option<AnyElement>,
-) -> Div {
-    card.flex_none().p_3p5().gap_3().child(
+    panel().flex_none().p_3p5().gap_3().child(
         h_flex()
             .gap_2()
             .min_h(theme::BODY.line)

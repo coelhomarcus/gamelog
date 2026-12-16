@@ -16,7 +16,7 @@ use crate::{
     state::{AppState, change},
     theme::{self, TypeScale as _, color},
     views::artwork_picker::ArtworkPicker,
-    widgets::{Shape, Soft as _, artwork, dialog_title, open_dialog, whole},
+    widgets::{Glassy as _, Shape, artwork, dialog_title, glass, open_dialog, whole},
 };
 
 const CHANGED: &str = "Imagem trocada";
@@ -154,13 +154,13 @@ impl Personalize {
             .gap_2()
             .child(
                 Button::new(("change", id))
-                    .soft()
+                    .glassy()
                     .label("Alterar")
                     .on_click(move |_, window, cx| change(window, cx)),
             )
             .child(
                 Button::new(("reset", id))
-                    .soft()
+                    .glassy()
                     .label("Redefinir")
                     .disabled(reset.is_none())
                     .on_click(move |_, window, cx| {
@@ -170,12 +170,11 @@ impl Personalize {
                     }),
             );
         Some(
-            h_flex()
+            glass(h_flex())
                 .items_start()
                 .gap_5()
                 .p_4()
                 .rounded(theme::RADIUS_LG)
-                .bg(color(theme::RAISED))
                 .child(
                     v_flex()
                         .flex_none()

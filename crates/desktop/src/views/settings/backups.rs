@@ -26,7 +26,7 @@ use crate::{
     export, format,
     state::{AppState, notify_error, submit},
     toast,
-    widgets::{Soft as _, dialog_title},
+    widgets::{Glassy as _, dialog_title, frosted},
 };
 
 impl SettingsView {
@@ -136,7 +136,7 @@ impl SettingsView {
         let view = cx.entity().downgrade();
         window.open_alert_dialog(cx, move |alert, _, _| {
             let (content, view) = (content.clone(), view.clone());
-            alert
+            frosted(alert)
                 .centered()
                 .title(dialog_title("Restaurar o backup?", None))
                 .description(description.clone())
@@ -162,7 +162,7 @@ impl SettingsView {
             .child(setting_row(
                 "Salvar uma cópia",
                 "Copia para um arquivo tudo o que o catálogo guarda: jogos, zerados, jogos das contas, vínculos e ocultos. As chaves das integrações ficam de fora.",
-                Button::new("backup").soft()
+                Button::new("backup").glassy()
                     .icon(IconName::ArrowDown)
                     .label("Salvar backup")
                     .loading(self.backing_up)
@@ -178,7 +178,7 @@ impl SettingsView {
                         export::Kind::Json => ("export-json", "JSON"),
                     };
                     Button::new(id)
-                        .soft()
+                        .glassy()
                         .icon(IconName::ArrowDown)
                         .label(label)
                         .disabled(self.backing_up || !connected)
@@ -190,7 +190,7 @@ impl SettingsView {
             .child(setting_row(
                 "Restaurar uma cópia",
                 "Troca todo o catálogo pelo de um arquivo de backup, inclusive um salvo do servidor antigo. Pede confirmação antes.",
-                Button::new("restore").soft()
+                Button::new("restore").glassy()
                     .label("Escolher arquivo")
                     .loading(self.restoring)
                     // A cover search would keep writing to games the restore replaced.
@@ -204,7 +204,7 @@ impl SettingsView {
 pub(super) fn automatic_backups() -> impl IntoElement {
     let folder = |id: &'static str, dir: fn() -> Result<PathBuf>| {
         Button::new(id)
-            .soft()
+            .glassy()
             .icon(IconName::FolderOpen)
             .label("Abrir pasta")
             .on_click(move |_, window, cx| open_folder(dir, window, cx))

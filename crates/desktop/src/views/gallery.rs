@@ -11,7 +11,7 @@ use crate::{
     images::{self, ImageSize, Picture},
     state::{AppState, Presentation},
     theme::{self, TypeScale as _, color},
-    widgets::{aspect_ratio, dialog_title, placeholder},
+    widgets::{accent, accent_outline, aspect_ratio, dialog_title, placeholder},
 };
 
 const RATIO: f32 = 16. / 9.;
@@ -157,10 +157,7 @@ impl Gallery {
                     .cursor_pointer()
                     .bg(color(theme::BACKGROUND).opacity(0.6))
                     .text_color(color(theme::STRONG))
-                    .hover(|this| {
-                        this.bg(color(theme::PRIMARY))
-                            .text_color(color(theme::ON_PRIMARY))
-                    })
+                    .hover(|this| this.bg(accent()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         // The picture under the arrow opens the viewer when clicked.
                         cx.stop_propagation();
@@ -284,7 +281,7 @@ impl Gallery {
                                 .inset_0()
                                 .rounded(theme::RADIUS_SM)
                                 .border_2()
-                                .border_color(color(theme::ACCENT)),
+                                .border_color(accent_outline()),
                         )
                     })
                     .opacity(if selected { 1. } else { 0.6 })

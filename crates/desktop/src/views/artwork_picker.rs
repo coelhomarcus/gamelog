@@ -22,7 +22,7 @@ use crate::{
     images::{self, ImageSize},
     state::{AppState, change, flatten},
     theme::{self, TypeScale as _, color},
-    widgets::{Soft as _, choice, choices, dialog_body_height, dialog_title, empty_state, whole},
+    widgets::{Glassy as _, choice, choices, dialog_body_height, dialog_title, empty_state, whole},
 };
 
 type GameSelect = SelectState<SearchableVec<GameOption>>;
@@ -290,7 +290,7 @@ impl ArtworkPicker {
             )
             .child(
                 Button::new("search")
-                    .soft()
+                    .glassy()
                     .label("Buscar")
                     .on_click(cx.listener(|this, _, window, cx| this.search(window, cx))),
             )

@@ -152,7 +152,8 @@ Images:
 
 A theme is a `Scheme` of the config and its `Palette`, chosen in **Configurações > Aparência**, where
 the name of the app in the title bar is also turned off; "Carbon Dark" is the default. Text over
-`theme::PRIMARY` is `theme::ON_PRIMARY`: a theme may have a white primary colour.
+glass of the primary colour is `theme::STRONG`: how much of that colour the glass takes (`glow`) is
+set by each theme, since white lets the text be read only when faint.
 
 ## Domain rules
 
@@ -220,11 +221,11 @@ in **Configurações > Integrações** says what it brings and which of its fiel
   and the rest are refused by clippy (`crates/desktop/clippy.toml`). Titles have three steps: the
   section of a page (`section_title`), a part of a section, card or dialog (`block_title`), and
   every dialog has `dialog_title`.
-- No button is left bare: one with text is `.soft()` (`widgets::Soft`), one with an icon only
-  `.secondary()`. On the page of a game, whose cards are glass over the colours of its art
-  (`widgets::glass_panel`), both are `.glassy()` (`widgets::Glassy`); only the action it leads
-  with stays `.primary()`. The icons of the title bar (reloading the catalogue, adding a game, the
-  friends, the accounts and the gear) are `.glassy()` too (`widgets::bar_button`); only its arrows
+- Every component is glass (`widgets/glass.rs`): panels and cards are `glass`, what floats over a page
+  (menus, dialogs, toasts) is `frosted`, which hides what is behind it since GPUI does not blur, and
+  what leads or is on is tinted with the colour of the theme (`accent`). No button is left bare: each
+  is `.glassy()` (`widgets::Glassy`), but the action a page or a dialog leads with, which is
+  `.accented()`. The icons of the title bar are `.glassy()` too (`widgets::bar_button`); only its arrows
   are ghosts. Buttons have two sizes: the kit's own in pages, cards and dialogs, and `.small()` only
   where room is short (the title bar, toasts, tiles and the window of friends). No `.xsmall()`.
 - A tooltip on anything but a button of the kit is `.hint()` (`hint::Hint`): GPUI's `.tooltip()`

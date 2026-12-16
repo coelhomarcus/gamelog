@@ -4,11 +4,7 @@
 //! not here.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    Selectable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex,
-};
+use gpui_kit::component::{Selectable as _, button::Button, h_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{FinishedEntry, Game, GameStatus};
 
@@ -29,7 +25,7 @@ pub fn action(game: &Game, finished: &[FinishedEntry]) -> Div {
     let shelf = Dropdown::new(
         "shelf",
         move |is_open| {
-            action_button(Button::new("shelf").primary())
+            action_button(Button::new("shelf").accented())
                 .icon(current.map_or(IconName::Layers, status_icon))
                 .label(current.map_or("Sem situação", format::status))
                 .dropdown_caret(true)

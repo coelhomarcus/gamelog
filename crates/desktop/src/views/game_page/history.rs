@@ -19,8 +19,8 @@ use crate::{
         platforms::account_details,
     },
     widgets::{
-        Glassy as _, confirm_removal, glass_panel, platform_logo, section_heading, section_row,
-        stars, system_tag,
+        Glassy as _, accent_edge, accent_sheen, confirm_removal, panel, platform_logo,
+        section_heading, section_row, sheen, stars, system_tag,
     },
 };
 
@@ -90,7 +90,7 @@ pub(super) fn history(
         })
         .when(!is_empty, |this| {
             this.child(
-                glass_panel()
+                panel()
                     .p_0()
                     .gap_0()
                     .overflow_hidden()
@@ -149,7 +149,7 @@ fn account_row(index: usize, account: &PlatformGame, title: &str) -> impl IntoEl
                 .size(px(36.))
                 .justify_center()
                 .rounded(theme::RADIUS_SM)
-                .bg(color(theme::RAISED))
+                .bg(sheen())
                 .child(platform_logo(("account-logo", index), platform, px(20.))),
         )
         .child(
@@ -340,7 +340,9 @@ fn node(icon: IconName, is_done: bool) -> Div {
         .justify_center()
         .rounded_full()
         .when(is_done, |this| {
-            this.bg(color(theme::PRIMARY).opacity(0.18))
+            this.border_1()
+                .border_color(accent_edge())
+                .bg(accent_sheen())
                 .text_color(color(theme::ACCENT))
         })
         .when(!is_done, |this| {

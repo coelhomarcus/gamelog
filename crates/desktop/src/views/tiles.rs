@@ -18,8 +18,8 @@ use crate::{
     theme::{self, TypeScale as _, color},
     views::{tile_menu::TileMenu, wish_dialog, wishlist::Wish},
     widgets::{
-        Shape, artwork, discount_badge, group_heading, placeholder, platform_icon, platform_tag,
-        stars, status_badge, system_icon, system_tag, tag,
+        Shape, accent_outline, artwork, discount_badge, group_heading, placeholder, platform_icon,
+        platform_tag, sheen, stars, status_badge, system_icon, system_tag, tag,
     },
 };
 
@@ -515,7 +515,7 @@ fn bare_cover(tile: Tile, width: Pixels, cx: &mut App) -> AnyElement {
                             .py_2()
                             .rounded(theme::RADIUS)
                             .border_2()
-                            .border_color(color(theme::ACCENT))
+                            .border_color(accent_outline())
                             .bg(linear_gradient(
                                 180.,
                                 linear_color_stop(shade.opacity(0.1), 0.3),
@@ -681,7 +681,7 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
             .border_b_1()
             .border_color(color(theme::BORDER))
             .cursor_pointer()
-            .hover(|this| this.bg(color(theme::SURFACE)))
+            .hover(|this| this.bg(sheen()))
             .on_click(move |_, window, cx| tile.opens.open(window, cx))
             .child(
                 h_flex().flex_1().min_w_0().gap_4().child(image).child(
@@ -754,7 +754,7 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
                     .child(cell().children(release))
                     .child(cell().children(since.map(format::date))),
             })
-            .when(is_open, |this| this.bg(color(theme::SURFACE)))
+            .when(is_open, |this| this.bg(sheen()))
     })
 }
 

@@ -2,12 +2,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Icon,
-    button::{Button, ButtonVariants as _},
-    h_flex,
-    input::Input,
-    link::Link,
-    v_flex,
+    Disableable as _, Icon, button::Button, h_flex, input::Input, link::Link, v_flex,
 };
 use gpui_kit::{prelude::*, *};
 use uroboros_backend::config::ProviderSettings;
@@ -22,7 +17,7 @@ use crate::{
     theme::{self, TypeScale as _, color},
     toast,
     views::platforms::NPSSO_PAGE,
-    widgets::{block_title, panel, section_title, tag},
+    widgets::{Glassy as _, accent_edge, accent_sheen, block_title, panel, section_title, tag},
 };
 
 impl SettingsView {
@@ -119,9 +114,11 @@ impl SettingsView {
                 .px_1p5()
                 .py_0p5()
                 .rounded(theme::RADIUS_XS)
-                .bg(color(theme::PRIMARY).opacity(0.15))
+                .border_1()
+                .border_color(accent_edge())
+                .bg(accent_sheen())
                 .text_step(theme::LABEL)
-                .text_color(color(theme::PRIMARY))
+                .text_color(color(theme::STRONG))
                 .child("Recomendada")
         });
         let header = h_flex()
@@ -219,7 +216,7 @@ impl SettingsView {
                             .border_color(color(theme::BORDER))
                             .child(
                                 Button::new(("save-integration", index))
-                                    .primary()
+                                    .accented()
                                     .label("Salvar")
                                     .loading(self.saving_providers)
                                     .disabled(self.saving_providers)

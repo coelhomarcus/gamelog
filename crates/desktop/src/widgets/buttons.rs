@@ -3,31 +3,10 @@
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    Disableable as _, Icon, Sizable as _, Size,
-    button::{Button, ButtonVariant, ButtonVariants as _},
-};
+use gpui_kit::component::{Disableable as _, Icon, Sizable as _, Size, button::Button};
 use gpui_kit::{prelude::*, *};
 
-use crate::{
-    theme::{self},
-    widgets::Glassy as _,
-};
-
-/// An action that is not the main one of where it is, by its text: tinted with the colour of the
-/// theme, so it reads as something to click. A button with an icon only is `secondary()` instead,
-/// on a raised square. No button is left bare, only those of the title bar, which sit with the buttons
-/// of the window, and those of the bar at the foot.
-pub trait Soft {
-    fn soft(self) -> Self;
-}
-
-impl Soft for Button {
-    // The colours are those of the plain button in `theme::apply`, which has a border of its own.
-    fn soft(self) -> Self {
-        self.with_variant(ButtonVariant::Default).border_0()
-    }
-}
+use crate::{theme, widgets::Glassy as _};
 
 /// Side of the small icon-only buttons, the height of a small button.
 pub const ICON_BUTTON: f32 = 21.;
@@ -48,7 +27,7 @@ pub fn icon_only(button: Button, icon: IconName, side: f32) -> Button {
 
 /// The ↻ of something that can be read again. It turns, and takes no clicks, while `pending`.
 pub fn refresh_button(button: Button, pending: bool, side: f32) -> Button {
-    let button = button.secondary();
+    let button = button.glassy();
     if !pending {
         return icon_only(button, IconName::RefreshCw, side);
     }

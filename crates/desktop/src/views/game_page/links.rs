@@ -9,7 +9,7 @@ use uroboros_shared::{AccountList, Game, Platform, PlatformGame, TimeSource};
 use crate::{
     logos::Logo,
     theme::{self, TypeScale as _, color},
-    widgets::{glass_card, lit},
+    widgets::{fact_card, lit, sheen},
 };
 
 /// Of the logo of each site.
@@ -31,7 +31,7 @@ pub(super) fn links(
     let rows: Vec<_> = (sites(game, steam_app, accounts).into_iter().enumerate())
         .map(|(index, link)| row(index, link))
         .collect();
-    glass_card("Links", None, None)
+    fact_card("Links", None, None)
         .gap_1()
         .child(v_flex().gap_0p5().children(rows))
 }
@@ -113,7 +113,7 @@ fn row(index: usize, link: Link) -> impl IntoElement + use<> {
             .size(LOGO)
             .justify_center()
             .rounded(LOGO * 0.22)
-            .bg(color(theme::RAISED))
+            .bg(sheen())
             .child(Icon::new(IconName::BookOpen).size_3p5())
             .into_any_element(),
     };

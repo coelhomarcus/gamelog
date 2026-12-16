@@ -11,7 +11,10 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 
-use crate::theme::{self, TypeScale as _, color};
+use crate::{
+    theme::{self, TypeScale as _, color},
+    widgets::{frosted, sheen},
+};
 
 /// Above the dialogs of the kit, which are deferred at 10 and up, and below the toasts.
 const PRIORITY: usize = 500;
@@ -638,7 +641,7 @@ impl MenuView {
             .min_h(theme::MENU_ROW)
             .px(px(12.))
             .gap(px(10.))
-            .rounded(theme::RADIUS_XS)
+            .rounded(theme::RADIUS_SM)
             .text_color(color(if !is_enabled {
                 theme::MUTED
             } else if is_lit {
@@ -646,7 +649,7 @@ impl MenuView {
             } else {
                 theme::TEXT
             }))
-            .when(is_lit, |this| this.bg(color(theme::RAISED_HOVER)))
+            .when(is_lit, |this| this.bg(sheen()))
             .when(is_enabled, |this| this.cursor_pointer())
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 if *hovered {
@@ -688,7 +691,7 @@ impl Render for MenuView {
             .collect();
         // A long one scrolls instead of leaving the window.
         let room = window.viewport_size().height - MARGIN * 2.;
-        v_flex()
+        frosted(v_flex())
             .id("menu")
             .max_h(room)
             .overflow_y_scroll()
@@ -699,10 +702,7 @@ impl Render for MenuView {
             .min_w(self.menu.min_width.unwrap_or(MIN_WIDTH))
             .max_w(MAX_WIDTH)
             .text_step(theme::MENU)
-            .bg(color(theme::RAISED))
-            .border_1()
-            .border_color(color(theme::BORDER))
-            .rounded(theme::RADIUS_SM)
+            .rounded(theme::RADIUS)
             .shadow(theme::menu_shadow())
             .children(lines)
     }

@@ -8,7 +8,7 @@ use uroboros_shared::{Language, Platform, Showcase};
 use crate::{
     format,
     theme::{self, TypeScale as _, color},
-    widgets::{Glassy as _, glass_card},
+    widgets::{Glassy as _, fact_card},
 };
 
 /// Languages shown before "Ver todos".
@@ -46,7 +46,7 @@ pub(super) fn languages(
         .child(count.to_string())
         .into_any_element();
     Some(
-        glass_card("Idiomas", Some(Platform::Steam), Some(total))
+        fact_card("Idiomas", Some(Platform::Steam), Some(total))
             .gap_2()
             .when(!has_brazil, |this| {
                 this.child(

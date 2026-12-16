@@ -6,7 +6,7 @@ use std::{cmp::Reverse, collections::HashMap};
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon, Selectable as _, VirtualListScrollHandle,
+    Icon, VirtualListScrollHandle,
     button::Button,
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -28,7 +28,7 @@ use crate::{
         page_head,
         tiles::{self, Group, Head, PAGE_PADDING, Tile},
     },
-    widgets::{Soft as _, empty_state, layout_toggle, platform_icon, sort_menu, tab, tab_bar},
+    widgets::{Glassy as _, empty_state, layout_toggle, platform_icon, sort_menu, tab, tab_bar},
 };
 
 /// A wished game, once however many wishlists it is on.
@@ -465,7 +465,7 @@ impl WishlistView {
     fn lists(&self, lists: &[List], cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let current = self.list;
         let button = Button::new("list")
-            .soft()
+            .glassy()
             .icon(current.map_or_else(|| Icon::new(IconName::Heart), List::icon))
             .label(current.map_or("Todas as listas", List::title))
             .dropdown_caret(true);
@@ -473,7 +473,7 @@ impl WishlistView {
         let lists = lists.to_vec();
         Dropdown::new(
             "list",
-            move |is_open| button.selected(is_open),
+            move |is_open| button.glassy_open(is_open),
             move |_, _| {
                 let pick = |list: Option<List>| {
                     let view = view.clone();
@@ -510,7 +510,7 @@ impl WishlistView {
             )
             .child(
                 Button::new("clear-filters")
-                    .soft()
+                    .glassy()
                     .mt_2()
                     .label("Limpar filtros")
                     .on_click(cx.listener(|this, _, window, cx| this.clear(window, cx))),

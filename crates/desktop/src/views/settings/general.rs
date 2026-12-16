@@ -1,12 +1,6 @@
 //! The general tab: updates, covers and the cache of images.
 
-use gpui_kit::component::{
-    Disableable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex,
-    link::Link,
-    switch::Switch,
-};
+use gpui_kit::component::{Disableable as _, button::Button, h_flex, link::Link, switch::Switch};
 use gpui_kit::{prelude::*, *};
 
 use super::{SettingsView, section, setting_row};
@@ -16,7 +10,7 @@ use crate::{
     state::{AppState, Phase, notify_error},
     theme::{self},
     toast, update,
-    widgets::{Soft as _, placeholder},
+    widgets::{Glassy as _, placeholder},
 };
 
 impl SettingsView {
@@ -38,7 +32,7 @@ impl SettingsView {
                     progress.done, progress.total, progress.matched
                 ),
                 Button::new("stop-matching")
-                    .soft()
+                    .glassy()
                     .label("Parar")
                     .on_click(|_, _, cx| {
                         AppState::global(cx).update(cx, |state, cx| state.stop_matching(cx));
@@ -51,7 +45,7 @@ impl SettingsView {
                     format::count(without_cover, "jogo", "jogos")
                 ),
                 Button::new("match-covers")
-                    .soft()
+                    .glassy()
                     .label("Buscar capas")
                     .disabled(!ready || without_cover == 0)
                     .on_click(|_, _, cx| {
@@ -107,7 +101,7 @@ impl SettingsView {
             size,
             "As imagens são baixadas de novo quando aparecem na tela.",
             Button::new("clear-image-cache")
-                .soft()
+                .glassy()
                 .label("Limpar")
                 .disabled(self.clearing_cache)
                 .loading(self.clearing_cache)
@@ -181,12 +175,12 @@ pub(super) fn updates(cx: &App) -> Div {
     );
     let action = if matches!(phase, update::Phase::Ready(_)) {
         Button::new("restart-updated")
-            .primary()
+            .accented()
             .label("Reiniciar agora")
             .on_click(|_, _, cx| update::restart(cx))
     } else {
         Button::new("check-updates")
-            .soft()
+            .glassy()
             .label("Procurar agora")
             .loading(is_busy)
             .on_click(|_, _, cx| update::check_now(cx))

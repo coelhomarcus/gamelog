@@ -23,7 +23,7 @@ use crate::{
         game_form::text_input,
         link::{MAX_RESULTS, names, on_typing, result_list, result_row, times_finished},
     },
-    widgets::{Soft as _, cover, dialog_title},
+    widgets::{Glassy as _, cover, dialog_title},
 };
 
 pub struct FinishPicker {
@@ -68,7 +68,7 @@ fn footer(search: &Entity<InputState>) -> impl IntoElement + use<> {
         )
         .child(
             Button::new("add-first")
-                .soft()
+                .glassy()
                 .icon(IconName::Search)
                 .label("Procurar outro jogo")
                 .on_click(move |_, window, cx| {

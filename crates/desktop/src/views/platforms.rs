@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, Icon, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    button::Button,
     h_flex,
     input::{Input, InputEvent, InputState},
     scroll::ScrollableElement as _,
@@ -27,8 +27,8 @@ use crate::{
         wish_dialog,
     },
     widgets::{
-        ICON_BUTTON, Shape, Soft as _, artwork, choice, choices, empty_state, icon_only,
-        layout_toggle, panel, platform_header, system_tag, toggle, toolbar,
+        Glassy as _, ICON_BUTTON, Shape, artwork, choice, choices, empty_state, glass, icon_only,
+        layout_toggle, lit, panel, platform_header, sheen, system_tag, toggle, toolbar,
     },
 };
 
@@ -284,7 +284,7 @@ impl Render for PlatformView {
             )
             .child(
                 Button::new("open-settings")
-                    .soft()
+                    .glassy()
                     .label("Abrir configurações")
                     .on_click(|_, _, cx| AppState::open_settings(SettingsTab::Integrations, cx)),
             )
@@ -319,7 +319,7 @@ impl Render for PlatformView {
                 .px(PAGE_PADDING)
                 .child(
                     Button::new("sync")
-                        .primary()
+                        .accented()
                         .icon(IconName::RefreshCw)
                         .label("Sincronizar")
                         .loading(syncing)
@@ -385,12 +385,12 @@ fn expired_notice() -> impl IntoElement {
             h_flex()
                 .gap_2()
                 .child(
-                    Button::new("open-playstation").soft()
+                    Button::new("open-playstation").glassy()
                         .label("Abrir playstation.com")
                         .on_click(|_, _, cx| cx.open_url("https://www.playstation.com")),
                 )
                 .child(
-                    Button::new("open-npsso").soft()
+                    Button::new("open-npsso").glassy()
                         .label("Página do npsso")
                         .on_click(|_, _, cx| cx.open_url(NPSSO_PAGE)),
                 ),
@@ -417,7 +417,7 @@ fn render_card(
 ) -> impl IntoElement + use<> {
     const PADDING: Pixels = px(8.);
     let game = &row.game;
-    v_flex()
+    glass(v_flex())
         // Without an id GPUI never repaints the hover when the pointer leaves.
         .id(("account-card", index))
         .flex_none()
@@ -425,10 +425,7 @@ fn render_card(
         .p(PADDING)
         .gap_2()
         .rounded(theme::RADIUS_XL)
-        .border_1()
-        .border_color(color(theme::BORDER))
-        .bg(color(theme::SURFACE))
-        .hover(|this| this.border_color(color(theme::PRIMARY)))
+        .hover(lit)
         .cursor_pointer()
         .on_click(opens(game))
         // The border takes one pixel on each side.
@@ -478,7 +475,7 @@ fn render_row(index: usize, row: &Row, cx: &mut App) -> AnyElement {
                 .gap_4()
                 .border_b_1()
                 .border_color(color(theme::BORDER))
-                .hover(|this| this.bg(color(theme::SURFACE)))
+                .hover(|this| this.bg(sheen()))
                 .cursor_pointer()
                 .on_click(opens(game))
                 .child(image(game, shape, shape.row_width(), cx))
@@ -589,9 +586,9 @@ fn row_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
         .tooltip("Ocultar desta conta")
         .on_click(move |_, window, cx| set_hidden(&game, true, window, cx));
     let hide = if on_card {
-        icon_only(hide.secondary().small(), IconName::EyeOff, ICON_BUTTON)
+        icon_only(hide.glassy().small(), IconName::EyeOff, ICON_BUTTON)
     } else {
-        hide.secondary().icon(IconName::EyeOff)
+        hide.glassy().icon(IconName::EyeOff)
     };
     let mut actions = catalogue_actions(index, row, on_card);
     if on_card {
@@ -607,9 +604,9 @@ fn row_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
 fn catalogue_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
     let secondary = |button: Button, icon: IconName, label: &'static str| {
         if on_card {
-            icon_only(button.secondary().small(), icon, ICON_BUTTON).tooltip(label)
+            icon_only(button.glassy().small(), icon, ICON_BUTTON).tooltip(label)
         } else {
-            button.soft().label(label)
+            button.glassy().label(label)
         }
     };
     let arrange = |main: Button, others: Vec<Button>| -> Vec<Button> {
@@ -628,9 +625,9 @@ fn catalogue_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
     let link_icon = |tooltip: &'static str| {
         let button = Button::new(("link", index)).tooltip(tooltip);
         open_link(if on_card {
-            icon_only(button.secondary().small(), IconName::Link, ICON_BUTTON)
+            icon_only(button.glassy().small(), IconName::Link, ICON_BUTTON)
         } else {
-            button.secondary().icon(IconName::Link)
+            button.glassy().icon(IconName::Link)
         })
     };
 
@@ -644,7 +641,7 @@ fn catalogue_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
             let main = if row.finished_here {
                 open_link(
                     Button::new(("which", index))
-                        .soft()
+                        .glassy()
                         .label("Qual registro é?"),
                 )
             } else {
@@ -652,11 +649,11 @@ fn catalogue_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
             };
             return arrange(main, vec![secondary(open, IconName::ArrowRight, LABEL)]);
         }
-        return arrange(open.soft().label(LABEL), vec![link_icon("Mudar vínculo")]);
+        return arrange(open.glassy().label(LABEL), vec![link_icon("Mudar vínculo")]);
     }
     if row.same_title {
         let main = Button::new(("same-title", index))
-            .soft()
+            .glassy()
             .label("Vincular ao catálogo");
         return arrange(open_link(main), vec![]);
     }
@@ -671,7 +668,8 @@ fn catalogue_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
             add_to_catalogue(request.clone(), window, cx);
         })
     };
-    let with_status = |status, label: &'static str| add("add-to", Some(status)).soft().label(label);
+    let with_status =
+        |status, label: &'static str| add("add-to", Some(status)).glassy().label(label);
     let main = match row.game.list {
         AccountList::Finished => add_finished(index, &row.game),
         AccountList::Wishlist => with_status(GameStatus::Wishlist, "Guardar no catálogo"),
@@ -693,7 +691,7 @@ fn catalogue_actions(index: usize, row: &Row, on_card: bool) -> Vec<Button> {
 fn add_finished(index: usize, game: &PlatformGame) -> Button {
     let source = game.clone();
     Button::new(("finish", index))
-        .soft()
+        .glassy()
         .label("Zerei")
         .tooltip("Registrar como zerado")
         .on_click(move |_, window, cx| FinishedForm::open_from_account(&source, window, cx))

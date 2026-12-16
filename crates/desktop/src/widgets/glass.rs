@@ -1,16 +1,16 @@
-//! The glass of the page of a game: panes and buttons the colours of its art show through, lighter
-//! at the top where the light falls, as the band of its actions under the banner.
+//! The glass every component is made of: panes and buttons what is behind shows through, lighter at
+//! the top where the light falls. What floats over a page, such as a menu or a dialog, is
+//! [`frosted`]: GPUI does not blur what is behind an element, so text would show through text.
 
 use std::cell::Cell;
 
 use gpui_kit::component::{
     Selectable as _,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
-    v_flex,
 };
 use gpui_kit::{prelude::*, *};
 
-use crate::theme::{self, color};
+use crate::theme::{self, Tone, color};
 
 /// How much of the strongest text colour glass takes, at its top, at its bottom and on its edge; under
 /// the pointer, where it is lit; and pressed.
@@ -21,6 +21,8 @@ const LIT_TOP: f32 = 0.15;
 const LIT_BOTTOM: f32 = 0.08;
 const LIT_EDGE: f32 = 0.24;
 const PRESSED: f32 = 0.18;
+/// Of a small mark, and of a line under the pointer: too thin for an edge and a gradient.
+const SHEEN: f32 = 0.08;
 
 fn light(amount: f32) -> Hsla {
     color(theme::STRONG).opacity(amount)
@@ -34,8 +36,68 @@ fn fill(top: f32, bottom: f32) -> Background {
     )
 }
 
+/// The fill of a small mark, such as a tag, and of a line under the pointer.
+pub fn sheen() -> Hsla {
+    light(SHEEN)
+}
+
+/// Of what is there but not filled, such as a star of a rating, on whichever surface it is.
+pub fn hollow() -> Hsla {
+    light(0.2)
+}
+
+/// What has a [`sheen`] under the pointer, while pressed.
+pub fn pressed() -> Hsla {
+    light(PRESSED)
+}
+
+/// The fill of the one chosen among others like it.
+pub fn chosen() -> Background {
+    fill(LIT_TOP, LIT_BOTTOM)
+}
+
+/// Glass of `tone`, `amount` of it at the top.
+pub fn tinted(tone: Tone, amount: f32) -> Background {
+    let tint = color(tone);
+    linear_gradient(
+        180.,
+        linear_color_stop(tint.opacity(amount), 0.),
+        linear_color_stop(tint.opacity(amount * 0.6), 1.),
+    )
+}
+
+/// Glass of the colour of the theme, of what leads or is on.
+pub fn accent() -> Background {
+    tinted(theme::PRIMARY, theme::glow())
+}
+
+/// The edge of [`accent`].
+pub fn accent_edge() -> Hsla {
+    color(theme::ACCENT).opacity(theme::edge())
+}
+
+/// The line around the picture that is chosen or under the pointer, which has to show over any art.
+pub fn accent_outline() -> Hsla {
+    color(theme::ACCENT).opacity(0.45)
+}
+
+/// A mark in the colour of the theme, as [`sheen`] is of one without.
+pub fn accent_sheen() -> Hsla {
+    color(theme::PRIMARY).opacity(theme::glow() * 0.4)
+}
+
+/// The light that rises from the line under the tab in use.
+pub fn accent_glow() -> Background {
+    let tint = color(theme::PRIMARY);
+    linear_gradient(
+        180.,
+        linear_color_stop(tint.opacity(0.), 0.3),
+        linear_color_stop(tint.opacity(theme::glow() * 0.25), 1.),
+    )
+}
+
 /// Makes `this` a pane of glass.
-pub fn glass(this: Div) -> Div {
+pub fn glass<T: Styled>(this: T) -> T {
     this.border_1()
         .border_color(light(EDGE))
         .bg(fill(TOP, BOTTOM))
@@ -48,9 +110,16 @@ pub fn lit(style: StyleRefinement) -> StyleRefinement {
         .bg(fill(LIT_TOP, LIT_BOTTOM))
 }
 
-/// A [`super::panel`] of [`glass`].
-pub fn glass_panel() -> Div {
-    glass(v_flex().p_5().gap_4().rounded(theme::RADIUS_XL))
+/// Makes `this`, which floats over a page, a pane of glass that hides what is behind it.
+pub fn frosted<T: Styled>(this: T) -> T {
+    let over = |amount| color(theme::SURFACE).blend(light(amount));
+    this.border_1()
+        .border_color(light(LIT_EDGE * 0.7))
+        .bg(linear_gradient(
+            180.,
+            linear_color_stop(over(TOP), 0.),
+            linear_color_stop(over(0.), 1.),
+        ))
 }
 
 thread_local! {
@@ -73,12 +142,14 @@ pub fn prepare(cx: &App) {
     BUTTON.set(Some(colors));
 }
 
-/// The buttons of the page of a game, in place of `soft()` and `secondary()`. The action the page
-/// leads with stays `primary()`.
+/// The buttons of the app: every one is [`Glassy::glassy`], but the one action a page or a dialog leads
+/// with, which is [`Glassy::accented`].
 pub trait Glassy {
     fn glassy(self) -> Self;
     /// [`Glassy::glassy`], lit while its menu is open.
     fn glassy_open(self, is_open: bool) -> Self;
+    /// Glass of the colour of the theme. Never on one that is `glassy` already.
+    fn accented(self) -> Self;
 }
 
 impl Glassy for Button {
@@ -99,5 +170,10 @@ impl Glassy for Button {
             this.border_color(light(LIT_EDGE))
                 .bg(fill(LIT_TOP, LIT_BOTTOM))
         })
+    }
+
+    fn accented(self) -> Self {
+        // Its fills are in the tokens of the theme, where the kit takes gradients.
+        self.primary().border_1().border_color(accent_edge())
     }
 }

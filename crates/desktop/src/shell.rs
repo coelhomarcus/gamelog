@@ -32,8 +32,8 @@ use crate::{
         wishlist::WishlistView,
     },
     widgets::{
-        Glassy as _, REFRESH_TURN, Shape, bar_button, bar_icons, bar_reload_button, empty_state,
-        icon_only,
+        Glassy as _, REFRESH_TURN, Shape, accent_glow, bar_button, bar_icons, bar_reload_button,
+        empty_state, icon_only, pressed, sheen,
     },
 };
 
@@ -297,7 +297,7 @@ impl Shell {
                 empty_state(IconName::ServerOff, "Catálogo indisponível", message)
                     .child(
                         Button::new("retry")
-                            .primary()
+                            .accented()
                             .label("Tentar de novo")
                             .loading(self.reloading)
                             .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx))),
@@ -353,7 +353,7 @@ fn tab_button(tab: Tab, current: Route) -> Stateful<Div> {
         .on_click(move |_, _, cx| AppState::open_tab(tab, cx))
         .child(tab.label())
         .when(active, |this| {
-            this.child(
+            this.bg(accent_glow()).child(
                 div()
                     .absolute()
                     .bottom_0()
@@ -452,8 +452,8 @@ fn window_button(id: &'static str, icon: IconName, area: WindowControlArea) -> S
         .items_center()
         .justify_center()
         .text_color(color(theme::TEXT))
-        .hover(|style| style.bg(color(theme::RAISED_HOVER)))
-        .active(|style| style.bg(color(theme::RAISED_ACTIVE)))
+        .hover(|style| style.bg(sheen()))
+        .active(|style| style.bg(pressed()))
         .window_control_area(area)
         .child(Icon::new(icon).small())
 }

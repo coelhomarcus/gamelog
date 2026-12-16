@@ -3,11 +3,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Selectable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
-    h_flex,
-    scroll::ScrollableElement as _,
-    v_flex,
+    WindowExt as _, button::Button, h_flex, scroll::ScrollableElement as _, v_flex,
 };
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{
@@ -31,8 +27,7 @@ use crate::{
         wishlist::account_price,
     },
     widgets::{
-        Shape, Soft as _, artwork, dialog_title, discount_badge, fact_card, placeholder,
-        platform_icon, tag,
+        Glassy as _, Shape, artwork, dialog_title, discount_badge, placeholder, platform_icon, tag,
     },
 };
 
@@ -236,7 +231,7 @@ impl WishDialog {
         );
         let owners = grow(
             SharedString::from(format!("{key}-owners")),
-            div().children(friends::owners(self.steam_app, None, fact_card, cx)),
+            div().children(friends::owners(self.steam_app, None, cx)),
             window,
             cx,
         );
@@ -318,10 +313,9 @@ impl WishDialog {
                 "more",
                 |is_open| {
                     Button::new("more")
-                        .secondary()
                         .icon(IconName::Ellipsis)
                         .tooltip("Mais opções")
-                        .selected(is_open)
+                        .glassy_open(is_open)
                 },
                 move |_, _| more(Menu::new().min_w(px(240.))),
             )
@@ -365,7 +359,6 @@ fn store_page(game: &PlatformGame) -> Option<(&'static str, String)> {
 
 fn page_button(label: &'static str, url: String) -> Button {
     Button::new("page")
-        .soft()
         .icon(IconName::ExternalLink)
         .label(label)
         .on_click(move |_, _, cx| cx.open_url(&url))
@@ -387,14 +380,14 @@ fn account_actions(game: &PlatformGame, same_title: bool) -> (Vec<AnyElement>, O
     let buttons = match page {
         // What is wished for is still to be bought.
         Some((label, url)) if game.list == AccountList::Wishlist => vec![
-            diary.soft().into_any_element(),
-            page_button(label, url).primary().into_any_element(),
+            diary.glassy().into_any_element(),
+            page_button(label, url).accented().into_any_element(),
         ],
         Some((label, url)) => vec![
-            page_button(label, url).into_any_element(),
-            diary.primary().into_any_element(),
+            page_button(label, url).glassy().into_any_element(),
+            diary.accented().into_any_element(),
         ],
-        None => vec![diary.primary().into_any_element()],
+        None => vec![diary.accented().into_any_element()],
     };
     let game = game.clone();
     let more = move |menu: Menu| {

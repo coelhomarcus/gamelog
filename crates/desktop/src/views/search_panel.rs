@@ -20,7 +20,7 @@ use crate::{
     format,
     state::{AppState, flatten},
     theme::{self, TypeScale as _, color},
-    widgets::{Soft as _, choice, choices, cover_image, empty_state, tag},
+    widgets::{Glassy as _, choice, choices, cover_image, empty_state, tag},
 };
 
 /// Pause in the typing that starts a search.
@@ -208,7 +208,7 @@ impl SearchPanel {
         if let Some((label, run, id)) = known {
             return vec![
                 Button::new(("known", index))
-                    .soft()
+                    .glassy()
                     .label(label)
                     .on_click(move |_, window, cx| run(id, window, cx)),
             ];
@@ -218,7 +218,7 @@ impl SearchPanel {
         let id = ElementId::NamedInteger(self.pick.label.into(), index as u64);
         vec![
             Button::new(id)
-                .soft()
+                .glassy()
                 .label(self.pick.label)
                 .on_click(move |_, window, cx| run(&result, window, cx)),
         ]

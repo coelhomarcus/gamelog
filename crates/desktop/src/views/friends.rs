@@ -16,7 +16,8 @@ use crate::{
     state::{AppState, Friends, Loaded, Phase, SettingsTab, in_main_window},
     theme::{self, TypeScale as _, color},
     widgets::{
-        Soft as _, avatar, bar_button, bar_icons, placeholder, platform_icon, profile_picture,
+        Glassy as _, avatar, bar_button, bar_icons, fact_card, placeholder, platform_icon,
+        profile_picture, sheen,
     },
 };
 
@@ -259,7 +260,7 @@ fn header(me: &profile::Shown, platforms: &[Platform], cx: &mut App) -> impl Int
             .text_color(color(theme::MUTED))
     });
     let edit = Button::new("edit-profile")
-        .soft()
+        .glassy()
         .small()
         .icon(IconName::Pencil)
         .label("Editar perfil")
@@ -296,7 +297,6 @@ fn header(me: &profile::Shown, platforms: &[Platform], cx: &mut App) -> impl Int
 /// A button of the window, drawn as the kit draws its own. It acts on the click itself: in a window
 /// that cannot be resized, the area Windows reads for the buttons answers to nothing.
 fn control(id: &'static str, icon: IconName, closes: bool) -> impl IntoElement {
-    let hover = if closes { theme::DANGER } else { theme::RAISED };
     h_flex()
         .id(id)
         .w(TITLE_BAR_HEIGHT)
@@ -304,7 +304,7 @@ fn control(id: &'static str, icon: IconName, closes: bool) -> impl IntoElement {
         .flex_none()
         .justify_center()
         .text_color(color(theme::TEXT))
-        .hover(move |this| this.bg(color(hover)).text_color(color(theme::STRONG)))
+        .hover(move |this| this.bg(sheen()).text_color(color(theme::STRONG)))
         // Taken here, so the title bar does not start moving the window.
         .on_mouse_down(MouseButton::Left, |_, window, cx| {
             window.prevent_default();
@@ -570,7 +570,7 @@ fn row(platform: Platform, friend: Friend, cx: &mut App) -> impl IntoElement + u
         .py_1p5()
         .gap_3()
         .rounded(theme::RADIUS)
-        .hover(|this| this.bg(color(theme::SURFACE)))
+        .hover(|this| this.bg(sheen()))
         .child(face)
         .child(
             v_flex()
@@ -614,13 +614,8 @@ const OWNER_AVATAR: Pixels = px(24.);
 /// The friends who have the game: on Steam those who own `app_id`, the ones who played it most
 /// first, then on PlayStation those who played `title_id`, the ones who got furthest first. Nothing
 /// while they are read, when none has it, or when the platforms cannot say: friends who hide their
-/// games are not there. Framed by `card`, as the other boxes beside it.
-pub fn owners(
-    app_id: Option<i64>,
-    title_id: Option<&str>,
-    card: fn(&'static str, Option<Platform>, Option<AnyElement>) -> Div,
-    cx: &mut App,
-) -> Option<Div> {
+/// games are not there.
+pub fn owners(app_id: Option<i64>, title_id: Option<&str>, cx: &mut App) -> Option<Div> {
     let state = AppState::get(cx);
     let ready = |entry: Option<&Loaded<Vec<FriendOwner>>>| match entry {
         Some(Loaded::Ready(found)) => found.clone(),
@@ -684,7 +679,7 @@ pub fn owners(
         .child(owners.len().to_string())
         .into_any_element();
     Some(
-        card("Amigos com o jogo", source, Some(count))
+        fact_card("Amigos com o jogo", source, Some(count))
             .gap_2p5()
             .children(rows)
             .when(rest > 0, |this| {

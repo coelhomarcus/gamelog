@@ -16,7 +16,7 @@ use crate::{
     state::{AppState, Presentation},
     theme::{self, TypeScale as _, color},
     views::{diary::show_genre, friends, manage},
-    widgets::{discount_badge, empty_state, glass_card, placeholder, system_tag, tag},
+    widgets::{discount_badge, empty_state, fact_card, placeholder, system_tag, tag},
 };
 
 mod about;
@@ -131,7 +131,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         ),
         (
             "owners",
-            friends::owners(steam_app, playstation_title.as_deref(), glass_card, cx)
+            friends::owners(steam_app, playstation_title.as_deref(), cx)
                 .map(IntoElement::into_any_element),
         ),
         ("details", details(rows(&game))),
@@ -218,7 +218,7 @@ pub fn status_icon(status: GameStatus) -> IconName {
 
 /// What Steam charges now, with the usual price when it is on sale.
 fn price_card() -> Div {
-    glass_card("Preço na Steam", Some(Platform::Steam), None)
+    fact_card("Preço na Steam", Some(Platform::Steam), None)
 }
 
 fn price_placeholder() -> impl IntoElement {
@@ -257,7 +257,7 @@ fn steam_reviews(reviews: Reviews) -> impl IntoElement {
         _ => theme::DANGER,
     });
     // The label alone on its line: "Extremamente positivas" fills the narrow column by itself.
-    glass_card("Avaliações", Some(Platform::Steam), None)
+    fact_card("Avaliações", Some(Platform::Steam), None)
         .child(
             div()
                 .min_w_0()

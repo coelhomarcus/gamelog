@@ -3,10 +3,11 @@
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, Selectable as _, button::Button, h_flex};
+use gpui_kit::component::{Icon, button::Button, h_flex};
 use gpui_kit::{prelude::*, *};
 
-use super::Soft as _;
+use super::glass::{accent, accent_edge, accent_glow};
+use super::{Glassy as _, chosen, glass, sheen};
 use crate::{
     config::Layout,
     hint::Hint as _,
@@ -19,7 +20,7 @@ use crate::{
 /// by itself is a [`toggle`], which looks different on purpose: side by side with the same look,
 /// nobody could tell which ones add up.
 pub fn choices(options: impl IntoIterator<Item = impl IntoElement>) -> Div {
-    h_flex()
+    glass(h_flex())
         .flex_none()
         // A column would stretch the frame past the last option.
         .self_start()
@@ -29,8 +30,6 @@ pub fn choices(options: impl IntoIterator<Item = impl IntoElement>) -> Div {
         .p(px(2.))
         .gap(px(2.))
         .rounded(theme::RADIUS)
-        .border_1()
-        .border_color(color(theme::BORDER))
         .children(options)
 }
 
@@ -81,6 +80,7 @@ pub fn tab(
         } else {
             hsla(0., 0., 0., 0.)
         })
+        .when(selected, |this| this.bg(accent_glow()))
         .text_color(color(text))
         .cursor_pointer()
         .hover(|this| this.text_color(color(theme::STRONG)))
@@ -95,7 +95,7 @@ pub fn tab(
             div()
                 .px_1p5()
                 .rounded(theme::RADIUS_XS)
-                .bg(color(theme::RAISED))
+                .bg(sheen())
                 .text_step(theme::LABEL)
                 .text_color(color(theme::MUTED))
                 .child(count)
@@ -114,16 +114,14 @@ fn bare_choice(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
         .cursor_pointer()
         .map(|this| {
             if selected {
-                this.bg(color(theme::PRIMARY))
-                    .text_color(color(theme::ON_PRIMARY))
+                this.bg(chosen())
+                    .text_color(color(theme::STRONG))
                     // GPUI only follows the pointer on elements with a hover style. Without one it
                     // would miss the pointer leaving, and keep the text bright once unselected.
                     .hover(|this| this)
             } else {
-                this.text_color(color(theme::MUTED)).hover(|this| {
-                    this.bg(color(theme::RAISED))
-                        .text_color(color(theme::STRONG))
-                })
+                this.text_color(color(theme::MUTED))
+                    .hover(|this| this.bg(sheen()).text_color(color(theme::STRONG)))
             }
         })
 }
@@ -145,10 +143,7 @@ pub fn toggle(
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .text_color(color(if checked { theme::STRONG } else { theme::MUTED }))
-        .hover(|this| {
-            this.bg(color(theme::RAISED))
-                .text_color(color(theme::STRONG))
-        })
+        .hover(|this| this.bg(sheen()).text_color(color(theme::STRONG)))
         .child(tick(checked))
         .child(label.into())
 }
@@ -163,16 +158,16 @@ pub fn tick(checked: bool) -> Div {
         .size(px(16.))
         .rounded(theme::RADIUS_XS)
         .border_1()
-        .border_color(color(if checked {
-            theme::PRIMARY
+        .border_color(if checked {
+            accent_edge()
         } else {
-            theme::MUTED
-        }))
+            color(theme::MUTED)
+        })
         .when(checked, |this| {
-            this.bg(color(theme::PRIMARY)).child(
+            this.bg(accent()).child(
                 Icon::new(IconName::Check)
                     .size(px(12.))
-                    .text_color(color(theme::ON_PRIMARY)),
+                    .text_color(color(theme::STRONG)),
             )
         })
 }
@@ -184,14 +179,12 @@ pub fn layout_toggle(cx: &App) -> impl IntoElement + use<> {
         (Layout::Grid, IconName::LayoutGrid, "Ver em grade"),
         (Layout::List, IconName::List, "Ver em lista"),
     ];
-    h_flex()
+    glass(h_flex())
         .flex_none()
         .h(theme::CONTROL_HEIGHT)
         .p(px(2.))
         .gap(px(2.))
         .rounded(theme::RADIUS)
-        .border_1()
-        .border_color(color(theme::BORDER))
         .children(options.into_iter().map(|(layout, icon, tooltip)| {
             let selected = layout == current;
             div()
@@ -204,14 +197,12 @@ pub fn layout_toggle(cx: &App) -> impl IntoElement + use<> {
                 .rounded(theme::RADIUS_SM)
                 .cursor_pointer()
                 .text_color(color(if selected {
-                    theme::ON_PRIMARY
+                    theme::STRONG
                 } else {
                     theme::MUTED
                 }))
-                .when(selected, |this| this.bg(color(theme::PRIMARY)))
-                .when(!selected, |this| {
-                    this.hover(|this| this.bg(color(theme::RAISED)))
-                })
+                .when(selected, |this| this.bg(chosen()))
+                .when(!selected, |this| this.hover(|this| this.bg(sheen())))
                 .hint(tooltip)
                 .on_click(move |_, window, cx| {
                     let saved = AppState::global(cx).update(cx, |state, cx| {
@@ -239,13 +230,12 @@ pub fn sort_menu<S: Copy + PartialEq + 'static>(
         .map_or("", |(_, label)| label);
     let on_pick = Rc::new(on_pick);
     let button = Button::new("sort")
-        .soft()
         .icon(IconName::ArrowUpDown)
         .label(label)
         .dropdown_caret(true);
     Dropdown::new(
         "sort",
-        move |is_open| button.selected(is_open),
+        move |is_open| button.glassy_open(is_open),
         move |_, _| {
             options.iter().fold(Menu::new(), |menu, &(option, label)| {
                 let on_pick = on_pick.clone();

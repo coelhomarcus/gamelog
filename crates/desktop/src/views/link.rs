@@ -6,7 +6,7 @@ use std::{cmp::Reverse, collections::HashSet};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    button::Button,
     dialog::DialogClose,
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -24,8 +24,8 @@ use crate::{
     theme::{self, TypeScale as _, color},
     views::{finished_form::FinishedForm, game_form::text_input, platforms::account_details},
     widgets::{
-        Shape, Soft as _, artwork, block_title, cover, dialog_title, platform_logo, stars,
-        system_tag,
+        Glassy as _, Shape, accent_edge, accent_sheen, artwork, block_title, cover, dialog_title,
+        glass, platform_logo, sheen, stars, system_tag,
     },
 };
 
@@ -103,7 +103,7 @@ pub(super) fn result_row(id: impl Into<ElementId>) -> Stateful<Div> {
         .gap_4()
         .rounded(theme::RADIUS)
         .cursor_pointer()
-        .hover(|this| this.bg(color(theme::RAISED)))
+        .hover(|this| this.bg(sheen()))
 }
 
 /// A title over a muted line.
@@ -254,14 +254,12 @@ impl LinkDialog {
             let selected = self.finished_id == finished_id;
             result_row(id)
                 .border_1()
-                .border_color(color(if selected {
-                    theme::PRIMARY
+                .border_color(if selected {
+                    accent_edge()
                 } else {
-                    theme::BORDER
-                }))
-                .when(selected, |this| {
-                    this.bg(color(theme::PRIMARY).opacity(0.16))
+                    color(theme::BORDER)
                 })
+                .when(selected, |this| this.bg(accent_sheen()))
                 .child(
                     Icon::new(if selected {
                         IconName::CircleDot
@@ -320,7 +318,7 @@ impl LinkDialog {
                     .child(names_of(&game, times_finished(times)))
                     .child(
                         Button::new("change-game")
-                            .soft()
+                            .glassy()
                             .label("Trocar")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.game_id = None;
@@ -354,7 +352,7 @@ impl LinkDialog {
                     )
                     .child(
                         Button::new("finish-again")
-                            .soft()
+                            .glassy()
                             .icon(IconName::Trophy)
                             .label(if times == 0 {
                                 "Registrar zerado"
@@ -394,16 +392,16 @@ impl LinkDialog {
             .gap_2()
             .children(undo.map(|link| {
                 Button::new("unlink")
-                    .soft()
+                    .glassy()
                     .icon(IconName::Unlink)
                     .label("Desvincular")
                     .on_click(move |_, window, cx| save_link(link.clone(), window, cx))
             }))
             .child(div().flex_1())
-            .child(DialogClose::new().trigger(|button| button.secondary().label("Cancelar")))
+            .child(DialogClose::new().trigger(|button| button.glassy().label("Cancelar")))
             .children(save.map(|link| {
                 Button::new("save")
-                    .primary()
+                    .accented()
                     .label("Salvar vínculo")
                     .on_click(move |_, window, cx| save_link(link.clone(), window, cx))
             }))
@@ -417,11 +415,10 @@ impl Render for LinkDialog {
             .chain(account_details(item))
             .collect::<Vec<_>>()
             .join(" · ");
-        let header = h_flex()
+        let header = glass(h_flex())
             .p_3()
             .gap_4()
             .rounded(theme::RADIUS_LG)
-            .bg(color(theme::RAISED))
             .child(account_image(item, cx))
             .child(names(item.name.clone(), details));
         let body = match self.game_id {

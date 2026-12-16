@@ -20,7 +20,7 @@ use crate::{
     state::{AppState, SettingsTab, notify_error},
     theme::{self, TypeScale as _, color},
     views::game_form::text_input,
-    widgets::{Soft as _, account_logo, panel, platform_icon, profile_picture, section_title},
+    widgets::{Glassy as _, account_logo, panel, platform_icon, profile_picture, section_title},
 };
 
 const PICTURE: Pixels = px(96.);
@@ -150,7 +150,7 @@ impl Render for ProfileSettings {
                 let chosen = current.picture == Picture::Account(platform);
                 let old = forget_file(&current.picture);
                 Button::new(("use-account", platform as usize))
-                    .soft()
+                    .glassy()
                     .child(platform_icon(platform).size_4())
                     .label(format!("Usar a da {}", format::platform(platform)))
                     .disabled(chosen)
@@ -193,7 +193,7 @@ impl Render for ProfileSettings {
                                 .gap_2()
                                 .child(
                                     Button::new("choose-picture")
-                                        .soft()
+                                        .glassy()
                                         .icon(IconName::Image)
                                         .label("Escolher imagem…")
                                         .on_click(cx.listener(|this, _, window, cx| {
@@ -203,7 +203,7 @@ impl Render for ProfileSettings {
                                 .children(from_accounts)
                                 .child(
                                     Button::new("automatic-picture")
-                                        .soft()
+                                        .glassy()
                                         .label("Automática")
                                         .disabled(is_automatic)
                                         .on_click(move |_, window, cx| {
@@ -278,7 +278,7 @@ impl Render for ProfileSettings {
                             .child(section_title("Contas do perfil"))
                             .child(
                                 Button::new("manage-accounts")
-                                    .soft()
+                                    .glassy()
                                     .icon(IconName::Plug)
                                     .label("Gerenciar")
                                     .on_click(|_, _, cx| {

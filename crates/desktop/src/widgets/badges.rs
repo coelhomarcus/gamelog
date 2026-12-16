@@ -5,6 +5,7 @@ use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{GameStatus, Platform};
 
+use super::glass::{hollow, sheen};
 use crate::{
     format,
     hint::Hint as _,
@@ -24,7 +25,7 @@ pub fn star(index: u8, rating: u8, size: Pixels) -> Div {
         .relative()
         .flex_none()
         .size(size)
-        .child(icon().text_color(color(theme::EMPTY_STAR)))
+        .child(icon().text_color(hollow()))
         .child(
             div()
                 .absolute()
@@ -57,7 +58,7 @@ fn bare_tag() -> Div {
         .px_1p5()
         .py_0p5()
         .rounded(theme::RADIUS_XS)
-        .bg(color(theme::RAISED))
+        .bg(sheen())
         .text_step(theme::LABEL)
         .text_color(color(theme::MUTED))
 }
@@ -122,33 +123,35 @@ pub fn platform_logo(id: impl Into<ElementId>, platform: Platform, size: Pixels)
         .hint(name)
 }
 
-/// "-50%", for a game on sale.
+/// "-50%", for a game on sale. It lies over covers too, so it lets nothing through.
 pub fn discount_badge(percent: u8) -> Div {
+    let tint = color(theme::SUCCESS);
     div()
         .flex_none()
         .px_1p5()
         .rounded(theme::RADIUS_XS)
-        .bg(color(theme::SUCCESS))
+        .border_1()
+        .border_color(tint.opacity(0.5))
+        .bg(color(theme::SURFACE).blend(tint.opacity(0.22)))
         .text_step(theme::LABEL)
         .font_weight(FontWeight::BOLD)
-        .text_color(color(theme::BACKGROUND))
+        .text_color(tint)
         .child(format!("-{percent}%"))
 }
 
 /// A bar of how far a value goes, as the boxes of facts draw their numbers.
 pub fn meter(share: f32, tint: Hsla) -> Div {
-    div()
-        .h(px(4.))
-        .w_full()
-        .rounded_full()
-        .bg(color(theme::RAISED))
-        .child(
-            div()
-                .h_full()
-                .w(relative(share.clamp(0., 1.)))
-                .rounded_full()
-                .bg(tint),
-        )
+    div().h(px(4.)).w_full().rounded_full().bg(sheen()).child(
+        div()
+            .h_full()
+            .w(relative(share.clamp(0., 1.)))
+            .rounded_full()
+            .bg(linear_gradient(
+                90.,
+                linear_color_stop(tint.opacity(0.45), 0.),
+                linear_color_stop(tint, 1.),
+            )),
+    )
 }
 
 /// An account as the app shows it: the logo of its platform on a rounded square, filling what it is
@@ -158,6 +161,6 @@ pub fn account_logo(platform: Platform) -> Div {
         .size_full()
         .justify_center()
         .rounded(theme::RADIUS_SM)
-        .bg(color(theme::RAISED))
+        .bg(sheen())
         .child(platform_icon(platform).size(px(18.)))
 }

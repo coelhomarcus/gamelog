@@ -13,7 +13,7 @@ use crate::{
     state::{AppState, Phase, SettingsTab, sync_accounts},
     theme::{self, TypeScale as _, color},
     views::platforms::overview,
-    widgets::{Soft as _, account_logo},
+    widgets::{Glassy as _, account_logo, chosen, sheen},
 };
 
 pub const WIDTH: Pixels = px(256.);
@@ -96,7 +96,7 @@ impl Sidebar {
             .child(
                 div().flex_none().p_3().child(
                     Button::new("sync-all")
-                        .soft()
+                        .glassy()
                         .w_full()
                         .icon(IconName::RefreshCw)
                         .label("Sincronizar tudo")
@@ -206,14 +206,13 @@ fn row(id: impl Into<ElementId>, active: bool) -> Stateful<Div> {
         .cursor_pointer()
         .text_step(theme::CAPTION)
         .text_color(color(if active { theme::STRONG } else { theme::TEXT }))
-        .when(active, |this| this.bg(color(theme::SELECTED)))
+        .when(active, |this| this.bg(chosen()))
         // Set even when it changes nothing, or GPUI misses the pointer leaving the active one.
         .hover(|this| {
             if active {
                 return this;
             }
-            this.bg(color(theme::RAISED))
-                .text_color(color(theme::STRONG))
+            this.bg(sheen()).text_color(color(theme::STRONG))
         })
 }
 

@@ -16,7 +16,7 @@ pub use badges::{
     status_badge, system_icon, system_tag, tag,
 };
 pub use buttons::{
-    ICON_BUTTON, ICON_BUTTON_XS, REFRESH_TURN, Soft, action_button, bar_button, bar_icons,
+    ICON_BUTTON, ICON_BUTTON_XS, REFRESH_TURN, action_button, bar_button, bar_icons,
     bar_reload_button, icon_only, refresh_button,
 };
 pub use controls::{choice, choices, layout_toggle, sort_menu, tab, tab_bar, toggle, toolbar};
@@ -24,29 +24,26 @@ pub use dialogs::{
     confirm_removal, dialog_body_height, dialog_title, field, form_footer, open_dialog,
     open_form_dialog,
 };
-pub use glass::{Glassy, glass, glass_panel, lit, prepare as prepare_glass};
+pub use glass::{
+    Glassy, accent, accent_edge, accent_glow, accent_outline, accent_sheen, chosen, frosted, glass,
+    lit, prepare as prepare_glass, pressed, sheen, tinted,
+};
 pub use titles::{
-    block_title, empty_state, fact_card, glass_card, group_heading, page_header, platform_header,
+    block_title, empty_state, fact_card, group_heading, page_header, platform_header,
     section_heading, section_row, section_title,
 };
 
 use gpui_kit::component::{skeleton::Skeleton, v_flex};
 use gpui_kit::{prelude::*, *};
 
-use crate::theme::{self, color};
+use crate::theme;
 
 /// A pulsing block that holds the place of something still loading, so it does not pop in.
 pub fn placeholder() -> Skeleton {
     Skeleton::new().rounded(theme::RADIUS_SM)
 }
 
-/// A bordered block that groups related content.
+/// A block of glass that groups related content.
 pub fn panel() -> Div {
-    v_flex()
-        .p_5()
-        .gap_4()
-        .rounded(theme::RADIUS_XL)
-        .border_1()
-        .border_color(color(theme::BORDER))
-        .bg(color(theme::SURFACE))
+    glass(v_flex().p_5().gap_4().rounded(theme::RADIUS_XL))
 }

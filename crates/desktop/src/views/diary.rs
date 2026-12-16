@@ -9,8 +9,8 @@ use std::{
 use chrono::{Datelike as _, Local, NaiveDate};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Icon, Selectable as _, VirtualListScrollHandle,
-    button::{Button, ButtonVariants as _},
+    Disableable as _, Icon, VirtualListScrollHandle,
+    button::Button,
     h_flex,
     input::{Input, InputEvent, InputState},
     v_flex,
@@ -32,7 +32,7 @@ use crate::{
         tiles::{self, Group, Head, PAGE_PADDING, Tile},
     },
     widgets::{
-        Soft as _, choice, choices, empty_state, layout_toggle, profile_picture, sort_menu, tab,
+        Glassy as _, choice, choices, empty_state, layout_toggle, profile_picture, sort_menu, tab,
         tab_bar, toggle,
     },
 };
@@ -429,14 +429,14 @@ impl DiaryView {
         let current = self.system.clone();
         let label = current.clone().unwrap_or_else(|| "Sistema".into());
         let button = Button::new("system")
-            .soft()
+            .glassy()
             .icon(IconName::Gamepad2)
             .label(label)
             .dropdown_caret(true);
         let view = cx.entity().downgrade();
         Dropdown::new(
             "system",
-            move |is_open| button.selected(is_open),
+            move |is_open| button.glassy_open(is_open),
             move |_, cx| {
                 let pick = |system: Option<SharedString>| {
                     let view = view.clone();
@@ -469,14 +469,14 @@ impl DiaryView {
         let current = self.period;
         let label = current.map_or_else(|| "Ano".into(), Period::title);
         let button = Button::new("year")
-            .soft()
+            .glassy()
             .icon(IconName::CalendarDays)
             .label(label)
             .dropdown_caret(true);
         let view = cx.entity().downgrade();
         Dropdown::new(
             "year",
-            move |is_open| button.selected(is_open),
+            move |is_open| button.glassy_open(is_open),
             move |_, cx| {
                 let pick = |period: Option<Period>| {
                     let view = view.clone();
@@ -553,7 +553,7 @@ impl DiaryView {
             )
             .child(
                 Button::new("clear-filters")
-                    .soft()
+                    .glassy()
                     .mt_2()
                     .label("Limpar filtros")
                     .on_click(cx.listener(|this, _, window, cx| this.clear(window, cx))),
@@ -632,7 +632,7 @@ fn summary(cx: &mut App) -> impl IntoElement + use<> {
         .child(page_head::names(me.name, facts.join(" · ")))
         .child(
             Button::new("record-finish")
-                .primary()
+                .accented()
                 .icon(IconName::Trophy)
                 .label("Registrar zerado")
                 .disabled(!is_ready)

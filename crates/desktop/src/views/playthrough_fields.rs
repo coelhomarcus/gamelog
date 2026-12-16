@@ -1,16 +1,13 @@
 //! The fields that describe a finished playthrough, shared by the dialogs that record one.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    button::{Button, ButtonVariants as _},
-    h_flex,
-};
+use gpui_kit::component::{button::Button, h_flex};
 use gpui_kit::{prelude::*, *};
 
 use crate::{
     theme::{self, TypeScale as _, color},
     views::date_field::DateField,
-    widgets::{field, star},
+    widgets::{Glassy as _, field, glass, star},
 };
 
 const STAR_SIZE: Pixels = px(42.);
@@ -81,18 +78,17 @@ impl Render for RatingPicker {
                 .child(div().text_color(color(theme::MUTED)).child("de 10")),
             None => div().text_color(color(theme::MUTED)).child("Dê uma nota"),
         };
-        h_flex()
+        glass(h_flex())
             .px_4()
             .py_3()
             .gap_3()
             .rounded(theme::RADIUS_LG)
-            .bg(color(theme::RAISED))
             .child(picker)
             .child(div().flex_1())
             .child(label)
             .children(self.rating.map(|_| {
                 Button::new("clear-rating")
-                    .secondary()
+                    .glassy()
                     .compact()
                     .icon(IconName::X)
                     .tooltip("Tirar a nota")

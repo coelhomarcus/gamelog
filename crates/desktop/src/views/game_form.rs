@@ -28,7 +28,7 @@ use crate::{
         playthrough_fields::{RatingPicker, playthrough_dates},
         system_select::{SystemSelect, chosen_system, system_field, system_select},
     },
-    widgets::{Soft as _, cover, dialog_title, field, form_footer, open_form_dialog, tag},
+    widgets::{Glassy as _, cover, dialog_title, field, form_footer, open_form_dialog, tag},
 };
 
 /// Of the cover beside the fields, the same in every form about a game.
@@ -386,7 +386,7 @@ impl GameForm {
         let id = self.namesake(cx)?;
         let is_finished = self.is_finished;
         let button = Button::new("namesake")
-            .soft()
+            .glassy()
             .label(match is_finished {
                 true => "Registrar nele",
                 false => "Ver jogo",
@@ -645,7 +645,7 @@ pub fn namesake_warning(button: Button) -> Div {
 
 pub fn back_to_search(disabled: bool, on_back: impl Fn(&mut App) + 'static) -> Button {
     Button::new("back")
-        .soft()
+        .glassy()
         .icon(IconName::ArrowLeft)
         .label("Voltar à busca")
         .disabled(disabled)

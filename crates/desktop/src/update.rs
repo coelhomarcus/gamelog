@@ -8,12 +8,12 @@ use std::{env, sync::mpsc, thread, time::Duration};
 
 use anyhow::Result;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::Button;
 use gpui_kit::{prelude::*, *};
 use tokio::sync::mpsc::unbounded_channel;
 use velopack::{UpdateCheck, UpdateManager, VelopackApp, VelopackAsset, sources::GithubSource};
 
-use crate::{config, state::AppState};
+use crate::{config, state::AppState, widgets::Glassy as _};
 
 const REPOSITORY: &str = "https://github.com/coelhomarcus/uroboros";
 pub const RELEASES: &str = "https://github.com/coelhomarcus/uroboros/releases/latest";
@@ -154,7 +154,7 @@ pub fn ready_button(cx: &App) -> Option<Button> {
     };
     Some(
         Button::new("install-update")
-            .primary()
+            .accented()
             .icon(IconName::CircleArrowUp)
             .label("Atualizar")
             .tooltip(format!(

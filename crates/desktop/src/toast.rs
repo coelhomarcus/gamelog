@@ -6,16 +6,12 @@ use std::{rc::Rc, time::Duration};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Root, RootPlugin};
-use gpui_kit::component::{
-    Icon, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
-};
+use gpui_kit::component::{Icon, Sizable as _, button::Button, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 
 use crate::{
     theme::{self, TypeScale as _, color},
-    widgets::{ICON_BUTTON, Soft as _, icon_only},
+    widgets::{Glassy as _, ICON_BUTTON, frosted, icon_only},
 };
 
 /// How long a toast stays when the pointer is not on it.
@@ -153,7 +149,7 @@ impl Toasts {
             Kind::Warning => (IconName::TriangleAlert, theme::GOLD),
             Kind::Error => (IconName::CircleX, theme::DANGER),
         };
-        h_flex()
+        frosted(h_flex())
             .id(("toast", id))
             .group(group.clone())
             .occlude()
@@ -163,9 +159,6 @@ impl Toasts {
             .py_3()
             .pl_4()
             .pr_2p5()
-            .bg(color(theme::SURFACE))
-            .border_1()
-            .border_color(color(theme::BORDER))
             .rounded(theme::RADIUS_XL)
             .shadow_lg()
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
@@ -192,7 +185,7 @@ impl Toasts {
             )
             .children(toast.action.clone().map(|(label, run)| {
                 Button::new(("toast-action", id))
-                    .soft()
+                    .glassy()
                     .small()
                     .flex_none()
                     .label(label)
@@ -208,7 +201,7 @@ impl Toasts {
                     .group_hover(group, |this| this.visible())
                     .child(
                         icon_only(
-                            Button::new(("toast-close", id)).secondary().small(),
+                            Button::new(("toast-close", id)).glassy().small(),
                             IconName::Close,
                             ICON_BUTTON,
                         )

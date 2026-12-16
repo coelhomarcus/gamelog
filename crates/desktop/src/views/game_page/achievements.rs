@@ -16,7 +16,7 @@ use crate::{
     theme::{self, TypeScale as _, color},
     widgets::{
         Glassy as _, ICON_BUTTON, block_title, choice, choices, dialog_body_height, dialog_title,
-        glass_card, glass_panel, meter, open_dialog, placeholder, platform_icon, refresh_button,
+        fact_card, meter, open_dialog, panel, placeholder, platform_icon, refresh_button, sheen,
         tab, tab_bar,
     },
 };
@@ -121,7 +121,7 @@ pub(super) fn achievements_card(
         }
     };
     Some(
-        glass_panel()
+        panel()
             .p_3p5()
             .gap_3()
             .child(
@@ -177,7 +177,7 @@ pub(super) fn rarity_card(entry: &Achievements, cx: &mut App) -> Option<impl Int
         return None;
     }
     Some(
-        glass_card("Raridade", None, None)
+        fact_card("Raridade", None, None)
             .when(!grades.is_empty(), |this| {
                 this.child(h_flex().gap_2().children(grades))
             })
@@ -699,7 +699,7 @@ fn row(set: usize, n: usize, achievement: Achievement, cx: &mut App) -> impl Int
         .gap_3()
         .p_2()
         .rounded(theme::RADIUS)
-        .hover(|this| this.bg(color(theme::RAISED)))
+        .hover(|this| this.bg(sheen()))
         .child(icon)
         .child(
             v_flex()

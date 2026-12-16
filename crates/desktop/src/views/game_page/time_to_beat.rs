@@ -10,7 +10,7 @@ use crate::{
     hint::Hint as _,
     state::{AppState, Lookup},
     theme::{self, TypeScale as _, color},
-    widgets::{Glassy as _, ICON_BUTTON_XS, glass_card, icon_only, placeholder, refresh_button},
+    widgets::{Glassy as _, ICON_BUTTON_XS, fact_card, icon_only, placeholder, refresh_button},
 };
 
 /// Of a line of the box, the same whether it has its hours yet or not.
@@ -113,5 +113,5 @@ pub(super) fn time_to_beat(game: &Game, lookup: Option<Lookup>) -> impl IntoElem
         .on_click(move |_, _, cx| {
             AppState::global(cx).update(cx, |state, cx| state.look_up_time_to_beat(id, true, cx));
         });
-    glass_card("Tempo para zerar", None, Some(refresh.into_any_element())).child(body)
+    fact_card("Tempo para zerar", None, Some(refresh.into_any_element())).child(body)
 }

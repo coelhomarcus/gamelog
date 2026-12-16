@@ -4,15 +4,15 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::component::{
     Disableable as _, WindowExt as _,
-    button::{Button, ButtonVariant, ButtonVariants as _},
+    button::{Button, ButtonVariant},
     dialog::{Dialog, DialogButtonProps, DialogClose, DialogEntrance, DialogId},
     h_flex, v_flex,
 };
 use gpui_kit::{prelude::*, *};
 
+use super::{Glassy as _, frosted};
 use crate::theme::{self, TypeScale as _, color};
 
-/// A portrait cover.
 /// Opens a dialog the way every dialog of the app opens. gpui-component slides dialogs down from
 /// the top of the window by default; a fade where the dialog rests feels less abrupt.
 pub fn open_dialog(
@@ -21,7 +21,7 @@ pub fn open_dialog(
     build: impl Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static,
 ) -> DialogId {
     window.open_dialog(cx, move |dialog, window, cx| {
-        build(dialog.entrance(DialogEntrance::Fade), window, cx)
+        frosted(build(dialog.entrance(DialogEntrance::Fade), window, cx))
     })
 }
 
@@ -67,7 +67,7 @@ pub fn open_form_dialog(
 
 fn confirm_discard(form: DialogId, window: &mut Window, cx: &mut App) {
     window.open_alert_dialog(cx, move |alert, _, _| {
-        alert
+        frosted(alert)
             .centered()
             .title(dialog_title("Descartar alterações?", None))
             .description("O que você mudou neste formulário será perdido.")
@@ -102,7 +102,7 @@ pub fn form_footer(
         .child(cancel_button())
         .child(
             Button::new("save")
-                .primary()
+                .accented()
                 .label(label)
                 .loading(saving)
                 .disabled(saving)
@@ -115,7 +115,7 @@ pub fn cancel_button() -> Div {
     // By itself it would take all the room of the row.
     div()
         .flex_none()
-        .child(DialogClose::new().trigger(|button| button.secondary().label("Cancelar")))
+        .child(DialogClose::new().trigger(|button| button.glassy().label("Cancelar")))
 }
 
 /// The title of every dialog, at the step of a section. One about a game puts what is being done
@@ -173,7 +173,7 @@ pub fn confirm_removal(
     let on_confirm = Rc::new(on_confirm);
     window.open_alert_dialog(cx, move |alert, _, _| {
         let on_confirm = on_confirm.clone();
-        alert
+        frosted(alert)
             .centered()
             .title(dialog_title(title.clone(), None))
             .description(description.clone())

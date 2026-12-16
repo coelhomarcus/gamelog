@@ -9,11 +9,11 @@ use std::{
 };
 
 use gpui_kit::base::{ScrollbarStyles, Theme as BaseTheme};
-use gpui_kit::component::{Theme, ThemeMode};
+use gpui_kit::component::{Theme, ThemeMode, ThemeToken};
 use gpui_kit::{App, BoxShadow, Hsla, Pixels, Styled, hsla, px, rgb};
 use uroboros_shared::GameStatus;
 
-use crate::config::Scheme;
+use crate::{config::Scheme, widgets::tinted};
 
 /// The colours a theme decides. The others mean the same in all of them.
 struct Palette {
@@ -22,23 +22,19 @@ struct Palette {
     sidebar: u32,
     surface: u32,
     raised: u32,
-    /// A raised surface under the pointer, and pressed.
-    raised_hover: u32,
-    raised_active: u32,
     border: u32,
     text: u32,
     strong: u32,
     muted: u32,
     primary: u32,
-    primary_hover: u32,
-    primary_active: u32,
-    on_primary: u32,
+    /// How much of `primary` its glass takes at the top: the lighter it is, the less, or the text
+    /// over it could not be read.
+    glow: f32,
+    /// How much of `accent` the edge of that glass takes: white shines far more than a colour.
+    edge: f32,
     accent: u32,
-    selected: u32,
     no_art: u32,
-    empty_star: u32,
     danger: u32,
-    danger_active: u32,
     success: u32,
     /// Behind a dialog, over the page.
     overlay: u32,
@@ -51,22 +47,16 @@ const CARBON: Palette = Palette {
     sidebar: 0x141418,
     surface: 0x18181c,
     raised: 0x222228,
-    raised_hover: 0x2c2c32,
-    raised_active: 0x36363d,
     border: 0x2c2c32,
     text: 0xd9d9dd,
     strong: 0xffffff,
     muted: 0x9a9a9a,
     primary: 0xffffff,
-    primary_hover: 0xe2e2e6,
-    primary_active: 0xc8c8ce,
-    on_primary: 0x101014,
+    glow: 0.3,
+    edge: 0.18,
     accent: 0xffffff,
-    selected: 0x2c2c32,
     no_art: 0x36363d,
-    empty_star: 0x3e3e46,
     danger: 0xe5484d,
-    danger_active: 0xc93b40,
     success: 0x2fb36d,
     overlay: 0x08080a,
 };
@@ -78,22 +68,16 @@ const PURPLE: Palette = Palette {
     sidebar: 0x0b070b,
     surface: 0x110b11,
     raised: 0x1c141c,
-    raised_hover: 0x281d29,
-    raised_active: 0x342636,
     border: 0x2a1f2b,
     text: 0xd2d2d2,
     strong: 0xf5f1f5,
     muted: 0x958b96,
     primary: 0xa051a2,
-    primary_hover: 0xb163b3,
-    primary_active: 0x8b438d,
-    on_primary: 0xffffff,
+    glow: 0.75,
+    edge: 0.5,
     accent: 0xcb82cd,
-    selected: 0x351c35,
     no_art: 0x3a1f3d,
-    empty_star: 0x3a2c3c,
     danger: 0xe0695c,
-    danger_active: 0xc4554a,
     success: 0x63cf95,
     overlay: 0x030103,
 };
@@ -122,10 +106,6 @@ pub const BACKGROUND: Tone = Tone(|p| p.background);
 pub const SIDEBAR: Tone = Tone(|p| p.sidebar);
 pub const SURFACE: Tone = Tone(|p| p.surface);
 pub const RAISED: Tone = Tone(|p| p.raised);
-/// A raised surface under the pointer.
-pub const RAISED_HOVER: Tone = Tone(|p| p.raised_hover);
-/// A raised surface being pressed.
-pub const RAISED_ACTIVE: Tone = Tone(|p| p.raised_active);
 pub const BORDER: Tone = Tone(|p| p.border);
 pub const TEXT: Tone = Tone(|p| p.text);
 /// Titles and numbers that lead a screen.
@@ -133,14 +113,10 @@ pub const STRONG: Tone = Tone(|p| p.strong);
 pub const MUTED: Tone = Tone(|p| p.muted);
 pub const PRIMARY: Tone = Tone(|p| p.primary);
 /// Text and icons over [`PRIMARY`].
-pub const ON_PRIMARY: Tone = Tone(|p| p.on_primary);
 /// The primary colour, light enough for small text, icons and stars on the background.
 pub const ACCENT: Tone = Tone(|p| p.accent);
-/// Behind the line or the button that is on, among others like it.
-pub const SELECTED: Tone = Tone(|p| p.selected);
 /// Lit end of the gradient that stands in for missing art.
 pub const NO_ART: Tone = Tone(|p| p.no_art);
-pub const EMPTY_STAR: Tone = Tone(|p| p.empty_star);
 pub const DANGER: Tone = Tone(|p| p.danger);
 pub const SUCCESS: Tone = Tone(|p| p.success);
 // PlayStation trophy grades, in the metals players know them by.
@@ -274,6 +250,23 @@ pub fn color(tone: Tone) -> Hsla {
     rgb(tone.0(palette())).into()
 }
 
+/// How much of [`PRIMARY`] its glass takes at the top.
+pub fn glow() -> f32 {
+    palette().glow
+}
+
+/// How much of [`ACCENT`] the edge of that glass takes.
+pub fn edge() -> f32 {
+    palette().edge
+}
+
+/// [`glow`], of [`DANGER`].
+const DANGER_GLOW: f32 = 0.55;
+
+/// The light of tinted glass under the pointer, and pressed, against at rest.
+const LIT: f32 = 1.25;
+const DIMMED: f32 = 0.75;
+
 /// What a theme looks like, to choose it by: its page, its panels and its accent.
 pub fn swatch(scheme: Scheme) -> [Hsla; 3] {
     let palette = palette_of(scheme);
@@ -322,50 +315,74 @@ pub fn apply(scheme: Scheme, cx: &mut App) {
     CURRENT.store(scheme as usize, Ordering::Relaxed);
     let palette = palette();
     let hex = |value: u32| -> Hsla { rgb(value).into() };
+    // The components of the kit are of the glass of `widgets::glass`, as far as it takes one colour.
+    let light = |amount: f32| hex(palette.strong).opacity(amount);
     Theme::update(cx, |theme| {
         let colors = &mut theme.colors;
         colors.background = hex(palette.background);
         colors.foreground = hex(palette.text);
         colors.muted = hex(palette.surface);
         colors.muted_foreground = hex(palette.muted);
-        colors.border = hex(palette.border);
-        colors.input = hex(palette.border);
-        colors.ring = hex(palette.primary);
+        colors.border = light(0.1);
+        // The edge of a field, and, fainter, its fill.
+        colors.input = light(0.16);
+        // A line on the edge of what has the focus. The halo the kit adds around it is too strong a
+        // light beside glass.
+        colors.ring = hex(palette.accent).opacity(0.5);
+        theme.focus_ring = false;
         colors.caret = hex(palette.accent);
         colors.selection = hex(palette.primary).opacity(0.4);
-        colors.popover = hex(palette.surface);
+        // Lists and tooltips lie over text, so they let nothing through.
+        colors.popover = hex(palette.surface).blend(light(0.05));
         colors.popover_foreground = hex(palette.text);
         colors.title_bar = hex(palette.background);
         colors.title_bar_border = hex(palette.border);
-        colors.accent = hex(palette.raised);
+        colors.accent = light(0.1);
         colors.accent_foreground = hex(palette.strong);
-        colors.overlay = hex(palette.overlay).opacity(0.85);
+        colors.overlay = hex(palette.overlay).opacity(0.72);
         colors.progress_bar = hex(palette.primary);
-        colors.skeleton = hex(palette.raised);
+        colors.skeleton = light(0.08);
+        colors.switch = light(0.16);
+        colors.switch_thumb = hex(palette.strong);
 
-        colors.primary = hex(palette.primary);
-        colors.primary_hover = hex(palette.primary_hover);
-        colors.primary_active = hex(palette.primary_active);
-        colors.primary_foreground = hex(palette.on_primary);
-        colors.button_primary = hex(palette.primary);
-        colors.button_primary_hover = hex(palette.primary_hover);
-        colors.button_primary_active = hex(palette.primary_active);
-        colors.button_primary_foreground = hex(palette.on_primary);
+        // What leads or is on is tinted glass. The kit takes its gradients from the tokens, which
+        // keep them only while they name the colour of the same field.
+        let white = hex(palette.strong);
+        // As a single colour, the kit only draws with it the edge of what is under the pointer or on.
+        let primary = hex(palette.accent).opacity(palette.edge * 1.6);
+        colors.primary = primary;
+        colors.primary_foreground = white;
+        colors.button_primary = primary;
+        colors.button_primary_hover = primary;
+        colors.button_primary_active = primary;
+        colors.button_primary_foreground = white;
+        let danger = hex(palette.danger);
+        colors.danger = danger;
+        colors.danger_foreground = white;
+        colors.button_danger = danger;
+        colors.button_danger_hover = danger;
+        colors.button_danger_active = danger;
+        colors.button_danger_foreground = white;
+        let tokens = &mut theme.tokens;
+        let accent = |light| ThemeToken::new(primary, tinted(PRIMARY, palette.glow * light));
+        tokens.primary = accent(1.);
+        tokens.button_primary = accent(1.);
+        tokens.button_primary_hover = accent(LIT);
+        tokens.button_primary_active = accent(DIMMED);
+        let danger_glass = |light| ThemeToken::new(danger, tinted(DANGER, DANGER_GLOW * light));
+        tokens.button_danger = danger_glass(1.);
+        tokens.button_danger_hover = danger_glass(LIT);
+        tokens.button_danger_active = danger_glass(DIMMED);
 
-        colors.secondary = hex(palette.raised);
-        colors.secondary_hover = hex(palette.raised_hover);
-        colors.secondary_active = hex(palette.raised_active);
+        colors.secondary = light(0.07);
+        colors.secondary_hover = light(0.12);
+        colors.secondary_active = light(0.18);
         colors.secondary_foreground = hex(palette.text);
-        // The look of `widgets::Soft`. It is here, and not on each button, so that the kit can fade a
-        // disabled one.
-        colors.button = hex(palette.primary).opacity(0.16);
-        colors.button_hover = hex(palette.primary).opacity(0.24);
-        colors.button_active = hex(palette.primary).opacity(0.3);
-        colors.button_foreground = hex(palette.accent);
-        colors.danger = hex(palette.danger);
-        colors.danger_active = hex(palette.danger_active);
-        // The default is a red, which made the X of the window vanish into its red hover.
-        colors.danger_foreground = hex(0xffffff);
+        // The buttons the kit makes itself, such as the one that cancels an alert.
+        colors.button = light(0.05);
+        colors.button_hover = light(0.12);
+        colors.button_active = light(0.18);
+        colors.button_foreground = hex(palette.text);
     });
     crate::widgets::prepare_glass(cx);
     thin_scrollbars(cx);
@@ -427,17 +444,26 @@ mod tests {
         (one.max(other) + 0.05) / (one.min(other) + 0.05)
     }
 
+    /// `color` at `amount` over `under`.
+    fn over(under: u32, color: u32, amount: f32) -> u32 {
+        let (under, color) = (under.to_be_bytes(), color.to_be_bytes());
+        let mixed = [0, 1, 2, 3].map(|index| {
+            let (from, to) = (f32::from(under[index]), f32::from(color[index]));
+            (from + (to - from) * amount) as u8
+        });
+        u32::from_be_bytes(mixed)
+    }
+
     #[test]
     fn every_theme_can_be_read() {
         for scheme in Scheme::ALL {
             let p = palette_of(scheme);
             for (text, under) in [
                 (p.text, p.raised),
-                (p.strong, p.selected),
-                (p.accent, p.selected),
                 (p.muted, p.background),
                 (p.muted, p.surface),
-                (p.on_primary, p.primary),
+                (p.strong, over(p.surface, p.primary, p.glow * LIT)),
+                (p.strong, over(p.surface, p.danger, DANGER_GLOW * LIT)),
             ] {
                 let ratio = contrast(text, under);
                 assert!(

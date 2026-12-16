@@ -10,7 +10,7 @@ use crate::{
     format,
     state::{AppState, set_hidden, show_all_hidden},
     theme::{self, TypeScale as _, color},
-    widgets::{Soft as _, panel, platform_logo, section_title},
+    widgets::{Glassy as _, panel, platform_logo, section_title},
 };
 
 impl SettingsView {
@@ -47,7 +47,7 @@ impl SettingsView {
                 .child(platform_logo((id.0, id.1 + 50_000), game.platform, px(16.)))
                 .child(
                     Button::new(id)
-                        .soft()
+                        .glassy()
                         .icon(if hide {
                             IconName::EyeOff
                         } else {
@@ -61,7 +61,7 @@ impl SettingsView {
         let searching = !query.trim().is_empty();
         let all = hidden.clone();
         let show_all = Button::new("show-all-hidden")
-            .soft()
+            .glassy()
             .icon(IconName::Eye)
             .label("Mostrar todos")
             .disabled(hidden.is_empty())

@@ -9,7 +9,7 @@ use crate::{
     format,
     state::{AppState, Translated},
     theme::{self, TypeScale as _, color},
-    widgets::Soft as _,
+    widgets::Glassy as _,
 };
 
 /// A text as the user reads it now.
@@ -64,7 +64,7 @@ pub fn readable(key: &str, text: &str, window: &mut Window, cx: &mut App) -> Rea
         let original = original.clone();
         let id = SharedString::from(format!("translate-{key}"));
         Button::new(id)
-            .soft()
+            .glassy()
             .icon(IconName::Languages)
             .label(label)
             .on_click(move |_, _, cx| {
