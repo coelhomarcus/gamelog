@@ -2,10 +2,7 @@
 //! game: a gear beside the title opens it, and a right click on the game elsewhere has it too.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    Selectable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
-};
+use gpui_kit::component::{WindowExt as _, button::Button};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{Game, LogoPlace, Platform};
 
@@ -20,7 +17,7 @@ use crate::{
         game_form::GameForm, game_form::text_input, personalize::Personalize,
         search_panel::SearchPanel,
     },
-    widgets::{confirm_removal, dialog_body_height, dialog_title, icon_only},
+    widgets::{Glassy as _, confirm_removal, dialog_body_height, dialog_title, icon_only},
 };
 
 /// Side of the gear, that of every control.
@@ -30,19 +27,19 @@ const GEAR: f32 = 28.;
 pub fn gear(items: impl Fn(Menu, &App) -> Menu + 'static) -> impl IntoElement {
     Dropdown::new(
         "manage",
-        |is_open| {
-            square(Button::new("manage"), IconName::Settings)
+        move |is_open| {
+            icon_only(Button::new("manage"), IconName::Settings, GEAR)
+                .glassy_open(is_open)
                 .tooltip("Gerenciar")
-                .selected(is_open)
         },
         move |_, cx| items(Menu::new().min_w(px(240.)), cx),
     )
     .anchor(Anchor::TopRight)
 }
 
-/// A button of the line of a page, as large as its gear.
+/// A button of the line of a page, as large as its gear, of glass as the rest of the page.
 pub fn square(button: Button, icon: IconName) -> Button {
-    icon_only(button.secondary(), icon, GEAR)
+    icon_only(button.glassy(), icon, GEAR)
 }
 
 /// For the game whose page is open, when it shows a logo that can be placed.

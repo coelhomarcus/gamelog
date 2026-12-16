@@ -13,7 +13,7 @@ use crate::{
     state::{Achievements, AppState},
     theme::{self, TypeScale as _, color},
     views::wishlist::today,
-    widgets::{fact_card, meter},
+    widgets::{glass_card, meter},
 };
 
 /// Of a line of the label and one of the value.
@@ -156,7 +156,7 @@ pub(super) fn details(rows: Vec<(&'static str, AnyElement)>) -> Option<AnyElemen
             )
     });
     Some(
-        fact_card("Detalhes", None, None)
+        glass_card("Detalhes", None, None)
             .child(v_flex().gap_2p5().children(rows))
             .into_any_element(),
     )

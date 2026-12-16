@@ -18,7 +18,7 @@ use crate::{
     menu::{Dropdown, Menu, MenuItem},
     state::change,
     views::finished_form::FinishedForm,
-    widgets::{Soft as _, action_button},
+    widgets::{Glassy as _, action_button},
 };
 
 /// The shelf of the game, which changes it, and the button that records it finished.
@@ -58,7 +58,7 @@ pub fn action(game: &Game, finished: &[FinishedEntry]) -> Div {
                 .item(item(None))
         },
     );
-    let finish = action_button(Button::new("finish").soft())
+    let finish = action_button(Button::new("finish").glassy())
         .icon(IconName::Trophy)
         .label(match finished.len() {
             0 => "Registrar zerado",

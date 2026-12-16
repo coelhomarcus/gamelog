@@ -20,7 +20,7 @@ use crate::{
     state::{AppState, Loaded, save_logo_place},
     theme::{self, TypeScale as _, color},
     views::{manage, tiles::PAGE_PADDING},
-    widgets::{Soft as _, aspect_ratio, no_art, placeholder},
+    widgets::{Glassy as _, aspect_ratio, no_art, placeholder},
 };
 
 /// Height over width of the banners Steam and SteamGridDB have.
@@ -36,7 +36,7 @@ const MARGIN: Pixels = px(24.);
 /// How much a click changes the size, in percent.
 const SIZE_STEP: u8 = 10;
 /// How far down the colours of the banner go, under it.
-const GLOW: Pixels = px(280.);
+const GLOW: Pixels = px(640.);
 /// Of what does not fit of a banner, the part left out at the top: faces are up. A blurred cover is
 /// only colour, and is centred.
 const BANNER_SHIFT: f32 = 0.35;
@@ -46,8 +46,10 @@ const STRIP: f32 = 0.2;
 /// How dark the band under the banner is, where the shelf of the game and its facts are: as Steam has it, a dark
 /// glass over the colours of the art.
 const GLASS: f32 = 0.6;
-/// How dark the colours are where the glow under that band starts. It ends in the page.
+/// How dark the colours are where the glow under that band starts, and halfway down, where it
+/// starts to end in the page: the cards of glass in between have colour behind them.
 const UNDER_GLASS: f32 = 0.72;
+const HALFWAY: f32 = 0.8;
 /// How dark the bottom of the art is under a name written over it, which a logo does not need.
 const UNDER_NAME: f32 = 0.6;
 
@@ -367,14 +369,14 @@ pub(super) fn controls(subject: Subject, place: LogoPlace) -> impl IntoElement {
         .child(larger)
         .child(
             Button::new("logo-usual")
-                .soft()
+                .glassy()
                 .label("Redefinir")
                 .disabled(place == LogoPlace::default())
                 .on_click(move |_, _, cx| move_logo(&usual, LogoPlace::default(), cx)),
         )
         .child(
             Button::new("logo-cancel")
-                .soft()
+                .glassy()
                 .label("Cancelar")
                 .on_click(|_, _, cx| AppState::stop_placing_logo(cx)),
         )
@@ -437,10 +439,23 @@ pub(super) fn glow(art: &Art, bar: Pixels, window: &Window, cx: &mut App) -> Opt
                     .top(bar)
                     .left_0()
                     .right_0()
-                    .h(GLOW)
+                    .h(GLOW / 2.)
                     .bg(linear_gradient(
                         180.,
                         linear_color_stop(black.opacity(UNDER_GLASS), 0.),
+                        linear_color_stop(black.opacity(HALFWAY), 1.),
+                    )),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(bar + GLOW / 2.)
+                    .left_0()
+                    .right_0()
+                    .h(GLOW / 2.)
+                    .bg(linear_gradient(
+                        180.,
+                        linear_color_stop(black.opacity(HALFWAY), 0.),
                         linear_color_stop(black, 1.),
                     )),
             ),

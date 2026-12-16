@@ -367,6 +367,7 @@ pub fn apply(scheme: Scheme, cx: &mut App) {
         // The default is a red, which made the X of the window vanish into its red hover.
         colors.danger_foreground = hex(0xffffff);
     });
+    crate::widgets::prepare_glass(cx);
     thin_scrollbars(cx);
     cx.refresh_windows();
 }

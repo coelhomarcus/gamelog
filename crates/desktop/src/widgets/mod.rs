@@ -5,6 +5,7 @@ mod badges;
 mod buttons;
 mod controls;
 mod dialogs;
+mod glass;
 mod titles;
 
 pub use art::{
@@ -23,8 +24,9 @@ pub use dialogs::{
     confirm_removal, dialog_body_height, dialog_title, field, form_footer, open_dialog,
     open_form_dialog,
 };
+pub use glass::{Glassy, glass, glass_panel, lit, prepare as prepare_glass};
 pub use titles::{
-    block_title, empty_state, fact_card, group_heading, page_header, platform_header,
+    block_title, empty_state, fact_card, glass_card, group_heading, page_header, platform_header,
     section_heading, section_row, section_title,
 };
 

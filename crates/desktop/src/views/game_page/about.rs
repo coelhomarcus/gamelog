@@ -10,7 +10,7 @@ use crate::{
         gallery::{self, open_viewer},
         translation,
     },
-    widgets::{Soft as _, placeholder, section_row, section_title},
+    widgets::{Glassy as _, placeholder, section_row, section_title},
 };
 
 /// Lines of a long text shown before "Ler mais".
@@ -89,7 +89,7 @@ pub(super) fn text_section(
                 this.child(
                     h_flex().child(
                         Button::new(SharedString::from(format!("read-more-{title}")))
-                            .soft()
+                            .glassy()
                             .label(if is_open { "Ler menos" } else { "Ler mais" })
                             .on_click(move |_, _, cx| {
                                 open.update(cx, |open, cx| {
@@ -183,7 +183,7 @@ pub(super) fn screenshots(
                 section_title("Screenshots"),
                 (count > first).then(|| {
                     Button::new("all-screenshots")
-                        .soft()
+                        .glassy()
                         .label(format!("Ver todas ({count})"))
                         .on_click(move |_, window, cx| {
                             open_viewer("Screenshots", subject.clone(), 0, window, cx);

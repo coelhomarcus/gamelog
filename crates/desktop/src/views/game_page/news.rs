@@ -11,7 +11,7 @@ use crate::{
     images::{self, ImageSize, Picture},
     state::{AppState, Loaded},
     theme::{self, TypeScale as _, color},
-    widgets::{Soft as _, placeholder, section_title},
+    widgets::{Glassy as _, glass, lit, placeholder, section_title},
 };
 
 /// Shown before "Ver mais".
@@ -52,7 +52,7 @@ pub(super) fn news(
                 this.child(
                     h_flex().child(
                         Button::new("more-news")
-                            .soft()
+                            .glassy()
                             .label(if is_open { "Ver menos" } else { "Ver mais" })
                             .on_click(move |_, _, cx| {
                                 open.update(cx, |open, cx| {
@@ -98,57 +98,56 @@ fn item(index: usize, news: NewsItem, width: Pixels, cx: &mut App) -> impl IntoE
     });
     let date = format::date(news.published_at.date_naive());
     let url = news.url;
-    h_flex()
-        .id(("news", index))
-        .gap_4()
-        .p_3()
-        .when(has_picture, |this| this.items_start())
-        .rounded(theme::RADIUS)
-        .border_1()
-        .border_color(color(theme::BORDER))
-        .bg(color(theme::SURFACE))
-        .cursor_pointer()
-        .hover(|this| this.bg(color(theme::RAISED)))
-        .on_click(move |_, _, cx| cx.open_url(&url))
-        .children(picture)
-        .when(!has_picture, |this| {
-            this.child(
-                Icon::new(match is_small {
-                    true => IconName::Wrench,
-                    false => IconName::Newspaper,
-                })
-                .size_5()
-                .flex_none()
-                .text_color(color(theme::MUTED)),
-            )
-        })
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_0p5()
-                .child(
-                    div()
-                        .text_step(theme::LABEL)
-                        .text_color(color(theme::MUTED))
-                        .child(format!("{kind} · {date}")),
-                )
-                .child(
-                    div()
-                        .text_step(theme::LEAD)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color(theme::STRONG))
-                        .line_clamp(2)
-                        .text_ellipsis()
-                        .child(news.title),
-                )
-                .children(news.summary.filter(|_| has_picture).map(|summary| {
-                    div()
-                        .pt_1()
-                        .text_step(theme::CAPTION)
-                        .line_clamp(3)
-                        .text_ellipsis()
-                        .child(summary)
-                })),
+    glass(
+        h_flex()
+            .gap_4()
+            .p_3()
+            .when(has_picture, |this| this.items_start())
+            .rounded(theme::RADIUS),
+    )
+    .id(("news", index))
+    .cursor_pointer()
+    .hover(lit)
+    .on_click(move |_, _, cx| cx.open_url(&url))
+    .children(picture)
+    .when(!has_picture, |this| {
+        this.child(
+            Icon::new(match is_small {
+                true => IconName::Wrench,
+                false => IconName::Newspaper,
+            })
+            .size_5()
+            .flex_none()
+            .text_color(color(theme::MUTED)),
         )
+    })
+    .child(
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_0p5()
+            .child(
+                div()
+                    .text_step(theme::LABEL)
+                    .text_color(color(theme::MUTED))
+                    .child(format!("{kind} · {date}")),
+            )
+            .child(
+                div()
+                    .text_step(theme::LEAD)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(color(theme::STRONG))
+                    .line_clamp(2)
+                    .text_ellipsis()
+                    .child(news.title),
+            )
+            .children(news.summary.filter(|_| has_picture).map(|summary| {
+                div()
+                    .pt_1()
+                    .text_step(theme::CAPTION)
+                    .line_clamp(3)
+                    .text_ellipsis()
+                    .child(summary)
+            })),
+    )
 }

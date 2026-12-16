@@ -3,11 +3,7 @@
 //! hours and the last time played are the accounts', how a playthrough went is its own.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    Icon, Selectable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
-};
+use gpui_kit::component::{Icon, button::Button, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{FinishedEntry, Game, PlatformGame};
 
@@ -23,8 +19,8 @@ use crate::{
         platforms::account_details,
     },
     widgets::{
-        Soft as _, confirm_removal, panel, platform_logo, section_heading, section_row, stars,
-        system_tag,
+        Glassy as _, confirm_removal, glass_panel, platform_logo, section_heading, section_row,
+        stars, system_tag,
     },
 };
 
@@ -76,7 +72,7 @@ pub(super) fn history(
             section_heading("Histórico", summary),
             Some(
                 Button::new("link-account")
-                    .soft()
+                    .glassy()
                     .icon(IconName::Link)
                     .label("Vincular conta")
                     .on_click(move |_, window, cx| {
@@ -94,7 +90,7 @@ pub(super) fn history(
         })
         .when(!is_empty, |this| {
             this.child(
-                panel()
+                glass_panel()
                     .p_0()
                     .gap_0()
                     .overflow_hidden()
@@ -128,11 +124,10 @@ fn account_row(index: usize, account: &PlatformGame, title: &str) -> impl IntoEl
         ("account-menu", index),
         move |is_open| {
             Button::new(("account-menu", index))
-                .secondary()
+                .glassy_open(is_open)
                 .compact()
                 .icon(IconName::Ellipsis)
                 .tooltip("Mais")
-                .selected(is_open)
         },
         move |_, _| {
             let item = item.clone();
@@ -218,7 +213,7 @@ fn playthrough(
     };
     let took = format::duration(&data).map(|days| format!("em {}", format::days(days)));
     let edit = Button::new(("edit-entry", id as u64))
-        .secondary()
+        .glassy()
         .compact()
         .icon(IconName::Pencil)
         .tooltip("Editar")
@@ -227,11 +222,10 @@ fn playthrough(
         ("entry-menu", id as u64),
         move |is_open| {
             Button::new(("entry-menu", id as u64))
-                .secondary()
+                .glassy_open(is_open)
                 .compact()
                 .icon(IconName::Ellipsis)
                 .tooltip("Mais")
-                .selected(is_open)
         },
         move |_, _| {
             let title = title.clone();

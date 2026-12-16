@@ -15,8 +15,8 @@ use crate::{
     state::{Achievements, AppState},
     theme::{self, TypeScale as _, color},
     widgets::{
-        ICON_BUTTON, Soft as _, block_title, choice, choices, dialog_body_height, dialog_title,
-        meter, open_dialog, panel, placeholder, platform_icon, refresh_button, tab, tab_bar,
+        Glassy as _, ICON_BUTTON, block_title, choice, choices, dialog_body_height, dialog_title,
+        glass_panel, meter, open_dialog, placeholder, platform_icon, refresh_button, tab, tab_bar,
     },
 };
 
@@ -48,6 +48,7 @@ pub(super) fn achievements_card(
         .min(LARGEST);
     let again = subject.clone();
     let refresh = refresh_button(Button::new("achievements-refresh"), pending, ICON_BUTTON)
+        .glassy()
         .tooltip("Ler de novo")
         .on_click(move |_, _, cx| {
             let subject = again.clone();
@@ -106,7 +107,7 @@ pub(super) fn achievements_card(
                 .when(total > 0, |this| {
                     this.child(
                         Button::new("achievements-all")
-                            .soft()
+                            .glassy()
                             .w_full()
                             .label(format!("Ver todas ({total})"))
                             .on_click(move |_, window, cx| {
@@ -119,7 +120,7 @@ pub(super) fn achievements_card(
         }
     };
     Some(
-        panel()
+        glass_panel()
             .p_3p5()
             .gap_3()
             .child(
