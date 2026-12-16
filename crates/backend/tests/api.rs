@@ -2127,6 +2127,61 @@ async fn shows_a_steam_game_with_screenshots_and_reviews() {
 }
 
 #[tokio::test]
+async fn says_the_languages_the_requirements_and_the_content_of_a_steam_game() {
+    let app = TestApp::new().await;
+    // One reply for the game and for its content, which are asked for apart.
+    app.mock(
+        "GET",
+        "/steam_api/IStoreBrowseService/GetItems/v1",
+        json!({ "response": { "store_items": [
+            { "appid": 20, "name": "Wanted", "type": 0,
+              "supported_languages": [
+                { "elanguage": 0, "supported": true, "full_audio": true, "subtitles": true },
+                { "elanguage": 22, "supported": true, "full_audio": false, "subtitles": true }
+              ] },
+            { "appid": 21, "name": "Wanted: Overture", "type": 4,
+              "best_purchase_option": { "formatted_final_price": "R$124,95" } },
+            { "appid": 22, "name": "Wanted Soundtrack", "type": 11 }
+        ]}}),
+    )
+    .await;
+    app.mock(
+        "GET",
+        "/steam_store/appdetails",
+        json!({ "20": { "success": true, "data": {
+            "dlc": [21, 22],
+            "pc_requirements": {
+                "minimum": "<strong>Mínimos:</strong><br><ul><li><strong>SO:</strong> Windows 10</li></ul>",
+                "recommended": "<strong>Recomendados:</strong><br><ul><li><strong>Memória:</strong> 16 GB de RAM</li></ul>"
+            }
+        }}}),
+    )
+    .await;
+    let game: Game = app
+        .ok(
+            Method::POST,
+            "/api/games",
+            json!({ "title": "Wanted", "steam_app_id": 20 }),
+        )
+        .await;
+    let uri = format!("/api/games/{}/showcase", game.id);
+    let showcase: Showcase = app.ok(Method::GET, &uri, Value::Null).await;
+    let brazil = (showcase.languages.iter())
+        .find(|language| language.tag == "pt-BR")
+        .unwrap();
+    assert!(brazil.interface && brazil.subtitles && !brazil.audio);
+    let requirements = showcase.requirements.unwrap();
+    assert_eq!(requirements.minimum[0].label.as_deref(), Some("SO"));
+    assert_eq!(requirements.recommended[0].value, "16 GB de RAM");
+    let content: Vec<(i64, &str, Option<&str>)> = showcase
+        .dlcs
+        .iter()
+        .map(|dlc| (dlc.steam_app_id, dlc.name.as_str(), dlc.price.as_deref()))
+        .collect();
+    assert_eq!(content, [(21, "Wanted: Overture", Some("R$124,95"))]);
+}
+
+#[tokio::test]
 async fn a_playstation_wish_gets_its_description_from_igdb() {
     let app = TestApp::new().await;
     app.mock_psn().await;

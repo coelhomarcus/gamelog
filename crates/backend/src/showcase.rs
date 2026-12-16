@@ -113,6 +113,9 @@ fn fill_in(showcase: &mut Showcase, found: Showcase) {
     showcase.release_date = showcase.release_date.or(found.release_date);
     showcase.reviews = showcase.reviews.take().or(found.reviews);
     showcase.hero_url = showcase.hero_url.take().or(found.hero_url);
+    showcase.requirements = showcase.requirements.take().or(found.requirements);
+    list(&mut showcase.languages, found.languages);
+    list(&mut showcase.dlcs, found.dlcs);
     list(&mut showcase.developers, found.developers);
     list(&mut showcase.publishers, found.publishers);
     list(&mut showcase.tags, found.tags);

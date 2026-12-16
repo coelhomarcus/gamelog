@@ -13,7 +13,10 @@ use uroboros_shared::{
     StorePrice,
 };
 
-use super::{ASSET_BASE, DETAILS_CHUNK, Envelope, NAME, Steam};
+use super::{
+    ASSET_BASE, DETAILS_CHUNK, Envelope, NAME, Steam,
+    details::{self, SupportedLanguage},
+};
 use crate::{
     error::{Error, Result},
     integrations::fetch_json,
@@ -58,6 +61,14 @@ pub(super) struct StoreItem {
     reviews: Option<ReviewSummaries>,
     #[serde(default)]
     tags: Vec<TagWeight>,
+    #[serde(default)]
+    supported_languages: Vec<SupportedLanguage>,
+    best_purchase_option: Option<PurchaseOption>,
+}
+
+#[derive(Deserialize)]
+struct PurchaseOption {
+    formatted_final_price: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -319,6 +330,7 @@ impl Steam {
                     "include_screenshots": true,
                     "include_reviews": true,
                     "include_tag_count": SHOWN_TAGS,
+                    "include_supported_languages": true,
                 },
             }))
             .await?;
@@ -326,7 +338,11 @@ impl Steam {
             return Ok(None);
         };
         let tags = self.tag_names(&item.tags).await;
-        Ok(Some(item.into_showcase(tags)))
+        let details = self.page_details(app_id).await;
+        let mut showcase = item.into_showcase(tags);
+        showcase.requirements = details.requirements;
+        showcase.dlcs = self.dlcs(&details.dlcs).await;
+        Ok(Some(showcase))
     }
 
     /// A page without tags is better than no page, so a failure only leaves them out.
@@ -435,6 +451,20 @@ impl StoreItem {
         self.kind.is_none_or(|kind| PLAYED.contains(&kind))
     }
 
+    pub(super) fn kind(&self) -> Option<u8> {
+        self.kind
+    }
+
+    /// What it costs, as the store writes it. Nothing for what is free.
+    pub(super) fn price(&self) -> Option<String> {
+        let price = self
+            .best_purchase_option
+            .as_ref()?
+            .formatted_final_price
+            .clone()?;
+        (!price.is_empty()).then_some(price)
+    }
+
     pub(super) fn asset(&self, file: Option<&String>) -> Option<String> {
         let format = self.assets.as_ref()?.asset_url_format.as_ref()?;
         Some(format!(
@@ -479,6 +509,7 @@ impl StoreItem {
 
     fn into_showcase(self, tags: Vec<String>) -> Showcase {
         let release_date = self.release_date();
+        let languages = details::languages(&self.supported_languages);
         let hero_url = self.asset(self.assets.as_ref().and_then(|a| a.library_hero.as_ref()));
         let names = |companies: Vec<Company>| companies.into_iter().map(|c| c.name).collect();
         let (summary, developers, publishers) = match self.basic_info {
@@ -527,6 +558,8 @@ impl StoreItem {
                 }),
             screenshots: screenshots.into_iter().map(|(_, shot)| shot).collect(),
             hero_url,
+            languages,
+            ..Showcase::default()
         }
     }
 

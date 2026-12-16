@@ -349,6 +349,7 @@ impl From<IgdbGame> for Showcase {
                 })
                 .collect(),
             hero_url: None,
+            ..Self::default()
         }
     }
 }

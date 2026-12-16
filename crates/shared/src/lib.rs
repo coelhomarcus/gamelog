@@ -782,6 +782,49 @@ pub struct Showcase {
     /// Wide art of the game, for the top of its page.
     #[serde(default)]
     pub hero_url: Option<String>,
+    /// The languages it speaks, and how much of it in each. Only the Steam store says.
+    #[serde(default)]
+    pub languages: Vec<Language>,
+    /// What a computer needs to run it, as the Steam store lists it.
+    #[serde(default)]
+    pub requirements: Option<Requirements>,
+    /// What the Steam store sells for it apart from the game.
+    #[serde(default)]
+    pub dlcs: Vec<Dlc>,
+}
+
+/// One language of a game and how much of it is in that language.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Language {
+    /// A BCP 47 tag, such as `pt-BR` or `zh-Hans`.
+    pub tag: String,
+    pub interface: bool,
+    pub subtitles: bool,
+    pub audio: bool,
+}
+
+/// The lowest and the advised computer for a game.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Requirements {
+    pub minimum: Vec<Requirement>,
+    pub recommended: Vec<Requirement>,
+}
+
+/// One line of [`Requirements`]: "Memória", "8 GB de RAM". Some lines have no label.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Requirement {
+    pub label: Option<String>,
+    pub value: String,
+}
+
+/// Downloadable content, an expansion or a pack, as the Steam store sells it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Dlc {
+    pub steam_app_id: i64,
+    pub name: String,
+    pub image_url: Option<String>,
+    /// As the store writes it, such as "R$ 124,95". Free content and what is not sold have none.
+    pub price: Option<String>,
 }
 
 /// A text to put into Brazilian Portuguese.

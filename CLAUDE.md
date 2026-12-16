@@ -196,7 +196,7 @@ the name of the app in the title bar is also turned off; "Carbon Dark" is the de
 | ------------- | ------------------------------------------------------------ | ----------------------------------------- |
 | IGDB          | Metadata, covers, screenshots, time to beat                  | `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET`    |
 | VNDB          | Metadata, covers, screenshots, the user's list               | `VNDB_USER`, `VNDB_TOKEN` (private list)  |
-| Steam         | Prices, screenshots, reviews, banners and logos, news, games, family, wishlist, achievements, friends | `STEAM_API_KEY` and `STEAM_ID` for account data; profile, game details and friends list visibility apply |
+| Steam         | Prices, screenshots, reviews, languages, system requirements, add-ons, banners and logos, news, games, family, wishlist, achievements, friends | `STEAM_API_KEY` and `STEAM_ID` for account data; profile, game details and friends list visibility apply |
 | PlayStation   | Games, trophies, wishlist, friends                           | `PSN_NPSSO` (unofficial API, ~60 days)    |
 | SteamGridDB   | Alternative covers, heroes and logos                         | `STEAMGRIDDB_API_KEY`                     |
 | RAWG          | Alternative heroes: page art and screenshots (no covers, logos or icons) | `RAWG_API_KEY`                |

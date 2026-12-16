@@ -8,6 +8,7 @@ use uroboros_shared::StorePrice;
 use crate::config::SteamCredentials;
 
 mod account;
+mod details;
 mod news;
 mod social;
 mod store;
