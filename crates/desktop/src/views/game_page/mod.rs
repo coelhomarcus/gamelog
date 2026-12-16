@@ -166,7 +166,7 @@ fn rows(game: &Game) -> Vec<(&'static str, AnyElement)> {
                 .id(("genre", index))
                 .cursor_pointer()
                 .hover(|this| this.text_color(color(theme::STRONG)))
-                .hint("Ver no Diário")
+                .hint("Ver no Backlog")
                 .on_click(move |_, _, cx| show_genre(shown.clone(), cx))
         })
         .collect();

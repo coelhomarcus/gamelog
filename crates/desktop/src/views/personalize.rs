@@ -132,7 +132,7 @@ impl Personalize {
             ),
             _ => (
                 "Capa",
-                "Aparece nas estantes, no Diário e nas listas. Tamanho ideal: 600 × 900 px.",
+                "Aparece nas estantes, no Backlog e nas listas. Tamanho ideal: 600 × 900 px.",
                 0_usize,
             ),
         };

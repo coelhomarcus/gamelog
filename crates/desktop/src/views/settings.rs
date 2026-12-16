@@ -890,7 +890,7 @@ impl SettingsView {
             "Para jogos que você não quer ver de jeito nenhum, como demos, ferramentas e jogos de \
              graça que nunca vai jogar. Um jogo oculto da conta some da página da conta e das \
              contagens, como se você não o tivesse. Ele continua sincronizado e vinculado ao \
-             Diário.",
+             Backlog.",
             show_all,
         )
         .child(

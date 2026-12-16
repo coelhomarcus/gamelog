@@ -214,7 +214,7 @@ pub fn show_genre(genre: SharedString, cx: &mut App) {
 
 impl DiaryView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = text_input("", "Buscar no Diário", window, cx);
+        let search = text_input("", "Buscar no Backlog", window, cx);
         let asked = cx.subscribe_in(
             &AppState::global(cx),
             window,
@@ -572,7 +572,7 @@ impl DiaryView {
             ),
             None => empty_state(
                 IconName::LibraryBig,
-                "Seu Diário está vazio",
+                "Seu Backlog está vazio",
                 "O primeiro jogo entra pelo + da barra do topo.",
             ),
         }

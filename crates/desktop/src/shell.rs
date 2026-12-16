@@ -7,7 +7,7 @@ use std::{
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Selectable as _, Sizable as _, TitleBar, WindowExt as _,
+    Disableable as _, Selectable as _, TitleBar, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
@@ -30,7 +30,9 @@ use crate::{
         tiles,
         wishlist::WishlistView,
     },
-    widgets::{ICON_BUTTON, REFRESH_TURN, Shape, empty_state, icon_only, refresh_button},
+    widgets::{
+        REFRESH_TURN, Shape, bar_button, bar_icons, bar_reload_button, empty_state, icon_only,
+    },
 };
 
 pub const TITLE_BAR_HEIGHT: Pixels = px(40.);
@@ -181,37 +183,25 @@ impl Shell {
                 .disabled(!can_go_forward)
                 .on_click(|_, _, cx| AppState::forward(cx)),
             );
-        let settings = icon_only(
-            Button::new("settings")
-                .ghost()
-                .selected(route == Route::Settings),
-            IconName::Settings,
-            ICON_BUTTON,
-        )
-        .tooltip("Configurações")
-        .on_click(|_, _, cx| AppState::navigate(Route::Settings, cx));
-        let accounts = icon_only(
-            Button::new("accounts")
-                .ghost()
-                .selected(route.tab() == Some(Tab::Accounts)),
-            IconName::CircleUser,
-            ICON_BUTTON,
-        )
-        .tooltip("Contas")
-        .on_click(|_, _, cx| AppState::open_tab(Tab::Accounts, cx));
+        let settings = bar_button("settings", bar_icons::SETTINGS)
+            .selected(route == Route::Settings)
+            .tooltip("Configurações")
+            .on_click(|_, _, cx| AppState::navigate(Route::Settings, cx));
+        let accounts = bar_button("accounts", bar_icons::ACCOUNTS)
+            .selected(route.tab() == Some(Tab::Accounts))
+            .tooltip("Contas")
+            .on_click(|_, _, cx| AppState::open_tab(Tab::Accounts, cx));
         let add = (state.phase == Phase::Ready).then(|| {
             let wishes = route.tab() == Some(Tab::Wishes);
-            icon_only(Button::new("add-game").ghost(), IconName::Plus, ICON_BUTTON)
+            bar_button("add-game", bar_icons::ADD)
                 .tooltip(if wishes {
-                    "Adicionar aos desejados"
+                    "Adicionar à Wishlist"
                 } else {
-                    "Adicionar ao Diário"
+                    "Adicionar ao Backlog"
                 })
                 .on_click(move |_, window, cx| add_game(wishes, window, cx))
         });
-        // In the title bar, with the arrows and the gear: bare as they are.
-        let reload = refresh_button(Button::new("reload").small(), self.reloading, ICON_BUTTON)
-            .ghost()
+        let reload = bar_reload_button(self.reloading)
             .tooltip("Recarregar o catálogo")
             .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx)));
         TitleBar::new()

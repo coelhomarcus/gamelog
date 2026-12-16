@@ -114,7 +114,7 @@ impl Tab {
 
     /// Those named at the top. The accounts are looked at now and then, so they open from an icon
     /// beside the gear instead.
-    pub const NAMED: [Self; 2] = [Self::Wishes, Self::Diary];
+    pub const NAMED: [Self; 2] = [Self::Diary, Self::Wishes];
 
     /// The wishes and the diary are walls of covers, and have the whole window.
     pub fn has_sidebar(self) -> bool {
@@ -123,8 +123,8 @@ impl Tab {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Wishes => "Desejados",
-            Self::Diary => "Diário",
+            Self::Wishes => "Wishlist",
+            Self::Diary => "Backlog",
             Self::Accounts => "Contas",
         }
     }

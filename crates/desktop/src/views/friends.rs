@@ -4,9 +4,7 @@
 use chrono::Utc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon, Sizable as _, TITLE_BAR_HEIGHT, TitleBar,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
+    Icon, Sizable as _, TITLE_BAR_HEIGHT, TitleBar, button::Button, h_flex, v_flex,
 };
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{Friend, FriendsProblem, Platform, Presence};
@@ -18,7 +16,8 @@ use crate::{
     state::{AppState, Friends, Loaded, Phase, SettingsTab, in_main_window},
     theme::{self, TypeScale as _, color},
     widgets::{
-        ICON_BUTTON, Soft as _, avatar, fact_card, placeholder, platform_icon, profile_picture,
+        Soft as _, avatar, bar_button, bar_icons, fact_card, placeholder, platform_icon,
+        profile_picture,
     },
 };
 
@@ -26,8 +25,6 @@ const WINDOW_SIZE: Size<Pixels> = size(px(300.), px(620.));
 /// Between this window and the corner of the main one, the first time it opens.
 const MARGIN: Pixels = px(24.);
 const AVATAR_SIZE: Pixels = px(32.);
-/// Drawn on a grid of 15 pixels, the size it is shown at.
-const ICON: &[u8] = include_bytes!("../../assets/friends.svg");
 
 /// The window, while it is open.
 struct OpenWindow(AnyWindowHandle);
@@ -55,12 +52,7 @@ pub fn open_button(cx: &App) -> Option<Button> {
         _ => format!("Amigos · {online} online"),
     };
     Some(
-        // Its icon is drawn at 15 pixels, so it is not one of `widgets::icon_only`.
-        Button::new("open-friends")
-            .ghost()
-            .size(px(ICON_BUTTON))
-            .p_0()
-            .child(Icon::empty().data(ICON).size(px(15.)))
+        bar_button("open-friends", bar_icons::FRIENDS)
             .tooltip(label)
             // The main window is being updated, and its place is needed to open the other.
             .on_click(|_, _, cx| cx.defer(open)),

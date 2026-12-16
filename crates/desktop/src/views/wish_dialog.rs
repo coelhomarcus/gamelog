@@ -378,7 +378,7 @@ fn account_actions(game: &PlatformGame, same_title: bool) -> (Vec<AnyElement>, O
         let link = link(game);
         Button::new("link")
             .icon(IconName::Link)
-            .label("Vincular ao Diário")
+            .label("Vincular ao Backlog")
             .on_click(move |_, window, cx| link(window, cx))
     } else {
         into_diary(game)
@@ -410,7 +410,7 @@ fn account_actions(game: &PlatformGame, same_title: bool) -> (Vec<AnyElement>, O
                     .on_click(join(&game, status)),
             )
             .item(
-                MenuItem::new("Já está no Diário…")
+                MenuItem::new("Já está no Backlog…")
                     .icon(IconName::Link)
                     .on_click(link(&game)),
             )

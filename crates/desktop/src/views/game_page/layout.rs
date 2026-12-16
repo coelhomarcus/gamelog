@@ -285,8 +285,8 @@ fn gear(items: Items) -> impl IntoElement {
 fn way_back(cx: &App) -> Option<Div> {
     let tab = AppState::get(cx).route.tab()?;
     let label = match tab {
-        Tab::Diary => "Voltar ao Diário",
-        Tab::Wishes => "Voltar aos Desejados",
+        Tab::Diary => "Voltar ao Backlog",
+        Tab::Wishes => "Voltar à Wishlist",
         Tab::Accounts => return None,
     };
     Some(

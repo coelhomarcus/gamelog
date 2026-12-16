@@ -1069,6 +1069,49 @@ pub fn refresh_button(button: Button, pending: bool, side: f32) -> Button {
     sized_icon_button(button.disabled(true), side).child(icon)
 }
 
+/// The icons of the title bar, drawn for it: a rounded square with the symbol cut out of it, on a
+/// grid of the size they are shown at, [`BAR_ICON`].
+pub mod bar_icons {
+    pub const ADD: &[u8] = include_bytes!("../assets/title_bar/add.svg");
+    pub const RELOAD: &[u8] = include_bytes!("../assets/title_bar/reload.svg");
+    pub const FRIENDS: &[u8] = include_bytes!("../assets/title_bar/friends.svg");
+    pub const ACCOUNTS: &[u8] = include_bytes!("../assets/title_bar/accounts.svg");
+    pub const SETTINGS: &[u8] = include_bytes!("../assets/title_bar/settings.svg");
+}
+
+/// Side of the icons of [`bar_icons`]. They are heavier than those of the kit, so they are a little
+/// larger than in [`icon_only`] for the button to hold the same.
+const BAR_ICON: Pixels = px(15.);
+
+/// A button of the title bar with one of [`bar_icons`].
+pub fn bar_button(id: impl Into<ElementId>, icon: &'static [u8]) -> Button {
+    bar_button_with(id, Icon::empty().data(icon).size(BAR_ICON))
+}
+
+/// The button of the title bar that reads the catalogue again. Its square cannot turn as the ↻ of
+/// [`refresh_button`] does, so it breathes while `pending`.
+pub fn bar_reload_button(pending: bool) -> Button {
+    if !pending {
+        return bar_button("reload", bar_icons::RELOAD);
+    }
+    let icon = div()
+        .child(Icon::empty().data(bar_icons::RELOAD).size(BAR_ICON))
+        .with_animation(
+            "breathing",
+            Animation::new(REFRESH_TURN).repeat(),
+            |this, delta| this.opacity(1. - 0.6 * (delta * std::f32::consts::PI).sin()),
+        );
+    bar_button_with("reload", icon)
+}
+
+fn bar_button_with(id: impl Into<ElementId>, icon: impl IntoElement) -> Button {
+    Button::new(id)
+        .ghost()
+        .size(px(ICON_BUTTON))
+        .p_0()
+        .child(icon)
+}
+
 fn sized_icon_button(button: Button, side: f32) -> Button {
     button.size(px(side)).p_0()
 }
