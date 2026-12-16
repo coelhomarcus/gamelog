@@ -19,7 +19,7 @@ use crate::{
     views::{tile_menu::TileMenu, wish_dialog, wishlist::Wish},
     widgets::{
         Shape, artwork, discount_badge, group_heading, placeholder, platform_icon, platform_tag,
-        stars, status_badge, system_tag, tag,
+        stars, status_badge, system_icon, system_tag, tag,
     },
 };
 
@@ -480,8 +480,14 @@ fn bare_cover(tile: Tile, width: Pixels, cx: &mut App) -> AnyElement {
             .or_else(|| since.map(|since| format!("Desde {}", format::date(since)))),
         _ => None,
     };
-    let about: Vec<String> = tile.system.into_iter().chain(more).collect();
+    // The drawing of its system, or its name for one without a drawing.
+    let system = tile.system.map(|system| match system_icon(&system) {
+        Some(icon) => icon.flex_none().into_any_element(),
+        None => div().flex_none().child(system).into_any_element(),
+    });
     let note = note(&tile.details);
+    // Stars and shelves sit under the middle of the cover; the line of a wish is read from the left.
+    let is_centered = !matches!(tile.details, Details::Wished { .. });
     let title = tile.title;
     let shade = color(theme::BACKGROUND);
     menu.on(tile.key.clone(), move |is_open| {
@@ -526,17 +532,20 @@ fn bare_cover(tile: Tile, width: Pixels, cx: &mut App) -> AnyElement {
                                     .child(title),
                             )
                             .child(
-                                div()
+                                h_flex()
+                                    .min_w_0()
+                                    .gap_1p5()
                                     .text_step(theme::LABEL)
                                     .text_color(color(theme::TEXT))
-                                    .truncate()
-                                    .child(about.join(" · ")),
+                                    .children(system)
+                                    .children(more.map(|more| div().truncate().child(more))),
                             ),
                     ),
             )
             .child(
                 h_flex()
                     .h(CARD_DETAILS)
+                    .when(is_centered, |this| this.justify_center())
                     .text_step(theme::LABEL)
                     .text_color(color(theme::MUTED))
                     .children(note),

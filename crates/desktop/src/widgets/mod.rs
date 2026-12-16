@@ -12,7 +12,7 @@ pub use art::{
 };
 pub use badges::{
     account_logo, discount_badge, meter, platform_icon, platform_logo, platform_tag, star, stars,
-    status_badge, system_tag, tag,
+    status_badge, system_icon, system_tag, tag,
 };
 pub use buttons::{
     ICON_BUTTON, ICON_BUTTON_XS, REFRESH_TURN, Soft, action_button, bar_button, bar_icons,
