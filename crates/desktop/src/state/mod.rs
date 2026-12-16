@@ -96,7 +96,8 @@ pub enum Translated {
 #[derive(Debug, Clone)]
 pub enum Presentation {
     Pending,
-    Ready(Showcase),
+    // Boxed: it is far larger than the other two.
+    Ready(Box<Showcase>),
     Failed(SharedString),
 }
 

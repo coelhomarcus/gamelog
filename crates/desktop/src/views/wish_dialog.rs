@@ -118,7 +118,7 @@ impl WishDialog {
         let presentation = AppState::get(cx).presentations.get(&self.subject).cloned();
         let pending = matches!(presentation, None | Some(Presentation::Pending));
         let showcase = match presentation {
-            Some(Presentation::Ready(showcase)) => showcase,
+            Some(Presentation::Ready(showcase)) => *showcase,
             _ => Default::default(),
         };
         let game = &self.game;

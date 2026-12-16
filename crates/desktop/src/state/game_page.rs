@@ -271,7 +271,7 @@ impl AppState {
             let result = flatten(request.await);
             this.update(cx, |this, cx| {
                 let entry = match result {
-                    Ok(showcase) => Presentation::Ready(showcase),
+                    Ok(showcase) => Presentation::Ready(Box::new(showcase)),
                     Err(error) => Presentation::Failed(error.to_string().into()),
                 };
                 this.presentations.insert(subject, entry);

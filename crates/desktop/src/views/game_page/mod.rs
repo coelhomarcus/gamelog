@@ -25,8 +25,10 @@ mod banner;
 mod diary;
 mod facts;
 mod history;
+mod languages;
 mod layout;
 mod news;
+mod store_page;
 mod time_to_beat;
 
 use self::{
@@ -66,10 +68,13 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
     let presentation = state.presentations.get(&subject).cloned();
     let steam_app = state.steam_app_of(id);
     let playstation_title = state.playstation_title_of(id);
-    let reviews = match &presentation {
-        Some(Presentation::Ready(showcase)) => showcase.reviews.clone(),
+    let showcase = match &presentation {
+        Some(Presentation::Ready(showcase)) => Some(showcase.clone()),
         _ => None,
     };
+    let reviews = showcase
+        .as_ref()
+        .and_then(|showcase| showcase.reviews.clone());
     let facts = facts_of(&game, &finished, &accounts, cx);
     let room = Room::of(window, cx);
     let data = &game.data;
@@ -95,11 +100,19 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         .as_ref()
         .and_then(|entry| screenshots(subject.clone(), entry.clone(), room.text, cx));
     let announced = news(steam_app, room.text, window, cx);
+    let content = (showcase.as_ref())
+        .and_then(|showcase| store_page::dlcs(id.to_string(), showcase, &accounts, window, cx));
+    let computer =
+        (showcase.as_ref()).and_then(|showcase| store_page::requirements(showcase, room.text));
+    let languages = (showcase.as_ref())
+        .and_then(|showcase| languages::languages(id.to_string(), showcase, window, cx));
     let about = vec![
         arriving("about", &subject, summary, window, cx),
         arriving("screenshots", &subject, shots, window, cx),
-        section(history(&game, finished.clone(), accounts)),
+        section(history(&game, finished.clone(), accounts.clone())),
         div().children(notes.map(section)),
+        arriving("dlcs", &subject, content, window, cx),
+        arriving("requirements", &subject, computer, window, cx),
     ];
     let price = if price_pending {
         Some(price_placeholder().into_any_element())
@@ -112,6 +125,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
     let cards = vec![
         ("price", price),
         ("achievements", progress.map(IntoElement::into_any_element)),
+        ("languages", languages.map(IntoElement::into_any_element)),
         ("time", Some(time_to_beat(&game, lookup).into_any_element())),
         (
             "reviews",
