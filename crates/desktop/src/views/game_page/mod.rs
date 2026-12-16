@@ -29,11 +29,12 @@ mod languages;
 mod layout;
 mod links;
 mod news;
+mod notes;
 mod store_page;
 mod time_to_beat;
 
 use self::{
-    about::{Around, about_section, screenshots, text_section},
+    about::{about_section, screenshots},
     achievements::{achievements_card, rarity_card},
     banner::Art,
     facts::{details, facts_of},
@@ -88,15 +89,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         window,
         cx,
     );
-    let notes = text_section(
-        &id.to_string(),
-        "Anotações",
-        Some(&data.notes),
-        Around::default(),
-        room.text,
-        window,
-        cx,
-    );
+    let notes = notes::my_notes(id, &data.notes, room.text, window, cx);
     let shots = presentation
         .as_ref()
         .and_then(|entry| screenshots(subject.clone(), entry.clone(), room.text, cx));
@@ -111,7 +104,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         arriving("about", &subject, summary, window, cx),
         arriving("screenshots", &subject, shots, window, cx),
         section(history(&game, finished.clone(), accounts.clone())),
-        div().children(notes.map(section)),
+        section(notes),
         arriving("dlcs", &subject, content, window, cx),
         arriving("requirements", &subject, computer, window, cx),
     ];
