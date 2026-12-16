@@ -25,7 +25,7 @@ use crate::{
         date_field::DateField,
         finished_form::FinishedForm,
         game_page::status_icon,
-        playthrough_fields::{RatingPicker, playthrough_dates, with_today},
+        playthrough_fields::{RatingPicker, playthrough_dates},
         system_select::{SystemSelect, chosen_system, system_field, system_select},
     },
     widgets::{Soft as _, cover, dialog_title, field, form_footer, open_form_dialog, tag},
@@ -513,7 +513,7 @@ impl Render for GameForm {
                     .child(system)
                     .when(asks_start, |this| {
                         let start = field("Começou em", self.started_on.clone());
-                        this.child(with_today(start, "Comecei hoje", &self.started_on).flex_1())
+                        this.child(start.flex_1().min_w_0())
                     }),
             )
             // A game of the catalogue changes its art in "Personalizar", where it is chosen by sight.

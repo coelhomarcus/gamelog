@@ -1,6 +1,5 @@
 //! The fields that describe a finished playthrough, shared by the dialogs that record one.
 
-use chrono::Local;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -11,7 +10,7 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     theme::{self, TypeScale as _, color},
     views::date_field::DateField,
-    widgets::{Soft as _, field, star},
+    widgets::{field, star},
 };
 
 const STAR_SIZE: Pixels = px(42.);
@@ -107,30 +106,9 @@ impl Render for RatingPicker {
 }
 
 pub fn playthrough_dates(started_on: &Entity<DateField>, finished_on: &Entity<DateField>) -> Div {
-    let finish = field("Término", finished_on.clone());
     h_flex()
         .items_end()
         .gap_3()
-        .child(field("Início", started_on.clone()).flex_1())
-        .child(with_today(finish, "Terminei hoje", finished_on).flex_1())
-}
-
-/// The `field` of `date` with the button that fills it in with today.
-pub fn with_today(field: Div, hint: &'static str, date: &Entity<DateField>) -> Div {
-    let date = date.clone();
-    h_flex()
-        .min_w_0()
-        .items_end()
-        .gap_2()
-        .child(field.flex_1().min_w_0())
-        .child(
-            Button::new("today")
-                .soft()
-                .label("Hoje")
-                .tooltip(hint)
-                .on_click(move |_, window, cx| {
-                    let today = Local::now().date_naive();
-                    date.update(cx, |date, cx| date.set(today, window, cx));
-                }),
-        )
+        .child(field("Início", started_on.clone()).flex_1().min_w_0())
+        .child(field("Término", finished_on.clone()).flex_1().min_w_0())
 }

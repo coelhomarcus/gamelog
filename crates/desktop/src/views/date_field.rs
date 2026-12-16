@@ -1,7 +1,7 @@
 //! A date, typed as dd/mm/aaaa or picked from a calendar. Typing stays: a date years back is a
 //! few keys away, and a few dozen clicks through the months.
 
-use chrono::{Datelike, NaiveDate};
+use chrono::{Datelike, Local, NaiveDate};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Sizable as _,
@@ -9,11 +9,12 @@ use gpui_kit::component::{
     calendar::{Calendar, CalendarEvent, CalendarState, Date},
     input::{Input, InputState},
     popover::Popover,
+    v_flex,
 };
 use gpui_kit::{prelude::*, *};
 use jiff::civil;
 
-use crate::format;
+use crate::{format, widgets::Glassy as _};
 
 pub struct DateField {
     input: Entity<InputState>,
@@ -34,10 +35,8 @@ impl DateField {
         let picked = cx.subscribe_in(&calendar, window, |this, _, event, window, cx| {
             let CalendarEvent::Selected(date) = event;
             if let Some(date) = date.start().and_then(from_civil) {
-                this.set(date, window, cx);
+                this.pick(date, window, cx);
             }
-            this.is_open = false;
-            cx.notify();
         });
         Self {
             input,
@@ -63,6 +62,13 @@ impl DateField {
         });
     }
 
+    /// Takes the date picked in the calendar, which closes.
+    fn pick(&mut self, date: NaiveDate, window: &mut Window, cx: &mut Context<Self>) {
+        self.set(date, window, cx);
+        self.is_open = false;
+        cx.notify();
+    }
+
     fn toggle(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.is_open = open;
         if open {
@@ -80,6 +86,7 @@ impl Render for DateField {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let calendar = self.calendar.clone();
         let this = cx.entity().downgrade();
+        let field = this.clone();
         let picker = Popover::new("calendar")
             .anchor(Anchor::TopRight)
             .open(self.is_open)
@@ -94,8 +101,28 @@ impl Render for DateField {
                     .icon(IconName::Calendar)
                     .tooltip("Escolher no calendário"),
             )
-            .content(move |_, _, _| Calendar::new(&calendar));
-        Input::new(&self.input).suffix(picker)
+            .content(move |_, _, _| {
+                let field = field.clone();
+                v_flex()
+                    .gap_2()
+                    // The popover is its frame already.
+                    .child(Calendar::new(&calendar).border_0().p_0())
+                    .child(
+                        Button::new("today")
+                            .glassy()
+                            .w_full()
+                            .label("Hoje")
+                            .on_click(move |_, window, cx| {
+                                let today = Local::now().date_naive();
+                                field
+                                    .update(cx, |this, cx| this.pick(today, window, cx))
+                                    .ok();
+                            }),
+                    )
+            });
+        // The room around the icon in its button goes into the padding of the field, so that the
+        // icon itself ends where the text of the field starts.
+        Input::new(&self.input).suffix(div().mr(px(-4.)).child(picker))
     }
 }
 
