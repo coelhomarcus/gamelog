@@ -1,0 +1,314 @@
+//! The backup tab: saving the catalogue, restoring it, the simple list and the copies the app
+//! makes by itself.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use anyhow::{Context as _, Result, bail};
+use chrono::Local;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{
+    Disableable as _, WindowExt as _,
+    button::{Button, ButtonVariant},
+    dialog::DialogButtonProps,
+    h_flex,
+};
+use gpui_kit::{prelude::*, *};
+use uroboros_shared::{BACKUP_VERSION, Backup};
+
+use super::{SettingsView, open_folder, section, setting_row};
+use crate::{
+    api::{Api, ApiError},
+    backup,
+    config::{self},
+    export, format,
+    state::{AppState, notify_error, submit},
+    toast,
+    widgets::{Soft as _, dialog_title},
+};
+
+impl SettingsView {
+    /// Asks where to save, then writes there the whole backup, or the simple list of `kind`.
+    fn save_backup(
+        &mut self,
+        kind: Option<export::Kind>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(api) = AppState::get(cx).api() else {
+            return notify_error("O catálogo ainda não abriu.", window, cx);
+        };
+        let today = Local::now().format("%Y-%m-%d");
+        let name = match kind {
+            Some(kind) => format!("uroboros-jogos-{today}.{}", kind.extension()),
+            None => format!("uroboros-backup-{today}.json"),
+        };
+        let path = cx.prompt_for_new_path(&documents(), Some(&name));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = path.await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.backing_up = true;
+                cx.notify();
+            })
+            .ok();
+            let saved = match crate::state::flatten(api.spawn(Api::backup).await) {
+                Ok(content) => {
+                    let target = path.clone();
+                    cx.background_executor()
+                        .spawn(async move { write_backup(&target, content, kind) })
+                        .await
+                }
+                Err(error) => Err(error.to_string()),
+            };
+            this.update_in(cx, |this, window, cx| {
+                this.backing_up = false;
+                cx.notify();
+                match saved {
+                    Ok(()) => {
+                        let what = if kind.is_some() { "Lista" } else { "Backup" };
+                        toast::success(format!("{what} salvo em {}", path.display()), window, cx)
+                    }
+                    Err(message) => notify_error(message, window, cx),
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Reads a backup file and shows what it holds before anything is replaced.
+    fn choose_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Restaurar".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let read = cx
+                .background_executor()
+                .spawn(async move { read_backup(&path) })
+                .await;
+            this.update_in(cx, |this, window, cx| match read {
+                Ok((content, backup)) => this.confirm_restore(content, &backup, window, cx),
+                Err(error) => notify_error(error.to_string(), window, cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn confirm_restore(
+        &self,
+        content: String,
+        backup: &Backup,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let created = backup.created_at.with_timezone(&Local);
+        let description: SharedString = format!(
+            "O catálogo será apagado e trocado pelo backup de {} às {}: {}, {} e {}. \
+             Antes, o Uroboros guarda uma cópia do catálogo de agora entre as cópias automáticas, \
+             para você poder voltar atrás.",
+            created.format("%d/%m/%Y"),
+            created.format("%H:%M"),
+            format::count(backup.games.len(), "jogo", "jogos"),
+            format::count(backup.finished.len(), "zerado", "zerados"),
+            format::count(
+                backup.platform_games.len(),
+                "jogo das contas",
+                "jogos das contas"
+            ),
+        )
+        .into();
+        // Shared, not copied, because the dialog is built again on every frame.
+        let content: Arc<str> = content.into();
+        let view = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let (content, view) = (content.clone(), view.clone());
+            alert
+                .centered()
+                .title(dialog_title("Restaurar o backup?", None))
+                .description(description.clone())
+                .button_props(
+                    DialogButtonProps::default()
+                        .ok_text("Restaurar")
+                        .ok_variant(ButtonVariant::Danger)
+                        .cancel_text("Cancelar")
+                        .show_cancel(true),
+                )
+                .on_ok(move |_, window, cx| {
+                    restore(view.clone(), content.to_string(), window, cx);
+                    true
+                })
+        });
+    }
+
+    pub(super) fn backup(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let state = AppState::get(cx);
+        let matching = state.matching;
+        let connected = state.api().is_some();
+        section("Backup")
+            .child(setting_row(
+                "Salvar uma cópia",
+                "Copia para um arquivo tudo o que o catálogo guarda: jogos, zerados, jogos das contas, vínculos e ocultos. As chaves das integrações ficam de fora.",
+                Button::new("backup").soft()
+                    .icon(IconName::ArrowDown)
+                    .label("Salvar backup")
+                    .loading(self.backing_up)
+                    .disabled(self.backing_up || !connected)
+                    .on_click(cx.listener(|this, _, window, cx| this.save_backup(None, window, cx))),
+            ))
+            .child(setting_row(
+                "Exportar a lista de jogos",
+                "Só o que importa, para guardar ou abrir numa planilha: o nome, a estante, a plataforma, quando começou e terminou, a nota, as horas jogadas e as anotações. Uma linha por vez que zerou. Não serve para restaurar.",
+                h_flex().gap_2().children([export::Kind::Csv, export::Kind::Json].map(|kind| {
+                    let (id, label) = match kind {
+                        export::Kind::Csv => ("export-csv", "CSV"),
+                        export::Kind::Json => ("export-json", "JSON"),
+                    };
+                    Button::new(id)
+                        .soft()
+                        .icon(IconName::ArrowDown)
+                        .label(label)
+                        .disabled(self.backing_up || !connected)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.save_backup(Some(kind), window, cx)
+                        }))
+                })),
+            ))
+            .child(setting_row(
+                "Restaurar uma cópia",
+                "Troca todo o catálogo pelo de um arquivo de backup, inclusive um salvo do servidor antigo. Pede confirmação antes.",
+                Button::new("restore").soft()
+                    .label("Escolher arquivo")
+                    .loading(self.restoring)
+                    // A cover search would keep writing to games the restore replaced.
+                    .disabled(self.restoring || !connected || matching.is_some())
+                    .on_click(cx.listener(|this, _, window, cx| this.choose_backup(window, cx))),
+            ))
+    }
+}
+
+/// The copies the app makes by itself, and where the catalogue is.
+pub(super) fn automatic_backups() -> impl IntoElement {
+    let folder = |id: &'static str, dir: fn() -> Result<PathBuf>| {
+        Button::new(id)
+            .soft()
+            .icon(IconName::FolderOpen)
+            .label("Abrir pasta")
+            .on_click(move |_, window, cx| open_folder(dir, window, cx))
+    };
+    let database = config::database_path()
+        .map(|path| path.display().to_string())
+        .unwrap_or_default();
+    section("Cópias automáticas")
+        .child(setting_row(
+            "Uma por dia",
+            format!(
+                "O Uroboros salva uma cópia do catálogo por dia, e outras antes e depois de restaurar um backup. Ficam as últimas {}. Para restaurar uma delas, use Escolher arquivo acima.",
+                backup::KEPT
+            ),
+            folder("backups-folder", config::backup_dir),
+        ))
+        .child(setting_row(
+            "Onde fica o catálogo",
+            format!("{database}. É um banco SQLite, e só este computador o usa."),
+            folder("database-folder", || {
+                config::database_path()?
+                    .parent()
+                    .map(PathBuf::from)
+                    .context("no folder")
+            }),
+        ))
+}
+
+/// Writes the backup as it came, or the simple list of `kind` made from it.
+fn write_backup(path: &Path, content: String, kind: Option<export::Kind>) -> Result<(), String> {
+    let content = match kind {
+        None => content,
+        Some(kind) => serde_json::from_str::<Backup>(&content)
+            .map_err(anyhow::Error::from)
+            .and_then(|backup| kind.write(&backup))
+            .map_err(|error| format!("Não foi possível montar a lista: {error}"))?,
+    };
+    std::fs::write(path, content)
+        .map_err(|error| format!("Não foi possível salvar o arquivo: {error}"))
+}
+
+/// Bigger than any catalogue, small enough to keep in memory.
+const MAX_BACKUP_BYTES: u64 = 64 * 1024 * 1024;
+
+fn restore(view: WeakEntity<SettingsView>, content: String, window: &mut Window, cx: &mut App) {
+    view.update(cx, |view, cx| {
+        view.restoring = true;
+        cx.notify();
+    })
+    .ok();
+    submit(
+        window,
+        cx,
+        move |api| async move {
+            // The catalogue of now, to go back to: the restore replaces all of it.
+            backup::write(&api, Some("antes-de-restaurar"))
+                .await
+                .map_err(|error| {
+                    ApiError::Other(format!(
+                        "não foi possível guardar uma cópia antes: {error:#}"
+                    ))
+                })?;
+            api.clone().restore(content).await?;
+            // The copy of the day may be of what was just replaced. The restore is done: without
+            // this copy there is still the file it came from.
+            if let Err(error) = backup::write(&api, None).await {
+                eprintln!("cannot copy the restored catalogue: {error:#}");
+            }
+            Ok(())
+        },
+        move |result, window, cx| {
+            view.update(cx, |view, cx| {
+                view.restoring = false;
+                cx.notify();
+            })
+            .ok();
+            if result.is_ok() {
+                AppState::global(cx).update(cx, |state, cx| state.reload(cx));
+                toast::success("Backup restaurado", window, cx);
+            }
+        },
+    );
+}
+
+/// The file as it was written, to send untouched, and what it holds, to show the user.
+fn read_backup(path: &Path) -> Result<(String, Backup)> {
+    let size = std::fs::metadata(path)
+        .context("Não foi possível abrir o arquivo.")?
+        .len();
+    if size > MAX_BACKUP_BYTES {
+        bail!("O arquivo passa de 64 MB.");
+    }
+    let content = std::fs::read_to_string(path).context("Não foi possível ler o arquivo.")?;
+    let backup: Backup =
+        serde_json::from_str(&content).context("Esse arquivo não é um backup do Uroboros.")?;
+    if backup.version > BACKUP_VERSION {
+        bail!("Esse backup é de uma versão mais nova do Uroboros. Atualize o app.");
+    }
+    Ok((content, backup))
+}
+
+/// Where the save dialog opens. Windows falls back to its own choice when it does not exist.
+fn documents() -> PathBuf {
+    std::env::var_os("USERPROFILE")
+        .map(|home| PathBuf::from(home).join("Documents"))
+        .unwrap_or_default()
+}
