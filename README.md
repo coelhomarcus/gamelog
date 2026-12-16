@@ -5,7 +5,7 @@
 <h1 align="center">Uroboros</h1>
 
 <p align="center">
-  A personal game catalogue and launcher for Windows, written in Rust.<br>
+  A personal game catalogue for Windows, written in Rust.<br>
   Everything runs and stays on your computer.
 </p>
 
@@ -16,7 +16,7 @@
 
 ---
 
-Uroboros keeps every game you own, play, want and finished in one place, and starts them for you.
+Uroboros keeps every game you own, play, want and finished in one place.
 It is a native app built with [GPUI](https://www.gpui.rs), with its catalogue in a SQLite file on
 this computer: no account, no server, no cloud.
 
@@ -24,28 +24,24 @@ this computer: no account, no server, no cloud.
 
 Each tab at the top is a part of the app:
 
-- **Loja**: the stores, each on a page of its own: the best sellers, releases, deals, most awaited
-  and free games of Steam, and the highlights of JAST Store, without the games you already have.
 - **Desejados**: your wishlists of Steam, PlayStation and VNDB on one page, with what is on sale and
   what comes out soon.
-- **Biblioteca**: what this computer plays: the games it starts, from Steam, JAST Store, a program
-  you choose or PCSX2, and those your accounts can install.
 - **Diário**: your catalogue, on one wall of covers: every game by shelf (playing, backlog, paused,
   dropped), and every finished game by year with dates, platform, rating and notes. Finished games
   are only ever edited by hand; no sync writes to them.
-- **Contas**: the games of your Steam, PlayStation, VNDB and JAST Store accounts, ready to add.
+- **Contas**: the games of your Steam, PlayStation and VNDB accounts, ready to add.
 
 The page of a game is laid out as in the library of Steam: its banner and logo, which you can change
-and place, "Jogar", your achievements, its news and where it stands in your diary.
+and place, its shelf in your diary and the button to record it finished where Steam has "Jogar",
+your achievements, its news and the play time your accounts report.
 
-The time you play is measured while a game runs, however it was started. The bar at the foot
-follows the downloads of the games bought on JAST Store and opens **Amigos**, a small window with
+The title bar adds a game to the wishes or to the diary, and opens **Amigos**, a small window with
 who is online on Steam and PlayStation and what they are playing.
 
 
 ## What it supports
 
-Support grows one piece at a time: a service or emulator joins the table when it works as it
+Support grows one piece at a time: a service joins the table when it works as it
 should, not before. Every integration is optional and is set up in **Configurações > Integrações**.
 
 ### Accounts
@@ -54,40 +50,18 @@ should, not before. Every integration is optional and is set up in **Configuraç
 | ----------- | ---------------------------------------------------------- | --------------------------------------- |
 | Steam       | Games, Steam Family, playtime, wishlist, friends, achievements | Steam API key and SteamID64; profile, game details and friends list visibility apply |
 | PlayStation | Games, playtime, trophies, wishlist, friends               | The `npsso` of playstation.com (expires in about two months) |
-| JAST Store  | Games bought there, downloaded and installed by the app    | E-mail and password                     |
 | VNDB        | Your visual novel list, progress and wishlist              | User name, and a token for a private list |
-
-### Stores
-
-| Store      | Shelves                                                     |
-| ---------- | ----------------------------------------------------------- |
-| Steam      | Best sellers, new releases, deals, most awaited, highly rated, free games |
-| JAST Store | Featured, deals, hot this week, best sellers, new releases, upcoming, highly rated |
-
-Neither shows a game you already have in any account.
 
 ### Information and images
 
 | Service       | What it brings                                       | Needs      |
 | ------------- | ---------------------------------------------------- | ---------- |
 | IGDB          | Covers, details and time to beat of most games       | A free Twitch app (recommended) |
-| SteamGridDB   | Other covers, banners, logos and icons               | A free key |
+| SteamGridDB   | Other covers, banners and logos                      | A free key |
 | RAWG          | Other banners: page art and screenshots              | A free key |
 | HowLongToBeat | Time to beat when IGDB has none                      | Nothing    |
 | DeepL         | Descriptions in Portuguese, on request               | A key (the free plan is enough) |
 | Steam, VNDB   | Screenshots, descriptions and covers of their games; from Steam, banners, logos and news too | Nothing |
-
-### Starting games
-
-| How                    | What                                                                 |
-| ---------------------- | -------------------------------------------------------------------- |
-| Steam                  | Games Steam has installed, read from its own files                   |
-| JAST Store             | Games downloaded by the app, with resume, and their DLC apart        |
-| Programs and shortcuts | Any `.exe` or `.lnk`, with arguments, folder and administrator      |
-| PCSX2 2.x              | PlayStation 2: `.iso`, `.bin`, `.img`, `.mdf`, `.gz`, `.cso`, `.zso`, `.chd`, in full screen and closing with the game. It needs your own BIOS |
-
-Folders of ROMs are imported once and then read again every 30 minutes, so new games come in by
-themselves. Play time is measured however a game was started.
 
 ## Install
 
@@ -105,8 +79,8 @@ your catalogue and settings.
 | ------------------------ | ---------------------------------------------- |
 | The catalogue            | `%LOCALAPPDATA%\Uroboros\uroboros.db` (SQLite) |
 | Daily copies of it       | `%LOCALAPPDATA%\Uroboros\backups` (the last 14) |
-| Theme, how games open    | `%LOCALAPPDATA%\Uroboros\config.json`           |
-| Covers and icons         | `%LOCALAPPDATA%\Uroboros\images`, `icons`       |
+| Theme and profile        | `%LOCALAPPDATA%\Uroboros\config.json`           |
+| Covers                   | `%LOCALAPPDATA%\Uroboros\images`                |
 | Keys of the integrations | Windows Credential Manager                     |
 
 Everything the app keeps is in that one folder; the app itself is installed beside it, in
