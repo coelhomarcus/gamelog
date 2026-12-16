@@ -19,8 +19,7 @@ use uroboros_shared::{
     ArtworkGame, ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, FinishedEntry, FinishedInput,
     FriendOwner, Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library,
     LinkPlatformGame, LogoPlace, MatchReport, NewsItem, PageArt, Platform, PlatformGame, Provider,
-    Recommendation, SearchResult, Showcase, SimilarGame, StorePrice, SyncReport, Translation,
-    TranslationRequest,
+    SearchResult, Showcase, StorePrice, SyncReport, Translation, TranslationRequest,
 };
 
 use crate::{
@@ -28,7 +27,7 @@ use crate::{
     db::Db,
     error::{Error, Result},
     integrations::{Endpoints, Integrations},
-    kinship, matching, showcase, sync,
+    matching, showcase, sync,
 };
 
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
@@ -91,8 +90,6 @@ pub fn router(state: AppState) -> Router {
         .route("/games/{id}/time-to-beat", post(find_time_to_beat))
         .route("/games/{id}/achievements", get(achievements))
         .route("/games/{id}/showcase", get(game_showcase))
-        .route("/games/{id}/similar", get(similar_games))
-        .route("/recommendations", get(recommendations))
         .route("/finished", post(create_finished))
         .route("/finished/{id}", put(update_finished))
         .route("/finished/{id}", delete(delete_finished))
@@ -185,26 +182,6 @@ async fn game_showcase(
     let game = state.db.game(id).await?;
     let linked = state.db.platform_games_of(id).await?;
     let found = showcase::of_game(&state.integrations(), &game.data, &linked).await?;
-    Ok(Json(found))
-}
-
-/// Games of the catalogue like this one, by what IGDB says of both.
-async fn similar_games(
-    State(state): State<AppState>,
-    Path(id): Path<i64>,
-) -> Result<Json<Vec<SimilarGame>>> {
-    state.db.game(id).await?;
-    let games = state.db.games().await?;
-    Ok(Json(
-        kinship::similar(&state.integrations(), &games, id).await?,
-    ))
-}
-
-/// Games to play next, from what IGDB says of the games the user rated best.
-async fn recommendations(State(state): State<AppState>) -> Result<Json<Vec<Recommendation>>> {
-    let games = state.db.games().await?;
-    let ratings = state.db.best_ratings().await?;
-    let found = kinship::recommendations(&state.integrations(), &games, &ratings).await?;
     Ok(Json(found))
 }
 

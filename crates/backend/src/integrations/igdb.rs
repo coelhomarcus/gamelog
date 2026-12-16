@@ -24,80 +24,16 @@ pub struct Igdb {
     auth: String,
     credentials: Option<IgdbCredentials>,
     token: Mutex<Option<CachedToken>>,
-    /// What each game is related to, by IGDB id, and when it was read.
-    relations: Mutex<HashMap<i64, (Instant, Relations)>>,
     /// The IGDB game of each Steam app, `None` when IGDB has none, and when it was read.
     steam_games: Mutex<HashMap<i64, (Instant, Option<i64>)>>,
 }
 
-/// How long what IGDB says about a game is kept. Series and similar games rarely change.
-const RELATIONS_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long what IGDB says about a game is kept: it rarely changes.
+const KEPT_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 /// The most ids IGDB answers for in one query.
 const IDS_PER_QUERY: usize = 500;
 /// How IGDB names Steam among the stores it maps games to.
 const STEAM_SOURCE: u32 = 1;
-
-/// What IGDB relates a game to, by ids of IGDB.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Relations {
-    /// Games IGDB calls similar.
-    pub similar: Vec<i64>,
-    /// Franchises and collections: the series the game belongs to.
-    pub series: Vec<Series>,
-    /// Genres and themes.
-    pub kinds: Vec<Kind>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Series {
-    Franchise(i64),
-    Collection(i64),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Kind {
-    Genre(i64),
-    Theme(i64),
-}
-
-#[derive(Deserialize)]
-struct IgdbRelations {
-    id: i64,
-    #[serde(default)]
-    similar_games: Vec<i64>,
-    franchise: Option<i64>,
-    #[serde(default)]
-    franchises: Vec<i64>,
-    #[serde(default)]
-    collections: Vec<i64>,
-    #[serde(default)]
-    genres: Vec<i64>,
-    #[serde(default)]
-    themes: Vec<i64>,
-}
-
-impl From<IgdbRelations> for Relations {
-    fn from(game: IgdbRelations) -> Self {
-        let mut series: Vec<Series> = game
-            .franchise
-            .into_iter()
-            .chain(game.franchises)
-            .map(Series::Franchise)
-            .chain(game.collections.into_iter().map(Series::Collection))
-            .collect();
-        series.dedup();
-        Self {
-            similar: game.similar_games,
-            series,
-            kinds: game
-                .genres
-                .into_iter()
-                .map(Kind::Genre)
-                .chain(game.themes.into_iter().map(Kind::Theme))
-                .collect(),
-        }
-    }
-}
 
 #[derive(Deserialize)]
 struct ExternalGame {
@@ -211,44 +147,8 @@ impl Igdb {
             auth,
             credentials,
             token: Mutex::new(None),
-            relations: Mutex::new(HashMap::new()),
             steam_games: Mutex::new(HashMap::new()),
         }
-    }
-
-    /// What each of `ids` is related to. Games IGDB does not know are left out.
-    pub async fn relations(&self, ids: &[i64]) -> Result<HashMap<i64, Relations>> {
-        let mut found = HashMap::new();
-        let mut missing = Vec::new();
-        {
-            let cached = self.relations.lock().await;
-            for id in ids {
-                match cached.get(id) {
-                    Some((since, relations)) if since.elapsed() < RELATIONS_LIFETIME => {
-                        found.insert(*id, relations.clone());
-                    }
-                    _ => missing.push(*id),
-                }
-            }
-        }
-        missing.sort_unstable();
-        missing.dedup();
-        for chunk in missing.chunks(IDS_PER_QUERY) {
-            let body = format!(
-                "fields similar_games, franchise, franchises, collections, genres, themes; \
-                 where id = ({}); limit {IDS_PER_QUERY};",
-                join(chunk)
-            );
-            let games: Vec<IgdbRelations> = self.query("games", body).await?;
-            let mut cached = self.relations.lock().await;
-            for game in games {
-                let id = game.id;
-                let relations = Relations::from(game);
-                cached.insert(id, (Instant::now(), relations.clone()));
-                found.insert(id, relations);
-            }
-        }
-        Ok(found)
     }
 
     /// The IGDB game of each Steam app that IGDB maps to one.
@@ -259,7 +159,7 @@ impl Igdb {
             let cached = self.steam_games.lock().await;
             for app in app_ids {
                 match cached.get(app) {
-                    Some((since, game)) if since.elapsed() < RELATIONS_LIFETIME => {
+                    Some((since, game)) if since.elapsed() < KEPT_FOR => {
                         found.extend(game.map(|game| (*app, game)));
                     }
                     _ => missing.push(*app),

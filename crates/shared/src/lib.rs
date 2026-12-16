@@ -828,33 +828,6 @@ pub struct SyncReport {
     pub family_error: Option<String>,
 }
 
-/// Why IGDB relates two games, the closest first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Kinship {
-    /// The same franchise or collection.
-    Series,
-    /// One is among the similar games of the other.
-    Similar,
-    /// Most of their genres and themes are the same.
-    Kinds,
-}
-
-/// A game of the catalogue that is like another one.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SimilarGame {
-    pub game_id: i64,
-    pub kinship: Kinship,
-}
-
-/// A game not in the catalogue that the user may like, from IGDB.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Recommendation {
-    pub game: SearchResult,
-    /// Catalogue games the user rated well that IGDB says are similar, the best rated first.
-    pub because: Vec<i64>,
-}
-
 /// Outcome of automatic metadata matching. `game` is `None` when nothing matched safely.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MatchReport {

@@ -30,7 +30,6 @@ use crate::{
 };
 
 pub use hltb::HltbGame;
-pub use igdb::{Kind, Relations, Series};
 
 /// A duration in whole seconds. Providers report a missing one as zero or less.
 fn seconds<T: TryInto<u32>>(value: Option<T>) -> Option<u32> {
@@ -345,11 +344,6 @@ impl Integrations {
     /// What IGDB players report for a game, or `None` when nobody did.
     pub async fn igdb_time_to_beat(&self, igdb_id: i64) -> Result<Option<TimeToBeat>> {
         self.igdb.time_to_beat(igdb_id).await
-    }
-
-    /// What IGDB relates each game to: similar games, series, genres and themes.
-    pub async fn igdb_relations(&self, ids: &[i64]) -> Result<HashMap<i64, Relations>> {
-        self.igdb.relations(ids).await
     }
 
     /// The IGDB game of each Steam app IGDB knows.
