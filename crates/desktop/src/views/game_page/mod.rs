@@ -1,6 +1,6 @@
 //! Everything about one game.
 
-use std::{path::Path, rc::Rc};
+use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::h_flex;
@@ -11,29 +11,22 @@ use uroboros_shared::{
 
 use crate::{
     api::Subject,
-    emulators, format,
+    format,
     hint::Hint as _,
-    launcher::Start,
-    playing::Played,
     state::{AppState, Presentation},
     theme::{self, TypeScale as _, color},
-    views::{diary::show_genre, friends, manage, sources::Sources},
-    widgets::{
-        discount_badge, empty_state, fact_card, placeholder, play_button_large, system_tag, tag,
-    },
+    views::{diary::show_genre, friends, manage},
+    widgets::{discount_badge, empty_state, fact_card, placeholder, system_tag, tag},
 };
 
 mod about;
-pub mod account;
 mod achievements;
-mod additions;
 mod banner;
 mod diary;
 mod facts;
 mod history;
 mod layout;
 mod news;
-mod sessions;
 mod time_to_beat;
 
 use self::{
@@ -44,7 +37,6 @@ use self::{
     history::history,
     layout::{Page, Room, arriving, section},
     news::news,
-    sessions::sessions,
     time_to_beat::time_to_beat,
 };
 
@@ -77,7 +69,6 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         Some(Presentation::Ready(showcase)) => showcase.reviews.clone(),
         _ => None,
     };
-    let extras = additions::block(state.additions_of(id), cx);
     let facts = facts_of(&game, &finished, &accounts, cx);
     let room = Room::of(window, cx);
     let data = &game.data;
@@ -107,7 +98,6 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         arriving("about", &subject, summary, window, cx),
         arriving("screenshots", &subject, shots, window, cx),
         section(history(&game, finished.clone(), accounts)),
-        div().children(sessions(id, cx).map(section)),
         div().children(notes.map(section)),
     ];
     let price = if price_pending {
@@ -119,13 +109,8 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         achievements_card(subject.clone(), data.title.clone(), entry, room.side, cx)
     });
     let cards = vec![
-        (
-            "diary",
-            Some(diary::of_game(&game, &finished).into_any_element()),
-        ),
         ("price", price),
         ("achievements", progress.map(IntoElement::into_any_element)),
-        ("additions", extras.map(IntoElement::into_any_element)),
         ("time", Some(time_to_beat(&game, lookup).into_any_element())),
         (
             "reviews",
@@ -143,7 +128,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
             true => (Some(url), None),
             false => (None, Some(url)),
         });
-    let (playable, managed) = (game.clone(), game.clone());
+    let (shelved, managed) = (game.clone(), game.clone());
     Page {
         art: Art {
             title: data.title.clone(),
@@ -159,7 +144,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
             cover: data.cover_url.clone(),
         },
         subject: subject.clone(),
-        action: Box::new(move |cx| launch(&playable, cx)),
+        action: Box::new(move |_| diary::action(&shelved, &finished).into_any_element()),
         facts,
         items: Rc::new(move |menu, cx| manage::game_items(menu, &managed, cx)),
         about,
@@ -167,45 +152,6 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         cards,
     }
     .render(room, window, cx)
-}
-
-/// "Jogar" when this computer can start the game. When it cannot, how to bring it here.
-fn launch(game: &Game, cx: &App) -> Option<AnyElement> {
-    let state = AppState::get(cx);
-    let id = game.id;
-    let sources = Sources::of_game(game, state);
-    if state.start_of(id).is_some() {
-        return Some(
-            h_flex()
-                .gap_2()
-                .child(play_button_large("play", Played::Game(id), cx).flex_1())
-                .children(sources.beside_play())
-                .into_any_element(),
-        );
-    }
-    if state.launch_path(id).is_some() {
-        let system = game.data.platform.clone().unwrap_or_default();
-        return Some(
-            div()
-                .max_w(px(260.))
-                .text_step(theme::LABEL)
-                .text_color(color(theme::GOLD))
-                .child(format!(
-                    "Para jogar, defina em Configurações o emulador de {system}."
-                ))
-                .into_any_element(),
-        );
-    }
-    sources.buttons(cx)
-}
-
-/// How much of the disk the game takes, and whether Steam has something to do before it opens.
-fn installed(id: i64, cx: &App) -> Option<(u64, bool)> {
-    match AppState::get(cx).start_of(id)? {
-        Start::Steam(installed) => Some((installed.size, installed.is_pending)),
-        // What opens it is set in "Inicialização", and needs no reminder here.
-        Start::Program(_) | Start::Emulated { .. } => None,
-    }
 }
 
 /// What the game is, for the card that says it.
@@ -240,25 +186,6 @@ fn rows(game: &Game) -> Vec<(&'static str, AnyElement)> {
     .into_iter()
     .flatten()
     .collect()
-}
-
-/// "Okami.iso", for a path.
-pub fn file_name(path: &Path) -> String {
-    path.file_name().map_or_else(
-        || path.display().to_string(),
-        |name| name.to_string_lossy().into_owned(),
-    )
-}
-
-/// "PCSX2", for the program of an emulator, or its file for one that is not known.
-pub fn program_name(path: &Path) -> String {
-    if let Some(name) = emulators::name_of(path) {
-        return name.to_owned();
-    }
-    path.file_stem().map_or_else(
-        || file_name(path),
-        |name| name.to_string_lossy().into_owned(),
-    )
 }
 
 pub fn status_icon(status: GameStatus) -> IconName {

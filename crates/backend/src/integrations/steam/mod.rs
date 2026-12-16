@@ -5,20 +5,15 @@ use serde::Deserialize;
 use tokio::sync::Mutex;
 use uroboros_shared::StorePrice;
 
-use super::shelves::Shelves;
 use crate::config::SteamCredentials;
 
 mod account;
 mod news;
-mod shelves;
 mod social;
 mod store;
 
-use self::social::RecentGame;
-
 const NAME: &str = "Steam";
 pub(super) const ASSET_BASE: &str = "https://shared.akamai.steamstatic.com/store_item_assets";
-const ICON_BASE: &str = "https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps";
 /// Ids per store request. They travel in the URL, which must stay short.
 const DETAILS_CHUNK: usize = 50;
 
@@ -27,7 +22,7 @@ pub struct Steam {
     http: Client,
     /// The API of the store.
     store: String,
-    /// The site of the store, for the lists its API does not give.
+    /// The site of the store, for what its API does not give, such as the news.
     site: String,
     /// Where [`ASSET_BASE`] is asked whether it has a file.
     files: String,
@@ -44,19 +39,10 @@ pub struct Steam {
     /// The games of each friend, by Steam id: minutes played by app, or `None` when the profile
     /// hides them. Only ever in memory: nothing about friends is stored.
     libraries: Mutex<HashMap<String, (Instant, Option<Library>)>>,
-    /// What each friend played in the last two weeks, by Steam id, or `None` when the profile hides
-    /// it. Only in memory, like the libraries.
-    recent: Mutex<HashMap<String, (Instant, Option<Recent>)>>,
-    shelves: Shelves,
 }
 
 /// Minutes played by Steam app.
 type Library = HashMap<i64, i64>;
-
-/// The games a friend played in the last two weeks.
-type Recent = Vec<RecentGame>;
-/// The name of a game, and the friends who played it with their minutes.
-type Played = (String, Vec<(String, i64)>);
 
 impl Steam {
     pub fn new(
@@ -80,8 +66,6 @@ impl Steam {
             tags: Mutex::new(HashMap::new()),
             friends: Mutex::new(None),
             libraries: Mutex::new(HashMap::new()),
-            recent: Mutex::new(HashMap::new()),
-            shelves: Shelves::default(),
         }
     }
 

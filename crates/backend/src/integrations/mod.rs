@@ -3,16 +3,14 @@
 mod deepl;
 mod hltb;
 mod igdb;
-mod jast;
 mod playstation;
 mod rawg;
-mod shelves;
 mod steam;
 mod steamgriddb;
 mod vndb;
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     time::{Duration, Instant},
 };
 
@@ -21,9 +19,9 @@ use serde::de::DeserializeOwned;
 use tokio::sync::Mutex;
 use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, AchievementSet, Artwork,
-    ArtworkGame, ArtworkKind, ArtworkSource, DownloadLink, FriendOwner, FriendsProblem,
-    IntegrationStatus, NewsItem, PageArt, Platform, PlatformGame, Provider, SearchResult, Showcase,
-    Store, StoreFile, StoreFileId, StoreItem, StorePrice, StoreShelf, TimeToBeat, TrendingGame,
+    ArtworkGame, ArtworkKind, ArtworkSource, FriendOwner, FriendsProblem, IntegrationStatus,
+    NewsItem, PageArt, Platform, PlatformGame, Provider, SearchResult, Showcase, StorePrice,
+    TimeToBeat,
 };
 
 use crate::{
@@ -63,7 +61,7 @@ pub struct Endpoints {
     pub twitch: String,
     pub vndb: String,
     pub steam_store: String,
-    /// The site itself, whose search gives the lists of the store.
+    /// The site itself, for what the API does not give, such as the news.
     pub steam_site: String,
     /// The files of the store: covers, banners and logos.
     pub steam_files: String,
@@ -73,7 +71,6 @@ pub struct Endpoints {
     /// Says which account the PlayStation sign-in belongs to.
     pub psn_account: String,
     pub psn_store: String,
-    pub jast: String,
     pub steamgriddb: String,
     pub rawg: String,
     pub hltb: String,
@@ -95,7 +92,6 @@ impl Default for Endpoints {
             psn_api: "https://m.np.playstation.com/api".into(),
             psn_account: "https://dms.api.playstation.com/api".into(),
             psn_store: "https://web.np.playstation.com/api/graphql/v1".into(),
-            jast: "https://app.jaststore.com/api/v2".into(),
             steamgriddb: "https://www.steamgriddb.com/api/v2".into(),
             rawg: "https://api.rawg.io/api".into(),
             hltb: "https://howlongtobeat.com".into(),
@@ -119,7 +115,6 @@ impl Endpoints {
             psn_api: format!("{base}/psn_api"),
             psn_account: format!("{base}/psn_account"),
             psn_store: format!("{base}/psn_store"),
-            jast: format!("{base}/jast"),
             steamgriddb: format!("{base}/steamgriddb"),
             rawg: format!("{base}/rawg"),
             hltb: format!("{base}/hltb"),
@@ -163,10 +158,6 @@ pub enum ShowcaseSource {
     Igdb(i64),
     /// By store id, as the wishlist gives it.
     Playstation(String),
-    /// By the id of a game bought there.
-    Jast(i64),
-    /// By the code of a product, bought or not.
-    JastProduct(String),
 }
 
 pub struct Integrations {
@@ -174,7 +165,6 @@ pub struct Integrations {
     vndb: vndb::Vndb,
     steam: steam::Steam,
     playstation: playstation::PlayStation,
-    jast: jast::Jast,
     steamgriddb: steamgriddb::SteamGridDb,
     rawg: rawg::Rawg,
     hltb: hltb::Hltb,
@@ -222,7 +212,6 @@ impl Integrations {
                 endpoints.psn_store,
                 credentials.playstation,
             ),
-            jast: jast::Jast::new(http.clone(), endpoints.jast, credentials.jast),
             steamgriddb: steamgriddb::SteamGridDb::new(
                 http.clone(),
                 endpoints.steamgriddb,
@@ -243,7 +232,6 @@ impl Integrations {
             steam: self.steam.is_configured(),
             playstation: self.playstation.is_configured(),
             playstation_expired: self.playstation.is_refused(),
-            jast: self.jast.is_configured(),
             steamgriddb: self.steamgriddb.is_configured(),
             rawg: self.rawg.is_configured(),
             deepl: self.deepl.is_configured(),
@@ -269,18 +257,7 @@ impl Integrations {
             Platform::Steam => self.steam.account_games().await,
             Platform::Playstation => self.playstation.account_games().await,
             Platform::Vndb => self.vndb.account_games().await.map(AccountGames::from),
-            Platform::Jast => self.jast.account_games().await,
         }
-    }
-
-    /// The files of a game bought on JAST Store that run on Windows.
-    pub async fn jast_files(&self, game_id: i64) -> Result<Vec<StoreFile>> {
-        self.jast.files(game_id).await
-    }
-
-    /// Where to download one of them from, for a while.
-    pub async fn jast_link(&self, file: StoreFileId) -> Result<DownloadLink> {
-        self.jast.link(file).await
     }
 
     /// Games of an image source that may be the one searched for.
@@ -318,11 +295,6 @@ impl Integrations {
             Some(id) => self.rawg.artwork(kind, id).await,
             None => Ok(vec![]),
         }
-    }
-
-    /// The icon of a game no store gives one to.
-    pub async fn icon(&self, title: &str, steam_app_id: Option<i64>) -> Result<Option<String>> {
-        self.steamgriddb.icon(title, steam_app_id).await
     }
 
     /// What to draw the top of the page of a game with: what Steam made for its own library, and from
@@ -514,40 +486,6 @@ impl Integrations {
         Ok(self.steam.friends_owning(app_id).await?.unwrap_or_default())
     }
 
-    /// The games the Steam friends played most in the last two weeks, but for those `is_owned`
-    /// says the user has.
-    pub async fn friends_trending(
-        &self,
-        is_owned: impl Fn(i64, &str) -> bool,
-    ) -> Result<Vec<TrendingGame>> {
-        self.steam.trending(is_owned).await
-    }
-
-    /// The shelves of a store, with everything it lists, owned or not.
-    pub async fn store_shelves(&self, store: Store) -> Result<Vec<StoreShelf>> {
-        match store {
-            Store::Steam => self.steam.shelves().await,
-            Store::Jast => self.jast.shelves().await,
-        }
-    }
-
-    /// The codes of the products bought on JAST Store. Empty until the account is read, which
-    /// happens soon after the app opens.
-    pub async fn jast_products(&self) -> HashSet<String> {
-        self.jast.owned_products().await
-    }
-
-    /// The game in the account of each product bought on JAST Store, by the code of the product.
-    /// Empty until the account is read.
-    pub async fn jast_bought(&self) -> HashMap<String, i64> {
-        self.jast.bought().await
-    }
-
-    /// The products of JAST Store whose name has `phrase`.
-    pub async fn jast_search(&self, phrase: &str) -> Result<Vec<StoreItem>> {
-        self.jast.search(phrase).await
-    }
-
     /// Achievements and trophies of the account games linked to one catalogue game. An account
     /// that fails is reported and the others are still read.
     pub async fn achievements(&self, linked: &[PlatformGame]) -> AchievementReport {
@@ -563,7 +501,7 @@ impl Integrations {
                     Err(_) => continue,
                 },
                 Platform::Playstation => self.playstation.trophies(game).await,
-                Platform::Vndb | Platform::Jast => continue,
+                Platform::Vndb => continue,
             };
             match result {
                 Ok(achievements) if achievements.is_empty() => {}
@@ -591,8 +529,6 @@ impl Integrations {
             ShowcaseSource::Vndb(id) => self.vndb.showcase(id).await,
             ShowcaseSource::Igdb(id) => self.igdb.showcase(*id).await,
             ShowcaseSource::Playstation(id) => self.playstation.showcase(id).await.map(Some),
-            ShowcaseSource::Jast(id) => self.jast.showcase(*id).await,
-            ShowcaseSource::JastProduct(code) => self.jast.product_showcase(code).await,
         }
     }
 

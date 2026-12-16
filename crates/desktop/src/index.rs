@@ -1,14 +1,12 @@
 //! Where everything in the library is, by the ids it is looked up with.
 //!
-//! The screens ask about every game each time they are drawn: whether it can be played, which account
-//! has it, when it was last played. Looking through the whole library for each answer takes a time
-//! that grows with the square of its size.
+//! The screens ask about every game each time they are drawn: which account has it, how it was
+//! finished. Looking through the whole library for each answer takes a time that grows with the
+//! square of its size.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-use uroboros_shared::{
-    AccountList, FinishedEntry, Game, Library, Platform, PlatformGame, PlaySession,
-};
+use uroboros_shared::{FinishedEntry, Game, Library, PlatformGame};
 
 /// Positions in the lists of one library. Worked out again whenever that library changes.
 #[derive(Debug, Default)]
@@ -17,9 +15,6 @@ pub struct Index {
     /// The others by the game of the catalogue they are of, in the order of the library.
     accounts: HashMap<i64, Vec<usize>>,
     finished: HashMap<i64, Vec<usize>>,
-    sessions: HashMap<i64, Vec<usize>>,
-    /// The Steam apps the account owns or the family lends.
-    steam_apps: HashSet<i64>,
 }
 
 impl Index {
@@ -27,18 +22,10 @@ impl Index {
         let games = library.games.iter().enumerate();
         let accounts = library.platform_games.iter().map(|game| game.game_id);
         let finished = (library.finished.iter()).map(|entry| Some(entry.data.game_id));
-        let sessions = (library.sessions.iter()).map(|session| Some(session.data.game_id));
         Self {
             games: games.map(|(position, game)| (game.id, position)).collect(),
             accounts: by_game(accounts),
             finished: by_game(finished),
-            sessions: by_game(sessions),
-            steam_apps: (library.platform_games.iter())
-                .filter(|game| {
-                    game.platform == Platform::Steam && game.list != AccountList::Wishlist
-                })
-                .filter_map(|game| game.external_id.parse().ok())
-                .collect(),
         }
     }
 
@@ -60,18 +47,6 @@ impl Index {
         game_id: i64,
     ) -> impl Iterator<Item = &'a FinishedEntry> + use<'a, '_> {
         pick(&self.finished, &library.finished, game_id)
-    }
-
-    pub fn sessions_of<'a>(
-        &self,
-        library: &'a Library,
-        game_id: i64,
-    ) -> impl Iterator<Item = &'a PlaySession> + use<'a, '_> {
-        pick(&self.sessions, &library.sessions, game_id)
-    }
-
-    pub fn has_steam_app(&self, app_id: i64) -> bool {
-        self.steam_apps.contains(&app_id)
     }
 }
 
@@ -119,7 +94,7 @@ mod tests {
             platform_games: vec![
                 account(Platform::Steam, "10", Some(3), AccountList::Library),
                 account(Platform::Steam, "20", None, AccountList::Wishlist),
-                account(Platform::Jast, "30", Some(3), AccountList::Library),
+                account(Platform::Vndb, "30", Some(3), AccountList::Library),
             ],
             ..Library::default()
         };
@@ -134,8 +109,5 @@ mod tests {
         };
         assert_eq!(accounts(3), ["10", "30"]);
         assert!(accounts(7).is_empty());
-        assert!(index.has_steam_app(10));
-        assert!(!index.has_steam_app(20), "only wished for");
-        assert!(!index.has_steam_app(30), "of another store");
     }
 }

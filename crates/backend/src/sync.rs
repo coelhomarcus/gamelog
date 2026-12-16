@@ -23,7 +23,6 @@ impl Running {
             Platform::Steam => 0,
             Platform::Playstation => 1,
             Platform::Vndb => 2,
-            Platform::Jast => 3,
         };
         &self.0[slot]
     }
@@ -47,7 +46,6 @@ pub async fn all(state: &AppState) {
         (Platform::Steam, status.steam),
         (Platform::Playstation, status.playstation),
         (Platform::Vndb, status.vndb),
-        (Platform::Jast, status.jast),
     ];
     for (platform, configured) in accounts {
         if !configured {

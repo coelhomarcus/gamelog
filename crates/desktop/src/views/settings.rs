@@ -27,24 +27,15 @@ use uroboros_shared::{BACKUP_VERSION, Backup, IntegrationStatus, PlatformGame};
 
 use crate::{
     api::{Api, ApiError, runtime},
-    autostart, backup,
+    backup,
     config::{self, Scheme},
-    downloads, export, format, images,
+    export, format, images,
     logos::Logo,
-    nav::{Owned, Tab},
-    owned,
-    state::{
-        AppState, Phase, SettingsTab, hide_from_library, notify_error, set_hidden, show_all_hidden,
-        submit,
-    },
+    state::{AppState, Phase, SettingsTab, notify_error, set_hidden, show_all_hidden, submit},
     theme::{self, TypeScale as _, color},
     toast, update,
     views::{
-        emulators::Emulators,
-        game_form::text_input,
-        path_field::{self, PathField},
-        platforms::NPSSO_PAGE,
-        profile_settings::ProfileSettings,
+        game_form::text_input, platforms::NPSSO_PAGE, profile_settings::ProfileSettings,
         tiles::PAGE_PADDING,
     },
     widgets::{
@@ -62,14 +53,11 @@ pub struct SettingsView {
     cache_revision: usize,
     backing_up: bool,
     restoring: bool,
-    /// Read from the registry when the screen is built, since Windows settings can change it too.
-    autostart: bool,
     /// Finds account games to hide.
     hide_search: Entity<InputState>,
     _hide_search_changed: Subscription,
     themes: Entity<ThemeSelect>,
     _theme_chosen: Subscription,
-    emulators: Entity<Emulators>,
     profile: Entity<ProfileSettings>,
 }
 
@@ -140,7 +128,7 @@ impl ProviderField {
     }
 }
 
-const INTEGRATIONS: [Integration; 9] = [
+const INTEGRATIONS: [Integration; 8] = [
     Integration {
         name: "Steam",
         logo: Logo::Steam,
@@ -172,19 +160,6 @@ const INTEGRATIONS: [Integration; 9] = [
                 .hint("Vale como uma senha e vence depois de uns dois meses."),
             ProviderField::text("PSN_LOCALE", "Região da loja", "pt-BR")
                 .optional("Só se a sua loja não for a do Brasil, como en-US."),
-        ],
-    },
-    Integration {
-        name: "JAST Store",
-        logo: Logo::Jast,
-        group: Group::Accounts,
-        is_recommended: false,
-        purpose: "Os jogos que você comprou, para baixar e jogar por aqui. A loja funciona sem entrar.",
-        setup: "O e-mail e a senha com que você entra na loja: ela não oferece outra forma de acesso.",
-        link: Some(("Abrir a JAST Store", "https://jaststore.com")),
-        fields: &[
-            ProviderField::text("JAST_EMAIL", "E-mail", "voce@exemplo.com"),
-            ProviderField::secret("JAST_PASSWORD", "Senha"),
         ],
     },
     Integration {
@@ -220,7 +195,7 @@ const INTEGRATIONS: [Integration; 9] = [
         logo: Logo::SteamGridDb,
         group: Group::Metadata,
         is_recommended: false,
-        purpose: "Capas, banners e ícones alternativos, e os ícones da Biblioteca.",
+        purpose: "Capas, banners e logotipos alternativos.",
         setup: "Crie a chave nas preferências do seu perfil. É gratuita.",
         link: Some((
             "Chave do SteamGridDB",
@@ -294,7 +269,6 @@ fn status_of(name: &str, status: &IntegrationStatus) -> (bool, bool) {
             status.playstation && !status.playstation_expired,
             status.playstation_expired,
         ),
-        "JAST Store" => (status.jast, false),
         "SteamGridDB" => (status.steamgriddb, false),
         "RAWG" => (status.rawg, false),
         "DeepL" => (status.deepl, false),
@@ -342,7 +316,6 @@ impl SettingsView {
             cache_revision: 0,
             backing_up: false,
             restoring: false,
-            autostart: autostart::is_enabled(),
             _hide_search_changed: cx.subscribe(&hide_search, |_, _, event, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
@@ -358,7 +331,6 @@ impl SettingsView {
                 theme::apply(scheme, cx);
             }),
             themes,
-            emulators: cx.new(|cx| Emulators::new(window, cx)),
             profile: cx.new(|cx| ProfileSettings::new(window, cx)),
         }
     }
@@ -823,7 +795,7 @@ impl SettingsView {
         section("Backup")
             .child(setting_row(
                 "Salvar uma cópia",
-                "Copia para um arquivo tudo o que o catálogo guarda: jogos, zerados, jogos das contas, vínculos, ocultos e sessões. As chaves das integrações ficam de fora.",
+                "Copia para um arquivo tudo o que o catálogo guarda: jogos, zerados, jogos das contas, vínculos e ocultos. As chaves das integrações ficam de fora.",
                 Button::new("backup").soft()
                     .icon(IconName::ArrowDown)
                     .label("Salvar backup")
@@ -859,14 +831,6 @@ impl SettingsView {
                     .disabled(self.restoring || !connected || matching.is_some())
                     .on_click(cx.listener(|this, _, window, cx| this.choose_backup(window, cx))),
             ))
-    }
-
-    fn set_autostart(&mut self, enabled: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if let Err(error) = autostart::set_enabled(enabled) {
-            notify_error(format!("Não foi possível salvar: {error}"), window, cx);
-        }
-        self.autostart = autostart::is_enabled();
-        cx.notify();
     }
 
     /// Account games kept out of the account pages, and a search to hide more.
@@ -924,10 +888,9 @@ impl SettingsView {
         hidden_section(
             "Ocultos das contas",
             "Para jogos que você não quer ver de jeito nenhum, como demos, ferramentas e jogos de \
-             graça que nunca vai jogar. Um jogo oculto da conta some da página da conta, das \
-             contagens e da Biblioteca, como se você não o tivesse. Ele continua sincronizado e \
-             vinculado ao Diário. Para só tirar um jogo da lista da Biblioteca, use Ocultar da \
-             biblioteca.",
+             graça que nunca vai jogar. Um jogo oculto da conta some da página da conta e das \
+             contagens, como se você não o tivesse. Ele continua sincronizado e vinculado ao \
+             Diário.",
             show_all,
         )
         .child(
@@ -972,98 +935,6 @@ impl SettingsView {
                 .map(|(index, game)| row(("show-hidden", index), game, false)),
         )
     }
-
-    /// The games taken out of the library list, each to put back, or all of them.
-    fn hidden_from_library(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let state = AppState::get(cx);
-        let mut hidden: Vec<_> = (owned::entries(state).into_iter())
-            .filter(|entry| entry.is_hidden)
-            .collect();
-        hidden.sort_by_key(|entry| format::fold(&entry.title));
-        let show_all = Button::new("show-all-in-library")
-            .soft()
-            .icon(IconName::Eye)
-            .label("Mostrar todos")
-            .disabled(hidden.is_empty())
-            .on_click(|_, window, cx| {
-                let saved =
-                    AppState::global(cx).update(cx, |state, cx| state.show_all_in_library(cx));
-                match saved {
-                    Ok(()) => toast::success("Todos voltaram para a biblioteca.", window, cx),
-                    Err(error) => {
-                        notify_error(format!("Não foi possível salvar: {error}"), window, cx)
-                    }
-                }
-            });
-        hidden_section(
-            "Ocultos da biblioteca",
-            "Só saem da lista da Biblioteca, para ela mostrar o que você joga. Nada mais muda: eles \
-             continuam abrindo, as sessões continuam sendo medidas, e as contas e o Diário ficam \
-             como estão. Na Biblioteca, também aparecem em Filtros > Mostrar ocultos.",
-            show_all,
-        )
-        .when(hidden.is_empty(), |this| {
-            this.child(
-                div()
-                    .text_color(color(theme::MUTED))
-                    .child("Nenhum jogo oculto da biblioteca. Para ocultar um, clique nele com o botão direito na Biblioteca."),
-            )
-        })
-        .children(hidden.into_iter().enumerate().map(|(index, entry)| {
-            let (owned, name) = (entry.owned, entry.title.clone());
-            let platform = match owned {
-                Owned::Steam(_) => Some(uroboros_shared::Platform::Steam),
-                Owned::Jast(_) => Some(uroboros_shared::Platform::Jast),
-                Owned::Game(_) => None,
-            };
-            h_flex()
-                .gap_3()
-                .child(div().flex_1().min_w_0().truncate().child(entry.title))
-                .children(platform.map(|platform| {
-                    platform_logo(("library-hidden-logo", index), platform, px(16.))
-                }))
-                .child(
-                    Button::new(("library-hidden", index))
-                        .soft()
-                        .icon(IconName::Eye)
-                        .label("Mostrar")
-                        .on_click(move |_, window, cx| {
-                            hide_from_library(owned, name.clone(), false, window, cx);
-                        }),
-                )
-        }))
-    }
-
-    fn application(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let quit_on_close = AppState::get(cx).config.quit_on_close;
-        section("Aplicativo")
-            .child(setting_row(
-                "Iniciar com o Windows",
-                "Abre o Uroboros quando você entra no Windows.",
-                Switch::new("autostart")
-                    .checked(self.autostart)
-                    .on_click(cx.listener(|this, checked: &bool, window, cx| {
-                        this.set_autostart(*checked, window, cx);
-                    })),
-            ))
-            .child(setting_row(
-                "Fechar para a bandeja",
-                "Fechar a janela deixa o Uroboros na área de notificação. Para sair, use Sair no menu do ícone.",
-                Switch::new("close-to-tray")
-                    .checked(!quit_on_close)
-                    .on_click(|checked, window, cx| {
-                        let quit_on_close = !*checked;
-                        let saved = AppState::global(cx).update(cx, |state, cx| {
-                            state.config.quit_on_close = quit_on_close;
-                            cx.notify();
-                            state.config.save()
-                        });
-                        if let Err(error) = saved {
-                            notify_error(format!("Não foi possível salvar: {error}"), window, cx);
-                        }
-                    }),
-            ))
-    }
 }
 
 impl Render for SettingsView {
@@ -1073,34 +944,21 @@ impl Render for SettingsView {
         let (title, subtitle) = match tab {
             SettingsTab::Profile => ("Perfil", "Seu nome, sua foto e as contas conectadas"),
             SettingsTab::General => ("Geral", "Como o aplicativo se comporta"),
-            SettingsTab::Appearance => ("Aparência", "As cores, e as abas que a janela mostra"),
-            SettingsTab::Downloads => {
-                ("Downloads", "Para onde vão os jogos baixados da JAST Store")
-            }
-            SettingsTab::Emulators => ("Emuladores", "Os emuladores que o Uroboros sabe abrir"),
+            SettingsTab::Appearance => ("Aparência", "As cores e o que a barra do topo mostra"),
             SettingsTab::Integrations => ("Integrações", "As chaves e contas de cada serviço"),
             SettingsTab::Hidden => (
                 "Ocultos das contas",
                 "Jogos que você tirou das contas, como se não os tivesse",
-            ),
-            SettingsTab::HiddenFromLibrary => (
-                "Ocultos da biblioteca",
-                "Jogos que você só tirou da lista da Biblioteca",
             ),
             SettingsTab::Backup => (
                 "Backup",
                 "Uma cópia de tudo, como voltar a ela, e a lista dos seus jogos",
             ),
         };
-        // The page of an emulator has a header of its own, in the same place.
-        let header = (tab == SettingsTab::Emulators)
-            .then(|| self.emulators.update(cx, |page, cx| page.header(cx)))
-            .flatten()
-            .unwrap_or_else(|| page_header(title, subtitle));
+        let header = page_header(title, subtitle);
         let parts: Vec<AnyElement> = match tab {
             SettingsTab::Profile => vec![self.profile.clone().into_any_element()],
             SettingsTab::General => vec![
-                self.application(cx).into_any_element(),
                 updates(cx).into_any_element(),
                 self.covers(cx).into_any_element(),
                 self.image_cache(window, cx).into_any_element(),
@@ -1108,13 +966,10 @@ impl Render for SettingsView {
             SettingsTab::Appearance => {
                 vec![appearance(&self.themes, cx).into_any_element()]
             }
-            SettingsTab::Downloads => vec![download_settings(cx).into_any_element()],
-            SettingsTab::Emulators => vec![self.emulators.clone().into_any_element()],
             SettingsTab::Integrations => (self.integration_group(Group::Accounts, cx).into_iter())
                 .chain(self.integration_group(Group::Metadata, cx))
                 .collect(),
             SettingsTab::Hidden => vec![self.hidden_games(cx).into_any_element()],
-            SettingsTab::HiddenFromLibrary => vec![self.hidden_from_library(cx).into_any_element()],
             SettingsTab::Backup => vec![
                 self.backup(cx).into_any_element(),
                 automatic_backups().into_any_element(),
@@ -1223,105 +1078,6 @@ fn appearance(themes: &Entity<ThemeSelect>, cx: &App) -> Div {
                     configure(window, cx, |config| config.hide_app_name = hide);
                 }),
         ))
-        .children(Tab::OPTIONAL.map(|tab| tab_switch(tab, cx)))
-}
-
-/// Turns off a tab the user has no use for: it leaves the top of the window, and the diary opens
-/// in its place.
-fn tab_switch(tab: Tab, cx: &App) -> Div {
-    let (id, title, description) = match tab {
-        Tab::Library => (
-            "tab-library",
-            "Biblioteca",
-            "Os jogos deste computador e os downloads. Desligada, o Uroboros abre no Diário. \
-             Os jogos continuam abrindo e as sessões continuam sendo medidas.",
-        ),
-        _ => (
-            "tab-store",
-            "Loja",
-            "As vitrines das lojas. Desligada, a aba some do topo.",
-        ),
-    };
-    setting_row(
-        title,
-        description,
-        Switch::new(id)
-            .checked(AppState::get(cx).is_tab_on(tab))
-            .on_click(move |checked, window, cx| {
-                let on = *checked;
-                let saved =
-                    AppState::global(cx).update(cx, |state, cx| state.set_tab_on(tab, on, cx));
-                if let Err(error) = saved {
-                    notify_error(format!("Não foi possível salvar: {error}"), window, cx);
-                }
-            }),
-    )
-}
-
-fn download_settings(cx: &App) -> Div {
-    let config = &AppState::get(cx).config;
-    panel()
-        .flex_none()
-        .gap_5()
-        .child(folder_setting(
-            "Pasta dos jogos",
-            "Cada jogo ganha uma pasta com o nome dele.",
-            downloads::root(config),
-            config.downloads_dir.is_some(),
-            |config, folder| config.downloads_dir = folder,
-        ))
-        .child(folder_setting(
-            "Pasta do conteúdo adicional",
-            "Para as DLCs e os patches da JAST Store.",
-            downloads::additions_root(config),
-            config.additions_dir.is_some(),
-            |config, folder| config.additions_dir = folder,
-        ))
-        .child(setting_row(
-            "Guardar o arquivo compactado",
-            "Desligado, ele é apagado depois de extrair.",
-            Switch::new("keep-archives")
-                .checked(config.keep_archives)
-                .on_click(|checked, window, cx| {
-                    let keep = *checked;
-                    configure(window, cx, |config| config.keep_archives = keep);
-                }),
-        ))
-}
-
-/// A folder of the config, which goes back to its default when the field is emptied.
-fn folder_setting(
-    title: &'static str,
-    description: &'static str,
-    folder: PathBuf,
-    is_chosen: bool,
-    set: fn(&mut config::Config, Option<PathBuf>),
-) -> Div {
-    let reset = move |window: &mut Window, cx: &mut App| {
-        configure(window, cx, |config| set(config, None));
-    };
-    let field = PathField::new(
-        title,
-        path_field::Kind::Folder,
-        move |folder, window, cx| {
-            configure(window, cx, |config| set(config, Some(folder)));
-        },
-    )
-    .path(Some(folder))
-    .on_clear(reset)
-    .when(is_chosen, |this| {
-        this.action(
-            Button::new(SharedString::from(format!("{title}-reset")))
-                .secondary()
-                .icon(IconName::RotateCcw)
-                .tooltip("Voltar para a pasta padrão")
-                .on_click(move |_, window, cx| reset(window, cx)),
-        )
-    });
-    v_flex()
-        .gap_2()
-        .child(setting_text(title, description))
-        .child(field)
 }
 
 /// The copies the app makes by itself, and where the catalogue is.

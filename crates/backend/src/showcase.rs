@@ -1,6 +1,6 @@
 //! Puts together the pictures and the description of a game from the stores that know it.
 
-use uroboros_shared::{AccountList, GameInput, Platform, PlatformGame, Provider, Showcase, Store};
+use uroboros_shared::{AccountList, GameInput, Platform, PlatformGame, Provider, Showcase};
 
 use crate::{
     error::Result,
@@ -33,31 +33,11 @@ pub async fn of_account_game(integrations: &Integrations, game: &PlatformGame) -
         title: game.name.clone(),
         platform: Some(match game.platform {
             Platform::Playstation => game.system.clone().unwrap_or_else(|| "PS5".into()),
-            Platform::Steam | Platform::Vndb | Platform::Jast => "PC".into(),
+            Platform::Steam | Platform::Vndb => "PC".into(),
         }),
         ..GameInput::default()
     };
     gather(integrations, source_of(game).into_iter().collect(), &named).await
-}
-
-/// A game of a store that is in no account. The name stands in for the catalogue entry when the
-/// store page is not enough.
-pub async fn of_store_item(
-    integrations: &Integrations,
-    store: Store,
-    id: &str,
-    name: &str,
-) -> Result<Showcase> {
-    let source = match store {
-        Store::Steam => id.parse().ok().map(ShowcaseSource::Steam),
-        Store::Jast => Some(ShowcaseSource::JastProduct(id.to_owned())),
-    };
-    let named = GameInput {
-        title: name.to_owned(),
-        platform: Some("PC".into()),
-        ..GameInput::default()
-    };
-    gather(integrations, source.into_iter().collect(), &named).await
 }
 
 fn source_of(game: &PlatformGame) -> Option<ShowcaseSource> {
@@ -69,12 +49,6 @@ fn source_of(game: &PlatformGame) -> Option<ShowcaseSource> {
         Platform::Playstation => {
             (game.list == AccountList::Wishlist).then(|| ShowcaseSource::Playstation(id.clone()))
         }
-        // The page of the product, which the titles of a DLC would not find elsewhere. A wish is
-        // known by the product itself, as it was never bought.
-        Platform::Jast if game.list == AccountList::Wishlist => {
-            Some(ShowcaseSource::JastProduct(id.clone()))
-        }
-        Platform::Jast => id.parse().ok().map(ShowcaseSource::Jast),
     }
 }
 

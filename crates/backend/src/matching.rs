@@ -24,23 +24,6 @@ pub async fn auto_match(
     integrations: &Integrations,
     game: &GameInput,
 ) -> Result<Option<SearchResult>> {
-    find(integrations, game, false).await
-}
-
-/// Like [`auto_match`], for a game known to be a visual novel: VNDB knows more of them than the
-/// others, so it is asked first.
-pub async fn match_visual_novel(
-    integrations: &Integrations,
-    game: &GameInput,
-) -> Result<Option<SearchResult>> {
-    find(integrations, game, true).await
-}
-
-async fn find(
-    integrations: &Integrations,
-    game: &GameInput,
-    is_visual_novel: bool,
-) -> Result<Option<SearchResult>> {
     let system = game.platform.as_deref().unwrap_or("PC");
     let mut providers = Vec::new();
     if integrations.status().igdb {
@@ -49,11 +32,7 @@ async fn find(
     if STEAM_ERA_SYSTEMS.contains(&system) {
         providers.push(Provider::Steam);
     }
-    if is_visual_novel {
-        providers.insert(0, Provider::Vndb);
-    } else {
-        providers.push(Provider::Vndb);
-    }
+    providers.push(Provider::Vndb);
 
     let query = split_year(&game.title).0;
     let (mut answered, mut last_error) = (false, None);
@@ -297,7 +276,7 @@ fn known_id(platform: Platform, game: &GameInput) -> Option<String> {
     match platform {
         Platform::Steam => game.steam_app_id.map(|id| id.to_string()),
         Platform::Vndb => game.vndb_id.clone(),
-        Platform::Playstation | Platform::Jast => None,
+        Platform::Playstation => None,
     }
 }
 
@@ -308,7 +287,7 @@ fn may_be(item: &PlatformGame, game: &GameInput) -> bool {
         return false;
     }
     // "God of War" on the PS2 is not the one Steam sells.
-    matches!(item.platform, Platform::Vndb | Platform::Jast)
+    item.platform == Platform::Vndb
         || game.platform.is_none()
         || game.platform == item.system
         || game
@@ -451,7 +430,6 @@ mod tests {
                 item("50", "Prey"),
                 item("51", "PREY"),
             ],
-            sessions: vec![],
         };
         let links = recognize(Platform::Steam, &library);
         let links: Vec<_> = links

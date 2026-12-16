@@ -5,9 +5,7 @@
 
 use std::cmp::Reverse;
 
-use uroboros_shared::{
-    ChosenArtwork, FinishedEntry, Game, Library, Platform, PlatformGame, PlaySession,
-};
+use uroboros_shared::{ChosenArtwork, FinishedEntry, Game, Library, Platform, PlatformGame};
 
 #[derive(Debug, Clone)]
 pub enum Edit {
@@ -21,9 +19,6 @@ pub enum Edit {
     FinishedRemoved(i64),
     /// An account game as the server now has it.
     Account(PlatformGame),
-    /// A play session the server recorded, or recorded again with a later end.
-    Session(PlaySession),
-    SessionRemoved(i64),
     /// An account game that now stands for a game of the catalogue, as adding it does.
     Linked {
         platform: Platform,
@@ -41,12 +36,6 @@ impl From<Game> for Edit {
 impl From<FinishedEntry> for Edit {
     fn from(entry: FinishedEntry) -> Self {
         Self::Finished(entry)
-    }
-}
-
-impl From<PlaySession> for Edit {
-    fn from(session: PlaySession) -> Self {
-        Self::Session(session)
     }
 }
 
@@ -92,9 +81,6 @@ pub fn apply(library: &mut Library, edit: Edit) {
         }
         Edit::GameRemoved(id) => {
             library.games.retain(|game| game.id != id);
-            library
-                .sessions
-                .retain(|session| session.data.game_id != id);
             let mut removed = Vec::new();
             library.finished.retain(|entry| {
                 let keep = entry.data.game_id != id;
@@ -144,17 +130,6 @@ pub fn apply(library: &mut Library, edit: Edit) {
                 None => library.platform_games.push(game),
             }
         }
-        Edit::Session(session) => {
-            library.sessions.retain(|other| other.id != session.id);
-            // The latest first, as the server sends them.
-            let at = library
-                .sessions
-                .iter()
-                .position(|other| other.data.started_at < session.data.started_at)
-                .unwrap_or(library.sessions.len());
-            library.sessions.insert(at, session);
-        }
-        Edit::SessionRemoved(id) => library.sessions.retain(|session| session.id != id),
         Edit::Linked {
             platform,
             external_id,
@@ -244,7 +219,6 @@ mod tests {
             list: AccountList::Library,
             image_url: None,
             cover_url: None,
-            icon_url: None,
             image_explicit: false,
             playtime_minutes: 0,
             last_played_at: None,
@@ -261,7 +235,6 @@ mod tests {
             hidden: false,
             shared: false,
             trophy_id: None,
-            is_addition: false,
             release: None,
             artwork: Default::default(),
         }
@@ -308,7 +281,6 @@ mod tests {
             games: vec![game(1, "Celeste"), game(2, "Hades")],
             finished: vec![entry(10, 1, None), entry(20, 2, None)],
             platform_games: vec![account("a", Some(1), Some(10)), account("b", Some(2), None)],
-            ..Default::default()
         };
         apply(&mut library, Edit::GameRemoved(1));
         assert_eq!(titles(&library), ["Hades"]);

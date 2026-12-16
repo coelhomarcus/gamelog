@@ -78,9 +78,12 @@ const HEADER: [&str; 11] = [
 ];
 
 pub fn rows(backup: &Backup) -> Vec<Row> {
+    // As the accounts count them, like the page of the game.
     let mut minutes: HashMap<i64, i64> = HashMap::new();
-    for session in &backup.play_sessions {
-        *minutes.entry(session.data.game_id).or_default() += session.data.minutes().max(0);
+    for account in &backup.platform_games {
+        if let Some(game_id) = account.game_id {
+            *minutes.entry(game_id).or_default() += account.playtime_minutes.max(0);
+        }
     }
     let games: HashMap<i64, &Game> = backup.games.iter().map(|game| (game.id, game)).collect();
     let row = |game: &Game| Row {
@@ -191,10 +194,9 @@ fn quoted(field: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{TimeZone, Utc};
+    use chrono::Utc;
     use uroboros_shared::{
-        BACKUP_VERSION, FinishedEntry, FinishedInput, GameInput, GameStatus, PlaySession,
-        PlaySessionInput,
+        BACKUP_VERSION, FinishedEntry, FinishedInput, GameInput, GameStatus, Platform, PlatformGame,
     };
 
     use super::*;
@@ -234,7 +236,9 @@ mod tests {
                 ..FinishedInput::default()
             },
         };
-        let start = Utc.with_ymd_and_hms(2024, 3, 1, 20, 0, 0).unwrap();
+        let mut steam = PlatformGame::new(Platform::Steam, "753640".into(), "Outer Wilds".into());
+        steam.game_id = Some(1);
+        steam.playtime_minutes = 150;
         Backup {
             version: BACKUP_VERSION,
             created_at: Utc::now(),
@@ -243,17 +247,9 @@ mod tests {
                 finished(2, date(20), Some(10)),
                 finished(1, date(10), Some(9)),
             ],
-            platform_games: Vec::new(),
+            platform_games: vec![steam],
             hidden_platform_games: Vec::new(),
             account_artwork: Vec::new(),
-            play_sessions: vec![PlaySession {
-                id: 1,
-                data: PlaySessionInput {
-                    game_id: 1,
-                    started_at: start,
-                    ended_at: start + chrono::Duration::minutes(150),
-                },
-            }],
         }
     }
 

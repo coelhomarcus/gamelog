@@ -9,8 +9,6 @@ anyhow.workspace = true
 uroboros-backend.workspace = true
 uroboros-shared.workspace = true
 chrono.workspace = true
-# The names inside the archives of Japanese games are often in Shift JIS.
-encoding_rs = "0.8"
 gpui-kit = "0.13"
 image = { version = "0.25", default-features = false, features = ["gif", "ico", "jpeg", "png", "webp"] }
 jiff.workspace = true
@@ -19,36 +17,17 @@ raw-window-handle = "0.6"
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-# Only the processes: the rest would read disks, networks and sensors for nothing.
-sysinfo = { version = "0.31", default-features = false, features = ["system"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "sync"] }
-tray-icon = { version = "0.28", default-features = false }
-windows = { version = "0.62", features = [
-    "Win32_Foundation",
-    "Win32_Storage_EnhancedStorage",
-    "Win32_Storage_FileSystem",
-    "Win32_System_Com",
-    "Win32_System_Com_StructuredStorage",
-    "Win32_System_Registry",
-    "Win32_System_RemoteDesktop",
-    "Win32_System_Threading",
-    "Win32_System_Variant",
-    "Win32_UI_Shell",
-    "Win32_UI_Shell_Common",
-    "Win32_UI_Shell_PropertiesSystem",
-    "Win32_UI_WindowsAndMessaging",
-] }
+windows = { version = "0.62", features = ["Win32_Storage_FileSystem"] }
 windows-registry = "0.6"
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
 # The same version as the `vpk` of `packaging/package.ps1`, which makes what this reads.
 velopack = "=1.2.161"
-zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs", "deflate64"] }
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["ico", "png"] }
 resvg = { version = "0.49", default-features = false }
-wiremock = "0.6"
 
 [build-dependencies]
 winresource = "0.1"

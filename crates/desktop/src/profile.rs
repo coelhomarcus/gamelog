@@ -71,12 +71,7 @@ pub fn accounts<'a>(_: &Profile, accounts: &'a [AccountProfile]) -> &'a [Account
 
 /// The first account that has one, Steam before the others, as the friends window did.
 fn first_account(accounts: &[AccountProfile]) -> Option<&AccountProfile> {
-    let order = [
-        Platform::Steam,
-        Platform::Playstation,
-        Platform::Vndb,
-        Platform::Jast,
-    ];
+    let order = [Platform::Steam, Platform::Playstation, Platform::Vndb];
     order.iter().find_map(|platform| {
         accounts
             .iter()

@@ -2,13 +2,12 @@
 //! Manager, not in the file.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
     env, fs,
     path::{Path, PathBuf},
 };
 
 use anyhow::{Context, Result, bail};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use uroboros_backend::config::ProviderSettings;
 
 const APP_DIR: &str = "Uroboros";
@@ -42,70 +41,6 @@ impl Scheme {
     pub const ALL: [Self; 2] = [Self::Carbon, Self::Purple];
 }
 
-/// A program that opens the games of a system, set once for all of them.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Emulator {
-    pub program: PathBuf,
-    /// The folder of the BIOS the user chose. `None`: the one its own settings name.
-    pub bios: Option<PathBuf>,
-}
-
-/// A folder of ROMs the user imported, read again from time to time.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct RomFolder {
-    pub path: PathBuf,
-    /// The code of the system of its games.
-    pub system: String,
-    /// The files the user left out when importing it (`roms::key`), never added by themselves.
-    pub ignored: BTreeSet<String>,
-    /// Its folders are read too, as when each game has its own.
-    #[serde(default = "yes")]
-    pub subfolders: bool,
-    /// When it was last read.
-    pub scanned_at: Option<chrono::DateTime<chrono::Utc>>,
-}
-
-fn yes() -> bool {
-    true
-}
-
-/// How this computer opens one game, as the user set it. Paths of this computer, so they stay out
-/// of the server.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Launch {
-    /// A program, a shortcut, or the file an emulator reads. `None`: Steam starts it.
-    pub path: Option<PathBuf>,
-    /// Given to the program. An emulator is given only what opens the game.
-    pub arguments: String,
-    /// Where it starts. `None`: the folder of the program.
-    pub folder: Option<PathBuf>,
-    /// Windows asks before it starts, every time.
-    pub as_admin: bool,
-    /// Uroboros leaves the screen to the game.
-    pub minimize: bool,
-    /// What the shortcut on the desktop shows. `None`: the first icon of SteamGridDB, or the cover.
-    pub icon: Option<IconSource>,
-}
-
-impl Launch {
-    /// Says nothing Steam would not do by itself.
-    pub fn is_empty(&self) -> bool {
-        *self == Self::default()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum IconSource {
-    /// An image, an icon or a program of this computer.
-    File(PathBuf),
-    /// An image on SteamGridDB.
-    Url(String),
-}
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -113,36 +48,14 @@ pub struct Config {
     pub theme: Scheme,
     /// Only the logo in the title bar, without the name of the app.
     pub hide_app_name: bool,
-    /// Tabs the user turned off, of those that can be: the store and the library. Their pages are not
-    /// opened, and the diary takes their place.
-    pub tabs_off: Vec<crate::nav::Tab>,
     /// Where the window of the friends was left: its corner, width and height.
     pub friends_window: Option<[f32; 4]>,
     /// Do not look for new versions of the app.
     pub manual_updates: bool,
     /// Show covers their source flagged as sexual or violent.
     pub show_explicit_covers: bool,
-    /// Closing the window quits instead of leaving the app in the notification area.
-    pub quit_on_close: bool,
-    /// How each game opens here, by its id.
-    #[serde(deserialize_with = "launches")]
-    pub launches: BTreeMap<i64, Launch>,
-    /// By the code of the system.
-    pub emulators: BTreeMap<String, Emulator>,
-    /// Where downloaded games go, each in its own folder. `None`: "Games", in the user's folder.
-    pub downloads_dir: Option<PathBuf>,
-    /// Where the DLC and patches of JAST Store go, apart from the games. `None`: "DLC", in the folder
-    /// of the games.
-    pub additions_dir: Option<PathBuf>,
-    /// Keep the archive of a game after opening it, which takes its space twice.
-    pub keep_archives: bool,
-    /// Folders of ROMs read again from time to time, whose new games enter the library by themselves.
-    pub rom_folders: Vec<RomFolder>,
     /// Who uses the app. One for now: see [`crate::profile`].
     pub profiles: Vec<crate::profile::Profile>,
-    /// Games the user took out of the library list. Only the list: they still start, are measured
-    /// and stay in their accounts, unlike a game hidden from an account.
-    pub hidden_from_library: Vec<crate::nav::Owned>,
 }
 
 impl Config {
@@ -161,30 +74,6 @@ impl Config {
         fs::write(dir.join("config.json"), serde_json::to_string_pretty(self)?)?;
         Ok(())
     }
-}
-
-/// A launch was once only its path; those files still read.
-fn launches<'de, D: Deserializer<'de>>(deserializer: D) -> Result<BTreeMap<i64, Launch>, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Stored {
-        Path(PathBuf),
-        Launch(Launch),
-    }
-    let stored = BTreeMap::<i64, Stored>::deserialize(deserializer)?;
-    Ok(stored
-        .into_iter()
-        .map(|(id, stored)| {
-            let launch = match stored {
-                Stored::Path(path) => Launch {
-                    path: Some(path),
-                    ..Launch::default()
-                },
-                Stored::Launch(launch) => launch,
-            };
-            (id, launch)
-        })
-        .collect())
 }
 
 /// The keys and accounts of the integrations. Missing or unreadable, every one is off.
@@ -217,7 +106,7 @@ pub fn save_providers(settings: &ProviderSettings) -> Result<()> {
         .context("cannot write to Windows Credential Manager")
 }
 
-/// The catalogue: games, playthroughs, accounts and sessions.
+/// The catalogue: games, playthroughs and accounts.
 pub fn database_path() -> Result<PathBuf> {
     Ok(config_dir()?.join(DATABASE))
 }
@@ -235,17 +124,11 @@ pub fn image_cache_dir() -> Option<PathBuf> {
     Some(base.join("images"))
 }
 
-/// The icons of the shortcuts on the desktop. Out of the image cache, which is trimmed.
-pub fn icon_dir() -> Option<PathBuf> {
-    Some(image_cache_dir()?.parent()?.join("icons"))
-}
-
 fn credential() -> Result<keyring::Entry> {
     Ok(keyring::Entry::new(APP_DIR, "providers")?)
 }
 
-/// Tests point the app at a scratch directory and must not touch the real credentials or the
-/// Windows startup entry.
+/// Tests point the app at a scratch directory and must not touch the real credentials.
 pub fn is_overridden() -> bool {
     env::var_os(CONFIG_DIR_VAR).is_some()
 }
@@ -255,9 +138,8 @@ pub fn data_dir() -> Option<PathBuf> {
     config_dir().ok()
 }
 
-/// Brings over what the app kept as GameLog: how each game opens, the emulators, the sessions not
-/// recorded yet and the queue of downloads, beside the covers and icons. Only while the new folders
-/// do not exist, so it happens once; whatever cannot be moved stays, and the app starts without it.
+/// Brings over what the app kept as GameLog, beside the covers. Only while the new folders do not
+/// exist, so it happens once; whatever cannot be moved stays, and the app starts without it.
 pub fn adopt_legacy_folders() {
     if is_overridden() {
         return;
@@ -355,24 +237,15 @@ fn config_dir() -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::nav::Owned;
 
     #[test]
-    fn keeps_the_games_hidden_from_the_library_by_what_they_are() {
-        let config = Config {
-            hidden_from_library: vec![Owned::Game(3), Owned::Steam(440), Owned::Jast(79)],
-            ..Config::default()
-        };
-        let text = serde_json::to_value(&config).unwrap();
-        assert_eq!(
-            text["hidden_from_library"],
-            serde_json::json!([{ "game": 3 }, { "steam": 440 }, { "jast": 79 }])
-        );
-        let back: Config = serde_json::from_value(text).unwrap();
-        assert_eq!(back.hidden_from_library, config.hidden_from_library);
-        // A config of an older version has none.
-        let old: Config = serde_json::from_str(r#"{ "quit_on_close": true }"#).unwrap();
-        assert!(old.hidden_from_library.is_empty());
+    fn reads_the_config_of_the_launcher_it_once_was() {
+        let config: Config = serde_json::from_str(
+            r#"{ "theme": "purple", "tabs_off": ["store"], "quit_on_close": true,
+                 "launches": { "7": "C:\\Jogos\\gta.exe" }, "hidden_from_library": [{ "jast": 79 }] }"#,
+        )
+        .unwrap();
+        assert_eq!(config.theme, Scheme::Purple);
     }
 
     #[test]
@@ -400,31 +273,5 @@ mod tests {
             Some(new.join("profile").join("me.png").to_str().unwrap())
         );
         fs::remove_dir_all(root).ok();
-    }
-
-    #[test]
-    fn reads_launches_saved_as_paths_and_as_settings() {
-        let config: Config = serde_json::from_str(
-            r#"{ "launches": {
-                "7": "C:\\Jogos\\GTA\\gta.exe",
-                "8": { "path": "D:\\Roms\\okami.iso", "arguments": "-fullscreen", "minimize": true },
-                "9": { "icon": { "url": "https://cdn.example/icon.png" } }
-            } }"#,
-        )
-        .unwrap();
-        assert_eq!(
-            config.launches[&7].path.as_deref(),
-            Some(std::path::Path::new(r"C:\Jogos\GTA\gta.exe"))
-        );
-        assert_eq!(config.launches[&8].arguments, "-fullscreen");
-        assert!(config.launches[&8].minimize && !config.launches[&8].as_admin);
-        assert_eq!(config.launches[&9].path, None);
-        assert_eq!(
-            config.launches[&9].icon,
-            Some(IconSource::Url("https://cdn.example/icon.png".into()))
-        );
-        // What is saved now reads back the same.
-        let again: Config = serde_json::from_str(&serde_json::to_string(&config).unwrap()).unwrap();
-        assert_eq!(again.launches, config.launches);
     }
 }

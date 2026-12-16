@@ -13,12 +13,14 @@ use gpui_kit::{prelude::*, *};
 use tokio::sync::mpsc::unbounded_channel;
 use velopack::{UpdateCheck, UpdateManager, VelopackApp, VelopackAsset, sources::GithubSource};
 
-use crate::{autostart, config, state::AppState};
+use windows_registry::CURRENT_USER;
+
+use crate::{config, state::AppState};
 
 const REPOSITORY: &str = "https://github.com/coelhomarcus/uroboros";
 pub const RELEASES: &str = "https://github.com/coelhomarcus/uroboros/releases/latest";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-/// The app spends days in the notification area, so looking only when it starts is not enough.
+/// The app may stay open for days, so looking only when it starts is not enough.
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,13 +54,11 @@ impl Global for GlobalUpdates {}
 pub fn startup() -> bool {
     let mut updated = false;
     VelopackApp::build()
-        // A shortcut of a game opens a second Uroboros for a moment, and updating from that one
-        // would close the first. See `install_pending`.
+        // Opened while another Uroboros is, updating from this one would close the first. See
+        // `install_pending`.
         .set_auto_apply_on_startup(false)
         .on_restarted(|_| updated = true)
-        .on_before_uninstall_fast_callback(|_| {
-            autostart::set_enabled(false).ok();
-        })
+        .on_before_uninstall_fast_callback(|_| forget_autostart())
         .run();
     updated
 }
@@ -101,12 +101,7 @@ pub fn init(cx: &mut App) {
     if !is_installed {
         return;
     }
-    // The entry may still name a copy of the app from before it was installed.
-    if autostart::is_enabled()
-        && let Err(error) = autostart::set_enabled(true)
-    {
-        eprintln!("cannot update the startup entry: {error:#}");
-    }
+    forget_autostart();
     let closing = updates.downgrade();
     cx.on_app_quit(move |cx| {
         closing
@@ -220,6 +215,22 @@ impl Updates {
             manager.wait_exit_then_apply_updates(&update, true, self.reopens, Vec::<String>::new());
         if let Err(error) = installed {
             eprintln!("cannot install the update: {error}");
+        }
+    }
+}
+
+/// Older versions could start with Windows, to wait in the notification area for a game to start.
+/// The entry they left would now open the window at every sign-in.
+fn forget_autostart() {
+    const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+    const APPROVED_KEY: &str =
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+    const VALUE: &str = "Uroboros";
+    for path in [RUN_KEY, APPROVED_KEY] {
+        if let Ok(key) = CURRENT_USER.create(path)
+            && key.get_value(VALUE).is_ok()
+        {
+            key.remove_value(VALUE).ok();
         }
     }
 }

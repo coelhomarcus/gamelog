@@ -188,8 +188,6 @@ pub struct DiaryView {
     system: Option<SharedString>,
     /// Only the games of this genre, chosen on the page of a game.
     genre: Option<SharedString>,
-    /// Only what this computer can start.
-    only_installed: bool,
     /// On the backlog, only what Steam sells for less right now.
     only_on_sale: bool,
     /// On "Zerados", only this year.
@@ -234,7 +232,6 @@ impl DiaryView {
             search,
             system: None,
             genre: None,
-            only_installed: false,
             only_on_sale: false,
             period: None,
             sorts: Vec::new(),
@@ -255,7 +252,6 @@ impl DiaryView {
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.system = None;
         self.genre = None;
-        self.only_installed = false;
         self.only_on_sale = false;
         self.period = None;
         self.back_to_top(cx);
@@ -285,7 +281,6 @@ impl DiaryView {
                     (game.data.genres.iter()).any(|genre| genre == wanted.as_ref())
                 })
             })
-            .filter(|game| !self.only_installed || state.can_play(game.id))
             .collect()
     }
 
@@ -347,7 +342,7 @@ impl DiaryView {
                 Some(Shelf::Backlog) => Tile::to_play(game, state),
                 _ => {
                     let finish = latest.get(&game.id).map(|(entry, _)| *entry);
-                    Tile::standing(game, finish, shelf.is_none(), state)
+                    Tile::standing(game, finish, shelf.is_none())
                 }
             });
             vec![Group::untitled(tiles.collect())]
@@ -407,7 +402,6 @@ impl DiaryView {
         let right = h_flex()
             .flex_none()
             .gap_2()
-            .children(self.installed_filter(cx))
             .when(shelf == Some(Shelf::Backlog), |this| {
                 this.children(self.sale_filter(cx))
             })
@@ -524,20 +518,6 @@ impl DiaryView {
             }))]))
     }
 
-    /// Not there while this computer can start none of the catalogue.
-    fn installed_filter(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let state = AppState::get(cx);
-        let can_play_any = (state.library.games.iter()).any(|game| state.can_play(game.id));
-        (can_play_any || self.only_installed).then(|| {
-            toggle("installed", "Instalados", self.only_installed).on_click(cx.listener(
-                |this, _, _, cx| {
-                    this.only_installed = !this.only_installed;
-                    this.back_to_top(cx);
-                },
-            ))
-        })
-    }
-
     /// Not there while nothing is on sale.
     fn sale_filter(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let state = AppState::get(cx);
@@ -593,7 +573,7 @@ impl DiaryView {
             None => empty_state(
                 IconName::LibraryBig,
                 "Seu Diário está vazio",
-                "O primeiro jogo entra por Adicionar ao Diário, na barra de baixo.",
+                "O primeiro jogo entra pelo + da barra do topo.",
             ),
         }
     }
@@ -614,7 +594,11 @@ fn sort_games(games: &mut [&Game], sort: Sort, latest: &HashMap<i64, Finish>, st
             });
         }
         Sort::Added => games.sort_by_key(|game| Reverse((game.created_at, game.id))),
-        Sort::Played => games.sort_by_cached_key(|game| Reverse(state.last_played(game.id))),
+        // The accounts say when, for the games they measure.
+        Sort::Played => games.sort_by_cached_key(|game| {
+            let played = state.platform_games_of(game.id);
+            Reverse(played.filter_map(|account| account.last_played_at).max())
+        }),
         Sort::Title => games.sort_by_cached_key(|game| format::fold(&game.data.title)),
         Sort::Rating => games.sort_by_key(|game| {
             let finish = latest.get(&game.id);

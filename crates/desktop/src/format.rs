@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use uroboros_shared::{
-    AccountList, DatePrecision, FinishedInput, GameStatus, Platform, Provider, Release, ShelfKind,
+    AccountList, DatePrecision, FinishedInput, GameStatus, Platform, Provider, Release,
 };
 
 use crate::config::Scheme;
@@ -60,7 +60,6 @@ pub fn platform(platform: Platform) -> &'static str {
         Platform::Steam => "Steam",
         Platform::Playstation => "PlayStation",
         Platform::Vndb => "VNDB",
-        Platform::Jast => "JAST Store",
     }
 }
 
@@ -68,20 +67,6 @@ pub fn scheme(scheme: Scheme) -> &'static str {
     match scheme {
         Scheme::Carbon => "Carbon Dark",
         Scheme::Purple => "Roxo",
-    }
-}
-
-/// Label for a list of an account. "Zerado" is kept for the list the user curates here.
-pub fn shelf(kind: ShelfKind) -> &'static str {
-    match kind {
-        ShelfKind::Featured => "Destaques",
-        ShelfKind::Deals => "Em promoção",
-        ShelfKind::Hot => "Em alta esta semana",
-        ShelfKind::TopSellers => "Mais vendidos",
-        ShelfKind::NewReleases => "Lançamentos",
-        ShelfKind::Upcoming => "Em breve",
-        ShelfKind::HighlyRated => "Mais bem avaliados",
-        ShelfKind::Free => "Gratuitos para jogar",
     }
 }
 
@@ -165,19 +150,6 @@ pub fn bytes(bytes: u64) -> String {
         format!("{size:.1}").replace('.', ",")
     };
     format!("{shown} {}", UNITS[unit])
-}
-
-/// The part of something already done, as a whole number. Never 100 before the end.
-pub fn percent(share: f32) -> u32 {
-    (share * 100.) as u32
-}
-
-/// How long until a download ends: "40 s", "12 min", "2 h 5 min".
-pub fn remaining(seconds: u64) -> String {
-    match seconds {
-        0..60 => format!("{seconds} s"),
-        _ => minutes((seconds / 60) as i64),
-    }
 }
 
 pub fn count(count: usize, singular: &str, plural: &str) -> String {

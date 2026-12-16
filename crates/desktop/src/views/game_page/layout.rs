@@ -1,6 +1,6 @@
 //! How the page of a game is laid out, as the library of Steam has it: the banner with the logo over
 //! it, the action the page leads with and what matters most beside it, and two columns under them.
-//! Scrolled past, that line stays at the top, so that "Jogar" is never out of reach.
+//! Scrolled past, that line stays at the top, so that where the game stands is never out of reach.
 
 use std::rc::Rc;
 
@@ -71,14 +71,15 @@ impl Room {
     }
 }
 
-type Action = Box<dyn Fn(&App) -> Option<AnyElement>>;
+type Action = Box<dyn Fn(&App) -> AnyElement>;
 type Items = Rc<dyn Fn(Menu, &App) -> Menu>;
 
-/// What each of the two pages of a game, in the catalogue or only in an account, fills in.
+/// What the page of a game fills in.
 pub(super) struct Page {
     pub(super) subject: Subject,
     pub(super) art: Art,
-    /// "Jogar", or how to bring the game here. Drawn twice: under the banner and at the top.
+    /// The shelf of the game and recording it finished. Drawn twice: under the banner and at the
+    /// top.
     pub(super) action: Action,
     pub(super) facts: Vec<Div>,
     /// Of the gear.
@@ -121,7 +122,7 @@ impl Page {
             None => h_flex()
                 .size_full()
                 .gap_6()
-                .children((self.action)(cx).map(slot))
+                .child(slot((self.action)(cx)))
                 .child(facts(self.facts))
                 .child(gear(self.items.clone()))
                 .into_any_element(),
@@ -145,7 +146,7 @@ impl Page {
                         .flex()
                         .items_center()
                         .gap_4()
-                        .children((self.action)(cx).map(slot))
+                        .child(slot((self.action)(cx)))
                         .child(
                             div()
                                 .flex_1()
@@ -245,7 +246,6 @@ pub(super) fn key_of(subject: &Subject) -> String {
     match subject {
         Subject::Game(id) => id.to_string(),
         Subject::Account(platform, id) => format!("{}-{id}", platform.as_str()),
-        Subject::Store(store, id, _) => format!("{}-{id}", store.as_str()),
     }
 }
 
@@ -280,14 +280,14 @@ fn gear(items: Items) -> impl IntoElement {
     manage::gear(move |menu, cx| items(menu, cx))
 }
 
-/// Over the banner, in line with the text. Not in the library: the list of games is beside the
-/// page, so there is nowhere to go back to.
+/// Over the banner, in line with the text. Not in the accounts: their list is beside the page, so
+/// there is nowhere to go back to.
 fn way_back(cx: &App) -> Option<Div> {
     let tab = AppState::get(cx).route.tab()?;
     let label = match tab {
         Tab::Diary => "Voltar ao Diário",
         Tab::Wishes => "Voltar aos Desejados",
-        Tab::Store | Tab::Library | Tab::Accounts => return None,
+        Tab::Accounts => return None,
     };
     Some(
         // The button lets what is behind it through, and a banner may be white.

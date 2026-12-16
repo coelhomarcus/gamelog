@@ -9,9 +9,7 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Disableable as _, Icon, button::Button, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{
-    AccountArtwork, ArtworkKind, ChosenArtwork, GameInput, Platform, PlatformGame,
-};
+use uroboros_shared::{ArtworkKind, GameInput};
 
 use crate::{
     images::{self, ImageSize},
@@ -28,16 +26,9 @@ const NONE_CHOSEN: &str = "Nenhum escolhido.";
 const COVER: Pixels = px(92.);
 const WIDE: Pixels = px(264.);
 
-/// Whose art it is, by id: the rest is read from the state.
-#[derive(Clone)]
-enum Target {
-    Game(i64),
-    /// A game of the library that is not in the catalogue.
-    Account(Platform, String),
-}
-
 pub struct Personalize {
-    target: Target,
+    /// Whose art it is, by id: the rest is read from the state.
+    game: i64,
 }
 
 type Act = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -55,17 +46,8 @@ struct Art {
 }
 
 impl Personalize {
-    pub fn open_game(game_id: i64, window: &mut Window, cx: &mut App) {
-        Self::open(Target::Game(game_id), window, cx);
-    }
-
-    pub fn open_account(game: &PlatformGame, window: &mut Window, cx: &mut App) {
-        let target = Target::Account(game.platform, game.external_id.clone());
-        Self::open(target, window, cx);
-    }
-
-    fn open(target: Target, window: &mut Window, cx: &mut App) {
-        let view = cx.new(|_| Self { target });
+    pub fn open_game(game: i64, window: &mut Window, cx: &mut App) {
+        let view = cx.new(|_| Self { game });
         open_dialog(window, cx, move |dialog, _, _| {
             dialog
                 .title(dialog_title("Personalização", None))
@@ -77,133 +59,61 @@ impl Personalize {
 
     fn art(&self, kind: ArtworkKind, cx: &App) -> Option<Art> {
         let state = AppState::get(cx);
-        match &self.target {
-            Target::Game(id) => {
-                let id = *id;
-                let game = state.game(id)?;
-                let data = game.data.clone();
-                let found = state.art_found(&data.title, state.steam_app_of(id));
-                let edit = data.clone();
-                let change: Act = Rc::new(move |window, cx| {
-                    ArtworkPicker::open(id, edit.clone(), kind, window, cx);
-                });
-                Some(match kind {
-                    ArtworkKind::Hero => Art {
-                        url: data.hero_url.clone().or(found.hero_url),
-                        explicit: false,
-                        missing: NONE_CHOSEN,
-                        change,
-                        reset: data
-                            .hero_url
-                            .is_some()
-                            .then(|| update(id, data.clone(), |input| input.hero_url = None)),
-                    },
-                    ArtworkKind::Logo => Art {
-                        url: data.logo_url.clone().or(found.logo_url),
-                        explicit: false,
-                        missing: NONE_CHOSEN,
-                        change,
-                        reset: data
-                            .logo_url
-                            .is_some()
-                            .then(|| update(id, data.clone(), |input| input.logo_url = None)),
-                    },
-                    _ => {
-                        // The cover of the store the game is linked to, as Steam goes back to its own.
-                        let store = (state.platform_games_of(id))
-                            .find_map(|game| {
-                                Some((game.cover()?.to_owned(), game.cover_explicit()))
-                            })
-                            .filter(|(url, _)| data.cover_url.as_deref() != Some(url.as_str()));
-                        Art {
-                            url: data.cover_url.clone(),
-                            explicit: data.cover_explicit,
-                            missing: "Sem capa.",
-                            change,
-                            reset: store.map(|(url, explicit)| {
-                                update(id, data.clone(), move |input| {
-                                    input.cover_url = Some(url.clone());
-                                    input.cover_explicit = explicit;
-                                })
-                            }),
-                        }
-                    }
-                })
+        let id = self.game;
+        let game = state.game(id)?;
+        let data = game.data.clone();
+        let found = state.art_found(&data.title, state.steam_app_of(id));
+        let edit = data.clone();
+        let change: Act = Rc::new(move |window, cx| {
+            ArtworkPicker::open(id, edit.clone(), kind, window, cx);
+        });
+        Some(match kind {
+            ArtworkKind::Hero => Art {
+                url: data.hero_url.clone().or(found.hero_url),
+                explicit: false,
+                missing: NONE_CHOSEN,
+                change,
+                reset: data
+                    .hero_url
+                    .is_some()
+                    .then(|| update(id, data.clone(), |input| input.hero_url = None)),
+            },
+            ArtworkKind::Logo => Art {
+                url: data.logo_url.clone().or(found.logo_url),
+                explicit: false,
+                missing: NONE_CHOSEN,
+                change,
+                reset: data
+                    .logo_url
+                    .is_some()
+                    .then(|| update(id, data.clone(), |input| input.logo_url = None)),
+            },
+            _ => {
+                // The cover of the store the game is linked to, as Steam goes back to its own.
+                let store = (state.platform_games_of(id))
+                    .find_map(|game| Some((game.cover()?.to_owned(), game.cover_explicit())))
+                    .filter(|(url, _)| data.cover_url.as_deref() != Some(url.as_str()));
+                Art {
+                    url: data.cover_url.clone(),
+                    explicit: data.cover_explicit,
+                    missing: "Sem capa.",
+                    change,
+                    reset: store.map(|(url, explicit)| {
+                        update(id, data.clone(), move |input| {
+                            input.cover_url = Some(url.clone());
+                            input.cover_explicit = explicit;
+                        })
+                    }),
+                }
             }
-            Target::Account(platform, external_id) => {
-                let game = (state.library.platform_games.iter())
-                    .find(|game| game.platform == *platform && game.external_id == *external_id)?
-                    .clone();
-                let chosen = game.artwork.clone();
-                let app = (*platform == Platform::Steam)
-                    .then(|| external_id.parse().ok())
-                    .flatten();
-                let found = state.art_found(&game.name, app);
-                let picked = game.clone();
-                let change: Act = Rc::new(move |window, cx| {
-                    ArtworkPicker::open_account(picked.clone(), kind, window, cx);
-                });
-                Some(match kind {
-                    ArtworkKind::Hero => Art {
-                        url: chosen.hero_url.clone().or(found.hero_url),
-                        explicit: false,
-                        missing: NONE_CHOSEN,
-                        change,
-                        reset: chosen.hero_url.is_some().then(|| {
-                            give(
-                                &game,
-                                ChosenArtwork {
-                                    hero_url: None,
-                                    ..chosen.clone()
-                                },
-                            )
-                        }),
-                    },
-                    ArtworkKind::Logo => Art {
-                        url: chosen.logo_url.clone().or(found.logo_url),
-                        explicit: false,
-                        missing: NONE_CHOSEN,
-                        change,
-                        reset: chosen.logo_url.is_some().then(|| {
-                            give(
-                                &game,
-                                ChosenArtwork {
-                                    logo_url: None,
-                                    ..chosen.clone()
-                                },
-                            )
-                        }),
-                    },
-                    _ => Art {
-                        url: game.cover().map(str::to_owned),
-                        explicit: game.cover_explicit(),
-                        missing: "Sem capa.",
-                        change,
-                        reset: chosen.cover_url.is_some().then(|| {
-                            give(
-                                &game,
-                                ChosenArtwork {
-                                    cover_url: None,
-                                    cover_explicit: false,
-                                    ..chosen.clone()
-                                },
-                            )
-                        }),
-                    },
-                })
-            }
-        }
+        })
     }
 
     fn title(&self, cx: &App) -> String {
         let state = AppState::get(cx);
-        match &self.target {
-            Target::Game(id) => state.game(*id).map(|game| game.data.title.clone()),
-            Target::Account(platform, external_id) => (state.library.platform_games.iter())
-                .find(|game| game.platform == *platform && game.external_id == *external_id)
-                .map(|game| game.name.clone()),
-        }
-        .unwrap_or_default()
+        (state.game(self.game))
+            .map(|game| game.data.title.clone())
+            .unwrap_or_default()
     }
 
     fn row(&self, kind: ArtworkKind, cx: &mut Context<Self>) -> Option<Div> {
@@ -366,20 +276,6 @@ fn update(id: i64, data: GameInput, edit: impl Fn(&mut GameInput) + 'static) -> 
         edit(&mut input);
         change(window, cx, CHANGED, move |api| async move {
             api.update_game(id, input).await
-        });
-    })
-}
-
-fn give(game: &PlatformGame, artwork: ChosenArtwork) -> Act {
-    let request = AccountArtwork {
-        platform: game.platform,
-        external_id: game.external_id.clone(),
-        artwork,
-    };
-    Rc::new(move |window, cx| {
-        let request = request.clone();
-        change(window, cx, CHANGED, move |api| async move {
-            api.set_account_artwork(request).await
         });
     })
 }

@@ -1,8 +1,6 @@
 //! Dialog to choose a cover, a banner, a logo or an icon from the sources that offer them. Which is
 //! decided before it opens: by the row of "Personalização", or by the shortcut it is for.
 
-use std::rc::Rc;
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, IndexPath, WindowExt as _,
@@ -16,10 +14,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{
-    AccountArtwork, Artwork, ArtworkGame, ArtworkKind, ArtworkSource, ChosenArtwork, GameInput,
-    Platform, PlatformGame,
-};
+use uroboros_shared::{Artwork, ArtworkGame, ArtworkKind, ArtworkSource, GameInput};
 
 use super::game_form::text_input;
 use crate::{
@@ -64,18 +59,9 @@ impl SearchableListItem for GameOption {
     }
 }
 
-/// Whose images they are, and so where the one chosen is kept.
-#[derive(Clone)]
-enum Target {
-    Game(i64),
-    /// A game of the library that is not in the catalogue.
-    Account(Box<PlatformGame>),
-    /// The shortcut of a game: what is done with the address of the icon chosen.
-    Icon(OnIcon),
-}
-
 pub struct ArtworkPicker {
-    target: Target,
+    /// The game of the catalogue the one chosen is kept with.
+    game_id: i64,
     game: GameInput,
     source: ArtworkSource,
     kind: ArtworkKind,
@@ -94,20 +80,7 @@ pub struct ArtworkPicker {
     _typing: Subscription,
 }
 
-type OnIcon = Rc<dyn Fn(String, &mut Window, &mut App)>;
-
 const CHANGED: &str = "Imagem trocada";
-
-fn give(game: &PlatformGame, artwork: ChosenArtwork, window: &mut Window, cx: &mut App) {
-    let request = AccountArtwork {
-        platform: game.platform,
-        external_id: game.external_id.clone(),
-        artwork,
-    };
-    change(window, cx, CHANGED, move |api| async move {
-        api.set_account_artwork(request).await
-    });
-}
 
 impl ArtworkPicker {
     pub fn open(
@@ -117,43 +90,11 @@ impl ArtworkPicker {
         window: &mut Window,
         cx: &mut App,
     ) {
-        Self::open_with(Target::Game(game_id), game, kind, window, cx);
-    }
-
-    pub fn open_account(
-        account: PlatformGame,
-        kind: ArtworkKind,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let game = GameInput {
-            title: account.name.clone(),
-            steam_app_id: (account.platform == Platform::Steam)
-                .then(|| account.external_id.parse().ok())
-                .flatten(),
-            ..GameInput::default()
-        };
-        Self::open_with(Target::Account(Box::new(account)), game, kind, window, cx);
-    }
-
-    /// The icons of SteamGridDB, for the shortcut of a game: the one chosen goes to `on_icon`.
-    pub fn open_icons(
-        game: GameInput,
-        on_icon: impl Fn(String, &mut Window, &mut App) + 'static,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        Self::open_with(
-            Target::Icon(Rc::new(on_icon)),
-            game,
-            ArtworkKind::Icon,
-            window,
-            cx,
-        );
+        Self::open_with(game_id, game, kind, window, cx);
     }
 
     fn open_with(
-        target: Target,
+        game_id: i64,
         game: GameInput,
         kind: ArtworkKind,
         window: &mut Window,
@@ -163,7 +104,7 @@ impl ArtworkPicker {
         let status = AppState::get(cx).integrations;
         let picker = cx.new(|cx| {
             let mut picker = Self {
-                target,
+                game_id,
                 game,
                 // Only SteamGridDB has the others: RAWG has only wide art.
                 source: if status.rawg && !status.steamgriddb && kind == ArtworkKind::Hero {
@@ -198,7 +139,6 @@ impl ArtworkPicker {
                         ArtworkKind::Cover => "Escolher capa",
                         ArtworkKind::Hero => "Escolher fundo",
                         ArtworkKind::Logo => "Escolher logotipo",
-                        ArtworkKind::Icon => "Escolher ícone",
                     },
                     None,
                 ))
@@ -298,36 +238,18 @@ impl ArtworkPicker {
     fn choose(&self, artwork: &Artwork, window: &mut Window, cx: &mut App) {
         let url = artwork.url.clone();
         window.close_dialog(cx);
-        match &self.target {
-            // Kept on this computer with the shortcut, not with the game.
-            Target::Icon(on_icon) => on_icon.clone()(url, window, cx),
-            Target::Game(id) => {
-                let (id, mut game) = (*id, self.game.clone());
-                match self.kind {
-                    ArtworkKind::Hero => game.hero_url = Some(url),
-                    ArtworkKind::Logo => game.logo_url = Some(url),
-                    ArtworkKind::Cover | ArtworkKind::Icon => {
-                        game.cover_url = Some(url);
-                        game.cover_explicit = artwork.explicit;
-                    }
-                }
-                change(window, cx, CHANGED, move |api| async move {
-                    api.update_game(id, game).await
-                });
-            }
-            Target::Account(account) => {
-                let mut chosen = account.artwork.clone();
-                match self.kind {
-                    ArtworkKind::Hero => chosen.hero_url = Some(url),
-                    ArtworkKind::Logo => chosen.logo_url = Some(url),
-                    ArtworkKind::Cover | ArtworkKind::Icon => {
-                        chosen.cover_url = Some(url);
-                        chosen.cover_explicit = artwork.explicit;
-                    }
-                }
-                give(account, chosen, window, cx);
+        let (id, mut game) = (self.game_id, self.game.clone());
+        match self.kind {
+            ArtworkKind::Hero => game.hero_url = Some(url),
+            ArtworkKind::Logo => game.logo_url = Some(url),
+            ArtworkKind::Cover => {
+                game.cover_url = Some(url);
+                game.cover_explicit = artwork.explicit;
             }
         }
+        change(window, cx, CHANGED, move |api| async move {
+            api.update_game(id, game).await
+        });
     }
 
     fn options(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -436,7 +358,6 @@ impl ArtworkPicker {
             ArtworkKind::Cover => (5., 1.5),
             ArtworkKind::Hero => (2., 120. / 370.),
             ArtworkKind::Logo => (3., 0.5),
-            ArtworkKind::Icon => (8., 1.),
         };
         let room = theme::DIALOG_LG - theme::DIALOG_FRAME - theme::SCROLL_GUTTER;
         let width = ((room - GAP * (columns - 1.)) / columns).floor();

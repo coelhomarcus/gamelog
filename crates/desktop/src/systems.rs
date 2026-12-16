@@ -1,7 +1,5 @@
 //! The systems a game can be played on, with the icons drawn for them.
 
-use std::path::Path;
-
 use gpui_kit::component::Icon;
 
 pub struct System {
@@ -63,31 +61,6 @@ pub static SYSTEMS: [System; 29] = [
     system!("MOBILE", "Celular", "mobile"),
 ];
 
-/// The system a file is a game of, when only one uses its kind. An ISO can be of many.
-pub fn of_file(path: &Path) -> Option<&'static str> {
-    let extension = path.extension()?.to_str()?.to_lowercase();
-    Some(match extension.as_str() {
-        "nsp" | "xci" => "NS",
-        "wud" | "wux" | "wua" => "WIIU",
-        "wbfs" => "WII",
-        "gcm" => "GC",
-        "n64" | "z64" | "v64" => "N64",
-        "sfc" | "smc" => "SNES",
-        "nes" | "fds" => "NES",
-        "gba" => "GBA",
-        "gbc" => "GBC",
-        "gb" => "GB",
-        "gdi" | "cdi" => "DC",
-        "gen" | "smd" => "MD",
-        "nds" => "DS",
-        "3ds" | "cci" | "cia" => "3DS",
-        "cso" | "pbp" => "PSP",
-        "vpk" => "PSVITA",
-        "xex" => "X360",
-        _ => return None,
-    })
-}
-
 /// The one of `SYSTEMS` a stored system stands for, ignoring case.
 pub fn find(system: &str) -> Option<&'static System> {
     SYSTEMS
@@ -107,20 +80,6 @@ mod tests {
     fn finds_a_system_by_its_code() {
         assert_eq!(find(" ps5 ").map(|system| system.code), Some("PS5"));
         assert!(find("Atari").is_none());
-    }
-
-    #[test]
-    fn tells_the_system_of_a_file_only_when_one_uses_it() {
-        assert_eq!(of_file(Path::new(r"D:\Roms\Ys.NDS")), Some("DS"));
-        assert_eq!(of_file(Path::new(r"D:\Roms\Okami.iso")), None);
-        for extension in [
-            "nsp", "wux", "wbfs", "gcm", "z64", "gba", "3ds", "cso", "vpk", "xex", "sfc", "nes",
-            "gbc", "gb", "gdi", "smd",
-        ] {
-            let file = format!("game.{extension}");
-            let system = of_file(Path::new(&file)).expect(extension);
-            assert!(find(system).is_some(), "{system} is not offered");
-        }
     }
 
     /// A broken SVG would only show as an empty space in the app.

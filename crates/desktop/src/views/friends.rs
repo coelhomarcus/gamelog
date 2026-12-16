@@ -17,8 +17,9 @@ use crate::{
     profile,
     state::{AppState, Friends, Loaded, Phase, SettingsTab, in_main_window},
     theme::{self, TypeScale as _, color},
-    tray,
-    widgets::{Soft as _, avatar, fact_card, placeholder, platform_icon, profile_picture},
+    widgets::{
+        ICON_BUTTON, Soft as _, avatar, fact_card, placeholder, platform_icon, profile_picture,
+    },
 };
 
 const WINDOW_SIZE: Size<Pixels> = size(px(300.), px(620.));
@@ -33,8 +34,8 @@ struct OpenWindow(AnyWindowHandle);
 
 impl Global for OpenWindow {}
 
-/// For the foot of the main window: opens the window of the friends. Not there when no account
-/// with friends is connected to the server.
+/// For the title bar of the main window: opens the window of the friends. Not there when no
+/// account with friends is connected.
 pub fn open_button(cx: &App) -> Option<Button> {
     let state = AppState::get(cx);
     let nobody = matches!(&state.friends, Friends::Ready(accounts) if accounts.is_empty());
@@ -54,11 +55,13 @@ pub fn open_button(cx: &App) -> Option<Button> {
         _ => format!("Amigos · {online} online"),
     };
     Some(
+        // Its icon is drawn at 15 pixels, so it is not one of `widgets::icon_only`.
         Button::new("open-friends")
-            .small()
             .ghost()
-            .icon(Icon::empty().data(ICON))
-            .label(label)
+            .size(px(ICON_BUTTON))
+            .p_0()
+            .child(Icon::empty().data(ICON).size(px(15.)))
+            .tooltip(label)
             // The main window is being updated, and its place is needed to open the other.
             .on_click(|_, _, cx| cx.defer(open)),
     )
@@ -91,8 +94,8 @@ fn open(cx: &mut App) {
     .detach_and_log_err(cx);
 }
 
-/// Where the window was left, unless that screen is gone. At first, the corner of the main window
-/// beside the button.
+/// Where the window was left, unless that screen is gone. At first, the top right corner of the
+/// main window, below the button.
 fn place(cx: &mut App) -> Bounds<Pixels> {
     // Only where it was left counts: its size is fixed.
     if let Some([x, y, ..]) = AppState::get(cx).config.friends_window {
@@ -107,15 +110,19 @@ fn place(cx: &mut App) -> Bounds<Pixels> {
     in_main_window(cx, |window, _| main = Some(window.bounds()));
     match main {
         Some(main) => {
-            let corner = main.bottom_right();
             let origin = point(
-                corner.x - WINDOW_SIZE.width - MARGIN,
-                (corner.y - WINDOW_SIZE.height - MARGIN * 2.).max(main.origin.y),
+                main.right() - WINDOW_SIZE.width - MARGIN,
+                main.top() + crate::shell::TITLE_BAR_HEIGHT + MARGIN,
             );
             Bounds::new(origin, WINDOW_SIZE)
         }
         None => Bounds::centered(None, WINDOW_SIZE, cx),
     }
+}
+
+/// What the user asked for is in the main window, which may be minimised or behind a game.
+fn show_main_window(cx: &mut App) {
+    in_main_window(cx, |window, _| crate::bring_to_front(window));
 }
 
 /// Only worth a line in the log: at worst the window opens in its first place.
@@ -267,7 +274,7 @@ fn header(me: &profile::Shown, platforms: &[Platform], cx: &mut App) -> impl Int
         .label("Editar perfil")
         .on_click(|_, _, cx| {
             AppState::open_settings(SettingsTab::Profile, cx);
-            tray::show(cx);
+            show_main_window(cx);
         });
     h_flex()
         .flex_none()
@@ -559,7 +566,7 @@ fn item(base: Div, platform: Platform, friend: &Friend, cx: &App) -> Stateful<Di
     .when_some(game, |this, id| {
         this.cursor_pointer().on_click(move |_, _, cx| {
             AppState::open_game(id, cx);
-            tray::show(cx);
+            show_main_window(cx);
         })
     })
 }

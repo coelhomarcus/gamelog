@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use uroboros_backend::{
     Backend,
     config::{
-        Credentials, IgdbCredentials, JastAccount, PlayStationCredentials, ProviderSettings,
-        SteamCredentials, VndbAccount,
+        Credentials, IgdbCredentials, PlayStationCredentials, ProviderSettings, SteamCredentials,
+        VndbAccount,
     },
     db::Db,
     integrations::Endpoints,
@@ -21,11 +21,10 @@ use uroboros_backend::{
 };
 use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, Artwork, ArtworkGame, Backup,
-    DatePrecision, DownloadLink, FinishedEntry, FriendOwner, FriendsProblem, Game, GameStatus,
-    IntegrationStatus, Kinship, Library, LogoPlace, LogoPosition, MatchReport, NewsItem, NewsKind,
-    PageArt, Platform, PlatformGame, PlaySession, Presence, Recommendation, SearchResult,
-    ShelfKind, Showcase, SimilarGame, StoreFile, StoreFileKind, StorePrice, StoreSearch,
-    StoreShelf, SyncReport, TimeSource, TimeToBeat, Translation, TrendingGame, TrophyGrade,
+    DatePrecision, FinishedEntry, FriendOwner, FriendsProblem, Game, GameStatus, IntegrationStatus,
+    Kinship, Library, LogoPlace, LogoPosition, MatchReport, NewsItem, NewsKind, PageArt, Platform,
+    PlatformGame, Presence, Recommendation, SearchResult, Showcase, SimilarGame, StorePrice,
+    SyncReport, TimeSource, TimeToBeat, Translation, TrophyGrade,
 };
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -58,10 +57,6 @@ impl TestApp {
             playstation: Some(PlayStationCredentials {
                 npsso: "npsso-value".into(),
                 locale: "pt-BR".into(),
-            }),
-            jast: Some(JastAccount {
-                email: "reader@example.com".into(),
-                password: "jast-password".into(),
             }),
             steamgriddb_key: Some("sgdb-key".into()),
             rawg_key: Some("rawg-key".into()),
@@ -909,31 +904,6 @@ async fn finds_artwork_by_title() {
         )
         .await;
     assert_eq!(images.len(), 1);
-}
-
-#[tokio::test]
-async fn finds_icons_for_a_steam_game() {
-    let app = TestApp::new().await;
-    Mock::given(method("GET"))
-        .and(path("/steamgriddb/icons/steam/12210"))
-        .and(query_param("mimes", "image/png,image/vnd.microsoft.icon"))
-        .and(has_header("authorization", "Bearer sgdb-key"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": [
-                { "url": "https://cdn.example/gta.ico", "thumb": "https://cdn.example/gta.png" }
-            ]})),
-        )
-        .mount(&app.providers)
-        .await;
-    let icons: Vec<Artwork> = app
-        .ok(
-            Method::GET,
-            "/api/artwork?kind=icon&title=GTA%20IV&steam_app_id=12210",
-            Value::Null,
-        )
-        .await;
-    assert_eq!(icons.len(), 1);
-    assert_eq!(icons[0].url, "https://cdn.example/gta.ico");
 }
 
 #[tokio::test]
@@ -1958,18 +1928,8 @@ async fn backup_round_trips_through_restore() {
         )
         .await;
 
-    let _: PlaySession = app
-        .ok(
-            Method::POST,
-            "/api/sessions",
-            json!({ "game_id": echoes, "started_at": "2026-11-20T19:00:00Z",
-                    "ended_at": "2026-11-20T20:10:00Z" }),
-        )
-        .await;
-
     let mut backup: Backup = app.ok(Method::GET, "/api/backup", Value::Null).await;
     assert_eq!((backup.games.len(), backup.finished.len()), (5, 5));
-    assert_eq!(backup.play_sessions.len(), 1);
     assert_eq!(backup.hidden_platform_games.len(), 1);
     assert_eq!(backup.account_artwork.len(), 1);
     // What the API cannot set without more mocks.
@@ -2017,67 +1977,53 @@ async fn backup_round_trips_through_restore() {
         .ok(Method::POST, "/api/finished", json!({ "game_id": game.id }))
         .await;
     assert!(entry.id > max_entry);
-    let session: PlaySession = other
-        .ok(
-            Method::POST,
-            "/api/sessions",
-            json!({ "game_id": game.id, "started_at": "2026-12-01T10:00:00Z",
-                    "ended_at": "2026-12-01T11:00:00Z" }),
-        )
-        .await;
-    assert!(session.id > backup.play_sessions[0].id);
 }
 
+/// Backups of the app that still read JAST Store and measured sessions restore without them.
 #[tokio::test]
-async fn play_sessions_are_kept_once_and_go_with_their_game() {
+async fn restores_an_older_backup_without_what_the_app_no_longer_keeps() {
     let app = TestApp::new().await;
-    let game = app.create_game(json!({ "title": "Hades" })).await;
-    let session = |start: &str, end: &str| json!({ "game_id": game.id, "started_at": start, "ended_at": end });
-    let first: PlaySession = app
-        .ok(
-            Method::POST,
-            "/api/sessions",
-            session("2026-12-01T20:00:00Z", "2026-12-01T21:30:00Z"),
-        )
-        .await;
-    assert_eq!(first.data.minutes(), 90);
-    // Sent again after a failure, later: still the one session.
-    let again: PlaySession = app
-        .ok(
-            Method::POST,
-            "/api/sessions",
-            session("2026-12-01T20:00:00Z", "2026-12-01T22:00:00Z"),
-        )
-        .await;
-    assert_eq!((again.id, again.data.minutes()), (first.id, 120));
-    let other: PlaySession = app
-        .ok(
-            Method::POST,
-            "/api/sessions",
-            session("2026-12-02T10:00:00Z", "2026-12-02T10:45:00Z"),
-        )
-        .await;
-    assert_eq!(app.library().await.sessions, [other.clone(), again]);
+    app.seed().await;
+    let backup: Backup = app.ok(Method::GET, "/api/backup", Value::Null).await;
+    let game_id = backup.games[0].id;
+    let mut older = serde_json::to_value(&backup).unwrap();
+    let mut jast = serde_json::to_value(PlatformGame::new(
+        Platform::Steam,
+        "79".into(),
+        "Lighthouse of Glass".into(),
+    ))
+    .unwrap();
+    jast["platform"] = json!("jast");
+    jast["game_id"] = json!(game_id);
+    jast["is_addition"] = json!(false);
+    older["platform_games"].as_array_mut().unwrap().push(jast);
+    older["hidden_platform_games"] = json!([
+        { "platform": "jast", "external_id": "80", "hidden_at": "2026-11-20T19:00:00Z" }
+    ]);
+    older["account_artwork"] = json!([
+        { "platform": "jast", "external_id": "79", "cover_url": "https://cdn/cover.png" }
+    ]);
+    older["play_sessions"] = json!([{ "id": 1, "game_id": game_id,
+        "started_at": "2026-11-20T19:00:00Z", "ended_at": "2026-11-20T20:10:00Z" }]);
 
-    for broken in [
-        session("2026-12-03T10:00:00Z", "2026-12-03T10:00:00Z"),
-        session("2026-12-03T10:00:00Z", "2026-12-06T10:00:00Z"),
-        json!({ "game_id": 999_999, "started_at": "2026-12-03T10:00:00Z",
-                "ended_at": "2026-12-03T11:00:00Z" }),
-    ] {
-        let (status, _) = app
-            .send(Method::POST, "/api/sessions", broken.to_string().into())
-            .await;
-        assert!(status.is_client_error(), "{broken}: {status}");
-    }
-
-    let uri = format!("/api/sessions/{}", other.id);
-    let (status, _) = app.send(Method::DELETE, &uri, Body::empty()).await;
+    let other = TestApp::new().await;
+    let (status, _) = other
+        .send(Method::POST, "/api/restore", older.to_string().into())
+        .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert_eq!(app.library().await.sessions.len(), 1);
-    let uri = format!("/api/games/{}", game.id);
-    app.send(Method::DELETE, &uri, Body::empty()).await;
-    assert!(app.library().await.sessions.is_empty());
+    let mut restored: Backup = other.ok(Method::GET, "/api/backup", Value::Null).await;
+    restored.created_at = backup.created_at;
+    assert_eq!(restored, backup);
+
+    // Any other account it does not know is still a broken backup.
+    let mut unknown = serde_json::to_value(&backup).unwrap();
+    unknown["hidden_platform_games"] = json!([
+        { "platform": "gog", "external_id": "1", "hidden_at": "2026-11-20T19:00:00Z" }
+    ]);
+    let (status, _) = other
+        .send(Method::POST, "/api/restore", unknown.to_string().into())
+        .await;
+    assert!(status.is_client_error());
 }
 
 #[tokio::test]
@@ -2101,23 +2047,8 @@ async fn rejects_a_broken_backup_and_keeps_the_catalogue() {
     wrong_playthrough.platform_games.push(account);
     let mut empty_title = backup.clone();
     empty_title.games[0].data.title = " ".into();
-    let mut orphan_session = backup.clone();
-    orphan_session.play_sessions.push(PlaySession {
-        id: 1,
-        data: uroboros_shared::PlaySessionInput {
-            game_id: 999_999,
-            started_at: "2026-12-01T10:00:00Z".parse().unwrap(),
-            ended_at: "2026-12-01T11:00:00Z".parse().unwrap(),
-        },
-    });
 
-    for broken in [
-        newer,
-        orphan,
-        wrong_playthrough,
-        empty_title,
-        orphan_session,
-    ] {
+    for broken in [newer, orphan, wrong_playthrough, empty_title] {
         let body = serde_json::to_string(&broken).unwrap();
         let (status, bytes) = app.send(Method::POST, "/api/restore", body.into()).await;
         assert_eq!(
@@ -2348,40 +2279,6 @@ async fn shows_a_steam_game_with_screenshots_and_reviews() {
 }
 
 #[tokio::test]
-async fn shows_a_steam_game_that_is_in_no_account() {
-    let app = TestApp::new().await;
-    app.mock(
-        "GET",
-        "/steam_api/IStoreBrowseService/GetItems/v1",
-        json!({ "response": { "store_items": [{
-            "appid": 30, "name": "Played by friends",
-            "basic_info": { "short_description": "Todos jogam.",
-                "developers": [{ "name": "Studio" }] },
-            "screenshots": { "all_ages_screenshots": [
-                { "filename": "steam/apps/30/a/ss_a.jpg?t=1", "ordinal": 1 }
-            ] }
-        }]}}),
-    )
-    .await;
-    app.mock(
-        "GET",
-        "/steam_api/IStoreService/GetTagList/v1/",
-        json!({ "response": { "tags": [] } }),
-    )
-    .await;
-
-    let uri = "/api/stores/steam/items/30/showcase?name=Played%20by%20friends";
-    let showcase: Showcase = app.ok(Method::GET, uri, Value::Null).await;
-    assert_eq!(showcase.summary.as_deref(), Some("Todos jogam."));
-    assert_eq!(showcase.developers, ["Studio"]);
-    assert_eq!(showcase.screenshots.len(), 1);
-    assert!(
-        app.library().await.platform_games.is_empty(),
-        "looking at a game adds it to no account"
-    );
-}
-
-#[tokio::test]
 async fn a_playstation_wish_gets_its_description_from_igdb() {
     let app = TestApp::new().await;
     app.mock_psn().await;
@@ -2551,272 +2448,6 @@ async fn tells_which_friends_own_a_game_and_skips_private_profiles() {
         .ok(Method::GET, "/api/steam/apps/99/friends", Value::Null)
         .await;
     assert!(none.is_empty());
-}
-
-#[tokio::test]
-async fn ranks_what_the_friends_played_in_the_last_two_weeks() {
-    let app = TestApp::new().await;
-    app.mock(
-        "GET",
-        "/steam_api/ISteamUser/GetFriendList/v1/",
-        json!({ "friendslist": { "friends": [
-            { "steamid": "1" }, { "steamid": "2" }, { "steamid": "3" }
-        ] } }),
-    )
-    .await;
-    for (id, reply) in [
-        (
-            "1",
-            json!({ "response": { "total_count": 3, "games": [
-                { "appid": 10, "name": "Solo", "playtime_2weeks": 60 },
-                { "appid": 20, "name": "Together", "playtime_2weeks": 30 },
-                // Software, which the store says is not a game.
-                { "appid": 40, "name": "Wallpaper Engine", "playtime_2weeks": 900 }
-            ] } }),
-        ),
-        // A profile that hides its games.
-        ("2", json!({ "response": {} })),
-        (
-            "3",
-            json!({ "response": { "total_count": 2, "games": [
-                { "appid": 20, "name": "Together", "playtime_2weeks": 300 },
-                { "appid": 30, "name": "Idle", "playtime_2weeks": 0 }
-            ] } }),
-        ),
-    ] {
-        Mock::given(method("GET"))
-            .and(path("/steam_api/IPlayerService/GetRecentlyPlayedGames/v1/"))
-            .and(query_param("steamid", id))
-            .respond_with(ResponseTemplate::new(200).set_body_json(reply))
-            // Kept in memory for the second look.
-            .expect(1)
-            .mount(&app.providers)
-            .await;
-    }
-    Mock::given(method("GET"))
-        .and(path("/steam_api/ISteamUser/GetPlayerSummaries/v2/"))
-        .and(query_param("steamids", "1,3"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(json!({ "response": { "players": [
-                { "steamid": "1", "personaname": "Ana" },
-                { "steamid": "3", "personaname": "Caio" }
-            ] } })),
-        )
-        .mount(&app.providers)
-        .await;
-    app.mock(
-        "GET",
-        "/steam_api/IStoreBrowseService/GetItems/v1",
-        json!({ "response": { "store_items": [
-            { "appid": 20, "name": "Together", "type": 0, "assets": {
-                "asset_url_format": "steam/apps/20/${FILENAME}", "header": "h/header.jpg" } },
-            { "appid": 40, "name": "Wallpaper Engine", "type": 6 }
-        ]}}),
-    )
-    .await;
-
-    let uri = "/api/steam/friends/trending";
-    let trending: Vec<TrendingGame> = app.ok(Method::GET, uri, Value::Null).await;
-    let again: Vec<TrendingGame> = app.ok(Method::GET, uri, Value::Null).await;
-    assert_eq!(trending, again);
-    let summary: Vec<(&str, Vec<(&str, i64)>)> = trending
-        .iter()
-        .map(|game| {
-            let players = game.players.iter();
-            let players = players.map(|p| (p.name.as_str(), p.playtime_minutes));
-            (game.name.as_str(), players.collect())
-        })
-        .collect();
-    assert_eq!(
-        summary,
-        [
-            ("Together", vec![("Caio", 300), ("Ana", 30)]),
-            ("Solo", vec![("Ana", 60)]),
-        ]
-    );
-    assert_eq!(trending[0].minutes(), 330);
-    let image = |index: usize| trending[index].image_url.as_deref().unwrap();
-    assert!(image(0).ends_with("/steam/apps/20/h/header.jpg"));
-    assert!(image(1).ends_with("/steam/apps/10/header.jpg"));
-
-    // Bought since: the friends still play it, but it is no news to the user.
-    Mock::given(method("GET"))
-        .and(path("/steam_api/ISteamUser/GetPlayerSummaries/v2/"))
-        .and(query_param("steamids", "1"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(
-            json!({ "response": { "players": [{ "steamid": "1", "personaname": "Ana" }] } }),
-        ))
-        .mount(&app.providers)
-        .await;
-    app.mock_steam(
-        json!([{ "appid": 20, "name": "Together", "playtime_forever": 0 }]),
-        json!({ "items": [{ "appid": 10, "date_added": 1700000000 }] }),
-    )
-    .await;
-    let _: SyncReport = app
-        .ok(Method::POST, "/api/platform-games/sync/steam", Value::Null)
-        .await;
-    let trending: Vec<TrendingGame> = app.ok(Method::GET, uri, Value::Null).await;
-    let names: Vec<&str> = trending.iter().map(|game| game.name.as_str()).collect();
-    assert_eq!(names, ["Solo"], "one only wished for is not owned");
-}
-
-/// The names on each shelf.
-fn shelved(shelves: &[StoreShelf]) -> Vec<(ShelfKind, Vec<&str>)> {
-    shelves
-        .iter()
-        .map(|shelf| {
-            let names = shelf.items.iter().map(|item| item.name.as_str());
-            (shelf.kind, names.collect())
-        })
-        .collect()
-}
-
-/// A list of the Steam site: only names and art, which says what app each one is.
-async fn mock_steam_list(app: &TestApp, filter: (&str, &str), apps: &[i64]) {
-    let items: Vec<Value> = apps
-        .iter()
-        .map(|id| {
-            json!({ "name": "?", "logo":
-                format!("https://cdn.example/steam/apps/{id}/h/capsule_sm_120.jpg?t=1") })
-        })
-        .collect();
-    Mock::given(method("GET"))
-        .and(path("/steam_site/search/results/"))
-        .and(query_param("cc", "br"))
-        .and(query_param(filter.0, filter.1))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "items": items })))
-        // Kept for a while: the second look asks nothing.
-        .expect(1)
-        .mount(&app.providers)
-        .await;
-}
-
-#[tokio::test]
-async fn shows_the_shelves_of_steam_without_what_the_user_has() {
-    let app = TestApp::new().await;
-    // The free games are best sellers too, so their filter has to be looked at first.
-    mock_steam_list(&app, ("maxprice", "free"), &[5]).await;
-    mock_steam_list(&app, ("specials", "1"), &[1, 2, 3]).await;
-    mock_steam_list(&app, ("filter", "topsellers"), &[2, 4, 5]).await;
-    mock_steam_list(&app, ("filter", "popularwishlist"), &[6, 7, 8]).await;
-    // The rest of it is on shorter shelves.
-    mock_steam_list(&app, ("sort_by", "Reviews_DESC"), &[1, 4, 5, 8, 9, 10]).await;
-    // Down: the other shelves are still shown.
-    Mock::given(method("GET"))
-        .and(path("/steam_site/search/results/"))
-        .and(query_param("filter", "popularnew"))
-        // The newest first, or it lists the best sellers of all time.
-        .and(query_param("sort_by", "Released_DESC"))
-        .respond_with(ResponseTemplate::new(500))
-        .expect(1..)
-        .mount(&app.providers)
-        .await;
-    let game = |id: i64, name: &str, more: Value| {
-        let mut game = json!({
-            "appid": id, "name": name, "type": 0,
-            "assets": { "asset_url_format": format!("steam/apps/{id}/${{FILENAME}}?t=1"),
-                        "header": "h/header.jpg" },
-            "release": { "steam_release_date": 1700000000 },
-        });
-        for (key, value) in more.as_object().unwrap() {
-            game[key] = value.clone();
-        }
-        game
-    };
-    app.mock(
-        "GET",
-        "/steam_api/IStoreBrowseService/GetItems/v1",
-        json!({ "response": { "store_items": [
-            game(1, "On Sale", json!({ "best_purchase_option": {
-                "final_price_in_cents": "1999", "original_price_in_cents": "19999",
-                "formatted_final_price": "R$19,99", "formatted_original_price": "R$199,99",
-                "discount_pct": 90 } })),
-            game(2, "Bought Already", json!({})),
-            game(3, "Iron Lighthouse™", json!({})),
-            game(4, "For Adults", json!({ "content_descriptorids": [1, 4],
-                "best_purchase_option": { "formatted_final_price": "R$50,00" } })),
-            game(5, "Free", json!({ "is_free": true })),
-            game(6, "Coming", json!({ "release": { "is_coming_soon": true,
-                "steam_release_date": 1807142400, "coming_soon_display": "date_month" } })),
-            // The lists are of games, but the store knows better.
-            game(7, "Soundtrack", json!({ "type": 11 })),
-            game(8, "Well Rated", json!({})),
-            game(9, "Loved", json!({})),
-            game(10, "Adored", json!({})),
-        ]}}),
-    )
-    .await;
-    app.mock_steam(
-        json!([{ "appid": 2, "name": "Bought Already", "playtime_forever": 0 }]),
-        json!({ "items": [{ "appid": 4, "date_added": 1700000000 }] }),
-    )
-    .await;
-    let _: SyncReport = app
-        .ok(Method::POST, "/api/platform-games/sync/steam", Value::Null)
-        .await;
-    // On another account, where it goes by its name.
-    let on_console = PlatformGame::new(
-        Platform::Playstation,
-        "PPSA1".into(),
-        "Iron Lighthouse".into(),
-    );
-    app.state
-        .db
-        .replace_platform_games(Platform::Playstation, &[on_console], &[], false, false)
-        .await
-        .unwrap();
-
-    let uri = "/api/stores/steam";
-    let shelves: Vec<StoreShelf> = app.ok(Method::GET, uri, Value::Null).await;
-    assert_eq!(
-        shelved(&shelves),
-        [
-            (ShelfKind::TopSellers, vec!["For Adults"]),
-            (ShelfKind::Deals, vec!["On Sale"]),
-            (ShelfKind::Upcoming, vec!["Coming"]),
-            (
-                ShelfKind::HighlyRated,
-                vec!["Well Rated", "Loved", "Adored"]
-            ),
-            (ShelfKind::Free, vec!["Free"]),
-        ],
-        "a wished game is still for sale, and none is on two shelves"
-    );
-    let deal = &shelves[1].items[0];
-    assert_eq!((deal.id.as_str(), deal.image_explicit), ("1", false));
-    assert_eq!(deal.url, "https://store.steampowered.com/app/1");
-    assert!(
-        (deal.image_url.as_deref().unwrap()).ends_with("/steam/apps/1/h/header.jpg?t=1"),
-        "{:?}",
-        deal.image_url
-    );
-    let offer = deal.offer.as_ref().unwrap();
-    assert_eq!(
-        (
-            offer.discount_percent,
-            offer.initial_formatted.as_str(),
-            offer.current_formatted.as_str()
-        ),
-        (90, "R$199,99", "R$19,99")
-    );
-    let adult = &shelves[0].items[0];
-    assert!(adult.image_explicit);
-    assert_eq!(adult.offer.as_ref().unwrap().initial_formatted, "R$50,00");
-    let coming = shelves[2].items[0].upcoming.unwrap();
-    assert_eq!(coming.precision, DatePrecision::Month);
-    let free = &shelves[4].items[0];
-    assert!(free.is_free && free.offer.is_none() && free.upcoming.is_none());
-}
-
-#[tokio::test]
-async fn a_store_that_is_down_says_so() {
-    let app = TestApp::new().await;
-    for store in ["steam", "jast"] {
-        let uri = format!("/api/stores/{store}");
-        let (status, _) = app.send(Method::GET, &uri, Body::empty()).await;
-        assert_eq!(status, StatusCode::BAD_GATEWAY);
-    }
 }
 
 #[tokio::test]
@@ -3004,638 +2635,6 @@ async fn keeps_nothing_when_the_translation_fails() {
     let (status, reply) = app.send(Method::POST, uri, body.into()).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(String::from_utf8_lossy(&reply).contains("DeepL is not configured"));
-}
-
-/// An account of JAST Store whose first token expires at once, as after a long time idle.
-async fn mock_jast(app: &TestApp) {
-    let sign_in = || {
-        Mock::given(method("POST"))
-            .and(path("/jast/shop/customers/token"))
-            .and(body_partial_json(
-                json!({ "email": "reader@example.com", "password": "jast-password" }),
-            ))
-    };
-    sign_in()
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "token": "stale" })))
-        .up_to_n_times(1)
-        .expect(1)
-        .mount(&app.providers)
-        .await;
-    sign_in()
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "token": "fresh" })))
-        .expect(1)
-        .mount(&app.providers)
-        .await;
-    let games = "/jast/shop/account/user-games";
-    Mock::given(method("GET"))
-        .and(path(games))
-        .and(has_header("Authorization", "Bearer stale"))
-        .respond_with(ResponseTemplate::new(403))
-        .mount(&app.providers)
-        .await;
-    let pages = [
-        json!({
-            "products": [
-                {
-                    "game": { "translations": { "ja": { "id": 900 }, "en_US": { "id": 901 } } },
-                    "variant": {
-                        "productName": "Lighthouse of Glass™",
-                        "productCode": "jast001",
-                        "gameId": 79,
-                        // As the store sends them: the small vertical capsule first.
-                        "productImages": {
-                            "PRODUCT_VERTICAL_CAPSULE_en_US": {
-                                "url": "https://cdn.example/media/image/vertical.jpg",
-                                "matureContent": false,
-                                "thumbnails": { "tall": "https://cdn.example/cache/vertical.jpg" },
-                            },
-                            "PRODUCT_LIBRARY_CAPSULE_en_US": {
-                                "url": "https://cdn.example/media/image/library.jpg",
-                                "matureContent": true,
-                                "thumbnails": { "tall": "https://cdn.example/cache/library.jpg" },
-                            },
-                        },
-                    },
-                },
-                // A figure, which has nothing to download.
-                {
-                    "game": null,
-                    "variant": { "productName": "Figure", "gameId": null, "productImages": [] },
-                },
-            ],
-            "total": 3,
-            "pages": 2,
-        }),
-        json!({
-            "products": [{
-                "game": { "translations": { "ja": { "id": 910 } } },
-                "variant": { "productName": "Yumi no Uta", "gameId": 80, "productImages": [] },
-            }],
-            "total": 3,
-            "pages": 2,
-        }),
-    ];
-    for (index, body) in pages.into_iter().enumerate() {
-        Mock::given(method("GET"))
-            .and(path(games))
-            .and(query_param("page", (index + 1).to_string()))
-            .and(has_header("Authorization", "Bearer fresh"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(body))
-            .mount(&app.providers)
-            .await;
-    }
-}
-
-#[tokio::test]
-async fn reads_the_games_of_jast_store_and_their_files() {
-    let app = TestApp::new().await;
-    mock_jast(&app).await;
-    // The store names the systems in lower case now, and used to capitalise them.
-    app.mock(
-        "GET",
-        "/jast/shop/account/game-translations/901",
-        json!({
-            "gamePathLinks": [
-                { "gameId": 79, "gameLinkId": 5, "label": "Full game", "platforms": ["Windows"],
-                  "version": "1.02" },
-                { "gameId": 79, "gameLinkId": 6, "label": "Full game", "platforms": ["mac"],
-                  "version": null },
-            ],
-            "gamePatchLinks": [
-                { "gameId": 79, "gameLinkId": 7, "label": "18+ patch",
-                  "platforms": ["windows", "linux"], "version": "" },
-            ],
-            "gameExtraLinks": null,
-        }),
-    )
-    .await;
-    Mock::given(method("POST"))
-        .and(path("/jast/shop/account/user-games/generate-link"))
-        .and(body_partial_json(
-            json!({ "gameId": 79, "gameLinkId": 5, "downloaded": true }),
-        ))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!({ "url": "https://files.example/game.zip?sign=1" })),
-        )
-        .expect(1)
-        .mount(&app.providers)
-        .await;
-
-    // Straight after a start, nothing is known of the account yet.
-    let files: Vec<StoreFile> = app
-        .ok(Method::GET, "/api/jast/games/79/files", Value::Null)
-        .await;
-    let names: Vec<_> = files
-        .iter()
-        .map(|file| (file.kind, file.label.as_str(), file.version.as_deref()))
-        .collect();
-    assert_eq!(
-        names,
-        [
-            (StoreFileKind::Game, "Full game", Some("1.02")),
-            (StoreFileKind::Patch, "18+ patch", None),
-        ],
-        "only what runs on Windows"
-    );
-
-    let link: DownloadLink = app
-        .ok(Method::POST, "/api/jast/link", json!(files[0].id))
-        .await;
-    assert_eq!(link.url, "https://files.example/game.zip?sign=1");
-
-    let (status, _) = app
-        .send(Method::GET, "/api/jast/games/4/files", Body::empty())
-        .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-
-    let report: SyncReport = app
-        .ok(Method::POST, "/api/platform-games/sync/jast", Value::Null)
-        .await;
-    assert_eq!(report.total, 2);
-    let library = app.library().await;
-    let game = &library.platform_games[0];
-    assert_eq!(
-        (game.platform, game.external_id.as_str(), game.name.as_str()),
-        (Platform::Jast, "79", "Lighthouse of Glass")
-    );
-    assert_eq!(
-        (game.image_url.as_deref(), game.image_explicit),
-        (Some("https://cdn.example/media/image/library.jpg"), true)
-    );
-    assert!(library.games.is_empty() && library.finished.is_empty());
-}
-
-#[tokio::test]
-async fn shows_the_store_page_of_a_game_of_jast_store() {
-    let app = TestApp::new().await;
-    mock_jast(&app).await;
-    Mock::given(method("GET"))
-        .and(path("/jast/shop/products/jast001"))
-        // Public: it is asked without the token of the user.
-        .and(|request: &wiremock::Request| !request.headers.contains_key("authorization"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "name": "Lighthouse of Glass",
-            "shortDescription": "<p>A keeper&#39;s <strong>last</strong> summer.</p>",
-            "description": "<p>Longer.</p>",
-            "releaseDate": "2015-04-01 12:00:00",
-            "studios": [{ "name": "Glassworks" }],
-            "publishers": [{ "name": "JAST" }],
-            "images": [
-                { "type": "", "path": "aa/bb/shot.png", "matureContent": false },
-                { "type": "PRODUCT_LIBRARY_CAPSULE", "path": "cc/dd/cover.jpg",
-                  "matureContent": false },
-                { "type": null, "path": "ee/ff/scene.jpg", "matureContent": true },
-                { "type": "PRODUCT_BACKGROUND", "path": "gg/hh/wide.jpg", "matureContent": false },
-            ],
-        })))
-        .expect(1)
-        .mount(&app.providers)
-        .await;
-    // The page belongs to a product, which only the list of games tells.
-    let _: SyncReport = app
-        .ok(Method::POST, "/api/platform-games/sync/jast", Value::Null)
-        .await;
-
-    let uri = "/api/platform-games/showcase?platform=jast&external_id=79";
-    let showcase: Showcase = app.ok(Method::GET, uri, Value::Null).await;
-    assert_eq!(showcase.summary.as_deref(), Some("A keeper's last summer."));
-    assert_eq!(showcase.release_date.unwrap().to_string(), "2015-04-01");
-    assert_eq!(showcase.developers, ["Glassworks"]);
-    assert_eq!(showcase.publishers, ["JAST"]);
-    let shots: Vec<(&str, bool)> = showcase
-        .screenshots
-        .iter()
-        .map(|shot| (shot.url.as_str(), shot.explicit))
-        .collect();
-    assert_eq!(
-        shots,
-        [
-            ("https://miyuki.jast.moe/media/image/aa/bb/shot.png", false),
-            ("https://miyuki.jast.moe/media/image/ee/ff/scene.jpg", true),
-        ],
-        "the screenshots, without the covers"
-    );
-    assert_eq!(
-        showcase.hero_url.as_deref(),
-        Some("https://miyuki.jast.moe/media/image/gg/hh/wide.jpg"),
-        "the background of the page, for the top of the page of the game"
-    );
-}
-
-#[tokio::test]
-async fn reads_the_wishlist_of_jast_store() {
-    let app = TestApp::new().await;
-    mock_jast(&app).await;
-    Mock::given(method("GET"))
-        .and(path("/jast/shop/wishlists"))
-        .and(query_param("page", "1"))
-        .and(has_header("Authorization", "Bearer fresh"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "products": [
-                // As a product page has its pictures.
-                { "code": "srvn9_v", "price": 5970, "product": {
-                    "code": "srvn9", "state": "released",
-                    "releaseDate": "2024-03-08 12:00:00",
-                    "translations": { "en_US": { "name": "Tide Clock™", "slug": "tide-clock" } },
-                    "images": [
-                        { "type": "PRODUCT_MAIN_CAPSULE", "path": "aa/main.jpg",
-                          "matureContent": false },
-                        { "type": "PRODUCT_LIBRARY_CAPSULE", "path": "bb/library.jpg",
-                          "matureContent": true },
-                        { "type": "", "path": "cc/shot.jpg", "matureContent": false },
-                    ],
-                } },
-                // As the catalogue has them, and only announced.
-                { "product": {
-                    "code": "srvn10", "name": "Tide Clock - Bonus DLC", "state": "preview",
-                    "releaseDate": "2030-01-01 12:00:00",
-                    "images": { "PRODUCT_MAIN_CAPSULE_en_US": {
-                        "url": "https://cdn.example/media/image/ost.jpg" } },
-                } },
-                // Taken off the store.
-                { "product": null },
-            ],
-            "total": 3,
-        })))
-        .expect(1)
-        .mount(&app.providers)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/jast/shop/products/srvn9"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "name": "Tide Clock",
-            "shortDescription": "<p>Every hour, the sea.</p>",
-            "images": [],
-        })))
-        .expect(1)
-        .mount(&app.providers)
-        .await;
-
-    let report: SyncReport = app
-        .ok(Method::POST, "/api/platform-games/sync/jast", Value::Null)
-        .await;
-    assert_eq!((report.total, report.wishlist_error), (4, None));
-    let library = app.library().await;
-    let wishes: Vec<&PlatformGame> = (library.platform_games.iter())
-        .filter(|game| game.list == AccountList::Wishlist)
-        .collect();
-    let [wish, addition] = wishes[..] else {
-        panic!("two wishes: {wishes:?}");
-    };
-    assert_eq!(
-        (wish.platform, wish.external_id.as_str(), wish.name.as_str()),
-        (Platform::Jast, "srvn9", "Tide Clock"),
-        "known by its product, never bought"
-    );
-    assert_eq!(
-        (
-            wish.cover_url.as_deref(),
-            wish.image_url.as_deref(),
-            wish.image_explicit
-        ),
-        (
-            Some("https://miyuki.jast.moe/media/image/bb/library.jpg"),
-            Some("https://miyuki.jast.moe/media/image/aa/main.jpg"),
-            true
-        )
-    );
-    assert_eq!(
-        wish.release.unwrap().date.unwrap().to_string(),
-        "2024-03-08"
-    );
-    assert_eq!(
-        (addition.is_addition, addition.cover_url.as_deref()),
-        (true, None)
-    );
-    assert_eq!(
-        addition.image_url.as_deref(),
-        Some("https://cdn.example/media/image/ost.jpg")
-    );
-    let coming = addition.release.unwrap();
-    assert!(coming.date.is_none(), "an announced date is made up");
-
-    let uri = "/api/platform-games/showcase?platform=jast&external_id=srvn9";
-    let showcase: Showcase = app.ok(Method::GET, uri, Value::Null).await;
-    assert_eq!(showcase.summary.as_deref(), Some("Every hour, the sea."));
-}
-
-#[tokio::test]
-async fn keeps_the_games_of_jast_store_when_only_its_wishlist_fails() {
-    let app = TestApp::new().await;
-    mock_jast(&app).await;
-    Mock::given(method("GET"))
-        .and(path("/jast/shop/wishlists"))
-        .respond_with(ResponseTemplate::new(500))
-        .mount(&app.providers)
-        .await;
-
-    let report: SyncReport = app
-        .ok(Method::POST, "/api/platform-games/sync/jast", Value::Null)
-        .await;
-    assert_eq!(report.total, 2);
-    assert!(report.wishlist_error.is_some());
-    assert_eq!(app.library().await.platform_games.len(), 2);
-}
-
-#[tokio::test]
-async fn shows_the_shelves_of_jast_store_without_what_the_user_has() {
-    let app = TestApp::new().await;
-    mock_jast(&app).await;
-    let product = |code: &str, name: &str, more: Value| {
-        let mut product = json!({
-            "code": code, "name": name, "appId": 4200976, "state": "released",
-            "urlSlugs": { "en_US": "a-slug" },
-            "price": 5970, "originalPrice": 5970, "discount": 0, "isFree": false,
-            "productImages": [],
-        });
-        for (key, value) in more.as_object().unwrap() {
-            product[key] = value.clone();
-        }
-        product
-    };
-    let lists = [
-        (
-            ("sale", "true"),
-            vec![product(
-                "srvn1",
-                "On Sale",
-                json!({
-                    "price": 4057, "originalPrice": 5074, "discount": 20.04,
-                    "productImages": {
-                        "PRODUCT_LIBRARY_CAPSULE_en_US": {
-                            "url": "https://cdn.example/media/image/tall.png" },
-                        "PRODUCT_MAIN_CAPSULE_ja": {
-                            "url": "https://cdn.example/media/image/wide-ja.png" },
-                        "PRODUCT_MAIN_CAPSULE_en_US": {
-                            "url": "https://cdn.example/media/image/wide.png",
-                            "matureContent": true },
-                    },
-                }),
-            )],
-        ),
-        (
-            ("catalogCode", "bestsellers"),
-            vec![
-                product("jast001", "Lighthouse of Glass: Renamed", json!({})),
-                product("srvn2", "Yumi no Uta", json!({})),
-                product("srvn3", "Another", json!({})),
-            ],
-        ),
-        (
-            ("catalogCode", "upcoming"),
-            vec![
-                // The price of what is only announced is made up.
-                product(
-                    "srvn4",
-                    "Announced",
-                    json!({ "state": "preview", "price": 29582 }),
-                ),
-                product("srvn5", "(Pre-Order) Soon", json!({ "state": "pre_order" })),
-            ],
-        ),
-        // Nothing left of it: no shelf.
-        (
-            ("catalogCode", "featured"),
-            vec![product("jast001", "Lighthouse of Glass", json!({}))],
-        ),
-    ];
-    for ((key, value), products) in lists {
-        Mock::given(method("GET"))
-            .and(path("/jast/shop/es"))
-            .and(query_param(key, value))
-            .and(query_param("currency", "BRL"))
-            // Public: it is asked without the token of the user.
-            .and(|request: &wiremock::Request| !request.headers.contains_key("authorization"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "products": products })))
-            .mount(&app.providers)
-            .await;
-    }
-    let _: SyncReport = app
-        .ok(Method::POST, "/api/platform-games/sync/jast", Value::Null)
-        .await;
-
-    let shelves: Vec<StoreShelf> = app.ok(Method::GET, "/api/stores/jast", Value::Null).await;
-    assert_eq!(
-        shelved(&shelves),
-        [
-            (ShelfKind::Deals, vec!["On Sale"]),
-            (ShelfKind::TopSellers, vec!["Another"]),
-            (ShelfKind::Upcoming, vec!["Announced", "Soon"]),
-        ],
-        "one is known by its product and the other by its name"
-    );
-    let deal = &shelves[0].items[0];
-    assert_eq!(
-        (deal.image_url.as_deref(), deal.image_explicit),
-        (Some("https://cdn.example/media/image/wide.png"), true)
-    );
-    assert_eq!(deal.url, "https://jaststore.com/en/games/4200976/a-slug");
-    let offer = deal.offer.as_ref().unwrap();
-    assert_eq!(
-        (
-            offer.discount_percent,
-            offer.initial_formatted.as_str(),
-            offer.current_formatted.as_str()
-        ),
-        (20, "R$ 50,74", "R$ 40,57")
-    );
-    let coming = &shelves[2].items;
-    assert!(coming.iter().all(|item| item.upcoming.is_some()));
-    assert!(coming[0].offer.is_none() && coming[1].offer.is_some());
-}
-
-#[tokio::test]
-async fn searches_jast_store_and_says_what_was_bought() {
-    let app = TestApp::new().await;
-    mock_jast(&app).await;
-    let product = |code: &str, name: &str| {
-        json!({
-            "code": code, "name": name, "appId": 4200976, "state": "released",
-            "urlSlugs": [], "price": 5970, "originalPrice": 5970, "discount": 0,
-            "isFree": false, "productImages": [],
-        })
-    };
-    Mock::given(method("GET"))
-        .and(path("/jast/shop/es"))
-        .and(query_param("phrase", "glass"))
-        .and(query_param("currency", "BRL"))
-        // Public: it is asked without the token of the user.
-        .and(|request: &wiremock::Request| !request.headers.contains_key("authorization"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(json!({ "products": [
-            product("srvn7", "Glass Garden"),
-            product("jast001", "Lighthouse of Glass™"),
-            // Without an app there is no page to open.
-            { "code": "srvn8", "name": "Glass Figure", "appId": null },
-        ] })),
-        )
-        .expect(2)
-        .mount(&app.providers)
-        .await;
-
-    let empty: StoreSearch = app
-        .ok(Method::GET, "/api/jast/search?q=%20%20", Value::Null)
-        .await;
-    assert_eq!(
-        empty,
-        StoreSearch::default(),
-        "nothing is asked of the store"
-    );
-
-    let uri = "/api/jast/search?q=%20glass%20";
-    let found: StoreSearch = app.ok(Method::GET, uri, Value::Null).await;
-    let names: Vec<_> = found.items.iter().map(|item| item.name.as_str()).collect();
-    assert_eq!(
-        names,
-        ["Glass Garden", "Lighthouse of Glass"],
-        "in the order of the store, with what the user has"
-    );
-    assert_eq!(found.items[0].url, "https://jaststore.com/en/games/4200976");
-    assert!(found.bought.is_empty(), "the account was not read yet");
-
-    let _: SyncReport = app
-        .ok(Method::POST, "/api/platform-games/sync/jast", Value::Null)
-        .await;
-    let found: StoreSearch = app.ok(Method::GET, uri, Value::Null).await;
-    assert_eq!(
-        found.bought,
-        [("jast001".to_owned(), "79".to_owned())].into(),
-        "the product, by the game it is in the account"
-    );
-}
-
-#[tokio::test]
-async fn shows_a_product_of_jast_store_that_was_not_bought() {
-    let app = TestApp::new().await;
-    app.mock(
-        "GET",
-        "/jast/shop/products/srvn1",
-        json!({
-            "shortDescription": "<p>A quiet town.</p>",
-            "images": [{ "type": "", "path": "aa/shot.png" }],
-        }),
-    )
-    .await;
-    let uri = "/api/stores/jast/items/srvn1/showcase?name=On%20Sale";
-    let showcase: Showcase = app.ok(Method::GET, uri, Value::Null).await;
-    assert_eq!(showcase.summary.as_deref(), Some("A quiet town."));
-    assert_eq!(showcase.screenshots.len(), 1);
-}
-
-#[tokio::test]
-async fn a_game_of_jast_store_joins_the_catalogue_with_what_vndb_knows() {
-    let app = TestApp::new().await;
-    mock_jast(&app).await;
-    Mock::given(method("POST"))
-        .and(path("/vndb/vn"))
-        .and(body_string_contains("Lighthouse of Glass"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(json!({ "results": [{
-            "id": "v321",
-            "title": "Lighthouse of Glass",
-            "released": "2015-04-01",
-        }] })),
-        )
-        .mount(&app.providers)
-        .await;
-    let _: SyncReport = app
-        .ok(Method::POST, "/api/platform-games/sync/jast", Value::Null)
-        .await;
-    let add = |id: &str| json!({ "platform": "jast", "external_id": id, "status": "backlog" });
-
-    let known: Game = app
-        .ok(Method::POST, "/api/platform-games/add", add("79"))
-        .await;
-    assert_eq!(known.data.vndb_id.as_deref(), Some("v321"));
-    assert_eq!(known.data.platform.as_deref(), Some("PC"));
-    // VNDB has no cover for it, so the one of the store stands in, flag and all.
-    assert_eq!(
-        (known.data.cover_url.as_deref(), known.data.cover_explicit),
-        (Some("https://cdn.example/media/image/library.jpg"), true)
-    );
-
-    let unknown: Game = app
-        .ok(Method::POST, "/api/platform-games/add", add("80"))
-        .await;
-    assert_eq!(unknown.data.title, "Yumi no Uta");
-    assert_eq!(unknown.data.vndb_id, None);
-}
-
-#[tokio::test]
-async fn says_when_jast_store_refuses_the_sign_in() {
-    let app = TestApp::new().await;
-    Mock::given(method("POST"))
-        .and(path("/jast/shop/customers/token"))
-        .respond_with(ResponseTemplate::new(401))
-        .mount(&app.providers)
-        .await;
-    let uri = "/api/platform-games/sync/jast";
-    let (status, reply) = app.send(Method::POST, uri, Body::empty()).await;
-    assert_eq!(status, StatusCode::BAD_GATEWAY);
-    let reply = String::from_utf8_lossy(&reply);
-    assert!(reply.contains("JAST_PASSWORD"), "{reply}");
-    assert!(!reply.contains("jast-password"), "{reply}");
-}
-
-#[tokio::test]
-async fn keeps_the_icons_of_steam() {
-    let app = TestApp::new().await;
-    app.mock_steam(
-        json!([
-            { "appid": 10, "name": "Control", "img_icon_url": "abc" },
-            { "appid": 20, "name": "No Icon", "img_icon_url": "" }
-        ]),
-        json!({}),
-    )
-    .await;
-    let sync = "/api/platform-games/sync/steam";
-    let _: SyncReport = app.ok(Method::POST, sync, Value::Null).await;
-    let mut games = app.library().await.platform_games;
-    games.sort_by(|a, b| a.external_id.cmp(&b.external_id));
-    let icon = games[0].icon_url.as_deref();
-    assert!(icon.is_some_and(|url| url.ends_with("/apps/10/abc.jpg")));
-    assert_eq!(games[1].icon_url, None);
-}
-
-#[tokio::test]
-async fn looks_up_each_icon_once() {
-    let app = TestApp::new().await;
-    Mock::given(method("GET"))
-        .and(path("/steamgriddb/search/autocomplete/Echoes%20of%20Dust"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [
-            { "id": 1, "name": "Echoes of Dust II" }, { "id": 2, "name": "Echoes of Dust" }
-        ]})))
-        .expect(1)
-        .mount(&app.providers)
-        .await;
-    app.mock(
-        "GET",
-        "/steamgriddb/icons/game/2",
-        json!({ "data": [
-            { "url": "https://cdn/x.ico", "thumb": "https://cdn/x.png", "nsfw": true },
-            { "url": "https://cdn/a.ico", "thumb": "https://cdn/a.png" }
-        ]}),
-    )
-    .await;
-    // Two games of the same name: nothing says which one it is.
-    Mock::given(method("GET"))
-        .and(path("/steamgriddb/search/autocomplete/Twins"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [
-            { "id": 3, "name": "Twins" }, { "id": 4, "name": "Twins" }
-        ]})))
-        .expect(1)
-        .mount(&app.providers)
-        .await;
-    for _ in 0..2 {
-        let uri = "/api/icon?title=Echoes%20of%20Dust";
-        let icon: Option<String> = app.ok(Method::GET, uri, Value::Null).await;
-        assert_eq!(icon.as_deref(), Some("https://cdn/a.png"));
-        let icon: Option<String> = app
-            .ok(Method::GET, "/api/icon?title=Twins", Value::Null)
-            .await;
-        assert_eq!(icon, None);
-    }
 }
 
 #[tokio::test]

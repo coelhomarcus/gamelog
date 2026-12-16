@@ -141,17 +141,6 @@ pub const NO_ART: Tone = Tone(|p| p.no_art);
 pub const EMPTY_STAR: Tone = Tone(|p| p.empty_star);
 pub const DANGER: Tone = Tone(|p| p.danger);
 pub const SUCCESS: Tone = Tone(|p| p.success);
-/// The ends of the gradient of "Jogar", the green players know from the stores, and of its hover.
-pub const PLAY_START: Tone = Tone(|_| 0x4cc730);
-pub const PLAY_END: Tone = Tone(|_| 0x1fa85b);
-pub const PLAY_START_HOVER: Tone = Tone(|_| 0x5cd63f);
-pub const PLAY_END_HOVER: Tone = Tone(|_| 0x28b968);
-/// The same button while the game opens, runs or closes, and the one that installs it: the blue
-/// Steam gives them.
-pub const PLAYING_START: Tone = Tone(|_| 0x2e9bf5);
-pub const PLAYING_END: Tone = Tone(|_| 0x1c5fd1);
-pub const PLAYING_START_HOVER: Tone = Tone(|_| 0x4aaeff);
-pub const PLAYING_END_HOVER: Tone = Tone(|_| 0x2a70e8);
 // PlayStation trophy grades, in the metals players know them by.
 pub const BRONZE: Tone = Tone(|_| 0xc4834f);
 pub const SILVER: Tone = Tone(|_| 0xb9c0c9);
@@ -175,7 +164,7 @@ pub const RADIUS_XL: Pixels = px(14.);
 pub const CONTROL_HEIGHT: Pixels = px(28.);
 /// Of what is inside a control, such as one of several choices.
 pub const CONTROL_HEIGHT_SM: Pixels = px(22.);
-/// Height of the one action a page leads with, such as "Jogar" or "Instalar", as tall as Steam has it.
+/// Height of the action a page leads with, such as the shelf of a game, as tall as Steam has it.
 pub const ACTION_HEIGHT: Pixels = px(44.);
 /// Height of a line of a menu, as Steam has them.
 pub const MENU_ROW: Pixels = px(34.);
@@ -209,7 +198,6 @@ const SCROLL_THUMB_HOVER: Pixels = px(6.);
 /// - [`BODY`]: running text, the name of a line in a list, buttons and fields. The size of the root.
 /// - [`CAPTION`]: what says more about a name: details, dates, a description, a note.
 /// - [`LABEL`]: the smallest that is read: the label of a field or of a card, tags, counts.
-/// - [`MICRO`]: under an icon only.
 ///
 /// Titles and names are semibold; the name of a page and figures are bold. GPUI's own steps (`text_xs` and the rest) are
 /// not used: they follow the root size into fractions of a pixel.
@@ -264,12 +252,6 @@ pub const LABEL: TextStep = TextStep {
     size: px(12.),
     line: px(16.),
 };
-/// Labels under icons, where nothing else fits.
-pub const MICRO: TextStep = TextStep {
-    size: px(10.),
-    line: px(12.),
-};
-
 pub trait TypeScale: Styled + Sized {
     fn text_step(self, step: TextStep) -> Self {
         self.text_size(step.size).line_height(step.line)

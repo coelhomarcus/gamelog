@@ -16,12 +16,11 @@ use chrono::{TimeDelta, Utc};
 use serde::Deserialize;
 use uroboros_shared::{
     AccountArtwork, AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork,
-    ArtworkGame, ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, DownloadLink, FinishedEntry,
-    FinishedInput, FriendOwner, Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus,
-    Library, LinkPlatformGame, LogoPlace, MatchReport, NewsItem, PageArt, Platform, PlatformGame,
-    PlaySession, PlaySessionInput, Provider, Recommendation, SearchResult, Showcase, SimilarGame,
-    Store, StoreFile, StoreFileId, StorePrice, StoreSearch, StoreShelf, SyncReport, Translation,
-    TranslationRequest, TrendingGame,
+    ArtworkGame, ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, FinishedEntry, FinishedInput,
+    FriendOwner, Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library,
+    LinkPlatformGame, LogoPlace, MatchReport, NewsItem, PageArt, Platform, PlatformGame, Provider,
+    Recommendation, SearchResult, Showcase, SimilarGame, StorePrice, SyncReport, Translation,
+    TranslationRequest,
 };
 
 use crate::{
@@ -29,7 +28,7 @@ use crate::{
     db::Db,
     error::{Error, Result},
     integrations::{Endpoints, Integrations},
-    kinship, matching, showcase, storefront, sync,
+    kinship, matching, showcase, sync,
 };
 
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
@@ -97,13 +96,10 @@ pub fn router(state: AppState) -> Router {
         .route("/finished", post(create_finished))
         .route("/finished/{id}", put(update_finished))
         .route("/finished/{id}", delete(delete_finished))
-        .route("/sessions", post(record_session))
-        .route("/sessions/{id}", delete(delete_session))
         .route("/integrations", get(integrations))
         .route("/search", get(search))
         .route("/artwork", get(artwork))
         .route("/artwork/games", get(artwork_games))
-        .route("/icon", get(icon))
         .route("/page-art", get(page_art))
         .route("/prices/steam", post(steam_prices))
         .route("/translations", post(translate))
@@ -111,12 +107,6 @@ pub fn router(state: AppState) -> Router {
         .route("/accounts/friends", get(account_friends))
         .route("/steam/apps/{app_id}/friends", get(friends_owning))
         .route("/steam/apps/{app_id}/news", get(steam_news))
-        .route("/steam/friends/trending", get(friends_trending))
-        .route("/stores/{store}", get(store_shelves))
-        .route(
-            "/stores/{store}/items/{id}/showcase",
-            get(store_item_showcase),
-        )
         .route("/platform-games/sync/{platform}", post(sync_platform))
         .route("/platform-games/add", post(add_platform_game))
         .route("/platform-games/link", put(link_platform_game))
@@ -127,9 +117,6 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/platform-games/hidden", put(hide_platform_game))
         .route("/platform-games/artwork", put(set_account_artwork))
-        .route("/jast/search", get(jast_search))
-        .route("/jast/games/{game_id}/files", get(jast_files))
-        .route("/jast/link", post(jast_link))
         .route("/backup", get(backup))
         .route(
             "/restore",
@@ -284,35 +271,6 @@ async fn delete_finished(State(state): State<AppState>, Path(id): Path<i64>) -> 
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Longer than any sitting, short enough to catch a clock gone wrong.
-const MAX_SESSION_HOURS: i64 = 48;
-
-async fn record_session(
-    State(state): State<AppState>,
-    Json(input): Json<PlaySessionInput>,
-) -> Result<(StatusCode, Json<PlaySession>)> {
-    check_session(&input)?;
-    let session = state.db.record_session(&input).await?;
-    Ok((StatusCode::CREATED, Json(session)))
-}
-
-async fn delete_session(State(state): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode> {
-    state.db.delete_session(id).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-fn check_session(input: &PlaySessionInput) -> Result<()> {
-    if input.ended_at <= input.started_at {
-        return Err(Error::Invalid("a session must end after it starts".into()));
-    }
-    if input.ended_at - input.started_at > chrono::Duration::hours(MAX_SESSION_HOURS) {
-        return Err(Error::Invalid(format!(
-            "a session cannot last more than {MAX_SESSION_HOURS} hours"
-        )));
-    }
-    Ok(())
-}
-
 async fn integrations(State(state): State<AppState>) -> Json<IntegrationStatus> {
     Json(state.integrations().status())
 }
@@ -387,12 +345,12 @@ async fn artwork(
 
 /// A game as Steam or SteamGridDB finds it.
 #[derive(Deserialize)]
-struct IconParams {
+struct PageArtParams {
     title: String,
     steam_app_id: Option<i64>,
 }
 
-impl IconParams {
+impl PageArtParams {
     /// What is found for it is kept under this. Empty for a title of nothing but symbols.
     fn key(&self) -> String {
         match self.steam_app_id {
@@ -402,28 +360,6 @@ impl IconParams {
     }
 }
 
-/// How long a game without an icon is left alone before it is looked up again.
-const NO_ICON_FOR: TimeDelta = TimeDelta::days(30);
-
-/// The icon of a game for a list. Each one is looked up once and remembered.
-async fn icon(
-    State(state): State<AppState>,
-    Query(params): Query<IconParams>,
-) -> Result<Json<Option<String>>> {
-    let game = params.key();
-    if game.is_empty() {
-        return Ok(Json(None));
-    }
-    if let Some(known) = state.db.icon(&game, Utc::now() - NO_ICON_FOR).await? {
-        return Ok(Json(known));
-    }
-    let found = (state.integrations())
-        .icon(&params.title, params.steam_app_id)
-        .await?;
-    state.db.save_icon(&game, found.as_deref()).await?;
-    Ok(Json(found))
-}
-
 /// How long the logo and the banner of a game are good for: the addresses of Steam change with its
 /// art, and SteamGridDB gets more.
 const PAGE_ART_FOR: TimeDelta = TimeDelta::days(30);
@@ -431,7 +367,7 @@ const PAGE_ART_FOR: TimeDelta = TimeDelta::days(30);
 /// The logo and the banner for the page of a game the user gave none.
 async fn page_art(
     State(state): State<AppState>,
-    Query(params): Query<IconParams>,
+    Query(params): Query<PageArtParams>,
 ) -> Result<Json<PageArt>> {
     let game = params.key();
     if game.is_empty() {
@@ -478,35 +414,6 @@ async fn friends_owning(
     Path(app_id): Path<i64>,
 ) -> Result<Json<Vec<FriendOwner>>> {
     Ok(Json(state.integrations().friends_owning(app_id).await?))
-}
-
-/// The shelves of a store, without the games the user already has in an account.
-async fn store_shelves(
-    State(state): State<AppState>,
-    Path(store): Path<Store>,
-) -> Result<Json<Vec<StoreShelf>>> {
-    Ok(Json(storefront::shelves(&state, store).await?))
-}
-
-#[derive(Deserialize)]
-struct StoreItemParams {
-    name: String,
-}
-
-/// A game of a store that is in no account.
-async fn store_item_showcase(
-    State(state): State<AppState>,
-    Path((store, id)): Path<(Store, String)>,
-    Query(params): Query<StoreItemParams>,
-) -> Result<Json<Showcase>> {
-    let found = showcase::of_store_item(&state.integrations(), store, &id, &params.name).await?;
-    Ok(Json(found))
-}
-
-/// What the Steam friends played most in the last two weeks, without the games the user already has.
-/// Kept only in memory.
-async fn friends_trending(State(state): State<AppState>) -> Result<Json<Vec<TrendingGame>>> {
-    Ok(Json(storefront::trending(&state).await?))
 }
 
 /// Longer than any description, and well under what the translator takes at once.
@@ -601,18 +508,6 @@ async fn add_platform_game(
                         details.apply_to(&mut input);
                     }
                 }
-                Platform::Jast => {
-                    // The store gives neither the description nor the ids other sites know.
-                    if let Ok(Some(details)) =
-                        matching::match_visual_novel(&state.integrations(), &input).await
-                    {
-                        details.apply_to(&mut input);
-                    }
-                    if input.cover_url.is_none() {
-                        input.cover_url = found.image_url;
-                        input.cover_explicit = found.image_explicit;
-                    }
-                }
             }
             // The images the user gave it in the account come along.
             let chosen = found.artwork;
@@ -636,36 +531,6 @@ async fn add_platform_game(
         })
         .await?;
     Ok(Json(game))
-}
-
-#[derive(Deserialize)]
-struct StoreSearchParams {
-    q: String,
-}
-
-/// What JAST Store sells by that name, and which of it the user bought.
-async fn jast_search(
-    State(state): State<AppState>,
-    Query(params): Query<StoreSearchParams>,
-) -> Result<Json<StoreSearch>> {
-    Ok(Json(
-        storefront::search_jast(&state, params.q.trim()).await?,
-    ))
-}
-
-async fn jast_files(
-    State(state): State<AppState>,
-    Path(game_id): Path<i64>,
-) -> Result<Json<Vec<StoreFile>>> {
-    Ok(Json(state.integrations().jast_files(game_id).await?))
-}
-
-/// The store counts the file as downloaded, so only a download the user started asks for this.
-async fn jast_link(
-    State(state): State<AppState>,
-    Json(file): Json<StoreFileId>,
-) -> Result<Json<DownloadLink>> {
-    Ok(Json(state.integrations().jast_link(file).await?))
 }
 
 async fn link_platform_game(
@@ -829,20 +694,6 @@ fn check_backup(backup: &Backup) -> Result<()> {
                 given.platform.as_str(),
                 given.external_id
             ));
-        }
-    }
-    let mut sessions = HashSet::new();
-    let mut starts = HashSet::new();
-    for session in &backup.play_sessions {
-        let data = &session.data;
-        if !sessions.insert(session.id) || !starts.insert((data.game_id, data.started_at)) {
-            return invalid(format!("play session {} appears twice", session.id));
-        }
-        if !games.contains(&data.game_id) {
-            return invalid(format!("play session {} has no game", session.id));
-        }
-        if data.ended_at <= data.started_at {
-            return invalid(format!("play session {} ends before it starts", session.id));
         }
     }
     Ok(())

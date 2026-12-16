@@ -134,19 +134,16 @@ pub enum Platform {
     Steam,
     Playstation,
     Vndb,
-    /// JAST Store, once JAST USA: visual novels sold as files to download.
-    Jast,
 }
 
 impl Platform {
-    pub const ALL: [Self; 4] = [Self::Steam, Self::Playstation, Self::Vndb, Self::Jast];
+    pub const ALL: [Self; 3] = [Self::Steam, Self::Playstation, Self::Vndb];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Steam => "steam",
             Self::Playstation => "playstation",
             Self::Vndb => "vndb",
-            Self::Jast => "jast",
         }
     }
 
@@ -198,7 +195,7 @@ impl AccountList {
     }
 }
 
-/// A game reported by an account: Steam, PlayStation, VNDB or JAST Store. It is not part of the
+/// A game reported by an account: Steam, PlayStation or VNDB. It is not part of the
 /// catalogue until the user adds it, at which point `game_id` points to the catalogue entry.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlatformGame {
@@ -211,9 +208,6 @@ pub struct PlatformGame {
     /// The box art, where the account has it apart from the image.
     #[serde(default)]
     pub cover_url: Option<String>,
-    /// The small square it has in a list. Only Steam gives one.
-    #[serde(default)]
-    pub icon_url: Option<String>,
     /// The image was flagged as sexual or violent by its source.
     pub image_explicit: bool,
     pub playtime_minutes: i64,
@@ -247,10 +241,6 @@ pub struct PlatformGame {
     /// The PlayStation trophy list of the game (`npCommunicationId`).
     #[serde(default)]
     pub trophy_id: Option<String>,
-    /// Extra content for another game, the one named in `alternative_titles`: a DLC or a patch of
-    /// JAST Store. It is never that game, and is brought apart from it.
-    #[serde(default)]
-    pub is_addition: bool,
     /// When the store says the game comes out. Only some stores say, and only for some lists.
     #[serde(default)]
     pub release: Option<Release>,
@@ -344,7 +334,6 @@ impl PlatformGame {
             list: AccountList::default(),
             image_url: None,
             cover_url: None,
-            icon_url: None,
             image_explicit: false,
             playtime_minutes: 0,
             last_played_at: None,
@@ -361,7 +350,6 @@ impl PlatformGame {
             hidden: false,
             shared: false,
             trophy_id: None,
-            is_addition: false,
             release: None,
             artwork: ChosenArtwork::default(),
         }
@@ -534,9 +522,6 @@ pub struct Library {
     pub games: Vec<Game>,
     pub finished: Vec<FinishedEntry>,
     pub platform_games: Vec<PlatformGame>,
-    /// The latest first. Missing from servers older than the sessions.
-    #[serde(default)]
-    pub sessions: Vec<PlaySession>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -612,8 +597,6 @@ pub enum ArtworkKind {
     Hero,
     /// The name of the game as drawn by its artists, over nothing.
     Logo,
-    /// Square, for a shortcut on the desktop.
-    Icon,
 }
 
 /// Where images to choose from come from.
@@ -753,149 +736,6 @@ pub struct FriendOwner {
     pub playtime_minutes: i64,
 }
 
-/// A game the Steam friends played in the last two weeks.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TrendingGame {
-    pub steam_app_id: i64,
-    pub name: String,
-    /// The wide art of the store.
-    pub image_url: Option<String>,
-    /// Who played it, most first. Their `playtime_minutes` are those of the two weeks.
-    pub players: Vec<FriendOwner>,
-}
-
-impl TrendingGame {
-    /// Minutes all the friends played it in the two weeks.
-    pub fn minutes(&self) -> i64 {
-        self.players.iter().map(|p| p.playtime_minutes).sum()
-    }
-}
-
-/// A store whose shelves the app shows. Each has a page of its own: what two stores sell is never
-/// mixed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Store {
-    Steam,
-    Jast,
-}
-
-impl Store {
-    pub const ALL: [Self; 2] = [Self::Steam, Self::Jast];
-
-    pub fn as_str(self) -> &'static str {
-        self.platform().as_str()
-    }
-
-    /// The account where what is bought in this store goes.
-    pub fn platform(self) -> Platform {
-        match self {
-            Self::Steam => Platform::Steam,
-            Self::Jast => Platform::Jast,
-        }
-    }
-
-    /// The shelves of the store, in the order its integration answers with them, so its page can
-    /// be laid out while they come. The integrations test that they agree.
-    pub fn shelves(self) -> &'static [ShelfKind] {
-        match self {
-            Self::Steam => &[
-                ShelfKind::TopSellers,
-                ShelfKind::NewReleases,
-                ShelfKind::Deals,
-                ShelfKind::Upcoming,
-                ShelfKind::HighlyRated,
-                ShelfKind::Free,
-            ],
-            Self::Jast => &[
-                ShelfKind::Featured,
-                ShelfKind::Deals,
-                ShelfKind::Hot,
-                ShelfKind::TopSellers,
-                ShelfKind::NewReleases,
-                ShelfKind::Upcoming,
-                ShelfKind::HighlyRated,
-            ],
-        }
-    }
-}
-
-/// What a game costs in a store now.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StoreOffer {
-    pub discount_percent: u8,
-    /// Before the discount. Both as the store writes them, such as "R$ 199,90".
-    pub initial_formatted: String,
-    pub current_formatted: String,
-}
-
-/// A game a store sells.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct StoreItem {
-    pub store: Store,
-    /// What the store calls it: the app of Steam, the code of a product of JAST Store.
-    pub id: String,
-    pub name: String,
-    /// Wide art, as stores show their games in lines.
-    pub image_url: Option<String>,
-    /// The image was flagged as sexual or violent by the store.
-    #[serde(default)]
-    pub image_explicit: bool,
-    /// `None` for a game that is free or has no price yet.
-    pub offer: Option<StoreOffer>,
-    #[serde(default)]
-    pub is_free: bool,
-    /// When it comes out, for a game that is not out yet.
-    #[serde(default)]
-    pub upcoming: Option<Release>,
-    /// Its page on the site of the store.
-    pub url: String,
-}
-
-impl StoreItem {
-    /// The app it is on Steam, when that is where it is sold.
-    pub fn steam_app_id(&self) -> Option<i64> {
-        match self.store {
-            Store::Steam => self.id.parse().ok(),
-            Store::Jast => None,
-        }
-    }
-}
-
-/// What the games of a shelf have in common. The stores draw up their own lists; these are the ones
-/// they share, and not every store has every one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ShelfKind {
-    Featured,
-    Deals,
-    /// Selling well these days.
-    Hot,
-    TopSellers,
-    NewReleases,
-    Upcoming,
-    HighlyRated,
-    Free,
-}
-
-/// A line of the page of a store, such as its deals or its best sellers. Games the user already has
-/// in an account are left out: a store shows what one can still get.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct StoreShelf {
-    pub kind: ShelfKind,
-    pub items: Vec<StoreItem>,
-}
-
-/// What a store found by name, most relevant first. Unlike a shelf it keeps what the user already
-/// has: a game looked for by name is expected among the results.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct StoreSearch {
-    pub items: Vec<StoreItem>,
-    /// Of the items the user bought, the id of the game in the account, by the id of the item.
-    #[serde(default)]
-    pub bought: std::collections::BTreeMap<String, String>,
-}
-
 /// What a game costs on Steam now, in cents of `currency`. Free games have none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorePrice {
@@ -908,16 +748,6 @@ pub struct StorePrice {
     /// As the store writes them, such as "R$ 199,90".
     pub initial_formatted: String,
     pub current_formatted: String,
-}
-
-impl From<StorePrice> for StoreOffer {
-    fn from(price: StorePrice) -> Self {
-        Self {
-            discount_percent: price.discount_percent,
-            initial_formatted: price.initial_formatted,
-            current_formatted: price.current_formatted,
-        }
-    }
 }
 
 /// A picture of a game being played.
@@ -979,8 +809,6 @@ pub struct IntegrationStatus {
     /// Sony refused the last sign-in, so `PSN_NPSSO` is wrong or has expired.
     #[serde(default)]
     pub playstation_expired: bool,
-    #[serde(default)]
-    pub jast: bool,
     pub steamgriddb: bool,
     #[serde(default)]
     pub rawg: bool,
@@ -998,40 +826,6 @@ pub struct SyncReport {
     /// Why the games lent by the Steam family could not be read. The previous ones were kept.
     #[serde(default)]
     pub family_error: Option<String>,
-}
-
-/// What a file of a store is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StoreFileKind {
-    Game,
-    Patch,
-    /// Soundtracks, artbooks, wallpapers.
-    Extra,
-}
-
-/// One file the user may download of a game they own on JAST Store.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StoreFile {
-    pub kind: StoreFileKind,
-    #[serde(flatten)]
-    pub id: StoreFileId,
-    /// As the store names it.
-    pub label: String,
-    pub version: Option<String>,
-}
-
-/// How JAST Store knows a file. Both ids are needed to ask for its address.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct StoreFileId {
-    pub game_id: i64,
-    pub link_id: i64,
-}
-
-/// Where a file can be downloaded from. Signed by the store, so it only works for a while.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DownloadLink {
-    pub url: String,
 }
 
 /// Why IGDB relates two games, the closest first.
@@ -1082,14 +876,48 @@ pub struct Backup {
     pub finished: Vec<FinishedEntry>,
     /// Their `hidden` flag and their `artwork` are ignored on restore: the two lists below are what
     /// counts.
+    #[serde(deserialize_with = "current_accounts")]
     pub platform_games: Vec<PlatformGame>,
+    #[serde(deserialize_with = "current_accounts")]
     pub hidden_platform_games: Vec<HiddenPlatformGame>,
     /// Missing from backups older than it.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "current_accounts")]
     pub account_artwork: Vec<AccountArtwork>,
-    /// Not in backups of version 1, which had no sessions.
-    #[serde(default)]
-    pub play_sessions: Vec<PlaySession>,
+}
+
+/// Accounts the app read once and no longer does. Older backups still name them.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RetiredPlatform {
+    Jast,
+}
+
+/// Leaves out what a backup holds of a [`RetiredPlatform`], which a restore has nowhere to put.
+/// Anything else that does not read is still an error.
+fn current_accounts<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    #[derive(Deserialize)]
+    struct Retired {
+        #[allow(dead_code)]
+        platform: RetiredPlatform,
+    }
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Entry<T> {
+        Current(T),
+        Retired(#[allow(dead_code)] Retired),
+    }
+    let entries = Vec::<Entry<T>>::deserialize(deserializer)?;
+    Ok(entries
+        .into_iter()
+        .filter_map(|entry| match entry {
+            Entry::Current(item) => Some(item),
+            Entry::Retired(_) => None,
+        })
+        .collect())
 }
 
 impl Backup {
@@ -1100,28 +928,6 @@ impl Backup {
             && self.platform_games.is_empty()
             && self.hidden_platform_games.is_empty()
             && self.account_artwork.is_empty()
-            && self.play_sessions.is_empty()
-    }
-}
-
-/// A stretch of time a game ran on the user's computer, as the desktop app measured it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PlaySession {
-    pub id: i64,
-    #[serde(flatten)]
-    pub data: PlaySessionInput,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PlaySessionInput {
-    pub game_id: i64,
-    pub started_at: DateTime<Utc>,
-    pub ended_at: DateTime<Utc>,
-}
-
-impl PlaySessionInput {
-    pub fn minutes(&self) -> i64 {
-        (self.ended_at - self.started_at).num_minutes()
     }
 }
 

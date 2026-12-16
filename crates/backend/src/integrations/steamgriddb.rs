@@ -1,7 +1,6 @@
 use chrono::{DateTime, Datelike};
 use reqwest::{Client, RequestBuilder, Url};
 use serde::{Deserialize, de::DeserializeOwned};
-use tokio::sync::Semaphore;
 use uroboros_shared::{Artwork, ArtworkGame, ArtworkKind, PageArt};
 
 use super::fetch_known;
@@ -11,14 +10,11 @@ use crate::{
 };
 
 const NAME: &str = "SteamGridDB";
-const MAX_PARALLEL_ICONS: usize = 4;
 
 pub struct SteamGridDb {
     http: Client,
     api: String,
     key: Option<String>,
-    /// A list asks for the icon of every game in sight at once.
-    icons: Semaphore,
 }
 
 #[derive(Deserialize)]
@@ -44,12 +40,7 @@ struct Image {
 
 impl SteamGridDb {
     pub fn new(http: Client, api: String, key: Option<String>) -> Self {
-        Self {
-            http,
-            api,
-            key,
-            icons: Semaphore::const_new(MAX_PARALLEL_ICONS),
-        }
+        Self { http, api, key }
     }
 
     pub fn is_configured(&self) -> bool {
@@ -82,34 +73,6 @@ impl SteamGridDb {
                 .unwrap_or_default()),
             None => Ok(vec![]),
         }
-    }
-
-    /// The icon to show a game with, without the user choosing: of the Steam app, or of the one game
-    /// with this very title.
-    pub async fn icon(&self, title: &str, steam_app_id: Option<i64>) -> Result<Option<String>> {
-        let _turn = self.icons.acquire().await;
-        let by_steam = match steam_app_id {
-            Some(id) => {
-                self.images(ArtworkKind::Icon, &format!("steam/{id}"))
-                    .await?
-            }
-            None => None,
-        };
-        let icons = match by_steam {
-            Some(icons) => icons,
-            None => {
-                let Some(target) = self.sure_game(title).await? else {
-                    return Ok(None);
-                };
-                (self.images(ArtworkKind::Icon, &target))
-                    .await?
-                    .unwrap_or_default()
-            }
-        };
-        // The small copy is enough for a list, and always a PNG.
-        Ok((icons.into_iter())
-            .find(|icon| !icon.explicit)
-            .map(|icon| icon.thumb_url))
     }
 
     /// The logo and the banner its users like best, without the user choosing: of the Steam app, or
@@ -162,7 +125,6 @@ impl SteamGridDb {
             ArtworkKind::Hero => ("heroes", ("dimensions", "1920x620,3840x1240,1600x650")),
             ArtworkKind::Logo => ("logos", ("mimes", "image/png,image/webp")),
             // Icons come in every size; what counts is a format Windows reads.
-            ArtworkKind::Icon => ("icons", ("mimes", "image/png,image/vnd.microsoft.icon")),
         };
         let images: Option<Vec<Image>> = self
             .get(

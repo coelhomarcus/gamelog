@@ -14,12 +14,11 @@ use uroboros_backend::{
     http::{Method, Request, StatusCode, header},
 };
 use uroboros_shared::{
-    AccountArtwork, AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork,
-    ArtworkGame, ArtworkKind, ArtworkSource, DownloadLink, ErrorBody, FinishedEntry, FinishedInput,
-    FriendOwner, Game, GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
-    MatchReport, NewsItem, PageArt, Platform, PlatformGame, PlaySession, PlaySessionInput,
-    Provider, SearchResult, Showcase, Store, StoreFile, StoreFileId, StorePrice, StoreSearch,
-    StoreShelf, SyncReport, Translation, TranslationRequest, TrendingGame,
+    AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame,
+    ArtworkKind, ArtworkSource, ErrorBody, FinishedEntry, FinishedInput, FriendOwner, Game,
+    GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport,
+    NewsItem, PageArt, Platform, PlatformGame, Provider, SearchResult, Showcase, StorePrice,
+    SyncReport, Translation, TranslationRequest,
 };
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -55,9 +54,6 @@ pub fn runtime() -> &'static Runtime {
 pub enum Subject {
     Game(i64),
     Account(Platform, String),
-    /// A game of a store in no account: its id there, and the name, which stands in for the page of
-    /// the store when it says too little.
-    Store(Store, String, String),
 }
 
 #[derive(Clone)]
@@ -149,24 +145,6 @@ impl Api {
         self.delete(&format!("finished/{id}")).await
     }
 
-    pub async fn record_session(&self, input: PlaySessionInput) -> ApiResult<PlaySession> {
-        self.with_body(Method::POST, "sessions", &input).await
-    }
-
-    pub async fn delete_session(&self, id: i64) -> ApiResult<()> {
-        self.delete(&format!("sessions/{id}")).await
-    }
-
-    /// The files of a game bought on JAST Store.
-    pub async fn store_files(self, game_id: String) -> ApiResult<Vec<StoreFile>> {
-        self.get(&format!("jast/games/{game_id}/files")).await
-    }
-
-    /// Where to download a file from. The store counts it as downloaded.
-    pub async fn store_link(&self, file: StoreFileId) -> ApiResult<DownloadLink> {
-        self.with_body(Method::POST, "jast/link", &file).await
-    }
-
     /// Everything in the catalogue, as the JSON of a backup file.
     pub async fn backup(self) -> ApiResult<String> {
         self.text(self.request(Method::GET, "backup")?).await
@@ -193,17 +171,6 @@ impl Api {
         let request = self
             .request(Method::GET, "artwork/games")?
             .query(&[("source", artwork_source(source)), ("title", &title)]);
-        self.decode(request).await
-    }
-
-    /// The icon to show a game with in a list, when no store gives it one.
-    pub async fn icon(self, title: String, steam_app_id: Option<i64>) -> ApiResult<Option<String>> {
-        let mut request = self
-            .request(Method::GET, "icon")?
-            .query(&[("title", &title)]);
-        if let Some(id) = steam_app_id {
-            request = request.query(&[("steam_app_id", &id.to_string())]);
-        }
         self.decode(request).await
     }
 
@@ -234,7 +201,6 @@ impl Api {
             ArtworkKind::Cover => "cover",
             ArtworkKind::Hero => "hero",
             ArtworkKind::Logo => "logo",
-            ArtworkKind::Icon => "icon",
         };
         let mut request = self.request(Method::GET, "artwork")?.query(&[
             ("source", artwork_source(source)),
@@ -265,7 +231,7 @@ impl Api {
             .await
     }
 
-    /// Of every account linked to a game of the catalogue, or of one account. A store has none.
+    /// Of every account linked to a game of the catalogue, or of one account.
     pub async fn achievements(self, subject: Subject) -> ApiResult<AchievementReport> {
         match subject {
             Subject::Game(id) => self.get(&format!("games/{id}/achievements")).await,
@@ -278,7 +244,6 @@ impl Api {
                     ]);
                 self.decode(request).await
             }
-            Subject::Store(..) => Ok(AchievementReport::default()),
         }
     }
 
@@ -295,35 +260,12 @@ impl Api {
                     ]);
                 self.decode(request).await
             }
-            Subject::Store(store, id, name) => {
-                let path = format!("stores/{}/items/{id}/showcase", store.as_str());
-                let request = self.request(Method::GET, &path)?.query(&[("name", &name)]);
-                self.decode(request).await
-            }
         }
     }
 
     /// The Steam friends who own an app, and how long each played it.
     pub async fn friends_owning(self, app_id: i64) -> ApiResult<Vec<FriendOwner>> {
         self.get(&format!("steam/apps/{app_id}/friends")).await
-    }
-
-    /// The games the Steam friends played most in the last two weeks.
-    pub async fn friends_trending(self) -> ApiResult<Vec<TrendingGame>> {
-        self.get("steam/friends/trending").await
-    }
-
-    /// What a store shows, without the games the user already has.
-    pub async fn store_shelves(self, store: Store) -> ApiResult<Vec<StoreShelf>> {
-        self.get(&format!("stores/{}", store.as_str())).await
-    }
-
-    /// What JAST Store sells by that name, and which of it the user bought.
-    pub async fn jast_search(self, phrase: String) -> ApiResult<StoreSearch> {
-        let request = self
-            .request(Method::GET, "jast/search")?
-            .query(&[("q", &phrase)]);
-        self.decode(request).await
     }
 
     /// Name and avatar of the connected accounts that have them.
@@ -348,11 +290,6 @@ impl Api {
 
     pub async fn hide_platform_game(&self, request: HidePlatformGame) -> ApiResult<PlatformGame> {
         self.with_body(Method::PUT, "platform-games/hidden", &request)
-            .await
-    }
-
-    pub async fn set_account_artwork(&self, request: AccountArtwork) -> ApiResult<PlatformGame> {
-        self.with_body(Method::PUT, "platform-games/artwork", &request)
             .await
     }
 

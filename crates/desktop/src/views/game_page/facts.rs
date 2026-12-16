@@ -1,4 +1,4 @@
-//! What matters most about a game, in one line beside "Jogar": when it was last played, for how
+//! What matters most about a game, in one line beside its shelf: when it was last played, for how
 //! long, its achievements and when it was finished. And the card with what the game is.
 
 use chrono::{DateTime, Local, Utc};
@@ -29,7 +29,7 @@ pub(super) fn facts_of(
     cx: &App,
 ) -> Vec<Div> {
     let state = AppState::get(cx);
-    let elsewhere = accounts.iter().filter_map(|game| game.last_played_at).max();
+    let played = accounts.iter().filter_map(|game| game.last_played_at).max();
     let finishes = match finished {
         [] => None,
         [entry] => Some(match entry.data.finished_on {
@@ -38,13 +38,11 @@ pub(super) fn facts_of(
         }),
         entries => Some(format!("{} vezes", entries.len())),
     };
-    let installed = super::installed(game.id, cx);
     [
-        last_played(state.last_played(game.id).max(elsewhere)),
+        last_played(played),
         play_time(state.minutes_played(game.id)),
         achievements(&Subject::Game(game.id), cx),
         finishes.map(|finishes| cell(IconName::Trophy, "Zerado", value(finishes))),
-        installed.and_then(|(size, is_pending)| on_disk(size, is_pending)),
     ]
     .into_iter()
     .flatten()
@@ -57,7 +55,11 @@ pub(super) fn last_played(at: Option<DateTime<Utc>>) -> Option<Div> {
         Some(day) => day.to_owned(),
         None => format::date(date),
     };
-    Some(cell(IconName::CalendarDays, "Última sessão", value(day)))
+    Some(cell(
+        IconName::CalendarDays,
+        "Jogado por último",
+        value(day),
+    ))
 }
 
 pub(super) fn play_time(minutes: i64) -> Option<Div> {
@@ -89,18 +91,6 @@ pub(super) fn achievements(subject: &Subject, cx: &App) -> Option<Div> {
                 .child(meter(unlocked as f32 / total as f32, color(theme::ACCENT))),
         );
     Some(cell(IconName::Award, "Conquistas", count))
-}
-
-/// What a game takes of the disk, or that Steam has to update it before it opens.
-pub(super) fn on_disk(size: u64, is_pending: bool) -> Option<Div> {
-    if is_pending {
-        let pending = value("Pendente".to_owned());
-        return Some(cell(IconName::Download, "Atualização", pending));
-    }
-    (size > 0).then(|| {
-        let size = value(format::bytes(size));
-        cell(IconName::HardDrive, "Espaço em disco", size)
-    })
 }
 
 /// An icon of what it is, its name over its value: every cell is the same height, whatever its value.

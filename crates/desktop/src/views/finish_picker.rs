@@ -86,11 +86,11 @@ impl Render for FinishPicker {
         let mut games: Vec<&Game> = (state.library.games.iter())
             .filter(|game| format::matches(&game.data.title, &query))
             .collect();
-        // Somebody who finished a game was most likely playing it.
+        // Somebody who finished a game was most likely playing it, and touched it lately.
         games.sort_by_cached_key(|game| {
             (
                 game.data.status != Some(GameStatus::Playing),
-                Reverse(state.last_played(game.id)),
+                Reverse(game.updated_at),
                 format::fold(&game.data.title),
             )
         });

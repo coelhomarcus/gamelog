@@ -143,12 +143,6 @@ pub struct GameForm {
 }
 
 impl GameForm {
-    /// Adds a game to where its status belongs: the wishes or the diary.
-    pub fn open_new(game: GameInput, window: &mut Window, cx: &mut App) {
-        let purpose = game.status.map_or(Purpose::Diary, Purpose::of);
-        Self::open(purpose, None, game, window, cx);
-    }
-
     pub fn open_edit(id: i64, game: GameInput, window: &mut Window, cx: &mut App) {
         Self::open(Purpose::Edit, Some(id), game, window, cx);
     }

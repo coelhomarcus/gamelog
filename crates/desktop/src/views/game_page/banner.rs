@@ -45,7 +45,7 @@ const BANNER_SHIFT: f32 = 0.35;
 const BLUR_SHIFT: f32 = 0.5;
 /// The part of the banner, from the bottom, whose colours the glow stretches under it.
 const STRIP: f32 = 0.2;
-/// How dark the band under the banner is, where "Jogar" and its facts are: as Steam has it, a dark
+/// How dark the band under the banner is, where the shelf of the game and its facts are: as Steam has it, a dark
 /// glass over the colours of the art.
 const GLASS: f32 = 0.6;
 /// How dark the colours are where the glow under that band starts. It ends in the page.
@@ -390,8 +390,8 @@ pub(super) fn controls(subject: Subject, place: LogoPlace) -> impl IntoElement {
         )
 }
 
-/// The colours of the banner going on under it, as Steam has them: behind the band of "Jogar" (`bar`
-/// tall) under a dark glass, then fading into the page. The last strip of the art is stretched down,
+/// The colours of the banner going on under it, as Steam has them: behind the band of the shelf
+/// (`bar` tall) under a dark glass, then fading into the page. The last strip of the art is stretched down,
 /// so they go on from where the banner ends.
 pub(super) fn glow(art: &Art, bar: Pixels, window: &Window, cx: &mut App) -> Option<Div> {
     let (image, shift) = match art.backdrop(cx) {

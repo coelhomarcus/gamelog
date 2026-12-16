@@ -1,5 +1,4 @@
-//! Window frame: the tabs at the top, the sidebar of the current one, its page and the bar at the
-//! foot.
+//! Window frame: the tabs at the top, the sidebar of the current one and its page.
 
 use std::{
     sync::{Arc, LazyLock},
@@ -13,23 +12,20 @@ use gpui_kit::component::{
     h_flex, v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{Platform, Store};
+use uroboros_shared::{GameStatus, Platform};
 
 use crate::{
     images,
-    nav::{Owned, Route, Tab},
-    owned::{self, Resolved},
+    nav::{Route, Tab},
     state::{AppState, Phase, notify_error},
     theme::{self, TypeScale as _, color},
     toast, update,
     views::{
+        add_game::AddGame,
         diary::DiaryView,
-        download_bar,
-        downloads::DownloadsView,
-        game_page, page_head,
+        friends, game_page, page_head,
         platforms::PlatformView,
         settings::SettingsView,
-        shop::ShopView,
         sidebar::{self, Sidebar},
         tiles,
         wishlist::WishlistView,
@@ -37,11 +33,11 @@ use crate::{
     widgets::{ICON_BUTTON, REFRESH_TURN, Shape, empty_state, icon_only, refresh_button},
 };
 
-const TITLE_BAR_HEIGHT: Pixels = px(40.);
+pub const TITLE_BAR_HEIGHT: Pixels = px(40.);
 /// Narrower, the name of the app gives its place to the tabs.
 const ROOMY_WINDOW: Pixels = px(1180.);
-/// How long the window is out of sight, in the notification area or minimised, before its images
-/// leave the memory. One that comes back at once keeps them.
+/// How long the window is out of sight, minimised or behind another, before its images leave the
+/// memory. One that comes back at once keeps them.
 const UNSEEN_FOR: Duration = Duration::from_secs(10);
 
 /// Width of a screen beside the sidebar. The screens lay themselves out from it.
@@ -70,14 +66,10 @@ pub struct Shell {
     focus_handle: FocusHandle,
     sidebar: Entity<Sidebar>,
     diary: Entity<DiaryView>,
-    downloads: Entity<DownloadsView>,
-    /// In the order of [`Store::ALL`].
-    shops: [Entity<ShopView>; Store::ALL.len()],
     wishlist: Entity<WishlistView>,
     steam: Entity<PlatformView>,
     playstation: Entity<PlatformView>,
     vndb: Entity<PlatformView>,
-    jast: Entity<PlatformView>,
     settings: Entity<SettingsView>,
     /// The user asked to reload the catalogue and the answer has not arrived.
     reloading: bool,
@@ -112,15 +104,12 @@ impl Shell {
         });
         Self {
             focus_handle: cx.focus_handle(),
-            sidebar: cx.new(|cx| Sidebar::new(window, cx)),
+            sidebar: cx.new(|_| Sidebar::default()),
             diary: cx.new(|cx| DiaryView::new(window, cx)),
-            downloads: cx.new(|_| DownloadsView::new()),
-            shops: Store::ALL.map(|store| cx.new(|_| ShopView::new(store))),
             wishlist: cx.new(|cx| WishlistView::new(window, cx)),
             steam: cx.new(|cx| PlatformView::new(Platform::Steam, window, cx)),
             playstation: cx.new(|cx| PlatformView::new(Platform::Playstation, window, cx)),
             vndb: cx.new(|cx| PlatformView::new(Platform::Vndb, window, cx)),
-            jast: cx.new(|cx| PlatformView::new(Platform::Jast, window, cx)),
             settings: cx.new(|cx| SettingsView::new(window, cx)),
             _state_changed: cx.observe_in(&AppState::global(cx), window, |_, _, _, cx| {
                 // Every screen reads the state while rendering, so redraw them all.
@@ -133,7 +122,7 @@ impl Shell {
         }
     }
 
-    /// The app spends most of its time hidden beside a game, which has a better use for the memory.
+    /// A window nobody looks at has no use for the covers in memory, and whatever is in front does.
     fn release_images(cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |_, cx| {
             cx.background_executor().timer(UNSEEN_FOR).await;
@@ -144,9 +133,6 @@ impl Shell {
     fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let state = AppState::get(cx);
         let route = state.route;
-        let tabs: Vec<Tab> = (Tab::NAMED.into_iter())
-            .filter(|tab| state.is_tab_on(*tab))
-            .collect();
         let (can_go_back, can_go_forward) =
             (state.history.can_go_back(), state.history.can_go_forward());
         let is_roomy = window.viewport_size().width >= ROOMY_WINDOW;
@@ -213,6 +199,16 @@ impl Shell {
         )
         .tooltip("Contas")
         .on_click(|_, _, cx| AppState::open_tab(Tab::Accounts, cx));
+        let add = (state.phase == Phase::Ready).then(|| {
+            let wishes = route.tab() == Some(Tab::Wishes);
+            icon_only(Button::new("add-game").ghost(), IconName::Plus, ICON_BUTTON)
+                .tooltip(if wishes {
+                    "Adicionar aos desejados"
+                } else {
+                    "Adicionar ao Diário"
+                })
+                .on_click(move |_, window, cx| add_game(wishes, window, cx))
+        });
         // In the title bar, with the arrows and the gear: bare as they are.
         let reload = refresh_button(Button::new("reload").small(), self.reloading, ICON_BUTTON)
             .ghost()
@@ -230,7 +226,7 @@ impl Shell {
                     .occlude()
                     .flex_none()
                     .h_full()
-                    .children(tabs.into_iter().map(|tab| tab_button(tab, route))),
+                    .children(Tab::NAMED.map(|tab| tab_button(tab, route))),
             )
             // Empty: what drags the window.
             .child(div().flex_1())
@@ -242,6 +238,8 @@ impl Shell {
                     .gap_2()
                     .children(update::ready_button(cx))
                     .child(reload)
+                    .children(add)
+                    .children(friends::open_button(cx))
                     .child(accounts)
                     .child(settings),
             )
@@ -306,23 +304,10 @@ impl Shell {
                     .into_any_element()
             }
             Phase::Ready => match route {
-                // Only while the library has no game to open on.
-                Route::Home => empty_state(
-                    IconName::Gamepad2,
-                    "Nenhum jogo na Biblioteca",
-                    "Os jogos das contas Steam e JAST Store aparecem aqui depois de sincronizar. Os \
-                     outros entram por Adicionar jogo ao PC, na barra de baixo.",
-                )
-                .size_full()
-                .into_any_element(),
                 Route::Catalogue | Route::Shelf(_) => self.diary.clone().into_any_element(),
-                Route::Owned(owned) => self.owned_page(owned, window, cx),
-                Route::Downloads => self.downloads.clone().into_any_element(),
-                Route::Shop(store) => self.shops[store as usize].clone().into_any_element(),
                 Route::Wishlist(_) => self.wishlist.clone().into_any_element(),
                 Route::Platform(Platform::Steam) => self.steam.clone().into_any_element(),
                 Route::Platform(Platform::Vndb) => self.vndb.clone().into_any_element(),
-                Route::Platform(Platform::Jast) => self.jast.clone().into_any_element(),
                 Route::Platform(Platform::Playstation) => {
                     self.playstation.clone().into_any_element()
                 }
@@ -331,25 +316,22 @@ impl Shell {
             },
         }
     }
+}
 
-    /// A game of the library: its page in the catalogue, or the same page made of what its account
-    /// and store say. Adding it to the diary turns the one into the other where it stands.
-    fn owned_page(&self, owned: Owned, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let state = AppState::get(cx);
-        match owned::resolve(owned, state) {
-            Some(Resolved::Game(id)) => game_page::render(id, window, cx),
-            Some(Resolved::Account(game)) => {
-                let game = game.clone();
-                game_page::account::render(&game, window, cx)
-            }
-            None => empty_state(
-                IconName::Ghost,
-                "Jogo não encontrado",
-                "Ele pode ter saído da conta ou sido ocultado.",
-            )
-            .into_any_element(),
-        }
-    }
+/// Adds a game to what the tab shows: to the wishes, or to the shelf of the diary in sight, when a
+/// game can be added there. The accounts bring their games by themselves, so elsewhere it is the
+/// diary.
+fn add_game(wishes: bool, window: &mut Window, cx: &mut App) {
+    let status = if wishes {
+        GameStatus::Wishlist
+    } else {
+        let shelf = match AppState::get(cx).route {
+            Route::Shelf(shelf) => shelf.status(),
+            _ => None,
+        };
+        shelf.unwrap_or(GameStatus::Backlog)
+    };
+    AddGame::open(status, window, cx);
 }
 
 /// Side of the arrows, the easiest of the small buttons to miss.
@@ -425,6 +407,5 @@ impl Render for Shell {
                             .child(self.content(window, cx)),
                     ),
             )
-            .child(download_bar::render(cx))
     }
 }

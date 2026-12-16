@@ -1,7 +1,7 @@
-//! The friends: who they are, what they own and what they played lately.
+//! The friends: who they are and what they own.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     time::{Duration, Instant},
 };
 
@@ -9,11 +9,9 @@ use chrono::DateTime;
 use futures_util::future::join_all;
 use reqwest::StatusCode;
 use serde::Deserialize;
-use uroboros_shared::{Friend, FriendGame, FriendOwner, Presence, TrendingGame};
+use uroboros_shared::{Friend, FriendGame, FriendOwner, Presence};
 
-use super::{
-    ASSET_BASE, DETAILS_CHUNK, Envelope, Library, NAME, Played, Recent, Steam, account::OwnedGames,
-};
+use super::{Envelope, Library, NAME, Steam, account::OwnedGames};
 use crate::{
     config::SteamCredentials,
     error::{Error, Result},
@@ -24,26 +22,6 @@ use crate::{
 const FRIEND_LIST_LIFETIME: Duration = Duration::from_secs(60 * 60);
 /// Ids per request for player summaries, the most Steam takes.
 const PLAYERS_CHUNK: usize = 100;
-
-/// Two weeks of play change by the hour at most.
-const RECENT_LIFETIME: Duration = Duration::from_secs(60 * 60);
-/// Games shown as played by the friends.
-const MAX_TRENDING: usize = 20;
-
-#[derive(Debug, Clone, Deserialize)]
-pub(super) struct RecentGame {
-    appid: i64,
-    #[serde(default)]
-    name: String,
-    #[serde(default)]
-    playtime_2weeks: i64,
-}
-
-#[derive(Deserialize)]
-struct RecentGames {
-    /// Absent when the profile hides its games, and when nothing was played.
-    games: Option<Recent>,
-}
 
 /// Libraries grow slowly, and reading every friend's costs a request each.
 const LIBRARY_LIFETIME: Duration = Duration::from_secs(6 * 60 * 60);
@@ -307,157 +285,5 @@ impl Steam {
                 .map(|game| (game.appid, game.playtime_forever))
                 .collect()
         }))
-    }
-}
-
-impl Steam {
-    /// The games the friends played most in the last two weeks: those more friends played first,
-    /// then those played longer. Empty when the friend list is private. Friends whose profiles hide
-    /// their games are left out, and so are the games `is_owned` says the user has, by app and name.
-    pub async fn trending(
-        &self,
-        is_owned: impl Fn(i64, &str) -> bool,
-    ) -> Result<Vec<TrendingGame>> {
-        let credentials = self
-            .credentials
-            .as_ref()
-            .ok_or(Error::NotConfigured(NAME))?;
-        let Some(ids) = self.friend_ids(credentials).await? else {
-            return Ok(vec![]);
-        };
-        let recent = self.recent_of(&credentials.api_key, &ids).await;
-        // By app: its name and who played it for how long, in the order of the friend list.
-        let mut games: HashMap<i64, Played> = HashMap::new();
-        for id in &ids {
-            let Some(Some(played)) = recent.get(id) else {
-                continue;
-            };
-            for game in played.iter().filter(|game| game.playtime_2weeks > 0) {
-                let entry = games
-                    .entry(game.appid)
-                    .or_insert_with(|| (game.name.clone(), Vec::new()));
-                entry.1.push((id.clone(), game.playtime_2weeks));
-            }
-        }
-        let mut ranked: Vec<(i64, Played)> = games
-            .into_iter()
-            .filter(|(app, (name, _))| !is_owned(*app, name))
-            .collect();
-        ranked.sort_by_key(|(app, (_, players))| {
-            let minutes: i64 = players.iter().map(|(_, minutes)| minutes).sum();
-            (
-                std::cmp::Reverse(players.len()),
-                std::cmp::Reverse(minutes),
-                *app,
-            )
-        });
-        // The store says what each app is: friends run software too, which no one is "playing". It
-        // also gives the art. Asked in parts, the most played first, until there are enough.
-        let mut headers: HashMap<i64, String> = HashMap::new();
-        let mut kept: Vec<(i64, Played)> = Vec::new();
-        let mut ranked = ranked.into_iter().peekable();
-        while kept.len() < MAX_TRENDING && ranked.peek().is_some() {
-            let part: Vec<(i64, Played)> = ranked.by_ref().take(DETAILS_CHUNK).collect();
-            let apps: Vec<i64> = part.iter().map(|(app, _)| *app).collect();
-            // Without the store, all are kept, and the plain address is right for most games.
-            let items = self.store_items(&apps).await.unwrap_or_default();
-            let not_games: HashSet<i64> = (items.iter())
-                .filter(|item| !item.is_game())
-                .filter_map(|item| item.appid)
-                .collect();
-            headers.extend(
-                items
-                    .into_iter()
-                    .filter_map(|item| Some((item.appid?, item.banner()?))),
-            );
-            kept.extend(part.into_iter().filter(|(app, _)| !not_games.contains(app)));
-        }
-        kept.truncate(MAX_TRENDING);
-        let ranked = kept;
-
-        let mut who: Vec<&str> = ranked
-            .iter()
-            .flat_map(|(_, (_, players))| players.iter().map(|(id, _)| id.as_str()))
-            .collect();
-        who.sort_unstable();
-        who.dedup();
-        let mut people: HashMap<String, PlayerSummary> = HashMap::new();
-        for chunk in who.chunks(PLAYERS_CHUNK) {
-            let players = self.players(credentials, chunk).await?;
-            people.extend(players.into_iter().map(|p| (p.steamid.clone(), p)));
-        }
-        Ok(ranked
-            .into_iter()
-            .map(|(app, (name, players))| {
-                let mut players: Vec<FriendOwner> = players
-                    .into_iter()
-                    .filter_map(|(id, minutes)| {
-                        let person = people.get(&id)?;
-                        Some(FriendOwner {
-                            id,
-                            name: person.personaname.clone(),
-                            avatar_url: person.avatarfull.clone(),
-                            playtime_minutes: minutes,
-                        })
-                    })
-                    .collect();
-                players.sort_by_key(|player| std::cmp::Reverse(player.playtime_minutes));
-                TrendingGame {
-                    steam_app_id: app,
-                    name,
-                    image_url: Some(
-                        headers
-                            .get(&app)
-                            .cloned()
-                            .unwrap_or_else(|| format!("{ASSET_BASE}/steam/apps/{app}/header.jpg")),
-                    ),
-                    players,
-                }
-            })
-            .collect())
-    }
-
-    /// What each of `ids` played lately, from memory when it was read in the last hour. What could
-    /// not be read is not remembered, so that it is asked again next time.
-    async fn recent_of(&self, key: &str, ids: &[String]) -> HashMap<String, Option<Recent>> {
-        let mut cached = self.recent.lock().await;
-        let missing: Vec<&String> = ids
-            .iter()
-            .filter(|id| {
-                cached
-                    .get(*id)
-                    .is_none_or(|(since, _)| since.elapsed() >= RECENT_LIFETIME)
-            })
-            .collect();
-        for chunk in missing.chunks(LIBRARY_REQUESTS) {
-            let lookups = chunk.iter().map(|id| self.recent_games(key, id));
-            for (id, found) in chunk.iter().zip(join_all(lookups).await) {
-                match found {
-                    Ok(found) => {
-                        cached.insert((*id).clone(), (Instant::now(), found));
-                    }
-                    Err(error) => tracing::debug!(%error, "could not read what a friend played"),
-                }
-            }
-        }
-        ids.iter()
-            .filter_map(|id| Some((id.clone(), cached.get(id)?.1.clone())))
-            .collect()
-    }
-
-    /// The games one player played in the last two weeks, or `None` when the profile hides them.
-    /// A profile that played nothing says so the same way, which is the same for this purpose.
-    async fn recent_games(&self, key: &str, steam_id: &str) -> Result<Option<Recent>> {
-        let reply: Envelope<RecentGames> = fetch_json(
-            NAME,
-            self.http
-                .get(format!(
-                    "{}/IPlayerService/GetRecentlyPlayedGames/v1/",
-                    self.api
-                ))
-                .query(&[("key", key), ("steamid", steam_id), ("count", "0")]),
-        )
-        .await?;
-        Ok(reply.response.games)
     }
 }

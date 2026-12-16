@@ -5,15 +5,14 @@ use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, Icon, Selectable as _, Sizable as _, Size, WindowExt as _,
-    button::{Button, ButtonCustomVariant, ButtonVariant, ButtonVariants as _},
+    button::{Button, ButtonVariant, ButtonVariants as _},
     dialog::{Dialog, DialogButtonProps, DialogClose, DialogEntrance, DialogId},
     h_flex,
-    scroll::ScrollableElement as _,
     skeleton::Skeleton,
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{GameInput, GameStatus, Platform, Store};
+use uroboros_shared::{GameInput, GameStatus, Platform};
 
 use crate::{
     config::Layout,
@@ -21,12 +20,10 @@ use crate::{
     hint::Hint as _,
     images::{self, ImageSize, Picture},
     menu::{Dropdown, Menu, MenuItem},
-    nav::Route,
-    playing::{self, Played, Stage},
     profile,
     state::{AppState, notify_error},
     systems,
-    theme::{self, Tone, TypeScale as _, color},
+    theme::{self, TypeScale as _, color},
 };
 
 /// Proportions of an image frame. Each source has its own kind of art, so a grid takes the
@@ -35,14 +32,12 @@ use crate::{
 pub enum Shape {
     /// Box art, used by the catalogue and by VNDB. 3:4, like the covers of IGDB.
     Portrait,
-    /// The box art of Steam and JAST Store, 600×900.
+    /// The box art of Steam, 600×900.
     Tall,
     /// PlayStation.
     Square,
     /// The banners of the Steam store.
     Wide,
-    /// The wide art of JAST Store, less so than that of Steam.
-    Capsule,
 }
 
 impl Shape {
@@ -50,24 +45,17 @@ impl Shape {
     pub fn of(platform: Platform) -> Self {
         match platform {
             Platform::Playstation => Self::Square,
-            Platform::Steam | Platform::Jast => Self::Tall,
+            Platform::Steam => Self::Tall,
             Platform::Vndb => Self::Portrait,
         }
     }
 
-    /// The image of an account game in the store tab, the only place for the banners of Steam.
+    /// The image of an account game in the dialog of its store, the only place for the banners of
+    /// Steam.
     pub fn in_store(platform: Platform) -> Self {
         match platform {
             Platform::Steam => Self::Wide,
             other => Self::of(other),
-        }
-    }
-
-    /// The wide art each store shows its games with.
-    pub fn of_store(store: Store) -> Self {
-        match store {
-            Store::Steam => Self::Wide,
-            Store::Jast => Self::Capsule,
         }
     }
 
@@ -77,7 +65,6 @@ impl Shape {
             Self::Tall => width * 1.5,
             Self::Square => width,
             Self::Wide => width * (215. / 460.),
-            Self::Capsule => width * (353. / 616.),
         }
     }
 
@@ -87,7 +74,6 @@ impl Shape {
             Self::Portrait | Self::Tall => px(32.),
             Self::Square => px(46.),
             Self::Wide => px(98.),
-            Self::Capsule => px(80.),
         }
     }
 
@@ -97,7 +83,6 @@ impl Shape {
             Self::Portrait | Self::Tall => px(152.),
             Self::Square => px(184.),
             Self::Wide => px(220.),
-            Self::Capsule => px(220.),
         }
     }
 }
@@ -261,7 +246,7 @@ pub fn artwork(
     let url = url.filter(|_| !hidden);
     let height = shape.height(width);
     let is_small = width <= px(60.) || height <= px(60.);
-    let size = if is_small && !matches!(shape, Shape::Wide | Shape::Capsule) {
+    let size = if is_small && shape != Shape::Wide {
         ImageSize::Thumb
     } else if width <= px(ImageSize::Cover as u32 as f32) {
         ImageSize::Cover
@@ -413,24 +398,6 @@ pub fn whole(image: Arc<RenderImage>, margin: Pixels) -> Div {
             .size_full()
             .object_fit(ObjectFit::Contain),
     )
-}
-
-/// The icon of a game, which is small and may have any outline, so it has no frame. `None` when it
-/// cannot be read.
-pub fn game_icon(url: &str, side: Pixels, cx: &mut App) -> Option<Div> {
-    let frame = div().flex_none().size(side);
-    match images::picture(url, ImageSize::Thumb, cx) {
-        Picture::Ready(image) => Some(
-            frame.child(
-                img(image)
-                    .size_full()
-                    .rounded(theme::RADIUS_XS)
-                    .object_fit(ObjectFit::Contain),
-            ),
-        ),
-        Picture::Loading => Some(frame.child(placeholder().size_full())),
-        Picture::Missing => None,
-    }
 }
 
 /// A pulsing block that holds the place of something still loading, so it does not pop in.
@@ -783,24 +750,8 @@ pub fn platform_icon(platform: Platform) -> Icon {
         Platform::Steam => include_bytes!("../assets/platforms/steam.svg"),
         Platform::Playstation => include_bytes!("../assets/platforms/playstation.svg"),
         Platform::Vndb => return Icon::new(IconName::BookOpen),
-        Platform::Jast => include_bytes!("../assets/platforms/jast.svg"),
     };
     Icon::empty().data(logo)
-}
-
-/// The icon of a page in the sidebar.
-pub fn page_icon(page: Route) -> Icon {
-    Icon::new(match page {
-        Route::Shop(store) => return platform_icon(store.platform()),
-        Route::Platform(platform) => return platform_icon(platform),
-        Route::Home => IconName::House,
-        Route::Owned(_) | Route::Game(_) | Route::Wished(_) => IconName::Gamepad2,
-        Route::Downloads => IconName::Download,
-        Route::Wishlist(_) => IconName::Heart,
-        Route::Catalogue => IconName::LayoutGrid,
-        Route::Shelf(_) => IconName::Layers,
-        Route::Settings => IconName::Settings,
-    })
 }
 
 /// Drawn on a grid of 16 pixels, so this is the size it is sharp at.
@@ -821,28 +772,6 @@ pub fn status_badge(status: GameStatus) -> Div {
                 .bg(theme::status_color(status)),
         )
         .child(format::status(status))
-}
-
-/// A vertical scroll area whose position lives in `handle`, owned by the screen. The position
-/// then survives a visit to a game page, which does not draw the screen.
-pub fn scroll_area(
-    id: &'static str,
-    handle: &ScrollHandle,
-    content: impl IntoElement,
-) -> impl IntoElement {
-    div()
-        .relative()
-        .flex_1()
-        .min_h_0()
-        .child(
-            div()
-                .id(id)
-                .size_full()
-                .overflow_y_scroll()
-                .track_scroll(handle)
-                .child(content),
-        )
-        .vertical_scrollbar(handle)
 }
 
 /// The round picture of an account, or the first letter of its name. It fills its frame.
@@ -894,20 +823,6 @@ pub fn profile_picture(shown: &profile::Shown, cx: &mut App) -> AnyElement {
             .into_any_element(),
         profile::Shows::Initial => avatar(None, &shown.name, cx),
     }
-}
-
-/// The corner mark of a game this computer can start.
-pub fn installed_badge(id: impl Into<ElementId>) -> Stateful<Div> {
-    h_flex()
-        .id(id)
-        .flex_none()
-        .size(px(22.))
-        .justify_center()
-        .rounded(theme::RADIUS_XS)
-        .bg(color(theme::BACKGROUND).opacity(0.85))
-        .text_color(color(theme::SUCCESS))
-        .child(Icon::new(IconName::Play).size_3())
-        .hint("Instalado")
 }
 
 /// "-50%", for a game on sale.
@@ -1158,23 +1073,7 @@ fn sized_icon_button(button: Button, side: f32) -> Button {
     button.size(px(side)).p_0()
 }
 
-/// "Jogar": the one green button, so that starting a game stands apart from everything else. From
-/// the click on it turns blue and follows the game: it is opening, it can be stopped, it is closing.
-/// The click stops here, for a button that sits on a card that opens something else.
-pub fn play_button(id: impl Into<ElementId>, game: Played, cx: &App) -> Stateful<Div> {
-    play_face(id, game, cx).h(theme::CONTROL_HEIGHT).px_4()
-}
-
-/// [`play_button`] as the action a page leads with.
-pub fn play_button_large(id: impl Into<ElementId>, game: Played, cx: &App) -> Stateful<Div> {
-    play_face(id, game, cx)
-        .h(theme::ACTION_HEIGHT)
-        .px_5()
-        .gap_2p5()
-        .text_size(ACTION_TEXT)
-}
-
-/// A button as the action a page leads with, beside or in place of [`play_button_large`].
+/// A button as the action a page leads with.
 pub fn action_button(button: Button) -> Button {
     // The kit sizes the label from this, at seven eighths of it.
     button
@@ -1185,97 +1084,6 @@ pub fn action_button(button: Button) -> Button {
 
 /// Of the label of the action a page leads with.
 const ACTION_TEXT: Pixels = px(16.);
-
-/// [`play_button`] for a card or a line of a list.
-pub fn play_button_small(id: impl Into<ElementId>, game: Played, cx: &App) -> Stateful<Div> {
-    play_face(id, game, cx)
-        .h(theme::CONTROL_HEIGHT)
-        .px_2p5()
-        .text_step(theme::CAPTION)
-}
-
-/// [`play_button`] with its icon only, where the card beside it already says how the game stands.
-pub fn play_button_icon(id: impl Into<ElementId>, game: Played, cx: &App) -> Stateful<Div> {
-    let stage = AppState::get(cx).stage_of(game);
-    play_shell(id, game, stage)
-        .size(theme::CONTROL_HEIGHT)
-        .hint(stage.label())
-}
-
-fn gradient(start: Tone, end: Tone) -> Background {
-    linear_gradient(
-        90.,
-        linear_color_stop(color(start), 0.),
-        linear_color_stop(color(end), 1.),
-    )
-}
-
-/// Makes a button the one that brings a game to this computer: blue, as Steam has it, so that it
-/// does not pass for "Jogar".
-pub fn installing(button: Button, cx: &App) -> Button {
-    // Under the pointer a button has one colour only, so there the gradient gives way to it.
-    button
-        .custom(
-            ButtonCustomVariant::new(cx)
-                .color(color(theme::PLAYING_END))
-                .foreground(white())
-                .hover(color(theme::PLAYING_END_HOVER))
-                .active(color(theme::PLAYING_END)),
-        )
-        .bg(gradient(theme::PLAYING_START, theme::PLAYING_END))
-        .font_weight(FontWeight::SEMIBOLD)
-}
-
-fn play_face(id: impl Into<ElementId>, game: Played, cx: &App) -> Stateful<Div> {
-    let stage = AppState::get(cx).stage_of(game);
-    play_shell(id, game, stage).child(stage.label())
-}
-
-/// The button of [`play_button`] up to its icon.
-fn play_shell(id: impl Into<ElementId>, game: Played, stage: Stage) -> Stateful<Div> {
-    let (resting, hovered) = match stage {
-        Stage::Idle => (
-            gradient(theme::PLAY_START, theme::PLAY_END),
-            gradient(theme::PLAY_START_HOVER, theme::PLAY_END_HOVER),
-        ),
-        Stage::Running => (
-            gradient(theme::PLAYING_START, theme::PLAYING_END),
-            gradient(theme::PLAYING_START_HOVER, theme::PLAYING_END_HOVER),
-        ),
-        Stage::Starting | Stage::Closing => {
-            let waiting = gradient(theme::PLAYING_START, theme::PLAYING_END);
-            (waiting, waiting)
-        }
-    };
-    let icon = Icon::new(stage.icon()).size_4();
-    let icon = if stage.is_waiting() {
-        icon.with_animation(
-            "waiting",
-            Animation::new(REFRESH_TURN).repeat(),
-            |icon, delta| icon.transform(Transformation::rotate(percentage(delta))),
-        )
-        .into_any_element()
-    } else {
-        icon.into_any_element()
-    };
-    h_flex()
-        .id(id)
-        .flex_none()
-        .gap_2()
-        .justify_center()
-        .rounded(theme::RADIUS)
-        .bg(resting)
-        .hover(|this| this.bg(hovered))
-        .text_color(white())
-        .font_weight(FontWeight::SEMIBOLD)
-        .when(stage.is_waiting(), |this| this.opacity(0.8))
-        .when(!stage.is_waiting(), |this| this.cursor_pointer())
-        .on_click(move |_, window, cx| {
-            cx.stop_propagation();
-            playing::toggle(game, window, cx);
-        })
-        .child(icon)
-}
 
 /// A box of the column of facts beside a page, so each reads as a thing of its own: a small title,
 /// with where it comes from and what can be done with it, over what it says.

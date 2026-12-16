@@ -1,57 +1,33 @@
 //! The in-memory copy of the library and the actions shared by every screen.
 
 use std::{
-    cmp::Reverse,
-    collections::{BTreeMap, HashMap, HashSet, VecDeque},
-    env, fs,
-    path::PathBuf,
+    collections::{HashMap, VecDeque},
     time::{Duration, Instant},
 };
 
-use anyhow::Context as _;
-
-use chrono::{DateTime, Local, Utc};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, Global, SharedString, Task, Window,
 };
 use uroboros_backend::{Backend, config::ProviderSettings};
 use uroboros_shared::{
-    AccountArtwork, AccountFriends, AccountList, AccountProfile, AchievementReport,
-    AddPlatformGame, ArtworkKind, ArtworkSource, FinishedEntry, FriendOwner, Game, GameStatus,
-    HidePlatformGame, IntegrationStatus, Library, LogoPlace, NewsItem, PageArt, Platform,
-    PlatformGame, PlaySession, Showcase, Store, StorePrice, StoreShelf, TranslationRequest,
-    TrendingGame,
+    AccountFriends, AccountList, AccountProfile, AchievementReport, AddPlatformGame, FinishedEntry,
+    FriendOwner, Game, GameStatus, HidePlatformGame, IntegrationStatus, Library, LogoPlace,
+    NewsItem, PageArt, Platform, PlatformGame, Showcase, StorePrice, TranslationRequest,
 };
 
 use crate::{
     api::{Api, ApiError, ApiResult, Subject, runtime},
     backup,
-    config::{self, Config, Emulator, IconSource, Launch},
-    downloads::Downloads,
+    config::{self, Config},
     edit::{self, Edit, IntoEdits},
-    format, images,
+    format,
     index::Index,
-    instance,
-    launcher::{self, Installed, InstalledGames, Run, Start},
-    nav::{History, Owned, Route, Tab},
-    owned::{self, Resolved},
-    playing::{self, Played, Playing},
-    sessions::{self, Found, Journal, Launched, Watch},
-    shortcut, theme, toast, tray,
+    nav::{History, Route, Tab},
+    theme, toast,
 };
 
 /// The backend keeps its answer for a little less.
 const FRIENDS_INTERVAL: Duration = Duration::from_secs(60);
-/// How often the Steam libraries are read again, to see games installed or removed meanwhile.
-const INSTALLED_INTERVAL: Duration = Duration::from_secs(30);
-/// How often it is asked whether the processes are due another look.
-const SESSIONS_TICK: Duration = Duration::from_millis(500);
-/// Between a game closing and the window coming back: while the game still leaves the screen, Windows
-/// would keep the window behind.
-const RETURN_WAIT: Duration = Duration::from_secs(1);
-/// The shelves of a store are asked for again after this, when its page is opened. The backend
-/// keeps them for as long.
-const SHELVES_LIFETIME: Duration = Duration::from_secs(30 * 60);
 /// What a game announced is asked for again after this, when its page is opened.
 const NEWS_LIFETIME: Duration = Duration::from_secs(60 * 60);
 
@@ -64,14 +40,8 @@ pub enum SettingsTab {
     /// The theme and what the title bar shows.
     Appearance,
     Integrations,
-    /// Where the downloads of JAST Store go.
-    Downloads,
-    /// The emulators supported, one card each.
-    Emulators,
     /// The games hidden from their accounts, which leave everything but the catalogue.
     Hidden,
-    /// The games taken out of the library list only.
-    HiddenFromLibrary,
     Backup,
 }
 
@@ -180,30 +150,6 @@ pub struct AppState {
     pub translations: HashMap<String, Translated>,
     /// The Steam friends who own each app looked at since the app started. Only in memory.
     pub owners: HashMap<i64, Loaded<Vec<FriendOwner>>>,
-    /// What the Steam friends played lately, without what the user has. Only in memory.
-    pub trending: Option<Loaded<Vec<TrendingGame>>>,
-    /// The shelves of the stores opened since the app started, and when they were asked for.
-    pub shelves: HashMap<Store, (Instant, Loaded<Vec<StoreShelf>>)>,
-    /// The Steam games on this computer, by app id. Empty until the first reading, and on a
-    /// computer without Steam.
-    pub installed: InstalledGames,
-    /// The games running now and the sessions the server has not taken yet.
-    pub journal: Journal,
-    pub downloads: Downloads,
-    /// The games that are opening, running or closing now, for their buttons.
-    pub playing: Playing,
-    /// The game the window was minimised for.
-    aside_for: Option<Played>,
-    /// Processes Uroboros started, by game, so that games with no folder to watch are found too.
-    launched: Vec<(Played, Launched)>,
-    /// When the journal was last written down.
-    journal_kept: Instant,
-    sending_sessions: bool,
-    /// A game to start once the library and the Steam games are read, for a shortcut that opened
-    /// the app.
-    pending_play: Option<i64>,
-    /// The Steam libraries were read at least once.
-    installed_read: bool,
     /// Grows whenever the library or the prices change, so that what is worked out from them
     /// can be kept until then.
     pub revision: u64,
@@ -218,20 +164,10 @@ impl AppState {
     pub fn init(cx: &mut App) {
         let config = Config::load();
         theme::apply(config.theme, cx);
-        let journal = Journal::load();
-        // A game still open from the last time is followed on.
-        let launched = (journal.launched.iter())
-            .map(|(game_id, launched)| (Played::Game(*game_id), *launched))
-            .collect();
-        // Without the library, the app opens on the diary.
-        let route = match config.tabs_off.contains(&Tab::Library) {
-            true => Route::Catalogue,
-            false => Route::Home,
-        };
         let state = cx.new(|_| Self {
             config,
             phase: Phase::Loading,
-            route,
+            route: Route::Catalogue,
             history: History::default(),
             settings_tab: SettingsTab::General,
             library: Library::default(),
@@ -251,72 +187,14 @@ impl AppState {
             presentations: HashMap::new(),
             translations: HashMap::new(),
             owners: HashMap::new(),
-            trending: None,
-            shelves: HashMap::new(),
-            installed: InstalledGames::new(),
-            journal,
-            downloads: Downloads::load(),
-            playing: Playing::default(),
-            aside_for: None,
-            launched,
-            journal_kept: Instant::now(),
-            sending_sessions: false,
-            pending_play: None,
-            installed_read: false,
             revision: 0,
             api: None,
         });
         state.update(cx, |state, cx| {
             state.open_catalogue(cx);
             state.watch_friends(cx);
-            state.watch_installed(cx);
-            state.watch_sessions(cx);
         });
         cx.set_global(GlobalState(state));
-        crate::views::rom_import::watch(cx);
-    }
-
-    /// A state holding `library`, with no server behind it.
-    #[cfg(test)]
-    pub fn for_tests(library: Library) -> Self {
-        Self {
-            config: Config::default(),
-            phase: Phase::Ready,
-            route: Route::Home,
-            history: History::default(),
-            settings_tab: SettingsTab::General,
-            index: Index::of(&library),
-            library,
-            integrations: IntegrationStatus::default(),
-            matching: None,
-            to_match: VecDeque::new(),
-            time_lookups: HashMap::new(),
-            prices: HashMap::new(),
-            prices_pending: false,
-            profiles: Vec::new(),
-            friends: Friends::Pending,
-            achievements: HashMap::new(),
-            page_art: HashMap::new(),
-            news: HashMap::new(),
-            placing_logo: None,
-            presentations: HashMap::new(),
-            translations: HashMap::new(),
-            owners: HashMap::new(),
-            trending: None,
-            shelves: HashMap::new(),
-            installed: InstalledGames::new(),
-            journal: Journal::default(),
-            downloads: Downloads::default(),
-            playing: Playing::default(),
-            aside_for: None,
-            launched: Vec::new(),
-            journal_kept: Instant::now(),
-            sending_sessions: false,
-            pending_play: None,
-            installed_read: false,
-            revision: 0,
-            api: None,
-        }
     }
 
     pub fn global(cx: &App) -> Entity<Self> {
@@ -351,9 +229,17 @@ impl AppState {
         });
     }
 
-    /// Opens the page of a catalogue game, in the diary or among the wishes.
+    /// Opens the page of a catalogue game: among the wishes when it is only wished for, else in
+    /// the diary.
     pub fn open_game(id: i64, cx: &mut App) {
-        let page = owned::page_of(id, Self::get(cx));
+        let state = Self::get(cx);
+        let is_only_wished = (state.game(id)).is_some_and(|game| {
+            game.data.status == Some(GameStatus::Wishlist) && state.finished_of(id).next().is_none()
+        });
+        let page = match is_only_wished {
+            true => Route::Wished(id),
+            false => Route::Game(id),
+        };
         Self::navigate(page, cx);
     }
 
@@ -376,11 +262,7 @@ impl AppState {
     /// Leaves the page of a game being removed, for good.
     pub fn leave_game(id: i64, cx: &mut App) {
         Self::global(cx).update(cx, |state, cx| {
-            for page in [
-                Route::Game(id),
-                Route::Wished(id),
-                Route::Owned(Owned::Game(id)),
-            ] {
+            for page in [Route::Game(id), Route::Wished(id)] {
                 state.history.forget(page, state.route);
                 if state.route == page {
                     let fallback = page.tab().map_or(Route::Catalogue, Tab::start);
@@ -393,50 +275,21 @@ impl AppState {
     }
 
     fn show(&mut self, route: Route, cx: &mut Context<Self>) {
-        let route = match route {
-            // The history, a game started from the taskbar or a link may still lead to a tab the user
-            // turned off.
-            route if route.tab().is_some_and(|tab| !self.is_tab_on(tab)) => Route::Catalogue,
-            Route::Home => owned::first(self).map_or(Route::Home, Route::Owned),
-            route => route,
-        };
         if self.route != route {
             self.route = route;
             // What was not saved of it stays behind.
             self.placing_logo = None;
             cx.notify();
         }
-        if let Route::Shop(store) = route {
-            self.load_shelves(store, false, cx);
-        } else if let Some(id) = self.page_game(route) {
+        if let Some(id) = self.page_game(route) {
             self.load_game_page(id, cx);
-        } else if let Route::Owned(owned) = route
-            && let Some(Resolved::Account(game)) = owned::resolve(owned, self)
-        {
-            let subject = Subject::Account(game.platform, game.external_id.clone());
-            let app = (game.platform == Platform::Steam)
-                .then(|| game.external_id.parse().ok())
-                .flatten();
-            let title = game.name.clone();
-            self.load_achievements(subject.clone(), false, cx);
-            self.load_presentation(subject, cx);
-            self.load_page_art(title, app, cx);
-            if let Some(app_id) = app {
-                self.load_owners(app_id, cx);
-                self.load_news(app_id, cx);
-            }
         }
     }
 
-    /// The catalogue game whose page a route shows: in the diary, among the wishes, or in the
-    /// library once the game of an account joined the catalogue.
+    /// The catalogue game whose page a route shows: in the diary or among the wishes.
     fn page_game(&self, route: Route) -> Option<i64> {
         match route {
             Route::Game(id) | Route::Wished(id) => Some(id),
-            Route::Owned(owned) => match owned::resolve(owned, self)? {
-                Resolved::Game(id) => Some(id),
-                Resolved::Account(_) => None,
-            },
             _ => None,
         }
     }
@@ -521,37 +374,16 @@ impl AppState {
 
     /// The game whose page is open.
     pub fn page_subject(&self) -> Option<Subject> {
-        if let Some(id) = self.page_game(self.route) {
-            return Some(Subject::Game(id));
-        }
-        let Route::Owned(owned) = self.route else {
-            return None;
-        };
-        match owned::resolve(owned, self)? {
-            Resolved::Account(game) => {
-                Some(Subject::Account(game.platform, game.external_id.clone()))
-            }
-            Resolved::Game(id) => Some(Subject::Game(id)),
-        }
+        self.page_game(self.route).map(Subject::Game)
     }
 
     /// The logo on the page open now: the one the user chose, or the one found for the game.
     pub fn page_logo(&self) -> Option<String> {
-        let (title, app, chosen) = match self.page_subject()? {
-            Subject::Game(id) => {
-                let data = &self.game(id)?.data;
-                (&data.title, self.steam_app_of(id), &data.logo_url)
-            }
-            Subject::Account(platform, external_id) => {
-                let game = (self.library.platform_games.iter())
-                    .find(|game| game.platform == platform && game.external_id == external_id)?;
-                let app = (platform == Platform::Steam)
-                    .then(|| external_id.parse().ok())
-                    .flatten();
-                (&game.name, app, &game.artwork.logo_url)
-            }
-            Subject::Store(..) => return None,
+        let Subject::Game(id) = self.page_subject()? else {
+            return None;
         };
+        let data = &self.game(id)?.data;
+        let (title, app, chosen) = (&data.title, self.steam_app_of(id), &data.logo_url);
         (chosen.clone()).or_else(|| self.art_found(title, app).logo_url)
     }
 
@@ -576,71 +408,6 @@ impl AppState {
             state.placing_logo = None;
             cx.notify();
         });
-    }
-
-    /// Reads what the Steam friends played lately. Asked at every reload, for what the user owns
-    /// may have changed; the backend keeps what the friends played for an hour.
-    fn load_trending(&mut self, cx: &mut Context<Self>) {
-        if !self.integrations.steam || self.trending == Some(Loaded::Pending) {
-            return;
-        }
-        let Some(api) = self.api.clone() else { return };
-        // What was shown stays until the new answer arrives.
-        if !matches!(self.trending, Some(Loaded::Ready(_))) {
-            self.trending = Some(Loaded::Pending);
-        }
-        let request = api.spawn(Api::friends_trending);
-        cx.spawn(async move |this, cx| {
-            let result = flatten(request.await);
-            this.update(cx, |this, cx| {
-                this.trending = Some(match result {
-                    Ok(games) => Loaded::Ready(games),
-                    Err(error) => Loaded::Failed(error.to_string().into()),
-                });
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// Reads the shelves of a store, unless they were read a moment ago. `again` asks anyway, when
-    /// what the user owns may have changed or the last try failed.
-    pub fn load_shelves(&mut self, store: Store, again: bool, cx: &mut Context<Self>) {
-        let is_fresh = |(since, shelves): &(Instant, Loaded<_>)| match shelves {
-            Loaded::Pending => true,
-            Loaded::Ready(_) => !again && since.elapsed() < SHELVES_LIFETIME,
-            Loaded::Failed(_) => false,
-        };
-        if self.shelves.get(&store).is_some_and(is_fresh) {
-            return;
-        }
-        let Some(api) = self.api.clone() else { return };
-        // What was shown stays until the new answer arrives.
-        let shown = match self.shelves.remove(&store) {
-            Some((_, shelves @ Loaded::Ready(_))) => shelves,
-            _ => Loaded::Pending,
-        };
-        self.shelves.insert(store, (Instant::now(), shown));
-        cx.notify();
-        let request = api.spawn(move |api| api.store_shelves(store));
-        cx.spawn(async move |this, cx| {
-            let result = flatten(request.await);
-            this.update(cx, |this, cx| {
-                let shelves = match result {
-                    Ok(shelves) => Loaded::Ready(shelves),
-                    // A page a little old says more than an error.
-                    Err(_) if matches!(this.shelves.get(&store), Some((_, Loaded::Ready(_)))) => {
-                        return;
-                    }
-                    Err(error) => Loaded::Failed(error.to_string().into()),
-                };
-                this.shelves.insert(store, (Instant::now(), shelves));
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     }
 
     /// The Steam app of a catalogue game: its own, or that of a Steam game linked to it.
@@ -697,14 +464,13 @@ impl AppState {
         let is_read = |platform| match platform {
             Platform::Steam => self.integrations.steam,
             Platform::Playstation => self.integrations.playstation,
-            Platform::Vndb | Platform::Jast => false,
+            Platform::Vndb => false,
         };
         let has_source = match &subject {
             Subject::Game(id) => self
                 .platform_games_of(*id)
                 .any(|game| game.list != AccountList::Wishlist && is_read(game.platform)),
             Subject::Account(platform, _) => is_read(*platform),
-            Subject::Store(..) => false,
         };
         let known = self.achievements.get(&subject);
         if !has_source
@@ -772,7 +538,7 @@ impl AppState {
         let library = &self.library;
         self.presentations.retain(|subject, _| match subject {
             Subject::Game(id) => pages(before, *id) == pages(library, *id),
-            Subject::Account(..) | Subject::Store(..) => true,
+            Subject::Account(..) => true,
         });
         // A game of an account the user just added to the diary has its page now.
         if let Some(id) = self.page_game(self.route) {
@@ -875,7 +641,6 @@ impl AppState {
             Platform::Steam => self.integrations.steam,
             Platform::Playstation => self.integrations.playstation,
             Platform::Vndb => self.integrations.vndb,
-            Platform::Jast => self.integrations.jast,
         }
     }
 
@@ -930,9 +695,6 @@ impl AppState {
         api.backend().reconfigure(settings)?;
         self.friends = Friends::Pending;
         self.profiles.clear();
-        self.trending = None;
-        // The currency of Steam is one of the settings.
-        self.shelves.clear();
         self.reload(cx);
         Ok(())
     }
@@ -952,7 +714,6 @@ impl AppState {
         self.index = Index::of(&self.library);
         self.revision += 1;
         self.forget_old_presentations(&before, cx);
-        self.review_downloads(cx);
         cx.notify();
     }
 
@@ -987,25 +748,9 @@ impl AppState {
                         this.revision += 1;
                         this.forget_old_presentations(&before, cx);
                         this.phase = Phase::Ready;
-                        // The library waited for its games to know which to open on.
-                        if this.route == Route::Home {
-                            this.show(Route::Home, cx);
-                        }
-                        this.play_pending(cx);
-                        this.review_downloads(cx);
                         this.load_prices(cx);
                         this.load_profiles(cx);
                         this.load_friends(cx).detach();
-                        this.load_trending(cx);
-                        // The user may have since bought what a store shows.
-                        let opened: Vec<Store> = this.shelves.keys().copied().collect();
-                        for store in opened {
-                            this.load_shelves(store, true, cx);
-                        }
-                        // The app may be at a store before the catalogue is open.
-                        if let Route::Shop(store) = this.route {
-                            this.load_shelves(store, false, cx);
-                        }
                     }
                     Err(error) => this.phase = Phase::Failed(error.to_string().into()),
                 }
@@ -1034,235 +779,6 @@ impl AppState {
     }
 
     /// Keeps the friends up to date for as long as the app runs.
-    /// Reads what Steam has installed now and then. Reading takes a few small files, and Steam
-    /// tells nobody when it installs a game.
-    fn watch_installed(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            loop {
-                let Ok(installed) = runtime().spawn_blocking(launcher::scan).await else {
-                    return;
-                };
-                let updated = this.update(cx, |this, cx| {
-                    this.installed_read = true;
-                    this.play_pending(cx);
-                    if this.installed != installed {
-                        this.installed = installed;
-                        this.revision += 1;
-                        cx.notify();
-                    }
-                });
-                if updated.is_err() {
-                    return;
-                }
-                cx.background_executor().timer(INSTALLED_INTERVAL).await;
-            }
-        })
-        .detach();
-    }
-
-    fn watch_sessions(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            let mut looked: Option<Instant> = None;
-            loop {
-                // Asked again at each tick, so that a click on "Jogar" is followed at once.
-                let Ok(watch) = this.update(cx, |this, _| {
-                    let is_due = looked.is_none_or(|at| at.elapsed() >= this.playing.pause());
-                    (is_due && this.knows_games()).then(|| this.watched())
-                }) else {
-                    return;
-                };
-                if let Some(watch) = watch {
-                    let Ok(found) = runtime()
-                        .spawn_blocking(move || sessions::running(&watch))
-                        .await
-                    else {
-                        return;
-                    };
-                    if this.update(cx, |this, cx| this.saw(found, cx)).is_err() {
-                        return;
-                    }
-                    looked = Some(Instant::now());
-                }
-                cx.background_executor().timer(SESSIONS_TICK).await;
-            }
-        })
-        .detach();
-    }
-
-    /// The catalogue and what Steam has installed were both read. Until then every game would look
-    /// closed, and the sessions kept from before the app opened would end.
-    fn knows_games(&self) -> bool {
-        self.phase == Phase::Ready && self.installed_read
-    }
-
-    /// Where the processes of the games this computer can start come from.
-    pub fn watched(&self) -> Watch {
-        // What the journal has running may have been open before the app was.
-        let ongoing = self.journal.running.keys().map(|id| Played::Game(*id));
-        let mut watch = Watch {
-            launched: self.launched.clone(),
-            open: self.playing.open().chain(ongoing).collect(),
-            ..Watch::default()
-        };
-        // Two games may know the same Steam app: it is of the one open, or of the first.
-        let mut catalogued: BTreeMap<i64, (Played, PathBuf)> = BTreeMap::new();
-        for game in &self.library.games {
-            let played = Played::Game(game.id);
-            match self.launch_path(game.id) {
-                Some(path) if launcher::is_program(path) && !launcher::is_shortcut(path) => {
-                    watch.program(played, path);
-                    // Ours, so every process in it is the game, wherever the user keeps it.
-                    if let Some(dir) = self.downloads.folder_with(path) {
-                        watch.dirs.push((played, dir.clone()));
-                    }
-                }
-                Some(path) if launcher::is_shortcut(path) => {
-                    watch.shortcuts.push((played, path.clone()));
-                }
-                // The file of an emulator: only what Uroboros starts for it.
-                Some(_) => {}
-                None => {
-                    if let Some(installed) = self.installed_of(game.id) {
-                        let owner = || (played, installed.dir.clone());
-                        let known = catalogued.entry(installed.app_id).or_insert_with(owner);
-                        if watch.open.contains(&played) && !watch.open.contains(&known.0) {
-                            *known = owner();
-                        }
-                    }
-                }
-            }
-        }
-        // Out of the catalogue there is no session to measure, but there is a button to follow.
-        let apps = (self.installed.values()).filter(|app| !catalogued.contains_key(&app.app_id));
-        (watch.dirs).extend(apps.map(|app| (Played::App(app.app_id), app.dir.clone())));
-        watch.dirs.extend(catalogued.into_values());
-        for (item, program) in self.downloads.programs() {
-            let played = self.played_download(item);
-            if matches!(played, Played::Download(_)) {
-                watch.program(played, program);
-                watch.dirs.push((played, item.dir.clone()));
-            }
-        }
-        watch
-    }
-
-    fn saw(&mut self, found: Found, cx: &mut Context<Self>) {
-        self.launched = found.launched;
-        let running: HashSet<Played> = found.processes.iter().map(|(game, _)| *game).collect();
-        if self.playing.saw(&running, Instant::now()) {
-            cx.notify();
-        }
-        // Gone, or it never opened.
-        if (self.aside_for).is_some_and(|game| self.stage_of(game) == playing::Stage::Idle) {
-            self.aside_for = None;
-            return_to_screen(cx);
-        }
-        let games = running.iter().filter_map(|game| match game {
-            Played::Game(id) => Some(*id),
-            Played::App(_) | Played::Download(_) => None,
-        });
-        let before = self.journal.clone();
-        let started = self.journal.saw(&games.collect(), Utc::now());
-        self.journal.launched = (self.launched.iter())
-            .filter_map(|(game, launched)| match game {
-                Played::Game(id) => Some((*id, *launched)),
-                Played::App(_) | Played::Download(_) => None,
-            })
-            .collect();
-        let same_games = before.running.keys().eq(self.journal.running.keys());
-        let is_news = !same_games
-            || before.unsent != self.journal.unsent
-            || before.launched != self.journal.launched;
-        // Every look moves the end of what runs, which is not worth a write and a redraw each time.
-        if !is_news && (self.journal == before || self.journal_kept.elapsed() < sessions::KEEP) {
-            return;
-        }
-        self.journal_kept = Instant::now();
-        // The sidebar counts the time of what runs.
-        cx.notify();
-        let journal = self.journal.clone();
-        runtime().spawn_blocking(move || {
-            if let Err(error) = journal.save() {
-                eprintln!("cannot keep the play sessions: {error:#}");
-            }
-        });
-        self.send_sessions(cx);
-        // Not while this state is being updated: the toast reads it.
-        cx.defer(move |cx| {
-            for game_id in started {
-                in_main_window(cx, |window, cx| offer_playing(game_id, window, cx));
-            }
-        });
-    }
-
-    /// Sends the sessions that ended. What fails is kept for the next look.
-    fn send_sessions(&mut self, cx: &mut Context<Self>) {
-        if self.sending_sessions || self.journal.unsent.is_empty() || self.phase != Phase::Ready {
-            return;
-        }
-        let Some(api) = self.api.clone() else {
-            return;
-        };
-        self.sending_sessions = true;
-        let sessions = self.journal.unsent.clone();
-        let request = api.spawn(|api| async move {
-            let mut answers = Vec::new();
-            for session in sessions {
-                let answer = api.record_session(session.clone()).await;
-                answers.push((session, answer));
-            }
-            Ok(answers)
-        });
-        cx.spawn(async move |this, cx| {
-            let answers = flatten(request.await).unwrap_or_default();
-            this.update(cx, |this, cx| {
-                this.sending_sessions = false;
-                let mut edits = Vec::new();
-                for (session, answer) in answers {
-                    match answer {
-                        Ok(recorded) => edits.push(Edit::Session(recorded)),
-                        // The game left the catalogue: nowhere to keep it.
-                        Err(ApiError::NotFound) if this.game(session.game_id).is_none() => {}
-                        // Refused as it is, it would be refused again.
-                        Err(ApiError::Rejected(_)) => {}
-                        Err(_) => continue,
-                    }
-                    this.journal.unsent.retain(|unsent| *unsent != session);
-                }
-                let journal = this.journal.clone();
-                runtime().spawn_blocking(move || journal.save().ok());
-                this.apply(edits, cx);
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// Starts a game as soon as the app knows how, which takes a moment right after it opens.
-    pub fn play_when_ready(&mut self, game_id: i64, cx: &mut Context<Self>) {
-        self.pending_play = Some(game_id);
-        self.play_pending(cx);
-    }
-
-    fn play_pending(&mut self, cx: &mut Context<Self>) {
-        if !self.knows_games() {
-            return;
-        }
-        if let Some(game_id) = self.pending_play.take() {
-            cx.defer(move |cx| in_main_window(cx, |window, cx| play(game_id, window, cx)));
-        }
-    }
-
-    /// Remembers a process Uroboros started for a game.
-    pub fn launched(&mut self, game: Played, pid: u32) {
-        let launched = Launched {
-            pid,
-            started_at: None,
-            is_restored: false,
-        };
-        self.launched.push((game, launched));
-    }
-
     fn watch_friends(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
@@ -1462,166 +978,11 @@ impl AppState {
         self.index.finished_of(&self.library, game_id)
     }
 
-    /// The copy of a catalogue game Steam has on this computer.
-    pub fn installed_of(&self, game_id: i64) -> Option<&Installed> {
-        self.installed.get(&self.steam_app_of(game_id)?)
-    }
-
-    /// What a game is on this computer: the file that opens it, or the folder Steam has it in.
-    pub fn place_of(&self, game_id: i64) -> Option<PathBuf> {
-        let steam = || self.installed_of(game_id).map(|installed| &installed.dir);
-        self.launch_path(game_id).or_else(steam).cloned()
-    }
-
-    /// The program, shortcut or file the user chose to open a game with.
-    pub fn launch_path(&self, game_id: i64) -> Option<&PathBuf> {
-        self.config.launches.get(&game_id)?.path.as_ref()
-    }
-
-    /// Keeps how this computer opens a game, in the config file.
-    pub fn set_launch(
-        &mut self,
-        game_id: i64,
-        launch: Launch,
-        cx: &mut Context<Self>,
-    ) -> anyhow::Result<()> {
-        match launch.is_empty() {
-            true => self.config.launches.remove(&game_id),
-            false => self.config.launches.insert(game_id, launch),
-        };
-        // What can be played here changed.
-        self.revision += 1;
-        cx.notify();
-        self.config.save()
-    }
-
-    pub fn is_tab_on(&self, tab: Tab) -> bool {
-        !self.config.tabs_off.contains(&tab)
-    }
-
-    /// Turns a tab on or off, and leaves it if it was open.
-    pub fn set_tab_on(&mut self, tab: Tab, on: bool, cx: &mut Context<Self>) -> anyhow::Result<()> {
-        self.config.tabs_off.retain(|other| *other != tab);
-        if !on {
-            self.config.tabs_off.push(tab);
-        }
-        if self.route.tab() == Some(tab) {
-            self.show(self.route, cx);
-        }
-        cx.notify();
-        self.config.save()
-    }
-
-    pub fn is_hidden_from_library(&self, owned: Owned) -> bool {
-        self.config.hidden_from_library.contains(&owned)
-    }
-
-    /// Takes a game out of the library list, or puts it back, in the config file. Nothing else
-    /// changes: it still starts, its sessions are still measured, and its accounts keep it.
-    pub fn set_hidden_from_library(
-        &mut self,
-        owned: Owned,
-        hidden: bool,
-        cx: &mut Context<Self>,
-    ) -> anyhow::Result<()> {
-        let list = &mut self.config.hidden_from_library;
-        list.retain(|other| *other != owned);
-        if hidden {
-            list.push(owned);
-        }
-        self.revision += 1;
-        cx.notify();
-        self.config.save()
-    }
-
-    /// Puts back in the library list every game taken out of it.
-    pub fn show_all_in_library(&mut self, cx: &mut Context<Self>) -> anyhow::Result<()> {
-        self.config.hidden_from_library.clear();
-        self.revision += 1;
-        cx.notify();
-        self.config.save()
-    }
-
-    /// [`Self::set_launch`] for many games, written once.
-    pub fn set_launches(
-        &mut self,
-        launches: Vec<(i64, Launch)>,
-        cx: &mut Context<Self>,
-    ) -> anyhow::Result<()> {
-        self.config.launches.extend(launches);
-        self.revision += 1;
-        cx.notify();
-        self.config.save()
-    }
-
-    /// How this computer starts a game: what the user set for it first, then Steam.
-    pub fn start_of(&self, game_id: i64) -> Option<Start> {
-        let Some(path) = self.launch_path(game_id) else {
-            return self.installed_of(game_id).cloned().map(Start::Steam);
-        };
-        if launcher::is_program(path) {
-            return Some(Start::Program(path.clone()));
-        }
-        let emulator = self.emulator_of(game_id)?.clone();
-        Some(Start::Emulated {
-            emulator,
-            file: path.clone(),
-        })
-    }
-
-    /// When the game was last played on this computer, by Steam or by the sessions.
-    pub fn last_played(&self, game_id: i64) -> Option<DateTime<Utc>> {
-        let steam = self.installed_of(game_id).and_then(|game| game.last_played);
-        let session = (self.sessions_of(game_id))
-            .map(|session| session.data.ended_at)
-            .max();
-        let now = self
-            .journal
-            .running
-            .get(&game_id)
-            .map(|running| running.last_seen);
-        steam.max(session).max(now)
-    }
-
-    pub fn sessions_of(&self, game_id: i64) -> impl Iterator<Item = &PlaySession> {
-        self.index.sessions_of(&self.library, game_id)
-    }
-
-    /// The minutes the user played a game, wherever they are counted. Steam also counts the sessions
-    /// measured here, so adding the two would count them twice.
+    /// The minutes the user played a game, as its accounts count them.
     pub fn minutes_played(&self, game_id: i64) -> i64 {
-        let here: i64 = (self.sessions_of(game_id))
-            .map(|session| session.data.minutes())
-            .sum();
-        let on_accounts: i64 = (self.platform_games_of(game_id))
+        (self.platform_games_of(game_id))
             .map(|game| game.playtime_minutes)
-            .sum();
-        here.max(on_accounts)
-    }
-
-    /// [`Self::start_of`] without building the answer, for filters that ask it of every game.
-    pub fn can_play(&self, game_id: i64) -> bool {
-        match self.launch_path(game_id) {
-            Some(path) => launcher::is_program(path) || self.emulator_of(game_id).is_some(),
-            None => self.installed_of(game_id).is_some(),
-        }
-    }
-
-    /// The emulator set for a system.
-    pub fn emulator_for(&self, system: &str) -> Option<&Emulator> {
-        (self.config.emulators.iter())
-            .find(|(code, _)| code.eq_ignore_ascii_case(system.trim()))
-            .map(|(_, emulator)| emulator)
-    }
-
-    /// The emulator set for the system the game is played on.
-    pub fn emulator_of(&self, game_id: i64) -> Option<&Emulator> {
-        self.emulator_for(self.game(game_id)?.data.platform.as_deref()?)
-    }
-
-    /// Steam would install `app_id`: the account owns it, or the Steam family lends it.
-    pub fn can_install(&self, app_id: i64) -> bool {
-        self.index.has_steam_app(app_id)
+            .sum()
     }
 
     pub fn platform_games_of(&self, game_id: i64) -> impl Iterator<Item = &PlatformGame> {
@@ -1738,26 +1099,8 @@ pub fn save_logo_place(subject: Subject, place: LogoPlace, window: &mut Window, 
                 finish,
             );
         }
-        Subject::Account(platform, external_id) => {
-            let game = (state.library.platform_games.iter())
-                .find(|game| game.platform == platform && game.external_id == external_id);
-            let Some(mut artwork) = game.map(|game| game.artwork.clone()) else {
-                return;
-            };
-            artwork.logo_place = place;
-            let request = AccountArtwork {
-                platform,
-                external_id,
-                artwork,
-            };
-            submit(
-                window,
-                cx,
-                move |api| async move { (api.set_account_artwork(request).await).map(Edit::Account) },
-                finish,
-            );
-        }
-        Subject::Store(..) => {}
+        // Only a game of the catalogue has a page, and a logo to place.
+        Subject::Account(..) => {}
     }
 }
 
@@ -1835,31 +1178,6 @@ pub fn sync_accounts(window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Takes a game out of the library list, or puts it back, and says so with a way to undo.
-pub fn hide_from_library(
-    owned: Owned,
-    name: String,
-    hidden: bool,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let saved = AppState::global(cx).update(cx, |state, cx| {
-        state.set_hidden_from_library(owned, hidden, cx)
-    });
-    if let Err(error) = saved {
-        return toast::error(format!("Não deu para salvar: {error}"), window, cx);
-    }
-    if !hidden {
-        return toast::success(format!("{name} voltou para a biblioteca."), window, cx);
-    }
-    let message =
-        format!("{name} saiu da biblioteca. Ele fica em Configurações > Ocultos da biblioteca.");
-    let undo = move |window: &mut Window, cx: &mut App| {
-        hide_from_library(owned, name.clone(), false, window, cx);
-    };
-    toast::success_with_undo(message, undo, window, cx);
-}
-
 /// Hides an account game from its account, or brings it back.
 pub fn set_hidden(game: &PlatformGame, hidden: bool, window: &mut Window, cx: &mut App) {
     let request = HidePlatformGame {
@@ -1920,380 +1238,6 @@ pub fn show_all_hidden(games: Vec<PlatformGame>, window: &mut Window, cx: &mut A
     });
 }
 
-/// Starts a game of the catalogue the way [`AppState::start_of`] says, with what the user set.
-pub fn play(game_id: i64, window: &mut Window, cx: &mut App) {
-    let state = AppState::get(cx);
-    let Some(game) = state.game(game_id) else {
-        return;
-    };
-    let name = game.data.title.clone();
-    let launch = (state.config.launches.get(&game_id))
-        .cloned()
-        .unwrap_or_default();
-    let extra = Some(launch.arguments.trim().to_owned()).filter(|extra| !extra.is_empty());
-    let Some(start) = state.start_of(game_id) else {
-        let problem = match launch.path.is_some() {
-            true => format!("Defina em Configurações o emulador que abre {name}."),
-            false => format!("{name} não tem como abrir neste computador."),
-        };
-        return notify_error(problem, window, cx);
-    };
-    let played = Played::Game(game_id);
-    if !playing::opening(played, cx) {
-        return;
-    }
-    let (program, file) = match start {
-        Start::Steam(installed) => {
-            // Steam first updates it, if it has to.
-            cx.open_url(&launcher::play_url(installed.app_id));
-            toast::success(format!("Abrindo {name} na Steam"), window, cx);
-            return leave_screen(played, &launch, window, cx);
-        }
-        // Only the shell opens it, and it says nothing back when that fails.
-        Start::Program(path) if launcher::is_shortcut(&path) => {
-            cx.open_with_system(&path);
-            toast::success(format!("Abrindo {name}"), window, cx);
-            return leave_screen(played, &launch, window, cx);
-        }
-        Start::Program(path) => (path, None),
-        Start::Emulated { emulator, file } => {
-            let Some(supported) = crate::emulators::supported(&emulator.program) else {
-                let problem = format!(
-                    "O Uroboros não abre jogos em {}. Configure o PCSX2 em Configurações > \
-                     Emuladores.",
-                    launcher::title_of(&emulator.program)
-                );
-                playing::failed(played, cx);
-                return notify_error(problem, window, cx);
-            };
-            let opens = (supported.arguments.to_owned(), file, emulator.bios);
-            (emulator.program, Some(opens))
-        }
-    };
-    let (folder, as_admin) = (launch.folder.clone(), launch.as_admin);
-    let started = runtime().spawn_blocking(move || {
-        let own = match file {
-            Some((arguments, file, bios)) => {
-                let file = launcher::anywhere(&file);
-                // An emulator would open with nothing in it, and say nothing.
-                if !file.exists() {
-                    return Err(launcher::missing(&file));
-                }
-                // Nor would PCSX2 without a BIOS: it closes at once.
-                let program = launcher::anywhere(&program);
-                if crate::pcsx2::bios_dir(Some(&program), bios.as_deref()).is_none() {
-                    return Err(std::io::Error::other(
-                        "a BIOS do PS2 não foi encontrada. Adicione a pasta da BIOS em \
-                         Configurações > Emuladores",
-                    ));
-                }
-                Some(launcher::arguments(
-                    &arguments,
-                    &crate::pcsx2::boot_file(&file),
-                ))
-            }
-            None => None,
-        };
-        launcher::run(&Run {
-            program: launcher::anywhere(&program),
-            // An emulator is given only what opens the game, as Hydra Launcher gives it.
-            arguments: own.or(extra),
-            folder: folder.map(|folder| launcher::anywhere(&folder)),
-            as_admin,
-        })
-    });
-    window
-        .spawn(cx, async move |cx| {
-            let started = started
-                .await
-                .map_err(std::io::Error::other)
-                .and_then(|run| run);
-            cx.update(|window, cx| match started {
-                Ok(pid) => {
-                    // No process to follow: the shell handed the program over to another one.
-                    if pid != 0 {
-                        AppState::global(cx).update(cx, |state, _| state.launched(played, pid));
-                    }
-                    toast::success(format!("Abrindo {name}"), window, cx);
-                    leave_screen(played, &launch, window, cx);
-                }
-                Err(error) => {
-                    playing::failed(played, cx);
-                    let message = format!("Não foi possível abrir {name}: {error}");
-                    notify_error(message, window, cx);
-                }
-            })
-            .ok();
-        })
-        .detach();
-}
-
-/// The game takes the screen, when the user asked Uroboros to step aside for it.
-fn leave_screen(game: Played, launch: &Launch, window: &mut Window, cx: &mut App) {
-    if launch.minimize {
-        window.minimize_window();
-        AppState::global(cx).update(cx, |state, _| state.aside_for = Some(game));
-    }
-}
-
-/// Shows the window again once the game it stepped aside for is gone, unless the user already did
-/// something else with it.
-fn return_to_screen(cx: &mut Context<AppState>) {
-    cx.spawn(async move |_, cx| {
-        cx.background_executor().timer(RETURN_WAIT).await;
-        cx.update(|cx| {
-            // Another game may have opened meanwhile.
-            if AppState::get(cx).aside_for.is_some() {
-                return;
-            }
-            in_main_window(cx, |window, _| {
-                if tray::is_minimized(window) {
-                    window.activate_window();
-                }
-            });
-        });
-    })
-    .detach();
-}
-
-/// The games this computer can start, the last played first.
-pub fn recent_games(state: &AppState) -> impl Iterator<Item = &Game> {
-    let mut games: Vec<_> = (state.library.games.iter())
-        .filter(|game| state.can_play(game.id))
-        .map(|game| (Reverse(state.last_played(game.id)), game))
-        .collect();
-    games.sort_by_key(|(last, _)| *last);
-    games.into_iter().map(|(_, game)| game)
-}
-
-/// Opens the folder `path` is in, with it selected, or the folder it is.
-pub fn show_in_folder(path: PathBuf, window: &mut Window, cx: &mut App) {
-    let found = runtime().spawn_blocking(move || {
-        // The folder of a shortcut is the desktop: the game is where it points to.
-        let target = launcher::is_shortcut(&path).then(|| shortcut::target(&path));
-        let path = launcher::anywhere(&target.flatten().unwrap_or(path));
-        let is_dir = path.is_dir();
-        path.exists().then_some((path.clone(), is_dir)).ok_or(path)
-    });
-    window
-        .spawn(cx, async move |cx| {
-            let Ok(found) = found.await else { return };
-            cx.update(|window, cx| match found {
-                Ok((dir, true)) => cx.open_with_system(&dir),
-                Ok((file, false)) => cx.reveal_path(&file),
-                Err(path) => {
-                    let problem = format!("{} não existe mais.", path.display());
-                    notify_error(problem, window, cx);
-                }
-            })
-            .ok();
-        })
-        .detach();
-}
-
-/// Asks Steam to remove a game from this computer. Steam asks the user first.
-pub fn uninstall_from_steam(app_id: i64, name: &str, window: &mut Window, cx: &mut App) {
-    cx.open_url(&launcher::uninstall_url(app_id));
-    let message = format!("A Steam vai perguntar se quer desinstalar {name}");
-    toast::success(message, window, cx);
-}
-
-/// The icon of a game for what starts it out of the app: the last one made for it, or one made now
-/// as [`put_on_desktop`] does.
-pub fn shortcut_icon(
-    game_id: i64,
-    cx: &App,
-) -> impl Future<Output = Option<PathBuf>> + Send + 'static {
-    let state = AppState::get(cx);
-    let data = state.game(game_id).map(|game| &game.data);
-    let made = (
-        game_id,
-        data.map(|data| data.title.clone()).unwrap_or_default(),
-        data.and_then(|data| data.cover_url.clone()),
-        state.steam_app_of(game_id),
-    );
-    let source = (state.config.launches.get(&game_id)).and_then(|launch| launch.icon.clone());
-    let api = state.api();
-    async move {
-        // One the user chose and a shortcut shows as it is was never written by us.
-        if let Some(IconSource::File(path)) = &source
-            && launcher::is_icon(path)
-        {
-            return Some(path.clone());
-        }
-        let known = runtime().spawn_blocking(move || last_icon(game_id));
-        match known.await.ok().flatten() {
-            Some(icon) => Some(icon),
-            None => make_icon(made, source, api).await,
-        }
-    }
-}
-
-/// The last icon [`make_icon`] wrote for a game.
-fn last_icon(game_id: i64) -> Option<PathBuf> {
-    let start = format!("{game_id}-");
-    (fs::read_dir(config::icon_dir()?).ok()?.flatten())
-        .filter(|entry| entry.file_name().to_string_lossy().starts_with(&start))
-        .max_by_key(|entry| entry.metadata().and_then(|data| data.modified()).ok())
-        .map(|entry| entry.path())
-}
-
-/// Puts on the desktop a shortcut that starts the game through Uroboros, so that its sessions are
-/// measured. Its icon is the one the user chose or, without one, the first of SteamGridDB or the
-/// cover.
-pub fn put_on_desktop(game_id: i64, window: &mut Window, cx: &mut App) {
-    let state = AppState::get(cx);
-    let Some(game) = state.game(game_id) else {
-        return;
-    };
-    let title = game.data.title.clone();
-    let cover = game.data.cover_url.clone();
-    let steam_app_id = state.steam_app_of(game_id);
-    let api = state.api();
-    let source = (state.config.launches.get(&game_id)).and_then(|launch| launch.icon.clone());
-    let made = runtime().spawn({
-        let title = title.clone();
-        async move {
-            let made = (game_id, title.clone(), cover, steam_app_id);
-            let icon = make_icon(made, source, api).await;
-            runtime()
-                .spawn_blocking(move || {
-                    let desktop = shortcut::desktop().context("cannot find the desktop")?;
-                    let program = env::current_exe().context("cannot find the app")?;
-                    shortcut::create(&shortcut::Shortcut {
-                        path: desktop.join(format!("{}.lnk", shortcut::file_name(&title))),
-                        program,
-                        arguments: format!("{} {game_id}", instance::PLAY),
-                        description: format!("Jogar {title} pelo Uroboros"),
-                        icon,
-                    })
-                })
-                .await?
-        }
-    });
-    window
-        .spawn(cx, async move |cx| {
-            let made = made
-                .await
-                .map_err(anyhow::Error::from)
-                .and_then(|made| made);
-            cx.update(|window, cx| match made {
-                Ok(()) => {
-                    toast::success(format!("Atalho de {title} na área de trabalho"), window, cx)
-                }
-                Err(error) => notify_error(
-                    format!("Não foi possível criar o atalho: {error:#}"),
-                    window,
-                    cx,
-                ),
-            })
-            .ok();
-        })
-        .detach();
-}
-
-/// The icon file of a game's shortcut. `None` leaves it with the icon of Uroboros.
-async fn make_icon(
-    (game_id, title, cover, steam_app_id): (i64, String, Option<String>, Option<i64>),
-    source: Option<IconSource>,
-    api: Option<Api>,
-) -> Option<PathBuf> {
-    let image = match source {
-        // What a shortcut can show as it is.
-        Some(IconSource::File(path)) if launcher::is_icon(&path) => return Some(path),
-        Some(IconSource::File(path)) => runtime()
-            .spawn_blocking(move || image::open(path))
-            .await
-            .ok()?
-            .ok()?,
-        Some(IconSource::Url(url)) => images::download(url).await.ok()?,
-        None => first_icon(title, cover, steam_app_id, api).await?,
-    };
-    // Named after what it shows: Windows keeps the icons it read by their path.
-    let path = config::icon_dir()?.join(format!("{game_id}-{}.ico", image_tag(&image)));
-    let written = path.clone();
-    runtime()
-        .spawn_blocking(move || shortcut::write_icon(&image, &written))
-        .await
-        .ok()?
-        .ok()?;
-    Some(path)
-}
-
-/// The first icon SteamGridDB has for the game, or its cover.
-async fn first_icon(
-    title: String,
-    cover: Option<String>,
-    steam_app_id: Option<i64>,
-    api: Option<Api>,
-) -> Option<image::DynamicImage> {
-    let icon = match api {
-        Some(api) => (api
-            .artwork(
-                ArtworkSource::Steamgriddb,
-                ArtworkKind::Icon,
-                None,
-                title,
-                steam_app_id,
-            )
-            .await)
-            .ok()
-            .and_then(|icons| icons.into_iter().next())
-            .map(|icon| icon.url),
-        None => None,
-    };
-    if let Some(image) = match icon {
-        Some(url) => images::download(url).await.ok(),
-        None => None,
-    } {
-        return Some(image);
-    }
-    images::download(cover?).await.ok()
-}
-
-/// Tells two pictures apart, to name their files.
-fn image_tag(image: &image::DynamicImage) -> String {
-    use std::hash::{DefaultHasher, Hash as _, Hasher as _};
-    let mut hasher = DefaultHasher::new();
-    image.as_bytes().hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
-}
-
-/// A game started: offers to move it to "Jogando", and to note the day it began.
-fn offer_playing(game_id: i64, window: &mut Window, cx: &mut App) {
-    let Some(game) = AppState::get(cx).game(game_id) else {
-        return;
-    };
-    let title = &game.data.title;
-    let (message, label) = match game.data.status {
-        Some(GameStatus::Playing) if game.data.started_on.is_some() => return,
-        Some(GameStatus::Playing) => (format!("Você começou {title} hoje?"), "Registrar"),
-        Some(status) => (
-            format!(
-                "{title} está em {}. Mover para Jogando?",
-                format::status(status)
-            ),
-            "Mover",
-        ),
-        None => (format!("Mover {title} para Jogando?"), "Mover"),
-    };
-    let mut input = game.data.clone();
-    input.status = Some(GameStatus::Playing);
-    input.started_on = input.started_on.or(Some(Local::now().date_naive()));
-    toast::offer(
-        message,
-        label,
-        move |window, cx| {
-            let input = input.clone();
-            change(window, cx, "Jogo atualizado", move |api| async move {
-                api.update_game(game_id, input).await
-            });
-        },
-        window,
-        cx,
-    );
-}
-
 /// The window of [`crate::shell::Shell`]. The friends have one of their own.
 pub struct MainWindow(pub AnyWindowHandle);
 
@@ -2304,12 +1248,6 @@ pub fn in_main_window(cx: &mut App, f: impl FnOnce(&mut Window, &mut App)) {
     if let Some(&MainWindow(handle)) = cx.try_global() {
         handle.update(cx, |_, window, cx| f(window, cx)).ok();
     }
-}
-
-/// Asks Steam to install a game. Steam asks where, and shows the download.
-pub fn install_on_steam(app_id: i64, name: &str, window: &mut Window, cx: &mut App) {
-    cx.open_url(&launcher::install_url(app_id));
-    toast::success(format!("A Steam vai instalar {name}"), window, cx);
 }
 
 pub fn notify_error(message: impl Into<SharedString>, window: &mut Window, cx: &mut App) {

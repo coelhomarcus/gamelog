@@ -1,4 +1,4 @@
-//! The logos of the services and programs Uroboros works with, as each shows itself: the icon of its
+//! The logos of the services Uroboros works with, as each shows itself: the icon of its
 //! own site, or, where the site has none sharp enough, the glyph of Simple Icons (CC0) on its colour.
 //! VNDB has only a favicon of 16 pixels, kept as the squares it is made of.
 
@@ -12,12 +12,10 @@ pub enum Logo {
     Vndb,
     Steam,
     Playstation,
-    Jast,
     SteamGridDb,
     Rawg,
     DeepL,
     HowLongToBeat,
-    Pcsx2,
 }
 
 macro_rules! logo {
@@ -37,12 +35,10 @@ impl Logo {
             Self::Vndb => logo!(Svg, "vndb.svg"),
             Self::Steam => logo!(Svg, "steam.svg"),
             Self::Playstation => logo!(Svg, "playstation.svg"),
-            Self::Jast => logo!(Png, "jast.png"),
             Self::SteamGridDb => logo!(Png, "steamgriddb.png"),
             Self::Rawg => logo!(Png, "rawg.png"),
             Self::DeepL => logo!(Png, "deepl.png"),
             Self::HowLongToBeat => logo!(Png, "howlongtobeat.png"),
-            Self::Pcsx2 => logo!(Webp, "pcsx2.webp"),
         }
     }
 

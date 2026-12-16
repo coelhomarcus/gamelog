@@ -6,7 +6,7 @@ use chrono::DateTime;
 use serde::Deserialize;
 use uroboros_shared::{AccountList, Achievement, Platform, PlatformGame};
 
-use super::{ASSET_BASE, DETAILS_CHUNK, Envelope, ICON_BASE, NAME, Steam, store::StoreItem};
+use super::{ASSET_BASE, DETAILS_CHUNK, Envelope, NAME, Steam, store::StoreItem};
 use crate::{
     config::SteamCredentials,
     error::{Error, Result},
@@ -28,9 +28,6 @@ pub(super) struct OwnedGame {
     /// Only with `include_appinfo`.
     #[serde(default)]
     pub(super) name: String,
-    /// The hash its icon is kept under. Empty when it has none.
-    #[serde(default)]
-    pub(super) img_icon_url: String,
     #[serde(default)]
     pub(super) playtime_forever: i64,
     #[serde(default)]
@@ -211,9 +208,6 @@ impl Steam {
                     "{ASSET_BASE}/steam/apps/{}/library_600x900_2x.jpg",
                     game.appid
                 )),
-                icon_url: Some(&game.img_icon_url)
-                    .filter(|hash| !hash.is_empty())
-                    .map(|hash| format!("{ICON_BASE}/{}/{hash}.jpg", game.appid)),
                 playtime_minutes: game.playtime_forever,
                 last_played_at: (game.rtime_last_played > 0)
                     .then(|| DateTime::from_timestamp(game.rtime_last_played, 0))

@@ -12,7 +12,6 @@ pub struct ProviderSettings {
     pub vndb: VndbSettings,
     pub steam: SteamSettings,
     pub playstation: PlayStationSettings,
-    pub jast: JastSettings,
     pub steamgriddb: KeySettings,
     pub rawg: KeySettings,
     pub deepl: KeySettings,
@@ -51,13 +50,6 @@ pub struct PlayStationSettings {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct JastSettings {
-    pub email: String,
-    pub password: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
 pub struct KeySettings {
     pub api_key: String,
 }
@@ -81,9 +73,6 @@ impl ProviderSettings {
                 npsso,
                 locale: value(&self.playstation.locale).unwrap_or_else(|| "pt-BR".into()),
             }),
-            jast: value(&self.jast.email)
-                .zip(value(&self.jast.password))
-                .map(|(email, password)| JastAccount { email, password }),
             steamgriddb_key: value(&self.steamgriddb.api_key),
             rawg_key: value(&self.rawg.api_key),
             deepl_key: value(&self.deepl.api_key),
@@ -92,7 +81,7 @@ impl ProviderSettings {
     }
 
     /// Every field the user types, by a name of its own (that of the variable the old server read).
-    pub fn fields_mut(&mut self) -> [(&'static str, &mut String); 14] {
+    pub fn fields_mut(&mut self) -> [(&'static str, &mut String); 12] {
         [
             ("IGDB_CLIENT_ID", &mut self.igdb.client_id),
             ("IGDB_CLIENT_SECRET", &mut self.igdb.client_secret),
@@ -103,8 +92,6 @@ impl ProviderSettings {
             ("STEAM_COUNTRY", &mut self.steam.country),
             ("PSN_NPSSO", &mut self.playstation.npsso),
             ("PSN_LOCALE", &mut self.playstation.locale),
-            ("JAST_EMAIL", &mut self.jast.email),
-            ("JAST_PASSWORD", &mut self.jast.password),
             ("STEAMGRIDDB_API_KEY", &mut self.steamgriddb.api_key),
             ("RAWG_API_KEY", &mut self.rawg.api_key),
             ("DEEPL_API_KEY", &mut self.deepl.api_key),
@@ -137,7 +124,6 @@ pub struct Credentials {
     pub vndb: Option<VndbAccount>,
     pub steam: Option<SteamCredentials>,
     pub playstation: Option<PlayStationCredentials>,
-    pub jast: Option<JastAccount>,
     pub steamgriddb_key: Option<String>,
     pub rawg_key: Option<String>,
     pub deepl_key: Option<String>,
@@ -165,13 +151,6 @@ pub struct PlayStationCredentials {
     pub npsso: String,
     /// Store of the account, such as `pt-BR`. Each region has its own product ids.
     pub locale: String,
-}
-
-/// JAST Store has no keys for programs: only the sign-in of the user.
-#[derive(Clone)]
-pub struct JastAccount {
-    pub email: String,
-    pub password: String,
 }
 
 #[derive(Clone)]

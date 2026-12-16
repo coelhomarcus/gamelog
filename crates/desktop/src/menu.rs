@@ -25,7 +25,6 @@ const MAX_WIDTH: Pixels = px(420.);
 const PADDING: Pixels = px(4.);
 
 type Action = Rc<dyn Fn(&mut Window, &mut App)>;
-type Content = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 type Build = Rc<dyn Fn(&mut Window, &mut App) -> Menu>;
 /// Where an element keeps its bounds as it is drawn.
 pub type Measured = Rc<Cell<Bounds<Pixels>>>;
@@ -123,9 +122,6 @@ pub struct MenuItem {
     label: SharedString,
     icon: Option<IconName>,
     checked: bool,
-    disabled: bool,
-    /// Drawn instead of the label, for a line that needs more than a name.
-    content: Option<Content>,
     action: Option<Action>,
 }
 
@@ -135,18 +131,7 @@ impl MenuItem {
             label: label.into(),
             icon: None,
             checked: false,
-            disabled: false,
-            content: None,
             action: None,
-        }
-    }
-
-    pub fn element<E: IntoElement>(content: impl Fn(&mut Window, &mut App) -> E + 'static) -> Self {
-        Self {
-            content: Some(Rc::new(move |window, cx| {
-                content(window, cx).into_any_element()
-            })),
-            ..Self::new("")
         }
     }
 
@@ -158,11 +143,6 @@ impl MenuItem {
     /// The option in use, among others of its kind.
     pub fn checked(mut self, checked: bool) -> Self {
         self.checked = checked;
-        self
-    }
-
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
         self
     }
 
@@ -463,8 +443,7 @@ impl MenuView {
 
     fn is_enabled(&self, index: usize) -> bool {
         match self.menu.entries.get(index) {
-            Some(Entry::Item(item)) => !item.disabled,
-            Some(Entry::Submenu { .. }) => true,
+            Some(Entry::Item(_) | Entry::Submenu { .. }) => true,
             Some(Entry::Separator) | None => false,
         }
     }
@@ -590,13 +569,7 @@ impl MenuView {
         cx.stop_propagation();
     }
 
-    fn line(
-        &self,
-        index: usize,
-        has_icons: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn line(&self, index: usize, has_icons: bool, cx: &mut Context<Self>) -> AnyElement {
         let entry = &self.menu.entries[index];
         if matches!(entry, Entry::Separator) {
             return div()
@@ -623,10 +596,6 @@ impl MenuView {
             (false, None) => None,
         };
         let content = match entry {
-            Entry::Item(MenuItem {
-                content: Some(content),
-                ..
-            }) => content(window, cx),
             Entry::Item(item) => div()
                 .flex_1()
                 .min_w_0()
@@ -715,7 +684,7 @@ impl Render for MenuView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let has_icons = self.menu.has_icons();
         let lines: Vec<AnyElement> = (self.menu.shown().into_iter())
-            .map(|index| self.line(index, has_icons, window, cx))
+            .map(|index| self.line(index, has_icons, cx))
             .collect();
         // A long one scrolls instead of leaving the window.
         let room = window.viewport_size().height - MARGIN * 2.;

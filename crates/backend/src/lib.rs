@@ -11,7 +11,6 @@ pub mod kinship;
 pub mod matching;
 pub mod routes;
 pub mod showcase;
-pub mod storefront;
 pub mod sync;
 
 use std::path::Path;

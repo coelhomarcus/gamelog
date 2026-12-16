@@ -17,8 +17,7 @@ use sqlx::{
 use uroboros_shared::{
     AccountArtwork, AccountList, BACKUP_VERSION, Backup, ChosenArtwork, FinishedEntry,
     FinishedInput, Game, GameInput, GameStatus, HiddenPlatformGame, HidePlatformGame, Library,
-    LinkPlatformGame, LogoPlace, PageArt, Platform, PlatformGame, PlaySession, PlaySessionInput,
-    Release, TimeToBeat,
+    LinkPlatformGame, LogoPlace, PageArt, Platform, PlatformGame, Release, TimeToBeat,
 };
 
 use crate::error::{Error, Result};
@@ -141,27 +140,6 @@ impl From<FinishedRow> for FinishedEntry {
 }
 
 #[derive(FromRow)]
-struct SessionRow {
-    id: i64,
-    game_id: i64,
-    started_at: DateTime<Utc>,
-    ended_at: DateTime<Utc>,
-}
-
-impl From<SessionRow> for PlaySession {
-    fn from(row: SessionRow) -> Self {
-        Self {
-            id: row.id,
-            data: PlaySessionInput {
-                game_id: row.game_id,
-                started_at: row.started_at,
-                ended_at: row.ended_at,
-            },
-        }
-    }
-}
-
-#[derive(FromRow)]
 struct ArtworkRow {
     platform: String,
     external_id: String,
@@ -196,7 +174,6 @@ struct PlatformGameRow {
     list: String,
     image_url: Option<String>,
     cover_url: Option<String>,
-    icon_url: Option<String>,
     image_explicit: bool,
     playtime_minutes: i64,
     last_played_at: Option<DateTime<Utc>>,
@@ -213,7 +190,6 @@ struct PlatformGameRow {
     hidden: bool,
     shared: bool,
     trophy_id: Option<String>,
-    is_addition: bool,
     release: Option<Json<Release>>,
     chosen_cover_url: Option<String>,
     chosen_cover_explicit: bool,
@@ -231,7 +207,6 @@ impl PlatformGameRow {
             list: AccountList::parse(&self.list)?,
             image_url: self.image_url,
             cover_url: self.cover_url,
-            icon_url: self.icon_url,
             image_explicit: self.image_explicit,
             playtime_minutes: self.playtime_minutes,
             last_played_at: self.last_played_at,
@@ -248,7 +223,6 @@ impl PlatformGameRow {
             hidden: self.hidden,
             shared: self.shared,
             trophy_id: self.trophy_id,
-            is_addition: self.is_addition,
             release: self.release.map(|release| release.0),
             artwork: ChosenArtwork {
                 cover_url: self.chosen_cover_url,
@@ -324,12 +298,7 @@ impl Db {
         ))
         .fetch_all(&self.pool)
         .await?;
-        let sessions: Vec<SessionRow> =
-            sqlx::query_as("SELECT * FROM play_sessions ORDER BY started_at DESC, id DESC")
-                .fetch_all(&self.pool)
-                .await?;
         Ok(Library {
-            sessions: sessions.into_iter().map(PlaySession::from).collect(),
             games: games.into_iter().map(Game::from).collect(),
             finished: finished.into_iter().map(FinishedEntry::from).collect(),
             platform_games: platform_games
@@ -337,23 +306,6 @@ impl Db {
                 .filter_map(PlatformGameRow::into_domain)
                 .collect(),
         })
-    }
-
-    /// What the accounts have, games lent by the Steam family and hidden ones included: everything
-    /// but what they only wish for.
-    pub async fn owned_platform_games(&self) -> Result<Vec<PlatformGame>> {
-        let rows: Vec<PlatformGameRow> = sqlx::query_as(concat!(
-            "SELECT * FROM ",
-            platform_games!(),
-            " WHERE list <> $1"
-        ))
-        .bind(AccountList::Wishlist.as_str())
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(rows
-            .into_iter()
-            .filter_map(PlatformGameRow::into_domain)
-            .collect())
     }
 
     /// Every game of the catalogue, without the playthroughs and the accounts.
@@ -396,35 +348,6 @@ impl Db {
         )
         .bind(source)
         .bind(translated)
-        .bind(Utc::now())
-        .execute(&self.pool)
-        .await?;
-        Ok(())
-    }
-
-    /// What was found of the icon of a game, if it was looked up: `Some(None)` when there was none,
-    /// which is only believed since `missing_since`.
-    pub async fn icon(
-        &self,
-        game: &str,
-        missing_since: DateTime<Utc>,
-    ) -> Result<Option<Option<String>>> {
-        Ok(sqlx::query_scalar(
-            "SELECT url FROM icons WHERE game = $1 AND (url IS NOT NULL OR looked_at > $2)",
-        )
-        .bind(game)
-        .bind(missing_since)
-        .fetch_optional(&self.pool)
-        .await?)
-    }
-
-    pub async fn save_icon(&self, game: &str, url: Option<&str>) -> Result<()> {
-        sqlx::query(
-            "INSERT INTO icons (game, url, looked_at) VALUES ($1, $2, $3)
-             ON CONFLICT (game) DO UPDATE SET url = excluded.url, looked_at = excluded.looked_at",
-        )
-        .bind(game)
-        .bind(url)
         .bind(Utc::now())
         .execute(&self.pool)
         .await?;
@@ -598,31 +521,6 @@ impl Db {
         found(result.rows_affected(), "finished entry")
     }
 
-    /// Records a session. Sent again, as the desktop does after a failure, it only takes the later end.
-    pub async fn record_session(&self, input: &PlaySessionInput) -> Result<PlaySession> {
-        self.game(input.game_id).await?;
-        let row: SessionRow = sqlx::query_as(
-            "INSERT INTO play_sessions (game_id, started_at, ended_at) VALUES ($1, $2, $3)
-             ON CONFLICT (game_id, started_at)
-             DO UPDATE SET ended_at = max(play_sessions.ended_at, excluded.ended_at)
-             RETURNING *",
-        )
-        .bind(input.game_id)
-        .bind(input.started_at)
-        .bind(input.ended_at)
-        .fetch_one(&self.pool)
-        .await?;
-        Ok(row.into())
-    }
-
-    pub async fn delete_session(&self, id: i64) -> Result<()> {
-        let result = sqlx::query("DELETE FROM play_sessions WHERE id = $1")
-            .bind(id)
-            .execute(&self.pool)
-            .await?;
-        found(result.rows_affected(), "play session")
-    }
-
     /// Replaces what `platform` reported before, keeping the links the user made.
     /// `keep_wishlist` and `keep_shared` are for a sync that could not read them, `unread_wishes` for
     /// the part of the wishlist it could not read.
@@ -693,9 +591,9 @@ impl Db {
         for chunk in games.chunks(INSERT_CHUNK) {
             let mut insert = QueryBuilder::new(
                 "INSERT INTO platform_games (platform, external_id, name, list, image_url,
-                     cover_url, icon_url, image_explicit, playtime_minutes, last_played_at,
+                     cover_url, image_explicit, playtime_minutes, last_played_at,
                      trophy_progress, system, added_at, started_on, finished_on, rating, alternative_titles, game_id,
-                     finished_id, unlinked, shared, trophy_id, is_addition, release) ",
+                     finished_id, unlinked, shared, trophy_id, release) ",
             );
             insert.push_values(chunk, |mut row, game| {
                 let (game_id, finished_id, unlinked) =
@@ -706,7 +604,6 @@ impl Db {
                     .push_bind(game.list.as_str())
                     .push_bind(&game.image_url)
                     .push_bind(&game.cover_url)
-                    .push_bind(&game.icon_url)
                     .push_bind(game.image_explicit)
                     .push_bind(game.playtime_minutes)
                     .push_bind(game.last_played_at)
@@ -722,7 +619,6 @@ impl Db {
                     .push_bind(unlinked)
                     .push_bind(game.shared)
                     .push_bind(&game.trophy_id)
-                    .push_bind(game.is_addition)
                     .push_bind(game.release.map(Json));
             });
             insert
@@ -928,12 +824,8 @@ impl Db {
         )
         .fetch_all(&mut *transaction)
         .await?;
-        let sessions: Vec<SessionRow> = sqlx::query_as("SELECT * FROM play_sessions ORDER BY id")
-            .fetch_all(&mut *transaction)
-            .await?;
         transaction.commit().await?;
         Ok(Backup {
-            play_sessions: sessions.into_iter().map(PlaySession::from).collect(),
             version: BACKUP_VERSION,
             created_at: Utc::now(),
             games: games.into_iter().map(Game::from).collect(),
@@ -964,7 +856,6 @@ impl Db {
     pub async fn restore(&self, backup: &Backup) -> Result<()> {
         let mut transaction = self.write().await?;
         for delete in [
-            "DELETE FROM play_sessions",
             "DELETE FROM hidden_platform_games",
             "DELETE FROM account_artwork",
             "DELETE FROM platform_games",
@@ -1029,9 +920,9 @@ impl Db {
         for chunk in backup.platform_games.chunks(INSERT_CHUNK) {
             let mut insert = QueryBuilder::new(
                 "INSERT INTO platform_games (platform, external_id, name, list, image_url,
-                     cover_url, icon_url, image_explicit, playtime_minutes, last_played_at,
+                     cover_url, image_explicit, playtime_minutes, last_played_at,
                      trophy_progress, system, added_at, started_on, finished_on, rating, alternative_titles, game_id,
-                     finished_id, unlinked, shared, trophy_id, is_addition, release) ",
+                     finished_id, unlinked, shared, trophy_id, release) ",
             );
             insert.push_values(chunk, |mut row, game| {
                 row.push_bind(game.platform.as_str())
@@ -1040,7 +931,6 @@ impl Db {
                     .push_bind(game.list.as_str())
                     .push_bind(&game.image_url)
                     .push_bind(&game.cover_url)
-                    .push_bind(&game.icon_url)
                     .push_bind(game.image_explicit)
                     .push_bind(game.playtime_minutes)
                     .push_bind(game.last_played_at)
@@ -1056,7 +946,6 @@ impl Db {
                     .push_bind(game.unlinked)
                     .push_bind(game.shared)
                     .push_bind(&game.trophy_id)
-                    .push_bind(game.is_addition)
                     .push_bind(game.release.map(Json));
             });
             insert.build().execute(&mut *transaction).await?;
@@ -1087,18 +976,6 @@ impl Db {
                     .push_bind(&given.artwork.hero_url)
                     .push_bind(&given.artwork.logo_url)
                     .push_bind(given.artwork.logo_place.map(Json));
-            });
-            insert.build().execute(&mut *transaction).await?;
-        }
-
-        for chunk in backup.play_sessions.chunks(INSERT_CHUNK) {
-            let mut insert =
-                QueryBuilder::new("INSERT INTO play_sessions (id, game_id, started_at, ended_at) ");
-            insert.push_values(chunk, |mut row, session| {
-                row.push_bind(session.id)
-                    .push_bind(session.data.game_id)
-                    .push_bind(session.data.started_at)
-                    .push_bind(session.data.ended_at);
             });
             insert.build().execute(&mut *transaction).await?;
         }

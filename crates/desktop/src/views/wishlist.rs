@@ -61,9 +61,9 @@ impl Wish<'_> {
         let misfit = |copy: &&&PlatformGame| match copy.platform {
             Platform::Vndb => 0,
             _ if copy.artwork.cover_url.is_some() => 0,
-            Platform::Steam | Platform::Jast if copy.cover_url.is_some() => 0,
+            Platform::Steam if copy.cover_url.is_some() => 0,
             Platform::Playstation => 1,
-            Platform::Steam | Platform::Jast => 2,
+            Platform::Steam => 2,
         };
         let copy = (self.copies.iter())
             .filter(|copy| copy.cover().is_some())
@@ -237,11 +237,10 @@ enum List {
 }
 
 impl List {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 4] = [
         Self::Account(Platform::Steam),
         Self::Account(Platform::Playstation),
         Self::Account(Platform::Vndb),
-        Self::Account(Platform::Jast),
         Self::Catalogue,
     ];
 
@@ -522,7 +521,7 @@ impl WishlistView {
                 IconName::Heart,
                 "Nenhum jogo desejado",
                 "As wishlists das suas contas aparecem aqui depois de sincronizar. Os outros \
-                 entram por Adicionar aos desejados, na barra de baixo.",
+                 entram pelo + da barra do topo.",
             ),
             Wishes::OnSale => empty_state(
                 IconName::Heart,
