@@ -24,18 +24,18 @@ this computer: no account, no server, no cloud.
 
 Each tab at the top is a part of the app:
 
-- **Desejados**: your wishlists of Steam, PlayStation and VNDB on one page, with what is on sale and
-  what comes out soon.
-- **Diário**: your catalogue, on one wall of covers: every game by shelf (playing, backlog, paused,
+- **Backlog**: your catalogue, on one wall of covers: every game by shelf (playing, backlog, paused,
   dropped), and every finished game by year with dates, platform, rating and notes. Finished games
   are only ever edited by hand; no sync writes to them.
-- **Contas**: the games of your Steam, PlayStation and VNDB accounts, ready to add.
+- **Wishlist**: your wishlists of Steam, PlayStation and VNDB on one page, with what is on sale and
+  what comes out soon.
+- **Contas**, from the icon beside the gear: the games of your Steam, PlayStation and VNDB accounts, ready to add.
 
 The page of a game is laid out as in the library of Steam: its banner and logo, which you can change
 and place, its shelf in your diary and the button to record it finished where Steam has "Jogar",
 your achievements, its news and the play time your accounts report.
 
-The title bar adds a game to the wishes or to the diary, and opens **Amigos**, a small window with
+The title bar adds a game to the Wishlist or to the Backlog, and opens **Amigos**, a small window with
 who is online on Steam and PlayStation and what they are playing.
 
 
