@@ -2451,6 +2451,97 @@ async fn shows_what_the_friends_are_doing() {
 }
 
 #[tokio::test]
+async fn tells_which_playstation_friends_played_a_game() {
+    let app = TestApp::new().await;
+    app.mock_psn().await;
+    app.mock(
+        "GET",
+        "/psn_api/userProfile/v1/internal/users/me/friends",
+        json!({ "friends": ["10", "11", "12"], "totalItemCount": 3 }),
+    )
+    .await;
+    // 10 got far, 11 never played it, and 12 does not show its trophies.
+    for (id, reply) in [
+        (
+            "10",
+            json!({ "titles": [{ "npTitleId": "PPSA1_00",
+            "trophyTitles": [{ "npCommunicationId": "NPWR1_00", "progress": 64 }] }] }),
+        ),
+        (
+            "11",
+            json!({ "titles": [{ "npTitleId": "PPSA1_00", "trophyTitles": [] }] }),
+        ),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/psn_api/trophy/v1/users/{id}/titles/trophyTitles"
+            )))
+            .and(query_param("npTitleIds", "PPSA1_00"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(reply))
+            .expect(1)
+            .mount(&app.providers)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path("/psn_api/trophy/v1/users/12/titles/trophyTitles"))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&app.providers)
+        .await;
+    app.mock(
+        "GET",
+        "/psn_api/userProfile/v1/internal/users/10/profiles",
+        json!({ "onlineId": "davi_psn", "avatars": [] }),
+    )
+    .await;
+
+    let uri = "/api/playstation/titles/PPSA1_00/friends";
+    let friends: Vec<FriendOwner> = app.ok(Method::GET, uri, Value::Null).await;
+    let found: Vec<(&str, Platform, Option<u8>)> = friends
+        .iter()
+        .map(|friend| {
+            (
+                friend.name.as_str(),
+                friend.platform,
+                friend.trophy_progress,
+            )
+        })
+        .collect();
+    assert_eq!(found, [("davi_psn", Platform::Playstation, Some(64))]);
+
+    // Kept for a while: each friend is asked once.
+    let again: Vec<FriendOwner> = app.ok(Method::GET, uri, Value::Null).await;
+    assert_eq!(again, friends);
+}
+
+#[tokio::test]
+async fn asks_playstation_about_a_limited_number_of_friends() {
+    let app = TestApp::new().await;
+    app.mock_psn().await;
+    let ids: Vec<String> = (1000..1160).map(|id| id.to_string()).collect();
+    app.mock(
+        "GET",
+        "/psn_api/userProfile/v1/internal/users/me/friends",
+        json!({ "friends": ids, "totalItemCount": ids.len() }),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(wiremock::matchers::path_regex(
+            "^/psn_api/trophy/v1/users/1[0-9]{3}/titles/trophyTitles$",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "titles": [] })))
+        .expect(150)
+        .mount(&app.providers)
+        .await;
+
+    // Sony blocks who asks too much: the second game finds no room left.
+    for title in ["PPSA1_00", "PPSA2_00"] {
+        let uri = format!("/api/playstation/titles/{title}/friends");
+        let friends: Vec<FriendOwner> = app.ok(Method::GET, &uri, Value::Null).await;
+        assert!(friends.is_empty());
+    }
+}
+
+#[tokio::test]
 async fn says_why_the_friends_of_an_account_are_missing() {
     let app = TestApp::new().await;
     Mock::given(method("GET"))

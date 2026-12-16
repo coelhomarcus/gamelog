@@ -725,15 +725,25 @@ pub struct AccountFriends {
     pub problem: Option<FriendsProblem>,
 }
 
-/// A Steam friend who owns a game, and how long they have played it. Only friends whose game
-/// details are public can be told apart; the others are left out.
+/// A friend who has a game: on Steam, with how long they have played it; on PlayStation, with how
+/// many of its trophies they earned. Only friends who show these can be told apart; the others are
+/// left out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FriendOwner {
-    /// The id at Steam.
+    /// The id at the platform.
     pub id: String,
     pub name: String,
     pub avatar_url: Option<String>,
     pub playtime_minutes: i64,
+    #[serde(default = "steam")]
+    pub platform: Platform,
+    /// Of the trophies, in percent. PlayStation only.
+    #[serde(default)]
+    pub trophy_progress: Option<u8>,
+}
+
+fn steam() -> Platform {
+    Platform::Steam
 }
 
 /// What a game costs on Steam now, in cents of `currency`. Free games have none.

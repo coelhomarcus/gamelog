@@ -9,7 +9,7 @@ use chrono::DateTime;
 use futures_util::future::join_all;
 use reqwest::StatusCode;
 use serde::Deserialize;
-use uroboros_shared::{Friend, FriendGame, FriendOwner, Presence};
+use uroboros_shared::{Friend, FriendGame, FriendOwner, Platform, Presence};
 
 use super::{Envelope, Library, NAME, Steam, account::OwnedGames};
 use crate::{
@@ -224,6 +224,8 @@ impl Steam {
                     name: player.personaname,
                     avatar_url: player.avatarfull,
                     playtime_minutes,
+                    platform: Platform::Steam,
+                    trophy_progress: None,
                 });
             }
         }

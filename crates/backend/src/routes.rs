@@ -103,6 +103,10 @@ pub fn router(state: AppState) -> Router {
         .route("/accounts/profiles", get(account_profiles))
         .route("/accounts/friends", get(account_friends))
         .route("/steam/apps/{app_id}/friends", get(friends_owning))
+        .route(
+            "/playstation/titles/{title_id}/friends",
+            get(friends_playing),
+        )
         .route("/steam/apps/{app_id}/news", get(steam_news))
         .route("/platform-games/sync/{platform}", post(sync_platform))
         .route("/platform-games/add", post(add_platform_game))
@@ -383,6 +387,14 @@ async fn account_profiles(State(state): State<AppState>) -> Json<Vec<AccountProf
 
 async fn account_friends(State(state): State<AppState>) -> Json<Vec<AccountFriends>> {
     Json(state.integrations().friends().await)
+}
+
+/// The PlayStation friends who played a title. Nothing about them is kept but in memory.
+async fn friends_playing(
+    State(state): State<AppState>,
+    Path(title_id): Path<String>,
+) -> Result<Json<Vec<FriendOwner>>> {
+    Ok(Json(state.integrations().friends_playing(&title_id).await?))
 }
 
 /// The Steam friends who own an app. Nothing about them is kept but in memory.

@@ -480,6 +480,11 @@ impl Integrations {
         Ok(self.steam.friends_owning(app_id).await?.unwrap_or_default())
     }
 
+    /// The PlayStation friends who played a title and how far they got.
+    pub async fn friends_playing(&self, title_id: &str) -> Result<Vec<FriendOwner>> {
+        self.playstation.friends_playing(title_id).await
+    }
+
     /// Achievements and trophies of the account games linked to one catalogue game. An account
     /// that fails is reported and the others are still read.
     pub async fn achievements(&self, linked: &[PlatformGame]) -> AchievementReport {

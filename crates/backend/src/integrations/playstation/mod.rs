@@ -55,6 +55,11 @@ struct Social {
     friends: Option<(Instant, Vec<String>)>,
     /// `None` for one that could not be read.
     profiles: HashMap<String, (Instant, Option<Profile>)>,
+    /// How far each friend got in a title, by the friend and the title id. `None` when the
+    /// friend never played it or does not show it.
+    progress: HashMap<(String, String), (Instant, Option<u8>)>,
+    /// When each of the last requests for `progress` was made.
+    progress_requests: Vec<Instant>,
 }
 
 #[derive(Deserialize)]
