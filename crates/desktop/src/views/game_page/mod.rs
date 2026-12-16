@@ -27,6 +27,7 @@ mod facts;
 mod history;
 mod languages;
 mod layout;
+mod links;
 mod news;
 mod store_page;
 mod time_to_beat;
@@ -141,6 +142,10 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
                 .map(IntoElement::into_any_element),
         ),
         ("details", details(rows(&game))),
+        (
+            "links",
+            Some(links::links(&game, steam_app, &accounts).into_any_element()),
+        ),
     ];
     // What IGDB has is key art and screenshots, good only until there is a banner.
     let (stand_in, hero) =
