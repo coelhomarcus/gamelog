@@ -35,6 +35,7 @@ use crate::{
 pub struct Backend {
     state: AppState,
     router: Router,
+    boxes_enabled: tokio::sync::watch::Sender<bool>,
 }
 
 impl Backend {
@@ -50,9 +51,11 @@ impl Backend {
             db,
             providers,
             syncs: sync::Running::default(),
+            boxes_read: tokio::sync::watch::Sender::new(sync::BoxIndex::default()),
         };
         Self {
             router: routes::router(state.clone()),
+            boxes_enabled: tokio::sync::watch::Sender::new(false),
             state,
         }
     }
@@ -74,14 +77,68 @@ impl Backend {
         }
     }
 
+    /// The current phase and the last successful read, including for late subscribers.
+    pub fn boxes_read(&self) -> tokio::sync::watch::Receiver<sync::BoxIndex> {
+        self.state.boxes_read.subscribe()
+    }
+
     /// Takes the settings the user saved, from the next request on.
     pub fn reconfigure(&self, settings: &ProviderSettings) -> error::Result<()> {
         self.state.providers.reconfigure(settings.credentials())
     }
 
-    /// Syncs every configured account now and then every two hours, and keeps what is known of boxes
-    /// up to date, for as long as it runs.
+    /// Remember the preference even if the scheduler hasn't started yet.
+    pub fn enable_boxes(&self, enabled: bool) {
+        self.boxes_enabled.send_if_modified(|value| {
+            let changed = *value != enabled;
+            *value = enabled;
+            changed
+        });
+    }
+
+    /// Online supplements are only requested for a game the user opens.
+    pub async fn additional_boxes(&self, id: i64) -> Vec<uroboros_shared::BoxArt> {
+        let mut enabled = self.boxes_enabled.subscribe();
+        if !*enabled.borrow_and_update() {
+            return vec![];
+        }
+        let Ok(game) = self.state.db.game(id).await else {
+            return vec![];
+        };
+        let Some(system) = game.data.platform.as_deref() else {
+            return vec![];
+        };
+        let providers = self.state.integrations();
+        let mut editions = tokio::select! {
+            biased;
+            _=enabled.changed()=>return vec![],
+            boxes=providers.additional_boxes(&game.data.title,system)=>boxes,
+        };
+        if game.data.cover_explicit {
+            for art in &mut editions {
+                art.front.explicit = true;
+                for image in [
+                    &mut art.back,
+                    &mut art.spine,
+                    &mut art.disc,
+                    &mut art.cart_front,
+                    &mut art.cart_back,
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    image.explicit = true;
+                }
+            }
+        }
+        editions
+    }
+
+    /// Account syncs are independent of the optional 3D index.
     pub async fn run_syncs(self) {
-        tokio::join!(sync::run(self.state.clone()), sync::run_boxes(self.state));
+        tokio::join!(
+            sync::run(self.state.clone()),
+            sync::run_boxes(self.state, self.boxes_enabled.subscribe()),
+        );
     }
 }

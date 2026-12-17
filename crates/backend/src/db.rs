@@ -9,15 +9,17 @@ use std::{
 
 use anyhow::Context as _;
 use chrono::{DateTime, NaiveDate, Utc};
+use futures_util::TryStreamExt as _;
 use sqlx::{
     FromRow, QueryBuilder, Sqlite, SqliteConnection, SqlitePool, Transaction,
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
     types::Json,
 };
 use uroboros_shared::{
-    AccountArtwork, AccountList, BACKUP_VERSION, Backup, BoxArt, ChosenArtwork, FinishedEntry,
-    FinishedInput, Game, GameInput, GameStatus, HiddenPlatformGame, HidePlatformGame, Library,
-    LinkPlatformGame, LogoPlace, PageArt, Platform, PlatformGame, Release, TimeToBeat,
+    AccountArtwork, AccountList, ArtworkKind, BACKUP_VERSION, Backup, BoxArt, ChosenArtwork,
+    FinishedEntry, FinishedInput, Game, GameInput, GameStatus, HiddenPlatformGame,
+    HidePlatformGame, Library, LinkPlatformGame, LogoPlace, PageArt, Platform, PlatformGame,
+    Release, TimeToBeat,
 };
 
 use crate::{
@@ -36,7 +38,17 @@ struct LinkRow {
 }
 
 #[derive(FromRow)]
+pub(crate) struct BoxCandidate {
+    pub id: i64,
+    pub title: String,
+    pub platform: Option<String>,
+    pub release_date: Option<NaiveDate>,
+    pub cached: Option<Json<BoxArt>>,
+}
+
+#[derive(FromRow)]
 struct BoxedRow {
+    requested: i64,
     system: String,
     year: Option<i32>,
     explicit: bool,
@@ -404,6 +416,52 @@ impl Db {
         Ok(())
     }
 
+    /// Recover the purpose of old, unlabelled image files from local data
+    /// only. Stream the index so it never needs to fit in memory twice.
+    pub async fn visit_cached_art(
+        &self,
+        mut art: impl FnMut(ArtworkKind, &str),
+        mut scan: impl FnMut(&BoxArt),
+    ) -> Result<()> {
+        type Artwork = (Option<String>, Option<String>, Option<String>);
+        let mut images = sqlx::query_as::<_, Artwork>(
+            "SELECT cover_url, hero_url, logo_url FROM games
+             UNION ALL SELECT cover_url, hero_url, logo_url FROM account_artwork
+             UNION ALL SELECT NULL, hero_url, logo_url FROM page_art
+             UNION ALL SELECT cover_url, NULL, NULL FROM platform_games
+             UNION ALL SELECT image_url, NULL, NULL FROM platform_games",
+        )
+        .fetch(&self.pool);
+        while let Some((cover, hero, logo)) = images.try_next().await? {
+            for (kind, url) in [
+                (ArtworkKind::Cover, cover),
+                (ArtworkKind::Hero, hero),
+                (ArtworkKind::Logo, logo),
+            ] {
+                if let Some(url) = url {
+                    art(kind, &url);
+                }
+            }
+        }
+        let mut saved = sqlx::query_scalar::<_, Json<BoxArt>>(
+            "SELECT box_art FROM games WHERE box_art IS NOT NULL
+             UNION ALL SELECT j.value FROM novel_boxes n, json_each(n.boxes) j",
+        )
+        .fetch(&self.pool);
+        while let Some(Json(edition)) = saved.try_next().await? {
+            scan(&edition);
+        }
+        let mut indexed =
+            sqlx::query_scalar::<_, Json<Vec<Sides>>>("SELECT boxes FROM launchbox_games")
+                .fetch(&self.pool);
+        while let Some(Json(boxes)) = indexed.try_next().await? {
+            for side in boxes {
+                scan(&side.into_art(None, false));
+            }
+        }
+        Ok(())
+    }
+
     /// When the file of LaunchBox was last read.
     pub async fn launchbox_read_at(&self) -> Result<Option<DateTime<Utc>>> {
         Ok(
@@ -413,30 +471,58 @@ impl Db {
         )
     }
 
-    /// The games LaunchBox has boxes of under any of these titles, already normalised.
-    pub async fn boxed_games(&self, titles: &[String]) -> Result<Vec<BoxedGame>> {
+    /// Only the fields used to rank releases. A cached VNDB edition is already
+    /// a match by id, even when the LaunchBox index is still empty.
+    pub(crate) async fn box_candidates(&self) -> Result<Vec<BoxCandidate>> {
+        Ok(sqlx::query_as(
+            "SELECT g.id, g.title, g.platform, g.release_date,
+                    json_extract(n.boxes, '$[0]') AS cached
+             FROM games g
+             LEFT JOIN novel_boxes n ON n.novel = coalesce(g.vndb_id,
+                 (SELECT p.external_id FROM platform_games p
+                  WHERE p.platform = 'vndb' AND p.game_id = g.id LIMIT 1))
+             WHERE g.box_art IS NULL",
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// One indexed lookup per normalised title in a single round trip. Two
+    /// aliases of one game must never duplicate its editions.
+    pub async fn boxed_games(
+        &self,
+        titles: &[(i64, String)],
+    ) -> Result<HashMap<i64, Vec<BoxedGame>>> {
+        if titles.is_empty() {
+            return Ok(HashMap::new());
+        }
         let rows: Vec<BoxedRow> = sqlx::query_as(
-            "SELECT system, year, explicit, boxes FROM launchbox_games
-             WHERE id IN (SELECT game FROM launchbox_titles
-                          WHERE title IN (SELECT value FROM json_each($1)))
-             ORDER BY id",
+            "WITH matches AS (
+                 SELECT DISTINCT r.value ->> 0 AS requested, t.game
+                 FROM json_each($1) r JOIN launchbox_titles t ON t.title = r.value ->> 1
+             )
+             SELECT m.requested, g.system, g.year, g.explicit, g.boxes
+             FROM matches m JOIN launchbox_games g ON g.id = m.game
+             ORDER BY m.requested, g.id",
         )
         .bind(Json(titles))
         .fetch_all(&self.pool)
         .await?;
-        Ok((rows.into_iter())
-            .map(|row| BoxedGame {
+        let mut found = HashMap::<_, Vec<_>>::new();
+        for row in rows {
+            found.entry(row.requested).or_default().push(BoxedGame {
                 titles: vec![],
                 system: row.system,
                 year: row.year,
                 explicit: row.explicit,
                 boxes: row.boxes.0,
-            })
-            .collect())
+            });
+        }
+        Ok(found)
     }
 
     /// Takes these in the place of all LaunchBox had before.
-    pub async fn replace_boxed_games(&self, games: &[BoxedGame]) -> Result<()> {
+    pub async fn replace_boxed_games(&self, games: &[BoxedGame]) -> Result<DateTime<Utc>> {
         let mut transaction = self.write().await?;
         for statement in [
             "DELETE FROM launchbox_games",
@@ -466,12 +552,13 @@ impl Db {
             .execute(&mut *transaction)
             .await?;
         }
+        let read_at = Utc::now();
         sqlx::query("INSERT INTO launchbox_reads (read_at) VALUES ($1)")
-            .bind(Utc::now())
+            .bind(read_at)
             .execute(&mut *transaction)
             .await?;
         transaction.commit().await?;
-        Ok(())
+        Ok(read_at)
     }
 
     pub async fn game(&self, id: i64) -> Result<Game> {

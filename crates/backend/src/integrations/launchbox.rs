@@ -5,7 +5,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     fs::File,
     io::{BufRead, BufReader, Seek as _, Write as _},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use quick_xml::{Reader, escape::resolve_predefined_entity, events::Event};
@@ -17,6 +17,7 @@ use zip::ZipArchive;
 use crate::{
     error::{Error, Result},
     matching::normalize,
+    sync::BoxPhase,
 };
 
 const NAME: &str = "LaunchBox";
@@ -85,30 +86,58 @@ pub struct BoxedGame {
     pub boxes: Vec<Sides>,
 }
 
-/// Where a box was sold, empty when it is not said, and the files of its front, its spine and its
-/// back, which may be missing. A tuple, since there are tens of thousands of them.
+/// Where a box was sold, empty when it is not said, the files of its front, its spine and its back,
+/// which may be missing, and those of what came in it. A tuple, since there are tens of thousands of
+/// them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Sides(
     pub String,
     pub String,
     pub Option<String>,
     pub Option<String>,
+    #[serde(default)] pub Option<Media>,
 );
+
+/// The photographs of what came in a box: the label of its disc, or the front and the back of its
+/// cartridge or card. Those LaunchBox calls "Cart - 3D" are drawings of one in perspective, of no use
+/// to put on its sides.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Media {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disc: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cart_front: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cart_back: Option<String>,
+}
 
 impl BoxedGame {
     pub fn into_boxes(self) -> impl Iterator<Item = BoxArt> {
         let (system, explicit) = (self.system, self.explicit);
-        let image = move |file: String| BoxImage {
+        self.boxes
+            .into_iter()
+            .map(move |side| side.into_art(Some(system.clone()), explicit))
+    }
+}
+
+impl Sides {
+    pub(crate) fn into_art(self, system: Option<String>, explicit: bool) -> BoxArt {
+        let Self(region, front, spine, back, media) = self;
+        let media = media.unwrap_or_default();
+        let image = |file: String| BoxImage {
             url: format!("{IMAGES}/{file}"),
             explicit,
         };
-        (self.boxes.into_iter()).map(move |Sides(region, front, spine, back)| BoxArt {
+        BoxArt {
             front: image(front),
             spine: spine.map(&image),
             back: back.map(&image),
-            system: Some(system.clone()),
+            system,
             region: (!region.is_empty()).then_some(region),
-        })
+            disc: media.disc.map(&image),
+            cart_front: media.cart_front.map(&image),
+            cart_back: media.cart_back.map(&image),
+        }
     }
 }
 
@@ -123,16 +152,37 @@ impl LaunchBox {
     }
 
     /// Every game with a box that was scanned.
-    pub async fn boxed_games(&self) -> Result<Vec<BoxedGame>> {
+    pub async fn boxed_games(&self, mut progress: impl FnMut(BoxPhase)) -> Result<Vec<BoxedGame>> {
         let failed = |error| Error::http(NAME, error);
         let request = self.http.get(format!("{}/Metadata.zip", self.site));
+        progress(BoxPhase::Downloading {
+            received: 0,
+            total: None,
+        });
         let response = request.timeout(TIMEOUT).send().await.map_err(failed)?;
         let mut response = response.error_for_status().map_err(failed)?;
+        let total = response.content_length().filter(|&size| size > 0);
+        let mut received = 0;
+        let mut reported = 0;
+        let mut last = Instant::now();
+        if total.is_some() {
+            progress(BoxPhase::Downloading { received, total });
+        }
         // It is gone when it is closed.
         let mut file = tempfile::tempfile().map_err(unreadable)?;
         while let Some(chunk) = response.chunk().await.map_err(failed)? {
             file.write_all(&chunk).map_err(unreadable)?;
+            received += chunk.len() as u64;
+            if last.elapsed() >= Duration::from_millis(250) {
+                progress(BoxPhase::Downloading { received, total });
+                reported = received;
+                last = Instant::now();
+            }
         }
+        if received != reported {
+            progress(BoxPhase::Downloading { received, total });
+        }
+        progress(BoxPhase::Reading);
         let read = tokio::task::spawn_blocking(move || read(file));
         read.await.map_err(unreadable)?
     }
@@ -161,12 +211,15 @@ struct Draft {
     scans: BTreeMap<String, Scans>,
 }
 
-/// The first file of each side.
+/// The first file of each side, and of what came inside.
 #[derive(Default)]
 struct Scans {
     front: Option<String>,
     spine: Option<String>,
     back: Option<String>,
+    disc: Option<String>,
+    cart_front: Option<String>,
+    cart_back: Option<String>,
 }
 
 /// An entry of the file: its fields, each a name and a text.
@@ -275,6 +328,9 @@ fn add(drafts: &mut HashMap<u32, Draft>, kind: &[u8], entry: &mut Entry) {
                 "Box - Front" => &mut scans.front,
                 "Box - Spine" => &mut scans.spine,
                 "Box - Back" => &mut scans.back,
+                "Disc" => &mut scans.disc,
+                "Cart - Front" => &mut scans.cart_front,
+                "Cart - Back" => &mut scans.cart_back,
                 _ => return,
             };
             slot.get_or_insert(file);
@@ -298,12 +354,33 @@ fn finish(mut draft: Draft) -> Option<BoxedGame> {
     };
     // A spine says little but the title, and is much the same everywhere.
     let spine = first(|scans| &scans.spine);
+    // So is what came inside: a disc of another country is still one of the game, never made up.
+    let (disc, cart_front, cart_back) = (
+        first(|scans| &scans.disc),
+        first(|scans| &scans.cart_front),
+        first(|scans| &scans.cart_back),
+    );
+    let media = |scans: Option<&Scans>| {
+        let own = |side: fn(&Scans) -> &Option<String>| scans.and_then(|scans| side(scans).clone());
+        let media = Media {
+            disc: own(|scans| &scans.disc).or(disc.clone()),
+            cart_front: own(|scans| &scans.cart_front).or(cart_front.clone()),
+            cart_back: own(|scans| &scans.cart_back).or(cart_back.clone()),
+        };
+        (media != Media::default()).then_some(media)
+    };
     let mut boxes: Vec<_> = (scans.iter())
         .filter_map(|(region, scans)| {
             let own = scans.spine.clone();
             let (front, back) = (scans.front.clone()?, scans.back.clone()?);
             let spine = own.or(spine.clone());
-            Some(Sides(region.clone(), front, spine, Some(back)))
+            Some(Sides(
+                region.clone(),
+                front,
+                spine,
+                Some(back),
+                media(Some(scans)),
+            ))
         })
         .take(ENOUGH)
         .collect();
@@ -311,7 +388,13 @@ fn finish(mut draft: Draft) -> Option<BoxedGame> {
     if boxes.is_empty()
         && let (Some(front), Some(back)) = (first(|scans| &scans.front), first(|scans| &scans.back))
     {
-        boxes.push(Sides(String::new(), front, spine.clone(), Some(back)));
+        boxes.push(Sides(
+            String::new(),
+            front,
+            spine.clone(),
+            Some(back),
+            media(None),
+        ));
     }
     if boxes.is_empty() && draft.system != "PC" {
         let sold = (scans.iter()).filter(|(region, _)| !["", "World"].contains(&region.as_str()));
@@ -319,7 +402,13 @@ fn finish(mut draft: Draft) -> Option<BoxedGame> {
             .filter_map(|(region, scans)| {
                 let front = scans.front.clone()?;
                 let spine = scans.spine.clone().or(spine.clone());
-                Some(Sides(region.clone(), front, spine, None))
+                Some(Sides(
+                    region.clone(),
+                    front,
+                    spine,
+                    None,
+                    media(Some(scans)),
+                ))
             })
             .take(ENOUGH)
             .collect();
@@ -361,6 +450,11 @@ mod tests {
   <GameImage><DatabaseID>1</DatabaseID><FileName>nb.jpg</FileName><Type>Box - Back</Type><Region>North America</Region></GameImage>
   <GameImage><DatabaseID>1</DatabaseID><FileName>ns.png</FileName><Type>Box - Spine</Type><Region>North America</Region></GameImage>
   <GameImage><DatabaseID>1</DatabaseID><FileName>ef.jpg</FileName><Type>Box - Front</Type><Region>Europe</Region></GameImage>
+  <GameImage><DatabaseID>1</DatabaseID><FileName>jd.png</FileName><Type>Disc</Type><Region>Japan</Region></GameImage>
+  <GameImage><DatabaseID>1</DatabaseID><FileName>nd.png</FileName><Type>Disc</Type><Region>North America</Region></GameImage>
+  <GameImage><DatabaseID>1</DatabaseID><FileName>n3.png</FileName><Type>Cart - 3D</Type><Region>North America</Region></GameImage>
+  <GameImage><DatabaseID>5</DatabaseID><FileName>cf.png</FileName><Type>Cart - Front</Type><Region>Japan</Region></GameImage>
+  <GameImage><DatabaseID>5</DatabaseID><FileName>cb.png</FileName><Type>Cart - Back</Type></GameImage>
   <GameImage><DatabaseID>2</DatabaseID><FileName>p.jpg</FileName><Type>Box - Front</Type></GameImage>
   <GameImage><DatabaseID>3</DatabaseID><FileName>a.jpg</FileName><Type>Box - Front</Type></GameImage>
   <GameImage><DatabaseID>3</DatabaseID><FileName>b.jpg</FileName><Type>Box - Back</Type><Region>Japan</Region></GameImage>
@@ -376,7 +470,19 @@ mod tests {
             front.into(),
             spine.map(Into::into),
             back.map(Into::into),
+            None,
         )
+    }
+
+    fn disc(sides: Sides, disc: &str) -> Sides {
+        let media = Media {
+            disc: Some(disc.into()),
+            ..Media::default()
+        };
+        Sides {
+            4: Some(media),
+            ..sides
+        }
     }
 
     #[test]
@@ -388,9 +494,16 @@ mod tests {
                 system: "PS4".into(),
                 year: Some(2016),
                 explicit: false,
+                // Each with its own disc.
                 boxes: vec![
-                    sides("North America", "nf.jpg", Some("ns.png"), Some("nb.jpg")),
-                    sides("Japan", "jf.jpg", Some("ns.png"), Some("jb.jpg")),
+                    disc(
+                        sides("North America", "nf.jpg", Some("ns.png"), Some("nb.jpg")),
+                        "nd.png",
+                    ),
+                    disc(
+                        sides("Japan", "jf.jpg", Some("ns.png"), Some("jb.jpg")),
+                        "jd.png",
+                    ),
                 ],
             },
             BoxedGame {
@@ -406,7 +519,15 @@ mod tests {
                 system: "PS5".into(),
                 year: None,
                 explicit: false,
-                boxes: vec![sides("Japan", "d.jpg", None, None)],
+                // The back of its cartridge is of nowhere in particular, and still its own.
+                boxes: vec![Sides {
+                    4: Some(Media {
+                        disc: None,
+                        cart_front: Some("cf.png".into()),
+                        cart_back: Some("cb.png".into()),
+                    }),
+                    ..sides("Japan", "d.jpg", None, None)
+                }],
             },
         ];
         assert_eq!(games, expected);
@@ -419,5 +540,27 @@ mod tests {
         assert_eq!(art.front.url, "https://images.launchbox-app.com/nf.jpg");
         assert_eq!(art.system.as_deref(), Some("PS4"));
         assert_eq!(art.region.as_deref(), Some("North America"));
+        let disc = art.disc.map(|disc| disc.url);
+        assert_eq!(
+            disc.as_deref(),
+            Some("https://images.launchbox-app.com/nd.png")
+        );
+        assert!(art.cart_front.is_none() && art.cart_back.is_none());
+    }
+
+    /// Kept before the disc was read, a box is still read, without one.
+    #[test]
+    fn reads_boxes_kept_without_what_came_inside() {
+        let kept: Vec<Sides> =
+            serde_json::from_str(r#"[["Europe","f.jpg",null,"b.jpg"]]"#).unwrap();
+        assert_eq!(kept, [sides("Europe", "f.jpg", None, Some("b.jpg"))]);
+        let media = Media {
+            disc: Some("d.png".into()),
+            ..Media::default()
+        };
+        let text =
+            serde_json::to_string(&Sides(String::new(), "f".into(), None, None, Some(media)))
+                .unwrap();
+        assert_eq!(text, r#"["","f",null,null,{"disc":"d.png"}]"#);
     }
 }

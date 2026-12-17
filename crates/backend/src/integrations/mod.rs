@@ -1,6 +1,7 @@
 //! Clients for third-party game services.
 
 mod deepl;
+mod gametdb;
 mod hltb;
 mod igdb;
 mod launchbox;
@@ -32,6 +33,14 @@ use crate::{
 
 pub use hltb::HltbGame;
 pub use launchbox::{BoxedGame, Sides};
+
+/// Additional editions are kept separate from the local index.
+pub fn box_source(art: &BoxArt) -> Option<&'static str> {
+    art.front
+        .url
+        .starts_with("https://art.gametdb.com/")
+        .then_some("GameTDB")
+}
 
 /// A duration in whole seconds. Providers report a missing one as zero or less.
 fn seconds<T: TryInto<u32>>(value: Option<T>) -> Option<u32> {
@@ -75,6 +84,8 @@ pub struct Endpoints {
     pub steamgriddb: String,
     pub rawg: String,
     pub hltb: String,
+    pub gametdb: String,
+    pub gametdb_art: String,
     pub launchbox: String,
     /// `None` lets the DeepL key pick between the free and the paid API.
     pub deepl: Option<String>,
@@ -97,6 +108,8 @@ impl Default for Endpoints {
             steamgriddb: "https://www.steamgriddb.com/api/v2".into(),
             rawg: "https://api.rawg.io/api".into(),
             hltb: "https://howlongtobeat.com".into(),
+            gametdb: "https://www.gametdb.com".into(),
+            gametdb_art: "https://art.gametdb.com".into(),
             launchbox: "https://gamesdb.launchbox-app.com".into(),
             deepl: None,
         }
@@ -121,6 +134,8 @@ impl Endpoints {
             steamgriddb: format!("{base}/steamgriddb"),
             rawg: format!("{base}/rawg"),
             hltb: format!("{base}/hltb"),
+            gametdb: format!("{base}/gametdb"),
+            gametdb_art: format!("{base}/gametdb-art"),
             launchbox: format!("{base}/launchbox"),
             deepl: Some(format!("{base}/deepl")),
         }
@@ -172,6 +187,7 @@ pub struct Integrations {
     steamgriddb: steamgriddb::SteamGridDb,
     rawg: rawg::Rawg,
     hltb: hltb::Hltb,
+    gametdb: gametdb::GameTdb,
     launchbox: launchbox::LaunchBox,
     deepl: deepl::DeepL,
     /// Profiles change rarely, and the PlayStation one costs a sign-in.
@@ -224,6 +240,7 @@ impl Integrations {
             ),
             rawg: rawg::Rawg::new(http.clone(), endpoints.rawg, credentials.rawg_key),
             hltb: hltb::Hltb::new(http.clone(), endpoints.hltb),
+            gametdb: gametdb::GameTdb::new(http.clone(), endpoints.gametdb, endpoints.gametdb_art),
             launchbox: launchbox::LaunchBox::new(http.clone(), endpoints.launchbox),
             deepl: deepl::DeepL::new(http, endpoints.deepl, credentials.deepl_key),
             profiles: Mutex::new(None),
@@ -343,9 +360,23 @@ impl Integrations {
         self.vndb.boxes(novel).await
     }
 
+    /// A failed GameTDB lookup never blocks the local editions.
+    pub(crate) async fn additional_boxes(&self, title: &str, system: &str) -> Vec<BoxArt> {
+        self.gametdb
+            .boxes(title, system)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "additional box art unavailable");
+                Vec::new()
+            })
+    }
+
     /// Every game LaunchBox has the box of. A large download, which takes a while to read.
-    pub async fn boxed_games(&self) -> Result<Vec<BoxedGame>> {
-        self.launchbox.boxed_games().await
+    pub async fn boxed_games(
+        &self,
+        progress: impl FnMut(crate::sync::BoxPhase),
+    ) -> Result<Vec<BoxedGame>> {
+        self.launchbox.boxed_games(progress).await
     }
 
     /// What the developer of a Steam game announced lately.

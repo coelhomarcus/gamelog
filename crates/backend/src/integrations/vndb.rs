@@ -180,6 +180,9 @@ impl Package {
             back: Some(side(PackageSide::Back)?),
             system: None,
             region: None,
+            disc: None,
+            cart_front: None,
+            cart_back: None,
         })
     }
 

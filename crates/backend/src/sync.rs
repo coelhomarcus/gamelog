@@ -2,10 +2,10 @@
 
 use std::{sync::Arc, time::Duration};
 
-use chrono::{TimeDelta, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use tokio::{
     sync::Mutex,
-    time::{MissedTickBehavior, interval, sleep},
+    time::{MissedTickBehavior, interval},
 };
 use uroboros_shared::{AccountList, Platform, SyncReport};
 
@@ -39,16 +39,58 @@ pub async fn run(state: AppState) {
     }
 }
 
-/// Reads the boxes of LaunchBox when those known are old, forever. The app shows its first screens
-/// before it starts.
-pub async fn run_boxes(state: AppState) {
-    const AFTER: Duration = Duration::from_secs(20);
-    sleep(AFTER).await;
+/// The previous index stays usable throughout a refresh, even if it fails.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BoxIndex {
+    pub phase: BoxPhase,
+    pub last_read: Option<DateTime<Utc>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum BoxPhase {
+    #[default]
+    Idle,
+    Downloading {
+        received: u64,
+        total: Option<u64>,
+    },
+    Reading,
+    Writing,
+    Ready,
+    Failed {
+        during: BoxStep,
+        error: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoxStep {
+    Checking,
+    Downloading,
+    Reading,
+    Writing,
+}
+
+/// Wait without touching the index until the user opts in. Dropping the
+/// refresh future closes a pending HTTP response and its temporary file.
+pub async fn run_boxes(state: AppState, mut enabled: tokio::sync::watch::Receiver<bool>) {
+    while enabled.wait_for(|on| *on).await.is_ok() {
+        tokio::select! {
+            biased;
+            _ = enabled.changed() => {
+                state.boxes_read.send_replace(BoxIndex::default());
+            }
+            _ = refresh_boxes(&state) => break,
+        }
+    }
+}
+
+async fn refresh_boxes(state: &AppState) {
     let mut ticks = interval(SYNC_EVERY);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         ticks.tick().await;
-        match boxes(&state).await {
+        match boxes(state).await {
             Ok(Some(total)) => tracing::info!(total, "boxes of LaunchBox read"),
             Ok(None) => {}
             Err(error) => tracing::warn!(%error, "the boxes of LaunchBox could not be read"),
@@ -59,13 +101,55 @@ pub async fn run_boxes(state: AppState) {
 /// Reads the boxes of LaunchBox and says how many games have one, or `None` when those known are
 /// still good: the file has over 100 MB and changes little.
 pub async fn boxes(state: &AppState) -> Result<Option<usize>> {
+    let result = refresh(state).await;
+    if let Err(error) = &result {
+        state.boxes_read.send_modify(|index| {
+            let during = match index.phase {
+                BoxPhase::Downloading { .. } => BoxStep::Downloading,
+                BoxPhase::Reading => BoxStep::Reading,
+                BoxPhase::Writing => BoxStep::Writing,
+                _ => BoxStep::Checking,
+            };
+            index.phase = BoxPhase::Failed {
+                during,
+                error: error.to_string(),
+            };
+        });
+    }
+    result
+}
+
+fn ready(state: &AppState, read_at: DateTime<Utc>) {
+    state.boxes_read.send_if_modified(|index| {
+        let next = BoxIndex {
+            phase: BoxPhase::Ready,
+            last_read: Some(read_at),
+        };
+        if *index == next {
+            return false;
+        }
+        *index = next;
+        true
+    });
+}
+
+async fn refresh(state: &AppState) -> Result<Option<usize>> {
     const GOOD_FOR: TimeDelta = TimeDelta::days(30);
     let read_at = state.db.launchbox_read_at().await?;
-    if read_at.is_some_and(|read_at| read_at > Utc::now() - GOOD_FOR) {
+    if let Some(date) = read_at.filter(|date| *date > Utc::now() - GOOD_FOR) {
+        ready(state, date);
         return Ok(None);
     }
-    let games = state.integrations().boxed_games().await?;
-    state.db.replace_boxed_games(&games).await?;
+    let progress = |phase| {
+        state.boxes_read.send_modify(|index| {
+            index.phase = phase;
+            index.last_read = read_at;
+        })
+    };
+    let games = state.integrations().boxed_games(progress).await?;
+    progress(BoxPhase::Writing);
+    let date = state.db.replace_boxed_games(&games).await?;
+    ready(state, date);
     Ok(Some(games.len()))
 }
 

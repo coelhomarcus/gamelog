@@ -475,12 +475,28 @@ pub struct BoxArt {
     pub spine: Option<BoxImage>,
     /// `None` while nobody has sent more than its front, as happens with new games.
     pub back: Option<BoxImage>,
-    /// What it was sold for, as a game has it in `platform`. Only LaunchBox says it.
+    /// What it was sold for, as a game has it in `platform`.
     #[serde(default)]
     pub system: Option<String>,
     /// Where it was sold, in the words of who has the images.
     #[serde(default)]
     pub region: Option<String>,
+    /// The label of the disc that came in it, as photographed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disc: Option<BoxImage>,
+    /// The front and the back of the cartridge or the card that came in it, as photographed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cart_front: Option<BoxImage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cart_back: Option<BoxImage>,
+}
+
+impl BoxArt {
+    /// Whether both are the same box, however much of it each knows: one chosen before the disc and
+    /// the cartridge were read is still the box found now.
+    pub fn is_same_box(&self, other: &Self) -> bool {
+        self.front.url == other.front.url
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

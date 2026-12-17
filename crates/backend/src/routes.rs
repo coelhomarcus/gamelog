@@ -39,6 +39,7 @@ pub struct AppState {
     pub db: Db,
     pub providers: Providers,
     pub syncs: sync::Running,
+    pub boxes_read: tokio::sync::watch::Sender<sync::BoxIndex>,
 }
 
 impl AppState {
@@ -100,6 +101,7 @@ pub fn router(state: AppState) -> Router {
         .route("/artwork", get(artwork))
         .route("/artwork/games", get(artwork_games))
         .route("/page-art", get(page_art))
+        .route("/box-previews", get(box_previews))
         .route("/games/{id}/boxes", get(game_boxes))
         .route("/prices/steam", post(steam_prices))
         .route("/translations", post(translate))
@@ -384,6 +386,42 @@ async fn page_art(
     Ok(Json(found.art))
 }
 
+/// Resolve the cube for the whole catalogue locally, without downloading
+/// pictures or contacting a provider. Other editions wait for the game page.
+async fn box_previews(State(state): State<AppState>) -> Result<Json<HashMap<i64, BoxArt>>> {
+    let mut previews = HashMap::new();
+    let mut titles = Vec::new();
+    let mut games = Vec::new();
+    for game in state.db.box_candidates().await? {
+        if let Some(cached) = game.cached {
+            previews.insert(game.id, cached.0);
+        } else {
+            titles.extend(
+                matching::titles(&game.title)
+                    .into_iter()
+                    .map(|t| (game.id, t)),
+            );
+            games.push(game);
+        }
+    }
+    let mut found = state.db.boxed_games(&titles).await?;
+    for game in games {
+        let Some(editions) = found.remove(&game.id) else {
+            continue;
+        };
+        let data = GameInput {
+            title: game.title,
+            platform: game.platform,
+            release_date: game.release_date,
+            ..Default::default()
+        };
+        if let Some(first) = matching::boxes(&data, editions).into_iter().next() {
+            previews.insert(game.id, first);
+        }
+    }
+    Ok(Json(previews))
+}
+
 #[derive(Deserialize)]
 struct BoxParams {
     /// The id on VNDB of the visual novel the game is.
@@ -398,8 +436,17 @@ async fn game_boxes(
     Query(params): Query<BoxParams>,
 ) -> Result<Json<Vec<BoxArt>>> {
     let game = state.db.game(id).await?.data;
-    let titles = matching::titles(&game.title);
-    let found = matching::boxes(&game, state.db.boxed_games(&titles).await?);
+    let titles: Vec<_> = matching::titles(&game.title)
+        .into_iter()
+        .map(|t| (id, t))
+        .collect();
+    let editions = state
+        .db
+        .boxed_games(&titles)
+        .await?
+        .remove(&id)
+        .unwrap_or_default();
+    let found = matching::boxes(&game, editions);
     let of_novel = match params.novel {
         Some(novel) => novel_boxes(&state, &novel).await,
         None => Ok(vec![]),
@@ -630,8 +677,22 @@ fn clean_game(mut input: GameInput) -> Result<GameInput> {
     }
     check_images([&input.cover_url, &input.hero_url, &input.logo_url].map(Option::as_ref))?;
     if let Some(art) = &input.box_art {
-        let others = [&art.spine, &art.back].map(|side| side.as_ref().map(|side| &side.url));
-        check_images([Some(&art.front.url), others[0], others[1]])?;
+        let [spine, back, disc, cart_front, cart_back] = [
+            &art.spine,
+            &art.back,
+            &art.disc,
+            &art.cart_front,
+            &art.cart_back,
+        ]
+        .map(|side| side.as_ref().map(|side| &side.url));
+        check_images([
+            Some(&art.front.url),
+            spine,
+            back,
+            disc,
+            cart_front,
+            cart_back,
+        ])?;
     }
     check_logo(input.logo_place)?;
     input.platform = clean_text(input.platform);
