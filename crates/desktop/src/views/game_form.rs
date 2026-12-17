@@ -1,14 +1,13 @@
 //! The form to add or edit a game, plus the form fields other dialogs reuse. Each [`Purpose`] asks
 //! only what matters to it: a wish has no dates, and a finished game has no status.
 
+use crate::widgets::Button;
 use std::rc::Rc;
 
 use chrono::{Datelike, Local, NaiveDate};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Icon, WindowExt as _,
-    button::Button,
-    h_flex,
+    Disableable as _, Icon, WindowExt as _, h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     v_flex,
 };
@@ -368,7 +367,11 @@ impl GameForm {
                     Ok(entry) => {
                         edits.extend(entry.map(Edit::FinishedCreated));
                         window.close_dialog(cx);
-                        toast::success(message, window, cx);
+                        if went_to == Purpose::Finished {
+                            toast::finished(message, window, cx);
+                        } else {
+                            toast::success(message, window, cx);
+                        }
                     }
                     Err(error) => notify_error(error.to_string(), window, cx),
                 }
@@ -489,7 +492,7 @@ impl GameForm {
 }
 
 impl Render for GameForm {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let asks_start = !self.is_finished && self.asks_start();
         let fields = v_flex()
             .flex_1()
@@ -534,6 +537,9 @@ impl Render for GameForm {
                 },
                 Textarea::new(&self.notes),
             ));
+        let fields = crate::grow::grow("form-height", fields, window, cx)
+            .flex_1()
+            .min_w_0();
         form_body(&self.game, fields, cx)
     }
 }
@@ -605,10 +611,33 @@ fn standing_card(
         .border_1()
         .border_color(if selected { tint } else { color(theme::BORDER) })
         .text_color(if selected { tint } else { color(theme::MUTED) })
-        .when(selected, |this| this.bg(tint.opacity(0.14)))
+        .relative()
+        .child(crate::motion::draw(move |w, cx| {
+            let t = crate::motion::value(
+                "standing",
+                u8::from(selected) as f32,
+                crate::motion::NORMAL,
+                w,
+                cx,
+            );
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(theme::RADIUS)
+                .bg(tint.opacity(0.14 * t))
+        }))
         .cursor_pointer()
         .hover(|this| this.border_color(tint).text_color(tint))
-        .child(Icon::new(icon).size_5())
+        .child(crate::motion::draw(move |w, cx| {
+            let (_, t) =
+                crate::motion::changed("selection", selected, crate::motion::MEDIUM, w, cx);
+            let lift = if selected {
+                crate::motion::distance(cx, -2. * (std::f32::consts::PI * t).sin())
+            } else {
+                px(0.)
+            };
+            div().relative().top(lift).child(Icon::new(icon).size_5())
+        }))
         .child(
             div()
                 .text_step(theme::LABEL)

@@ -1,10 +1,11 @@
 //! The banner of a game with its logo over it, and placing the logo there: the nine places it can
 //! take show on the banner itself, and what else can be done takes the line under it.
 
+use crate::widgets::Button;
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Disableable as _, button::Button, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{LogoPlace, LogoPosition, PageArt};
 
@@ -134,7 +135,7 @@ enum Backdrop {
 }
 
 /// Only the window decides it. Taken from the image, the page would jump down as soon as it loaded.
-pub(super) fn height(window: &Window, cx: &App) -> Pixels {
+pub(crate) fn height(window: &Window, cx: &App) -> Pixels {
     (game_page_width(window, cx) * SHAPE)
         .min(window.viewport_size().height * SHARE)
         .max(MIN_HEIGHT)
@@ -146,7 +147,8 @@ pub(super) fn render(
     art: &Art,
     placing: Option<LogoPlace>,
     room: Room,
-    window: &Window,
+    scrolled: Pixels,
+    window: &mut Window,
     cx: &mut App,
 ) -> Div {
     let width = game_page_width(window, cx);
@@ -165,15 +167,54 @@ pub(super) fn render(
         Backdrop::Loading | Backdrop::None => None,
     };
     let logo = art.logo(cx);
+    let parallax = if cx.reduce_motion() || placing.is_some() {
+        px(0.)
+    } else {
+        scrolled.clamp(px(0.), height) * 0.16
+    };
+    let fade = |image: &RenderImage, window: &Window, cx: &App| {
+        let t = crate::images::arrival(image, cx);
+        if t < 1. {
+            window.request_animation_frame();
+        }
+        t
+    };
     let is_named = matches!(logo, Logo::None) && image.is_some();
     let place = placing.or(art.place).unwrap_or_default();
     let name = match logo {
         Logo::Ready(image) => {
             let space = size(room.page - PAGE_PADDING * 2., height - MARGIN * 2.);
             let drawn = logo_size(aspect_ratio(&image), place.size, space);
-            at(place.position, div().size_full().flex())
+            let alpha = fade(&image, window, cx);
+            let mut animated = |name: &'static str, dimension: Pixels| {
+                if cx.reduce_motion() {
+                    dimension
+                } else {
+                    px(crate::motion::value(
+                        name,
+                        dimension.into(),
+                        crate::motion::MEDIUM,
+                        window,
+                        cx,
+                    ))
+                }
+            };
+            let position = logo_origin(place.position, space, drawn);
+            let x = animated("logo-x", position.x);
+            let y = animated("logo-y", position.y);
+            let drawn = size(
+                animated("logo-width", drawn.width),
+                animated("logo-height", drawn.height),
+            );
+            div()
+                .relative()
+                .size_full()
+                .opacity(alpha)
                 .child(
                     img(image)
+                        .absolute()
+                        .top(y)
+                        .left(x)
                         .flex_none()
                         .w(drawn.width)
                         .h(drawn.height)
@@ -212,7 +253,20 @@ pub(super) fn render(
                     .rounded_none(),
             )
         })
-        .children(image.map(|(image, lies)| laid(img(image), lies)))
+        .children(image.map(|(image, (whole, top))| {
+            let t = fade(&image, window, cx);
+            let bounds = (whole, (top + parallax).min(px(0.)));
+            div()
+                .absolute()
+                .inset_0()
+                .when(t < 1., |el| {
+                    el.children(
+                        crate::images::preview(&image, cx)
+                            .map(|img_data| laid(img(img_data).opacity(1. - t * t), bounds)),
+                    )
+                })
+                .child(laid(img(image).opacity(t), bounds))
+        }))
         .when(is_named, |this| {
             let black = color(theme::BACKGROUND);
             this.child(div().absolute().inset_0().bg(linear_gradient(
@@ -222,10 +276,15 @@ pub(super) fn render(
             )))
         })
         .child(
-            div()
-                .absolute()
-                .inset_0()
-                .child(centered(room).h_full().py(MARGIN).child(name)),
+            div().absolute().inset_0().child(
+                centered(room)
+                    .relative()
+                    .top(parallax * 0.45)
+                    .opacity(1. - parallax / height)
+                    .h_full()
+                    .py(MARGIN)
+                    .child(name),
+            ),
         )
         .children(placing.map(|place| spots(subject, place)))
 }
@@ -255,6 +314,24 @@ fn logo_size(ratio: f32, percent: u8, space: Size<Pixels>) -> Size<Pixels> {
     let width = (space.width * LOGO_WIDTH).min(space.height * LOGO_HEIGHT * ratio) * scale;
     let width = width.min(space.width).min(space.height * ratio);
     size(width.round(), (width / ratio).round())
+}
+
+fn logo_origin(position: LogoPosition, space: Size<Pixels>, drawn: Size<Pixels>) -> Point<Pixels> {
+    use LogoPosition as P;
+    let x = match position {
+        P::TopLeft | P::Left | P::BottomLeft => 0.,
+        P::Top | P::Center | P::Bottom => 0.5,
+        _ => 1.,
+    };
+    let y = match position {
+        P::TopLeft | P::Top | P::TopRight => 0.,
+        P::Left | P::Center | P::Right => 0.5,
+        _ => 1.,
+    };
+    point(
+        (space.width - drawn.width) * x,
+        (space.height - drawn.height) * y,
+    )
 }
 
 fn at(position: LogoPosition, area: Div) -> Div {
@@ -470,6 +547,17 @@ mod tests {
         size(px(1000.), px(300.))
     }
 
+    #[test]
+    fn places_a_logo_inside_the_available_area() {
+        use super::{LogoPosition, logo_origin};
+        let area = space();
+        let logo = size(px(200.), px(80.));
+        for (n, position) in LogoPosition::ALL.into_iter().enumerate() {
+            let origin = logo_origin(position, area, logo);
+            assert_eq!(origin.x, px(400.) * (n % 3) as f32);
+            assert_eq!(origin.y, px(110.) * (n / 3) as f32);
+        }
+    }
     #[test]
     fn a_logo_keeps_its_shape_and_fits_its_part() {
         // A wide one is held by the width, a tall one by the height.

@@ -126,7 +126,20 @@ pub fn artwork(
     } else {
         theme::RADIUS
     };
-    let picture = url.map(|url| Cache::Covers.picture(url, size, cx));
+    let picture = url.map(|url| {
+        if size == ImageSize::Thumb
+            && let Some(ready) = images::cached_scan(url, ImageSize::Cover, cx)
+        {
+            return Picture::Ready(ready);
+        }
+        match Cache::Covers.picture(url, size, cx) {
+            Picture::Loading if size != ImageSize::Thumb => {
+                images::cached_scan(url, ImageSize::Thumb, cx)
+                    .map_or(Picture::Loading, Picture::Ready)
+            }
+            other => other,
+        }
+    });
     let frame = div()
         .relative()
         .flex_none()
@@ -149,27 +162,56 @@ pub fn artwork(
         let backdrop = url
             .filter(|_| !fits)
             .and_then(|url| Cache::Covers.load(url, ImageSize::Blur, cx));
-        return frame
-            .children(backdrop.map(|image| {
-                img(image)
-                    .absolute()
-                    .inset_0()
-                    .size_full()
-                    .rounded(radius)
-                    .object_fit(ObjectFit::Cover)
-            }))
-            .child(
-                img(image)
-                    .absolute()
-                    .inset_0()
-                    .size_full()
-                    .when(fits, |this| this.rounded(radius))
-                    .object_fit(if fits {
-                        ObjectFit::Cover
-                    } else {
-                        ObjectFit::Contain
-                    }),
-            );
+        return frame.child(crate::motion::draw(move |w, cx| {
+            let t = images::arrival(&image, cx);
+            let layer = div().absolute().inset_0();
+            let layer = if t < 1. {
+                w.request_animation_frame();
+                match images::preview(&image, cx) {
+                    Some(preview) => layer.child(
+                        img(preview)
+                            .absolute()
+                            .inset_0()
+                            .size_full()
+                            .rounded(radius)
+                            .object_fit(ObjectFit::Cover)
+                            .opacity(1. - t * t),
+                    ),
+                    None => layer.child(
+                        placeholder()
+                            .absolute()
+                            .inset_0()
+                            .size_full()
+                            .opacity(1. - t),
+                    ),
+                }
+            } else {
+                layer
+            };
+            layer
+                .children(backdrop.map(|image| {
+                    img(image)
+                        .absolute()
+                        .inset_0()
+                        .size_full()
+                        .rounded(radius)
+                        .object_fit(ObjectFit::Cover)
+                        .opacity(t)
+                }))
+                .child(
+                    img(image)
+                        .absolute()
+                        .inset_0()
+                        .size_full()
+                        .when(fits, |this| this.rounded(radius))
+                        .object_fit(if fits {
+                            ObjectFit::Cover
+                        } else {
+                            ObjectFit::Contain
+                        })
+                        .opacity(t),
+                )
+        }));
     }
     // There is no room for a readable title on a small cover.
     if width <= px(80.) || height <= px(60.) {
@@ -271,13 +313,20 @@ pub fn whole(image: Arc<RenderImage>, margin: Pixels) -> Div {
 /// The round picture of an account, or the first letter of its name. It fills its frame.
 pub fn avatar(url: Option<&str>, name: &str, cx: &mut App) -> AnyElement {
     match url.map(|url| Cache::Other.picture(url, ImageSize::Thumb, cx)) {
-        Some(Picture::Ready(image)) => img(image)
-            .size_full()
-            // Without it a picture takes the height of its own proportions, and stops being round.
-            .aspect_square()
-            .rounded_full()
-            .object_fit(ObjectFit::Cover)
-            .into_any_element(),
+        Some(Picture::Ready(image)) => crate::motion::draw(move |w, cx| {
+            let t = images::arrival(&image, cx);
+            if t < 1. {
+                w.request_animation_frame();
+            }
+            img(image)
+                .opacity(t)
+                .size_full()
+                // Without it a picture takes the height of its own proportions, and stops being round.
+                .aspect_square()
+                .rounded_full()
+                .object_fit(ObjectFit::Cover)
+        })
+        .into_any_element(),
         Some(Picture::Loading) => placeholder().size_full().rounded_full().into_any_element(),
         Some(Picture::Missing) | None => div()
             .size_full()

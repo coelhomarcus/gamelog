@@ -1,6 +1,6 @@
 //! Games as a grid of covers or as a list.
 
-use std::{ops::Range, rc::Rc};
+use std::{collections::HashMap, ops::Range, rc::Rc, time::Instant};
 
 use chrono::{Local, NaiveDate};
 use gpui_kit::assets::IconName;
@@ -12,7 +12,7 @@ use uroboros_shared::{FinishedEntry, Game, GameStatus, Platform, PlatformGame, R
 
 use crate::{
     config::Layout,
-    format,
+    format, motion,
     shell::page_width,
     state::AppState,
     theme::{self, TypeScale as _, color},
@@ -43,11 +43,12 @@ const WALL_NOTE_GAP: Pixels = px(6.);
 /// The stars under a cover.
 const WALL_STAR: Pixels = px(13.);
 /// The names of the columns of a list, with the line under them.
+pub(super) const ROW_GAP: Pixels = px(5.);
 const LIST_HEADING: Pixels = px(28.);
 /// Two lines of text, for a picture that is shorter.
 const ROW_TEXT: Pixels = px(46.);
 const ROW_PADDING: Pixels = px(8.);
-const LIST_COVER: Pixels = px(36.);
+const LIST_COVER: Pixels = px(45.);
 const COLUMN: Pixels = px(120.);
 
 /// What a click on a tile opens.
@@ -72,6 +73,108 @@ impl Opens {
             Self::Wish(game) => wish_dialog::open((**game).clone(), window, cx),
         }
     }
+}
+
+#[derive(Clone)]
+struct Launch {
+    opens: Opens,
+    source: crate::menu::Measured,
+    url: Option<String>,
+}
+
+struct Flight {
+    id: i64,
+    from: Bounds<Pixels>,
+    screen: Size<Pixels>,
+    url: String,
+    route: crate::nav::Route,
+}
+impl Global for Flight {}
+
+impl Launch {
+    fn new(tile: &Tile, cx: &App) -> Self {
+        let url = tile
+            .cover_url
+            .clone()
+            .filter(|_| !tile.cover_explicit && !cx.reduce_motion());
+        Self {
+            opens: tile.opens.clone(),
+            source: Rc::default(),
+            url,
+        }
+    }
+    fn open(&self, w: &mut Window, cx: &mut App) {
+        if cx.has_global::<Flight>() {
+            cx.remove_global::<Flight>();
+        }
+        if let (Opens::Game(id), Some(url)) = (&self.opens, &self.url) {
+            cx.set_global(Flight {
+                id: *id,
+                from: self.source.get(),
+                screen: w.viewport_size(),
+                route: AppState::get(cx).route,
+                url: url.clone(),
+            });
+        }
+        self.opens.open(w, cx);
+    }
+}
+
+/// Keep the source image independent of both pages, even when the virtual
+/// row has already been released. Only travel between the originating pair.
+pub fn flight(old: Option<crate::nav::Route>, t: f32, w: &Window, cx: &mut App) -> Option<Div> {
+    use crate::{
+        images::{ImageSize, cached_scan},
+        nav::Route,
+    };
+    let old = old?;
+    let page = AppState::get(cx).route;
+    let flight = cx.try_global::<Flight>()?;
+    let game = |r| matches!(r,Route::Game(id)|Route::Wished(id) if id==flight.id);
+    let forward = game(page) && old == flight.route;
+    if !(forward || game(old) && page == flight.route)
+        || cx.reduce_motion()
+        || w.viewport_size() != flight.screen
+    {
+        return None;
+    }
+    let rect = flight.from;
+    if rect.size.width <= px(0.) {
+        return None;
+    }
+    let url = flight.url.clone();
+    let height = super::game_page::banner::height(w, cx);
+    let target = point(
+        (w.viewport_size().width - rect.size.width) / 2.,
+        (height - rect.size.height) / 2.,
+    );
+    let start = rect.origin - point(px(0.), crate::shell::TITLE_BAR_HEIGHT);
+    let u = if forward { t } else { 1. - t };
+    let pos = start + (target - start) * u;
+    let scale = 1. + (height / rect.size.height - 1.) * u;
+    let art = [ImageSize::Cover, ImageSize::Large, ImageSize::Thumb]
+        .into_iter()
+        .find_map(|size| cached_scan(&url, size, cx))?;
+    let opacity = if forward {
+        1. - u * u
+    } else {
+        4. * t * (1. - t)
+    };
+    Some(
+        div()
+            .absolute()
+            .left(pos.x + rect.size.width * ((1. - scale) / 2.))
+            .top(pos.y + rect.size.height * ((1. - scale) / 2.))
+            .w(rect.size.width * scale)
+            .h(rect.size.height * scale)
+            .opacity(opacity)
+            .child(
+                img(art)
+                    .size_full()
+                    .rounded(theme::RADIUS)
+                    .object_fit(ObjectFit::Contain),
+            ),
+    )
 }
 
 /// What one tile shows, copied out of the state so rendering can load images.
@@ -295,6 +398,230 @@ enum Line {
     End,
 }
 
+/// A frame only keeps art for visible cells. A scroll changes their positions,
+/// but does not change the ordering key or start a transition.
+#[derive(Clone)]
+struct Cell {
+    origin: Point<Pixels>,
+    width: Pixels,
+    tile: Tile,
+}
+
+#[derive(Default)]
+struct Previous {
+    signature: Option<u64>,
+    offset: Pixels,
+    visible: HashMap<ElementId, Cell>,
+    leaving: HashMap<ElementId, Cell>,
+    start: Option<Instant>,
+}
+
+struct WallLayout<'a> {
+    tiles: &'a [Tile],
+    lines: &'a [(Line, Pixels)],
+    heights: &'a [Size<Pixels>],
+    width: Pixels,
+    grid: bool,
+}
+
+struct Reflow {
+    before: HashMap<ElementId, Cell>,
+    after: HashMap<ElementId, Cell>,
+    t: f32,
+    still: bool,
+}
+
+impl WallLayout<'_> {
+    fn reflow(&self, scroll: &VirtualListScrollHandle, w: &mut Window, cx: &mut App) -> Reflow {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        self.grid.hash(&mut hash);
+        for tile in self.tiles {
+            tile.key.hash(&mut hash);
+        }
+        let signature = hash.finish();
+        let memory = w.use_keyed_state("wall-motion", cx, |_, _| Previous::default());
+        let duration = motion::duration(cx, motion::MEDIUM);
+        let still = cx.reduce_motion();
+        let viewport = w.viewport_size().height - crate::shell::TITLE_BAR_HEIGHT;
+        memory.update(cx, |state, _| {
+            let changed = state
+                .signature
+                .replace(signature)
+                .is_some_and(|key| key != signature);
+            let mut offset = scroll.offset().y;
+            if changed
+                && offset < px(0.)
+                && let Some(anchor) = state
+                    .visible
+                    .values()
+                    .filter(|c| c.origin.y >= px(0.))
+                    .min_by_key(|c| (c.origin.y, c.origin.x))
+            {
+                let mut y = px(0.);
+                for ((line, _), height) in self.lines.iter().zip(self.heights) {
+                    if indices(line).any(|i| self.tiles[i].key == anchor.tile.key) {
+                        offset = (anchor.origin.y - y).min(px(0.));
+                        scroll.set_offset(point(px(0.), offset));
+                        break;
+                    }
+                    y += height.height;
+                }
+            }
+            if !changed && state.offset != offset {
+                // The user took control of the viewport.
+                state.start = None;
+            }
+            state.offset = offset;
+            if changed {
+                if let Some(then) = state.start
+                    && !duration.is_zero()
+                    && !still
+                {
+                    let t = motion::ease(then.elapsed().as_secs_f32() / duration.as_secs_f32());
+                    for (id, cell) in &mut state.visible {
+                        if let Some(old) = state.leaving.get(id) {
+                            cell.origin = old.origin + (cell.origin - old.origin) * t;
+                            cell.width = old.width + (cell.width - old.width) * t;
+                        }
+                    }
+                }
+                state.leaving = std::mem::take(&mut state.visible);
+                state.start = Some(Instant::now());
+            }
+            let elapsed = state.start.map(|start| start.elapsed()).unwrap_or(duration);
+            let t = if elapsed >= duration {
+                state.leaving.clear();
+                state.start = None;
+                1.
+            } else {
+                w.request_animation_frame();
+                motion::ease(elapsed.as_secs_f32() / duration.as_secs_f32())
+            };
+            state.visible.clear();
+            let mut y = offset;
+            for ((line, _), height) in self.lines.iter().zip(self.heights) {
+                if y > viewport {
+                    break;
+                }
+                if y + height.height >= px(0.) {
+                    for (column, i) in indices(line).enumerate() {
+                        let tile = &self.tiles[i];
+                        let (origin, width) = if self.grid {
+                            (
+                                point(PAGE_PADDING + (self.width + WALL_GAP) * column as f32, y),
+                                self.width,
+                            )
+                        } else {
+                            let width = row_picture(tile.shape);
+                            (
+                                point(
+                                    PAGE_PADDING + px(12.),
+                                    y + (row_height(tile.shape) - tile.shape.height(width)) / 2.,
+                                ),
+                                width,
+                            )
+                        };
+                        state.visible.insert(
+                            tile.key.clone(),
+                            Cell {
+                                origin,
+                                width,
+                                tile: tile.clone(),
+                            },
+                        );
+                    }
+                }
+                y += height.height;
+            }
+            Reflow {
+                t,
+                still,
+                before: state.leaving.clone(),
+                after: if t < 1. {
+                    state.visible.clone()
+                } else {
+                    HashMap::new()
+                },
+            }
+        })
+    }
+}
+
+fn indices(line: &Line) -> Range<usize> {
+    match line {
+        Line::Cards(range) => range.clone(),
+        Line::Row(i) => *i..*i + 1,
+        _ => 0..0,
+    }
+}
+
+impl Reflow {
+    fn place(&self, tile: &Tile, element: impl IntoElement) -> AnyElement {
+        let Some(now) = self.after.get(&tile.key) else {
+            return element.into_any_element();
+        };
+        let mut frame = div().relative().flex_none();
+        if let Some(from) = self.before.get(&tile.key)
+            && !self.still
+            && from.width == now.width
+        {
+            let delta = (from.origin - now.origin) * (1. - self.t);
+            frame = frame.left(delta.x).top(delta.y);
+        } else {
+            frame = frame.opacity(self.t);
+            if !self.still && !self.before.contains_key(&tile.key) {
+                let pulse = 4. * self.t * (1. - self.t);
+                frame = frame
+                    .top(px(6.) * (1. - self.t))
+                    .rounded(theme::RADIUS)
+                    .bg(color(theme::PRIMARY).opacity(pulse * 0.12));
+            }
+        }
+        frame
+            .when(now.width == row_picture(tile.shape), |el| el.w_full())
+            .child(element)
+            .into_any_element()
+    }
+
+    fn ghosts(&self, cx: &mut App) -> Vec<Div> {
+        self.before
+            .iter()
+            .filter_map(|(id, from)| {
+                let next = self.after.get(id);
+                if next.is_some_and(|to| to.width == from.width || self.still) {
+                    return None;
+                }
+                let mut origin = from.origin;
+                let mut width = from.width;
+                if let Some(to) = next {
+                    origin += (to.origin - origin) * self.t;
+                    width += (to.width - width) * self.t;
+                } else if !self.still {
+                    origin.y -= px(5.) * self.t;
+                }
+                let tile = &from.tile;
+                let art = artwork(
+                    &tile.title,
+                    tile.cover_url.as_deref(),
+                    tile.cover_explicit,
+                    tile.shape,
+                    from.width,
+                    cx,
+                );
+                Some(
+                    div()
+                        .absolute()
+                        .left(origin.x)
+                        .top(origin.y)
+                        .opacity(1. - self.t)
+                        .child(art.w(width).h(tile.shape.height(width))),
+                )
+            })
+            .collect()
+    }
+}
+
 /// The lines of groups with as many tiles each, where the tiles are numbered through all of them.
 /// Each comes with the space to leave under it. Without `columns` they are a list.
 fn lines(groups: &[(Option<SharedString>, usize)], columns: Option<usize>) -> Vec<(Line, Pixels)> {
@@ -312,7 +639,7 @@ fn lines(groups: &[(Option<SharedString>, usize)], columns: Option<usize>) -> Ve
             })),
             None => {
                 lines.push((Line::Columns(start), px(0.)));
-                lines.extend((start..end).map(|index| (Line::Row(index), px(0.))));
+                lines.extend((start..end).map(|index| (Line::Row(index), ROW_GAP)));
             }
         }
         if let Some((_, gap)) = lines.last_mut() {
@@ -326,6 +653,7 @@ fn lines(groups: &[(Option<SharedString>, usize)], columns: Option<usize>) -> Ve
 
 /// What a [`wall`] has over its covers, which scrolls with them.
 pub struct Head<V> {
+    pub query: SharedString,
     pub height: Pixels,
     /// To the covers.
     pub gap: Pixels,
@@ -368,8 +696,8 @@ pub fn wall<V: Render>(
     head: Head<V>,
     groups: Vec<Group>,
     scroll: &VirtualListScrollHandle,
-    window: &Window,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> Div {
     let counts: Vec<_> = (groups.iter())
         .map(|group| (group.title.clone(), group.tiles.len()))
@@ -393,6 +721,15 @@ pub fn wall<V: Render>(
         size(px(0.), height + *gap)
     });
     let heights = Rc::new(heights.collect::<Vec<_>>());
+    let layout = WallLayout {
+        tiles: &tiles,
+        lines: &lines,
+        heights: &heights,
+        width,
+        grid: is_grid,
+    };
+    let flow = layout.reflow(scroll, window, cx);
+    let ghosts = flow.ghosts(cx);
     let end = lines.len() - 1;
     let list = v_virtual_list(view, "tiles", heights, move |view, range, _, cx| {
         (lines[range].iter())
@@ -406,11 +743,15 @@ pub fn wall<V: Render>(
                     Line::Columns(first) => frame.child(list_heading(&tiles[*first].details)),
                     Line::Cards(range) => {
                         let cards: Vec<_> = (tiles[range.clone()].iter())
-                            .map(|tile| bare_cover(tile.clone(), width, cx))
+                            .map(|tile| {
+                                flow.place(tile, bare_cover(tile.clone(), width, &head.query, cx))
+                            })
                             .collect();
                         frame.child(h_flex().items_start().gap(WALL_GAP).children(cards))
                     }
-                    Line::Row(index) => frame.child(row(tiles[*index].clone(), cx)),
+                    Line::Row(index) => frame.child(
+                        flow.place(&tiles[*index], row(tiles[*index].clone(), &head.query, cx)),
+                    ),
                     Line::End => frame,
                 }
             })
@@ -421,7 +762,9 @@ pub fn wall<V: Render>(
     div()
         .relative()
         .size_full()
+        .overflow_hidden()
         .child(list)
+        .children(ghosts)
         .vertical_scrollbar(scroll)
 }
 
@@ -450,7 +793,7 @@ fn waiting_card(shape: Shape, width: Pixels) -> Div {
 }
 
 /// A cover of a [`wall`]: the name is for the pointer, and under it only what the user made of it.
-fn bare_cover(tile: Tile, width: Pixels, cx: &mut App) -> AnyElement {
+fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -> AnyElement {
     let menu = tile.menu.clone();
     let image = artwork(
         &tile.title,
@@ -481,6 +824,7 @@ fn bare_cover(tile: Tile, width: Pixels, cx: &mut App) -> AnyElement {
         _ => None,
     };
     // The drawing of its system, or its name for one without a drawing.
+    let launch = Launch::new(&tile, cx);
     let system = tile.system.map(|system| match system_icon(&system) {
         Some(icon) => icon.flex_none().into_any_element(),
         None => div().flex_none().child(system).into_any_element(),
@@ -488,69 +832,130 @@ fn bare_cover(tile: Tile, width: Pixels, cx: &mut App) -> AnyElement {
     let note = note(&tile.details);
     // Stars and shelves sit under the middle of the cover; the line of a wish is read from the left.
     let is_centered = !matches!(tile.details, Details::Wished { .. });
-    let title = tile.title;
+    let height = tile.shape.height(width);
+    let searching = !query.trim().is_empty();
+    let title = crate::widgets::highlight(tile.title, query);
     let shade = color(theme::BACKGROUND);
-    menu.on(tile.key.clone(), move |is_open| {
-        v_flex()
-            .id(tile.key)
-            .group("tile")
-            .flex_none()
-            .w(width)
-            .gap(WALL_NOTE_GAP)
-            .cursor_pointer()
-            .on_click(move |_, window, cx| tile.opens.open(window, cx))
-            .child(
-                div()
+    motion::draw(move |window, cx| {
+        window.with_id(tile.key.clone(), |window| {
+            let (pointer, hover, press) = motion::pointer(window, cx);
+            let focus = window
+                .use_keyed_state("keyboard", cx, |_, cx| cx.focus_handle().tab_stop(true))
+                .read(cx)
+                .clone();
+            let focused = focus.is_focused(window);
+            let unit = motion::distance(cx, 1.);
+            let keyboard = launch.clone();
+            let bounds = launch.source.clone();
+            menu.on(tile.key.clone(), move |is_open| {
+                let amount = if is_open || focused { 1. } else { hover };
+                let caption = if searching { 1. } else { amount };
+                let zoom = if unit == px(0.) {
+                    0.
+                } else {
+                    0.02 * amount - 0.035 * press
+                };
+                motion::track(v_flex().id(tile.key), pointer)
+                    .track_focus(&focus)
+                    .on_key_down(move |event, w, cx| {
+                        if event.keystroke.key == "enter" {
+                            cx.stop_propagation();
+                            keyboard.open(w, cx);
+                        }
+                    })
                     .relative()
-                    .child(image)
-                    .children(badge.map(|badge| badge.absolute().top_2().left_2()))
+                    .top(unit * (press * 2. - amount * 3.))
+                    .flex_none()
+                    .w(width)
+                    .gap(WALL_NOTE_GAP)
+                    .cursor_pointer()
+                    .on_click(move |_, window, cx| launch.open(window, cx))
                     .child(
-                        v_flex()
-                            // Without an id GPUI never repaints it when the pointer leaves.
-                            .id("name")
-                            .absolute()
-                            .inset_0()
-                            .justify_end()
-                            .px_2p5()
-                            .py_2()
+                        div()
+                            .relative()
+                            .w(width)
+                            .h(height)
                             .rounded(theme::RADIUS)
-                            .border_2()
-                            .border_color(accent_outline())
-                            .bg(linear_gradient(
-                                180.,
-                                linear_color_stop(shade.opacity(0.1), 0.3),
-                                linear_color_stop(shade.opacity(0.95), 0.85),
-                            ))
-                            .when(!is_open, |this| this.invisible())
-                            .group_hover("tile", |this| this.visible())
+                            .when(amount > 0., |el| {
+                                el.shadow(vec![
+                                    BoxShadow::new(
+                                        px(0.),
+                                        px(6.) * amount,
+                                        color(theme::BACKGROUND).opacity(0.65 * amount),
+                                    )
+                                    .blur_radius(px(14.) * amount),
+                                ])
+                            })
                             .child(
                                 div()
-                                    .text_step(theme::CAPTION)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(color(theme::STRONG))
-                                    .line_clamp(3)
-                                    .child(title),
+                                    .absolute()
+                                    .inset_0()
+                                    .rounded(theme::RADIUS)
+                                    .overflow_hidden()
+                                    .child(
+                                        image
+                                            .absolute()
+                                            .left(width * (-zoom / 2.))
+                                            .top(height * (-zoom / 2.))
+                                            .w(width * (1. + zoom))
+                                            .h(height * (1. + zoom)),
+                                    ),
                             )
+                            .child(crate::menu::measure(bounds))
+                            .children(badge.map(|badge| badge.absolute().top_2().left_2()))
                             .child(
-                                h_flex()
-                                    .min_w_0()
-                                    .gap_1p5()
-                                    .text_step(theme::LABEL)
-                                    .text_color(color(theme::TEXT))
-                                    .children(system)
-                                    .children(more.map(|more| div().truncate().child(more))),
+                                v_flex()
+                                    // Without an id GPUI never repaints it when the pointer leaves.
+                                    .id("name")
+                                    .absolute()
+                                    .inset_0()
+                                    .justify_end()
+                                    .px_2p5()
+                                    .py_2()
+                                    .rounded(theme::RADIUS)
+                                    .border_2()
+                                    .border_color(accent_outline().opacity(amount))
+                                    .bg(linear_gradient(
+                                        180.,
+                                        linear_color_stop(shade.opacity(0.1), 0.3),
+                                        linear_color_stop(shade.opacity(0.95), 0.85),
+                                    ))
+                                    .opacity(caption)
+                                    .child(
+                                        div()
+                                            .text_step(theme::CAPTION)
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(color(theme::STRONG))
+                                            .line_clamp(3)
+                                            .relative()
+                                            .top(unit * (5. * (1. - caption)))
+                                            .child(title),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .min_w_0()
+                                            .gap_1p5()
+                                            .text_step(theme::LABEL)
+                                            .text_color(color(theme::TEXT))
+                                            .children(system)
+                                            .children(
+                                                more.map(|more| div().truncate().child(more)),
+                                            ),
+                                    ),
                             ),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .h(CARD_DETAILS)
-                    .when(is_centered, |this| this.justify_center())
-                    .text_step(theme::LABEL)
-                    .text_color(color(theme::MUTED))
-                    .children(note),
-            )
+                    )
+                    .child(
+                        h_flex()
+                            .h(CARD_DETAILS)
+                            .when(is_centered, |this| this.justify_center())
+                            .text_step(theme::LABEL)
+                            .text_color(color(theme::MUTED))
+                            .children(note),
+                    )
+            })
+        })
     })
+    .into_any_element()
 }
 
 /// What is said under a cover of a wall: the stars of a finished game or where it stands, and the
@@ -629,6 +1034,18 @@ fn wished_on(on: &[Platform]) -> Div {
         .children((on.iter()).map(|platform| platform_tag(*platform, is_named)))
 }
 
+fn list_score(rating: Option<u8>) -> Div {
+    h_flex().gap_2().map(|el| match rating {
+        Some(n) => el.child(stars(n, px(14.))).child(
+            div()
+                .text_color(color(theme::TEXT))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(n.to_string()),
+        ),
+        None => el.child("—"),
+    })
+}
+
 fn list_heading(details: &Details) -> impl IntoElement + use<> {
     let names = match details {
         Details::Finished { .. } => ["Plataforma", "Terminado em", "Duração", "Nota"],
@@ -641,20 +1058,40 @@ fn list_heading(details: &Details) -> impl IntoElement + use<> {
         .px_3()
         .pb_2()
         .gap_4()
-        .border_b_1()
-        .border_color(color(theme::BORDER))
+        .font_weight(FontWeight::SEMIBOLD)
         .text_step(theme::LABEL)
         .text_color(color(theme::MUTED))
-        .child(div().flex_1().child("Jogo"))
+        .child(
+            h_flex()
+                .flex_1()
+                .gap_2()
+                .child(Icon::new(IconName::Gamepad2).size_3())
+                .child("Jogo"),
+        )
         .children(
             names
                 .into_iter()
                 .filter(|name| !name.is_empty())
-                .map(|name| div().flex_none().w(COLUMN).child(name)),
+                .map(|name| {
+                    let icon = match name {
+                        "Nota" => IconName::Star,
+                        "Situação" | "Lista" => IconName::Layers,
+                        "Plataforma" => IconName::Gamepad2,
+                        "Duração" | "Tempo para zerar" => IconName::Clock,
+                        "Preço" => IconName::Gift,
+                        _ => IconName::Calendar,
+                    };
+                    h_flex()
+                        .flex_none()
+                        .gap_1()
+                        .w(COLUMN)
+                        .child(Icon::new(icon).size_3())
+                        .child(name)
+                }),
         )
 }
 
-fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
+fn row(tile: Tile, query: &str, cx: &mut App) -> impl IntoElement + use<> {
     let menu = tile.menu.clone();
     let cell = || {
         h_flex()
@@ -663,6 +1100,7 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
             .text_step(theme::CAPTION)
             .text_color(color(theme::MUTED))
     };
+    let title = crate::widgets::highlight(tile.title.clone(), query);
     let height = row_height(tile.shape);
     let image = artwork(
         &tile.title,
@@ -672,89 +1110,130 @@ fn row(tile: Tile, cx: &mut App) -> impl IntoElement + use<> {
         row_picture(tile.shape),
         cx,
     );
-    menu.on(tile.key.clone(), move |is_open| {
-        h_flex()
-            .id(tile.key)
-            .h(height)
-            .px_3()
-            .gap_4()
-            .border_b_1()
-            .border_color(color(theme::BORDER))
-            .cursor_pointer()
-            .hover(|this| this.bg(sheen()))
-            .on_click(move |_, window, cx| tile.opens.open(window, cx))
-            .child(
-                h_flex().flex_1().min_w_0().gap_4().child(image).child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .truncate()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(color(theme::STRONG))
-                                .child(tile.title),
-                        )
-                        .children(tile.developer.map(|developer| {
-                            div()
-                                .truncate()
-                                .text_step(theme::LABEL)
-                                .text_color(color(theme::MUTED))
-                                .child(developer)
-                        })),
-                ),
-            )
-            .child(
-                cell()
-                    .gap_2()
-                    .children(tile.system.map(system_tag))
-                    .children(match &tile.details {
-                        Details::Wished { on, .. } => Some(wished_on(on)),
-                        Details::Finished { time, .. } => replay(*time),
-                        _ => None,
+    let launch = Launch::new(&tile, cx);
+    let bounds = launch.source.clone();
+    motion::draw(move |w, cx| {
+        w.with_id(tile.key.clone(), |w| {
+            let (pointer, hover, press) = motion::pointer(w, cx);
+            let focus = w
+                .use_keyed_state("keyboard", cx, |_, cx| cx.focus_handle().tab_stop(true))
+                .read(cx)
+                .clone();
+            let focused = focus.is_focused(w);
+            let keyboard = launch.clone();
+            let offset = motion::distance(cx, 1.5) * (hover - press);
+            menu.on(tile.key.clone(), move |is_open| {
+                motion::track(h_flex().id(tile.key), pointer)
+                    .relative()
+                    .left(offset)
+                    .track_focus(&focus)
+                    .on_key_down(move |event, w, cx| {
+                        if event.keystroke.key == "enter" {
+                            cx.stop_propagation();
+                            keyboard.open(w, cx);
+                        }
                     })
-                    .children(
-                        // The wishes have it beside the price.
-                        (tile.discount)
-                            .filter(|_| !matches!(tile.details, Details::Wished { .. }))
-                            .map(discount_badge),
-                    ),
-            )
-            .map(|this| match tile.details {
-                Details::Finished {
-                    on, days, rating, ..
-                } => this
-                    .child(cell().children(on.map(format::date)))
-                    .child(cell().children(days.map(format::days)))
-                    .child(cell().children(rating.map(|rating| stars(rating, px(14.))))),
-                Details::ToPlay { time, released } => this
-                    .child(cell().children(time.map(time_note)))
-                    .child(cell().children(released.map(format::date))),
-                Details::Standing { status, finish, .. } => {
-                    let (finished_on, rating) = finish.unwrap_or_default();
-                    let standing = (status.map(status_badge))
-                        .or_else(|| finish.map(|_| finished_badge("Zerado".to_owned())));
-                    this.child(cell().children(standing))
-                        .child(cell().children(finished_on.map(format::date)))
-                        .child(cell().children(rating.map(|rating| stars(rating, px(14.)))))
-                }
-                Details::Wished {
-                    price,
-                    release,
-                    since,
-                    ..
-                } => this
+                    .h(height)
+                    .px_3()
+                    .gap_4()
+                    .rounded(theme::RADIUS_LG)
+                    .border_1()
+                    .border_color(color(theme::STRONG).opacity(0.075 + hover * 0.12))
+                    .cursor_pointer()
+                    .bg(color(theme::STRONG).opacity(0.035 + hover * 0.055 + press * 0.04))
+                    .on_click(move |_, window, cx| launch.open(window, cx))
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_4()
+                            .child(image.child(crate::menu::measure(bounds)))
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        h_flex()
+                                            .min_w_0()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .truncate()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(color(theme::STRONG))
+                                                    .child(title),
+                                            ),
+                                    )
+                                    .children(tile.developer.map(|developer| {
+                                        div()
+                                            .truncate()
+                                            .text_step(theme::LABEL)
+                                            .text_color(color(theme::MUTED))
+                                            .child(developer)
+                                    })),
+                            ),
+                    )
                     .child(
                         cell()
                             .gap_2()
-                            .text_color(color(theme::TEXT))
-                            .children(price)
-                            .children(tile.discount.map(discount_badge)),
+                            .children(tile.system.map(system_tag))
+                            .children(match &tile.details {
+                                Details::Wished { on, .. } => Some(wished_on(on)),
+                                Details::Finished { time, .. } => replay(*time),
+                                _ => None,
+                            })
+                            .children(
+                                // The wishes have it beside the price.
+                                (tile.discount)
+                                    .filter(|_| !matches!(tile.details, Details::Wished { .. }))
+                                    .map(discount_badge),
+                            ),
                     )
-                    .child(cell().children(release))
-                    .child(cell().children(since.map(format::date))),
+                    .map(|this| match tile.details {
+                        Details::Finished {
+                            on, days, rating, ..
+                        } => this
+                            .child(cell().children(on.map(format::date)))
+                            .child(cell().children(days.map(format::days)))
+                            .child(cell().child(list_score(rating))),
+                        Details::ToPlay { time, released } => this
+                            .child(cell().children(time.map(time_note)))
+                            .child(cell().children(released.map(format::date))),
+                        Details::Standing { status, finish, .. } => {
+                            let (finished_on, rating) = finish.unwrap_or_default();
+                            let standing = (status.map(status_badge))
+                                .or_else(|| finish.map(|_| finished_badge("Zerado".to_owned())));
+                            this.child(
+                                cell()
+                                    .when(standing.is_none(), |el| el.child("—"))
+                                    .children(standing),
+                            )
+                            .child(
+                                cell().child(
+                                    finished_on.map(format::date).unwrap_or_else(|| "—".into()),
+                                ),
+                            )
+                            .child(cell().child(list_score(rating)))
+                        }
+                        Details::Wished {
+                            price,
+                            release,
+                            since,
+                            ..
+                        } => this
+                            .child(
+                                cell()
+                                    .gap_2()
+                                    .text_color(color(theme::TEXT))
+                                    .children(price)
+                                    .children(tile.discount.map(discount_badge)),
+                            )
+                            .child(cell().children(release))
+                            .child(cell().children(since.map(format::date))),
+                    })
+                    .when(is_open || focused, |this| this.bg(sheen()))
             })
-            .when(is_open, |this| this.bg(sheen()))
+        })
     })
 }
 
@@ -787,7 +1266,7 @@ pub fn skeleton(window: &Window) -> Div {
 mod tests {
     use gpui_kit::px;
 
-    use super::{GROUP_GAP, Line, TITLE_GAP, WALL_LINE_GAP, lines};
+    use super::{GROUP_GAP, Line, ROW_GAP, TITLE_GAP, WALL_LINE_GAP, lines};
 
     #[test]
     fn lays_groups_out_in_lines_of_cards() {
@@ -812,7 +1291,7 @@ mod tests {
             [
                 (Line::Title("2026".into(), 2), TITLE_GAP),
                 (Line::Columns(0), px(0.)),
-                (Line::Row(0), px(0.)),
+                (Line::Row(0), ROW_GAP),
                 (Line::Row(1), GROUP_GAP),
                 (Line::End, px(0.)),
             ]

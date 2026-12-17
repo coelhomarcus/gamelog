@@ -1,12 +1,11 @@
 //! Dialog that starts the record of a finished game away from its page: which game was it?
 
+use crate::widgets::Button;
 use std::cmp::Reverse;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon, WindowExt as _,
-    button::Button,
-    h_flex,
+    Icon, WindowExt as _, h_flex,
     input::{Input, InputState},
     v_flex,
 };
@@ -112,7 +111,10 @@ impl Render for FinishPicker {
                 };
                 result_row(("finished-game", id as u64))
                     .child(cover(&game.data, px(32.), cx))
-                    .child(names(game.data.title, details))
+                    .child(names(
+                        crate::widgets::highlight(game.data.title, &query),
+                        details,
+                    ))
                     .on_click(move |_, window, cx| {
                         window.close_dialog(cx);
                         FinishedForm::open_new(id, window, cx);

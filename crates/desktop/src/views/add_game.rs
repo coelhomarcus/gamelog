@@ -2,10 +2,11 @@
 //! hand. What it then asks depends on where the game goes: the diary, "Zerados" or the wishes. A
 //! game of this computer has a dialog of its own, [`super::add_pc_game`].
 
+use crate::widgets::Button;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{WindowExt as _, button::Button, h_flex, input::InputState, v_flex};
+use gpui_kit::component::{WindowExt as _, h_flex, input::InputState, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{GameInput, GameStatus, SearchResult};
 
@@ -198,9 +199,21 @@ pub fn typed_game(title: &str, status: impl Into<Option<GameStatus>>) -> GameInp
 }
 
 impl Render for AddGame {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (_, t) = crate::motion::changed(
+            "form-step",
+            self.form.is_some(),
+            crate::motion::NORMAL,
+            window,
+            cx,
+        );
         if let Some(form) = &self.form {
-            return form.clone().into_any_element();
+            return div()
+                .relative()
+                .left(crate::motion::distance(cx, 8.) * (1. - t))
+                .opacity(t)
+                .child(form.clone())
+                .into_any_element();
         }
         v_flex()
             .h(dialog_body_height(px(540.), true, window))

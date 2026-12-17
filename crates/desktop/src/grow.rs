@@ -15,7 +15,7 @@ use gpui_kit::{
 #[cfg(test)]
 use gpui_kit::{px, size};
 
-const DURATION: Duration = Duration::from_millis(220);
+const DURATION: Duration = crate::motion::MEDIUM;
 
 #[derive(Default)]
 struct Height {

@@ -1,5 +1,6 @@
 //! Window frame: the tabs at the top, the sidebar of the current one and its page.
 
+use crate::widgets::Button;
 use std::{
     sync::{Arc, LazyLock},
     time::Duration,
@@ -8,9 +9,7 @@ use std::{
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, Icon, Sizable as _, TITLE_BAR_HEIGHT as WINDOW_BUTTON, TitleBar,
-    WindowExt as _,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex, window_corner_radii,
+    WindowExt as _, button::ButtonVariants as _, h_flex, v_flex, window_corner_radii,
 };
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{GameStatus, Platform};
@@ -32,8 +31,8 @@ use crate::{
         wishlist::WishlistView,
     },
     widgets::{
-        Glassy as _, REFRESH_TURN, Shape, accent_glow, bar_button, bar_icons, bar_reload_button,
-        empty_state, icon_only, pressed, sheen,
+        Glassy as _, REFRESH_TURN, Shape, bar_button, bar_icons, bar_reload_button, empty_state,
+        icon_only, pressed, sheen,
     },
 };
 
@@ -244,7 +243,15 @@ impl Shell {
                     .occlude()
                     .flex_none()
                     .h_full()
-                    .children(Tab::NAMED.map(|tab| tab_button(tab, route))),
+                    .children(Tab::NAMED.map(|tab| tab_button(tab, route)))
+                    .map(|row| {
+                        crate::widgets::controls::indicator(
+                            row,
+                            "sections",
+                            Tab::NAMED.iter().position(|t| Some(*t) == route.tab()),
+                            true,
+                        )
+                    }),
             )
             // Empty: what drags the window.
             .child(div().flex_1())
@@ -373,23 +380,26 @@ fn tab_button(tab: Tab, current: Route) -> Stateful<Div> {
         .hover(|this| this.text_color(color(theme::STRONG)))
         .on_click(move |_, _, cx| AppState::open_tab(tab, cx))
         .child(tab.label())
-        .when(active, |this| {
-            this.bg(accent_glow()).child(
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .left_2()
-                    .right_2()
-                    .h(px(3.))
-                    .rounded_t(px(3.))
-                    .bg(color(theme::PRIMARY)),
-            )
-        })
 }
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         images::begin_frame(cx);
+        let route = AppState::get(cx).route;
+        let (last, t) = crate::motion::changed("route", route, crate::motion::PAGE, window, cx);
+        let same_page = last.is_some_and(|old| {
+            old.tab() == route.tab()
+                && !matches!(old, Route::Game(_) | Route::Wished(_))
+                && !matches!(route, Route::Game(_) | Route::Wished(_))
+        });
+        let back = last.is_some_and(|old| {
+            matches!(
+                old,
+                Route::Game(_) | Route::Wished(_) | Route::Settings
+            )
+        });
+        let t = if same_page { 1. } else { t };
+        let shift = crate::motion::distance(cx, if back { -18. } else { 18. }) * (1. - t);
         // GPUI moves the focus only to an element that tracks it, so without this a click on
         // empty space leaves the field focused.
         v_flex()
@@ -420,14 +430,20 @@ impl Render for Shell {
                     .flex_1()
                     .min_h_0()
                     .items_start()
+                    .relative()
+                    .overflow_hidden()
                     .child(self.sidebar.clone())
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .h_full()
+                            .relative()
+                            .left(shift)
+                            .opacity(t)
                             .child(self.content(window, cx)),
-                    ),
+                    )
+                    .children(tiles::flight(last, t, window, cx)),
             )
     }
 }

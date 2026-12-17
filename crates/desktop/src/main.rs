@@ -15,6 +15,7 @@ mod index;
 mod instance;
 mod logos;
 mod menu;
+mod motion;
 mod nav;
 mod profile;
 mod shell;
@@ -63,6 +64,7 @@ fn main() {
             // The text the components carry themselves, like the months of the calendar.
             gpui_kit::component::set_locale("pt-BR");
             theme::init(cx);
+            config.motion.apply(cx);
             views::game_box::init(cx);
             toast::init(cx);
             images::init(portrait, cx);

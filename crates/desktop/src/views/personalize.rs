@@ -4,10 +4,11 @@
 //! What the rows show is read from the state every time they are drawn, so an image chosen in the
 //! picker, which opens over this dialog, shows here as soon as it is saved.
 
+use crate::widgets::Button;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Disableable as _, Icon, button::Button, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Icon, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{ArtworkKind, GameInput};
 

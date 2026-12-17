@@ -43,11 +43,18 @@ struct Placed {
 }
 
 impl Render for Placed {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = crate::motion::enter("tooltip", crate::motion::FAST, window, cx);
         anchored()
             .attach(self.over.get(), Anchor::TopCenter)
             .anchor(Anchor::BottomCenter)
             .snap_to_window_with_margin(MARGIN)
-            .child(self.tooltip.clone())
+            .child(
+                div()
+                    .relative()
+                    .opacity(t)
+                    .top(crate::motion::distance(cx, 3.) * (1. - t))
+                    .child(self.tooltip.clone()),
+            )
     }
 }

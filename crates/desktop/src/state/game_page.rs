@@ -551,6 +551,12 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let result = flatten(request.await);
             this.update(cx, |this, cx| {
+                // A user request can finish before the earlier cache lookup.
+                if cached_only
+                    && !matches!(this.translations.get(&text), Some(Translated::Checking))
+                {
+                    return;
+                }
                 let entry = match result {
                     Ok(Some(found)) => Translated::Ready(found.text),
                     Ok(None) => Translated::Untranslated,

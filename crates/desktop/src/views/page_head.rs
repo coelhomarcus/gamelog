@@ -51,7 +51,7 @@ pub fn names(title: impl Into<SharedString>, details: impl Into<SharedString>) -
         div()
             .truncate()
             .text_color(color(theme::MUTED))
-            .child(details.into()),
+            .child(crate::motion::counter(details)),
     )
 }
 

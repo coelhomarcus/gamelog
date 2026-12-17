@@ -1,11 +1,10 @@
 //! The window with what the friends are doing on the connected accounts. It is apart from the main
 //! one, so it can stay beside a game or on another screen.
 
+use crate::widgets::Button;
 use chrono::Utc;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    Icon, Sizable as _, TITLE_BAR_HEIGHT, TitleBar, button::Button, h_flex, v_flex,
-};
+use gpui_kit::component::{Icon, Sizable as _, TITLE_BAR_HEIGHT, TitleBar, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{Friend, FriendOwner, FriendsProblem, Platform, Presence};
 
@@ -485,6 +484,7 @@ fn waiting_row() -> impl IntoElement {
 
 /// The avatar with the presence in its corner.
 fn face(friend: &Friend, cx: &mut App) -> Div {
+    let present = friend.presence != Presence::Offline;
     let dot = match friend.presence {
         Presence::Online => theme::SUCCESS,
         Presence::Away => theme::GOLD,
@@ -494,14 +494,19 @@ fn face(friend: &Friend, cx: &mut App) -> Div {
         .relative()
         .flex_none()
         .size(AVATAR_SIZE)
-        .child(
-            div()
-                .size_full()
-                .when(friend.presence == Presence::Offline, |this| {
-                    this.opacity(0.5)
-                })
-                .child(avatar(friend.avatar_url.as_deref(), &friend.name, cx)),
-        )
+        .child({
+            let picture = avatar(friend.avatar_url.as_deref(), &friend.name, cx);
+            crate::motion::draw(move |w, cx| {
+                let t = crate::motion::value(
+                    "presence",
+                    if present { 1. } else { 0.5 },
+                    crate::motion::NORMAL,
+                    w,
+                    cx,
+                );
+                div().size_full().opacity(t).child(picture)
+            })
+        })
         .child(
             div()
                 .absolute()
@@ -511,7 +516,14 @@ fn face(friend: &Friend, cx: &mut App) -> Div {
                 .rounded_full()
                 .border_2()
                 .border_color(color(theme::BACKGROUND))
-                .bg(color(dot)),
+                .bg(color(theme::BACKGROUND))
+                .child(crate::motion::draw(move |w, cx| {
+                    let (old, t) =
+                        crate::motion::changed("dot", color(dot), crate::motion::NORMAL, w, cx);
+                    let tint =
+                        old.map_or(color(dot), |previous| previous.blend(color(dot).opacity(t)));
+                    div().size_full().rounded_full().bg(tint)
+                })),
         )
 }
 

@@ -1,13 +1,12 @@
 //! Games reported by one connected account. Nothing here enters the catalogue until the user
 //! adds it.
 
+use crate::widgets::Button;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Icon, Sizable as _,
-    button::Button,
-    h_flex,
+    Disableable as _, Icon, Sizable as _, h_flex,
     input::{Input, InputEvent, InputState},
     scroll::ScrollableElement as _,
     v_flex,
@@ -35,7 +34,7 @@ use crate::{
 /// Shows the `npsso` of whoever is signed in to playstation.com.
 pub const NPSSO_PAGE: &str = "https://ca.account.sony.com/api/v1/ssocookie";
 
-const ROW_HEIGHT: Pixels = px(64.);
+const ROW_HEIGHT: Pixels = px(72.);
 
 pub struct PlatformView {
     platform: Platform,
@@ -191,16 +190,17 @@ impl PlatformView {
                 ),
             )
             .when(!lists.is_empty(), |this| {
-                this.child(choices(lists.into_iter().enumerate().map(
-                    |(index, (list, label))| {
+                this.child(choices(
+                    lists.iter().position(|v| v.0 == self.list),
+                    lists.into_iter().enumerate().map(|(index, (list, label))| {
                         choice(("list", index), label, self.list == list).on_click(cx.listener(
                             move |this, _, _, cx| {
                                 this.list = list;
                                 cx.notify();
                             },
                         ))
-                    },
-                )))
+                    }),
+                ))
             })
     }
 
@@ -215,12 +215,13 @@ impl PlatformView {
 
     /// Accounts can have thousands of games, so only the visible lines are built.
     fn games(&self, rows: Vec<Row>, window: &Window, cx: &App) -> AnyElement {
+        let query = self.search.read(cx).value();
         let rows = Rc::new(rows);
         let shape = Shape::of(self.platform);
         let list = match AppState::get(cx).config.layout {
             Layout::List => uniform_list("account-list", rows.len(), move |range, _, cx| {
                 range
-                    .map(|index| render_row(index, &rows[index], cx))
+                    .map(|index| render_row(index, &rows[index], &query, cx))
                     .collect()
             }),
             Layout::Grid => {
@@ -232,7 +233,9 @@ impl PlatformView {
                             let start = line * columns;
                             let end = (start + columns).min(rows.len());
                             let cards: Vec<_> = (start..end)
-                                .map(|index| render_card(index, &rows[index], shape, width, cx))
+                                .map(|index| {
+                                    render_card(index, &rows[index], shape, width, &query, cx)
+                                })
                                 .collect();
                             h_flex()
                                 .items_start()
@@ -276,6 +279,9 @@ impl Render for PlatformView {
         let disconnected = !configured && total == 0;
         let rows = self.rows(cx);
 
+        let key = (self.list, state.config.layout, rows.len(), disconnected);
+        let (_, t) =
+            crate::motion::changed("account-games", key, crate::motion::NORMAL, window, cx);
         let body = if disconnected {
             empty_state(
                 IconName::Unplug,
@@ -342,7 +348,15 @@ impl Render for PlatformView {
                     .px(PAGE_PADDING),
                 )
             })
-            .child(body)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .opacity(t)
+                    .top(crate::motion::distance(cx, 6.) * (1. - t))
+                    .child(body),
+            )
     }
 }
 
@@ -413,11 +427,12 @@ fn render_card(
     row: &Row,
     shape: Shape,
     width: Pixels,
+    query: &str,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
     const PADDING: Pixels = px(8.);
     let game = &row.game;
-    glass(v_flex())
+    let card = glass(v_flex())
         // Without an id GPUI never repaints the hover when the pointer leaves.
         .id(("account-card", index))
         .flex_none()
@@ -440,7 +455,7 @@ fn render_card(
                         .text_step(theme::CAPTION)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(color(theme::STRONG))
-                        .child(game.name.clone()),
+                        .child(crate::widgets::highlight(game.name.clone(), query)),
                 )
                 .child(
                     div()
@@ -458,23 +473,34 @@ fn render_card(
                 .gap_1()
                 .on_click(keep_click)
                 .children(row_actions(index, row, true)),
-        )
+        );
+    crate::motion::draw(move |w, cx| {
+        w.with_id(("account-card", index), |w| {
+            let (pointer, over, press) = crate::motion::pointer(w, cx);
+            crate::motion::track(card, pointer)
+                .relative()
+                .top(crate::motion::distance(cx, 2. * (press - over)))
+        })
+    })
 }
 
-fn render_row(index: usize, row: &Row, cx: &mut App) -> AnyElement {
+fn render_row(index: usize, row: &Row, query: &str, cx: &mut App) -> AnyElement {
     let game = &row.game;
     let shape = Shape::of(game.platform);
     div()
         .w_full()
         .px(PAGE_PADDING)
+        .pb(super::tiles::ROW_GAP)
         .child(
             h_flex()
                 .id(("account-row", index))
                 .h(ROW_HEIGHT)
                 .px_3()
                 .gap_4()
-                .border_b_1()
-                .border_color(color(theme::BORDER))
+                .border_1()
+                .rounded(theme::RADIUS_LG)
+                .border_color(color(theme::STRONG).opacity(0.075))
+                .bg(color(theme::STRONG).opacity(0.035))
                 .hover(|this| this.bg(sheen()))
                 .cursor_pointer()
                 .on_click(opens(game))
@@ -491,7 +517,7 @@ fn render_row(index: usize, row: &Row, cx: &mut App) -> AnyElement {
                                         .truncate()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(color(theme::STRONG))
-                                        .child(game.name.clone()),
+                                        .child(crate::widgets::highlight(game.name.clone(), query)),
                                 )
                                 .children(
                                     game.system

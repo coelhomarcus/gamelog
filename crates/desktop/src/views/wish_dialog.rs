@@ -1,10 +1,9 @@
 //! A game of an account not in the catalogue, so it has no page: wished or played there. Laid out
 //! like the page of a store: the screenshots, what the game is, and what to do about it.
 
+use crate::widgets::Button;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    WindowExt as _, button::Button, h_flex, scroll::ScrollableElement as _, v_flex,
-};
+use gpui_kit::component::{WindowExt as _, h_flex, scroll::ScrollableElement as _, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{
     AccountList, AddPlatformGame, GameStatus, Platform, PlatformGame, Reviews, StorePrice,

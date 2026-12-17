@@ -24,11 +24,11 @@ const PRESSED: f32 = 0.18;
 /// Of a small mark, and of a line under the pointer: too thin for an edge and a gradient.
 const SHEEN: f32 = 0.08;
 
-fn light(amount: f32) -> Hsla {
+pub(super) fn light(amount: f32) -> Hsla {
     color(theme::STRONG).opacity(amount)
 }
 
-fn fill(top: f32, bottom: f32) -> Background {
+pub(super) fn fill(top: f32, bottom: f32) -> Background {
     linear_gradient(
         180.,
         linear_color_stop(light(top), 0.),

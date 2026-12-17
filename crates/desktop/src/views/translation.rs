@@ -2,14 +2,13 @@
 //! user asks, and once translated it opens in Portuguese.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{button::Button, h_flex};
 use gpui_kit::{prelude::*, *};
 
 use crate::{
     format,
     state::{AppState, Translated},
     theme::{self, TypeScale as _, color},
-    widgets::Glassy as _,
+    widgets::{Button, Glassy as _},
 };
 
 /// A text as the user reads it now.
@@ -20,6 +19,34 @@ pub struct Readable {
     pub switch: Option<AnyElement>,
     /// Says the text was translated, is being translated or could not be.
     pub note: Option<AnyElement>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    Translate,
+    Waiting,
+    Original,
+    Retry,
+}
+
+impl Action {
+    fn of(choice: Option<bool>, translation: Option<&Translated>) -> Self {
+        match translation {
+            Some(Translated::Pending) => Self::Waiting,
+            Some(Translated::Ready(_)) if choice != Some(false) => Self::Original,
+            Some(Translated::Failed(_)) if choice == Some(true) => Self::Retry,
+            _ => Self::Translate,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Translate => "Ler em português",
+            Self::Waiting => "Traduzindo…",
+            Self::Original => "Ver original",
+            Self::Retry => "Tentar novamente",
+        }
+    }
 }
 
 /// `key` tells apart the texts on screen, so each keeps the language chosen for it.
@@ -42,31 +69,27 @@ pub fn readable(key: &str, text: &str, window: &mut Window, cx: &mut App) -> Rea
             AppState::global(cx).update(cx, |state, cx| state.look_up_translation(&text, cx));
         });
     }
-    let ready = match &translated {
-        Some(Translated::Ready(text)) => Some(text.clone()),
-        _ => None,
-    };
     // Lives while the text is shown. Without a choice, a text translated before is in Portuguese.
     let chosen =
         window.use_keyed_state(SharedString::from(format!("language-{key}")), cx, |_, _| {
             None::<bool>
         });
-    let portuguese = chosen.read(cx).unwrap_or(ready.is_some());
-    let failed = matches!(translated, Some(Translated::Failed(_)));
-    // After a failure the text is still in English, so what is left to offer is another try.
-    let to_portuguese = !portuguese || failed;
-    let label = match (portuguese, failed) {
-        (true, true) => "Tentar traduzir de novo",
-        (true, false) => "Ver original",
-        (false, _) => "Ler em português",
-    };
+    let action = Action::of(*chosen.read(cx), translated.as_ref());
+    let waiting = action == Action::Waiting;
+    let to_portuguese = action != Action::Original;
     let switch = {
         let original = original.clone();
         let id = SharedString::from(format!("translate-{key}"));
         Button::new(id)
             .glassy()
-            .icon(IconName::Languages)
-            .label(label)
+            .flex_none()
+            .icon(if action == Action::Retry {
+                IconName::RefreshCw
+            } else {
+                IconName::Languages
+            })
+            .label(action.label())
+            .loading(waiting)
             .on_click(move |_, _, cx| {
                 chosen.update(cx, |chosen, cx| {
                     *chosen = Some(to_portuguese);
@@ -84,21 +107,47 @@ pub fn readable(key: &str, text: &str, window: &mut Window, cx: &mut App) -> Rea
             .child(text)
             .into_any_element()
     };
-    let note = match (portuguese, translated) {
-        (false, _) => None,
-        (true, Some(Translated::Ready(_))) => Some(note("Traduzido pelo DeepL".into())),
-        (true, Some(Translated::Failed(error))) => {
-            Some(note(format!("Não foi possível traduzir: {error}").into()))
+    let (text, note) = match (action, translated) {
+        (Action::Original, Some(Translated::Ready(text))) => {
+            (text, Some(note("Traduzido pelo DeepL".into())))
         }
-        (true, _) => Some(note("Traduzindo…".into())),
+        (Action::Retry, Some(Translated::Failed(error))) => (
+            original,
+            Some(note(format!("Não foi possível traduzir: {error}").into())),
+        ),
+        _ => (original, None),
     };
     Readable {
-        text: match (portuguese, ready) {
-            (true, Some(text)) => text,
-            _ => original,
-        },
-        // In a column it would take the whole width.
-        switch: Some(h_flex().flex_none().child(switch).into_any_element()),
+        text,
+        switch: Some(switch.into_any_element()),
         note,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Action, Translated};
+
+    #[test]
+    fn original_is_only_offered_while_showing_the_translation() {
+        assert_eq!(
+            Action::of(None, Some(&Translated::Checking)),
+            Action::Translate
+        );
+        assert_eq!(
+            Action::of(Some(true), Some(&Translated::Pending)),
+            Action::Waiting
+        );
+        assert_eq!(
+            Action::of(Some(true), Some(&Translated::Failed("timeout".into()))),
+            Action::Retry
+        );
+        let translated = Translated::Ready("translation".into());
+        assert_eq!(Action::of(None, Some(&translated)), Action::Original);
+        assert_eq!(Action::of(Some(true), Some(&translated)), Action::Original);
+        assert_eq!(
+            Action::of(Some(false), Some(&translated)),
+            Action::Translate
+        );
     }
 }

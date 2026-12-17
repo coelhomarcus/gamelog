@@ -1,8 +1,9 @@
 //! What the developer of a Steam game announced, the latest first. A fix is one line; what came with
 //! a picture has room for it and for how it begins.
 
+use crate::widgets::Button;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, button::Button, h_flex, v_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{NewsItem, NewsKind};
 

@@ -1,12 +1,12 @@
 //! Dialogs that say which game, and which time it was finished, an account game stands for.
 //! Names differ between sources, so the user can always settle it by hand.
 
+use crate::widgets::Button;
 use std::{cmp::Reverse, collections::HashSet};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, WindowExt as _,
-    button::Button,
     dialog::DialogClose,
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -107,7 +107,7 @@ pub(super) fn result_row(id: impl Into<ElementId>) -> Stateful<Div> {
 }
 
 /// A title over a muted line.
-pub(super) fn names(title: impl Into<SharedString>, details: impl Into<SharedString>) -> Div {
+pub(super) fn names(title: impl IntoElement, details: impl Into<SharedString>) -> Div {
     v_flex()
         .flex_1()
         .min_w_0()
@@ -116,7 +116,7 @@ pub(super) fn names(title: impl Into<SharedString>, details: impl Into<SharedStr
                 .truncate()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color(theme::STRONG))
-                .child(title.into()),
+                .child(title),
         )
         .child(
             div()
@@ -225,7 +225,10 @@ impl LinkDialog {
                     .join(" · ");
                 result_row(("game", id as u64))
                     .child(cover(&game, px(32.), cx))
-                    .child(names_of(&game, details))
+                    .child(self::names(
+                        crate::widgets::highlight(game.title.clone(), &query),
+                        details,
+                    ))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.choose(id, cx);
                         cx.notify();
@@ -514,7 +517,10 @@ impl Render for AccountPicker {
                             .w(Shape::Square.row_width())
                             .child(account_image(&item, cx)),
                     )
-                    .child(names(item.name.clone(), account_details(&item).join(" · ")))
+                    .child(names(
+                        crate::widgets::highlight(item.name.clone(), &query),
+                        account_details(&item).join(" · "),
+                    ))
                     .child(platform_logo(
                         ("account-platform", index),
                         item.platform,

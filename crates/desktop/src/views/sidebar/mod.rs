@@ -1,8 +1,9 @@
 //! The bar at the left: the accounts, or the tabs of the settings. The diary and the wishes have
 //! the whole window.
 
+use crate::widgets::Button;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Disableable as _, Icon, button::Button, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Icon, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::Platform;
 
@@ -206,7 +207,32 @@ fn row(id: impl Into<ElementId>, active: bool) -> Stateful<Div> {
         .cursor_pointer()
         .text_step(theme::CAPTION)
         .text_color(color(if active { theme::STRONG } else { theme::TEXT }))
-        .when(active, |this| this.bg(chosen()))
+        .relative()
+        .child(crate::motion::draw(move |w, cx| {
+            let t = crate::motion::value(
+                "selected",
+                u8::from(active) as f32,
+                crate::motion::NORMAL,
+                w,
+                cx,
+            );
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(theme::RADIUS_SM)
+                .bg(chosen())
+                .opacity(t)
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_2()
+                        .bottom_2()
+                        .w(px(2.))
+                        .rounded_full()
+                        .bg(color(theme::PRIMARY)),
+                )
+        }))
         // Set even when it changes nothing, or GPUI misses the pointer leaving the active one.
         .hover(|this| {
             if active {
@@ -222,7 +248,9 @@ fn count(number: usize) -> Div {
         .flex_none()
         .text_step(theme::LABEL)
         .text_color(color(theme::MUTED))
-        .when(number > 0, |this| this.child(number.to_string()))
+        .when(number > 0, |this| {
+            this.child(crate::motion::counter(number.to_string()))
+        })
 }
 
 fn warning() -> Icon {

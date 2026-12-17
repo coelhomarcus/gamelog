@@ -1,7 +1,8 @@
 //! How long the game takes, as players report it.
 
+use crate::widgets::Button;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{button::Button, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{Game, TimeSource};
 

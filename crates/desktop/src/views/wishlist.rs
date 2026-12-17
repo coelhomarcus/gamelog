@@ -1,14 +1,13 @@
 //! "Wishlist": everything the user wants to have one day, whichever wishlist it is on. One page,
 //! as a wall of covers, where what is on sale and what is not out yet are tabs.
 
+use crate::widgets::Button;
 use std::{cmp::Reverse, collections::HashMap};
 
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon, VirtualListScrollHandle,
-    button::Button,
-    h_flex,
+    Icon, VirtualListScrollHandle, h_flex,
     input::{Input, InputEvent, InputState},
     v_flex,
 };
@@ -364,7 +363,7 @@ impl WishlistView {
     fn set_sort(&mut self, shown: Wishes, sort: Sort, cx: &mut Context<Self>) {
         self.sorts.retain(|(other, _)| *other != shown);
         self.sorts.push((shown, sort));
-        self.back_to_top(cx);
+        cx.notify();
     }
 
     fn contents(&self, shown: Wishes, cx: &App) -> Contents {
@@ -429,12 +428,15 @@ impl WishlistView {
         let summary = h_flex()
             .h(page_head::SUMMARY)
             .child(page_head::names("Wishlist", details));
-        let tabs = tab_bar(counts.iter().map(|&(target, count)| {
-            let title = target.title();
-            let count = Some(count.to_string());
-            tab(title, None, title, count, target == shown)
-                .on_click(move |_, _, cx| AppState::navigate(Route::Wishlist(target), cx))
-        }));
+        let tabs = tab_bar(
+            counts.iter().position(|(v, _)| *v == shown),
+            counts.iter().map(|&(target, count)| {
+                let title = target.title();
+                let count = Some(count.to_string());
+                tab(title, None, title, count, target == shown)
+                    .on_click(move |_, _, cx| AppState::navigate(Route::Wishlist(target), cx))
+            }),
+        );
         let left = h_flex()
             .flex_none()
             .gap_2()
@@ -562,6 +564,7 @@ impl Render for WishlistView {
                 .into_any_element();
         }
         let head = Head {
+            query: self.search.read(cx).value(),
             height: page_head::height(1),
             gap: page_head::END,
             draw: Box::new(move |this: &mut Self, cx| {

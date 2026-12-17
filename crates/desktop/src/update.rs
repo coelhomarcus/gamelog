@@ -6,9 +6,9 @@
 
 use std::{env, sync::mpsc, thread, time::Duration};
 
+use crate::widgets::Button;
 use anyhow::Result;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::Button;
 use gpui_kit::{prelude::*, *};
 use tokio::sync::mpsc::unbounded_channel;
 use velopack::{UpdateCheck, UpdateManager, VelopackApp, VelopackAsset, sources::GithubSource};

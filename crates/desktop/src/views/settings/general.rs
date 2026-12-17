@@ -1,6 +1,7 @@
 //! The general tab: updates, covers and the cache of images.
 
-use gpui_kit::component::{Disableable as _, button::Button, link::Link, switch::Switch};
+use crate::widgets::Button;
+use gpui_kit::component::{Disableable as _, link::Link, switch::Switch};
 use gpui_kit::{prelude::*, *};
 use uroboros_backend::sync::BoxPhase;
 

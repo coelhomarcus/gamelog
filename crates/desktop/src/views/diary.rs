@@ -1,6 +1,7 @@
 //! The diary: the whole catalogue on one page, as a wall of covers. Its tabs are the shelves, and
 //! what narrows them down is above the covers. There is nothing beside it: the covers are the page.
 
+use crate::widgets::Button;
 use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet},
@@ -9,9 +10,7 @@ use std::{
 use chrono::{Datelike as _, Local, NaiveDate};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Icon, VirtualListScrollHandle,
-    button::Button,
-    h_flex,
+    Disableable as _, Icon, VirtualListScrollHandle, h_flex,
     input::{Input, InputEvent, InputState},
     v_flex,
 };
@@ -267,7 +266,7 @@ impl DiaryView {
     fn set_sort(&mut self, shelf: Option<Shelf>, sort: Sort, cx: &mut Context<Self>) {
         self.sorts.retain(|(other, _)| *other != shelf);
         self.sorts.push((shelf, sort));
-        self.back_to_top(cx);
+        cx.notify();
     }
 
     /// The games that pass the filters every shelf has, but for the system: a playthrough has its
@@ -515,14 +514,17 @@ impl DiaryView {
     /// The genre is chosen on the page of a game, so here it can only be taken away.
     fn genre_chosen(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let genre = self.genre.clone()?;
-        Some(choices([choice("genre", genre, true)
-            .gap_1p5()
-            .child(Icon::new(IconName::X).size_3p5())
-            .hint("Mostrar todos os gêneros")
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.genre = None;
-                this.back_to_top(cx);
-            }))]))
+        Some(choices(
+            Some(0),
+            [choice("genre", genre, true)
+                .gap_1p5()
+                .child(Icon::new(IconName::X).size_3p5())
+                .hint("Mostrar todos os gêneros")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.genre = None;
+                    this.back_to_top(cx);
+                }))],
+        ))
     }
 
     /// Not there while nothing is on sale.
@@ -671,18 +673,25 @@ fn shelves(current: Option<Shelf>, counts: &[(Option<Shelf>, usize)], cx: &App) 
             || (state.library.games.iter())
                 .any(|game| shelf.holds(game, finished.contains(&game.id)))
     };
+    let mut active = None;
+    let mut index = 0;
     let tabs = counts.iter().filter_map(|&(shelf, count)| {
         let is_current = shelf == current;
         if !is_current && shelf.is_some_and(|shelf| !is_used(shelf)) {
             return None;
         }
+        if is_current {
+            active = Some(index);
+        }
+        index += 1;
         let title = shelf.map_or("Todos", Shelf::title);
         let target = shelf.map_or(Route::Catalogue, Route::Shelf);
         let tab = tab(title, None, title, Some(count.to_string()), is_current)
             .on_click(move |_, _, cx| AppState::navigate(target, cx));
         Some(tab)
     });
-    tab_bar(tabs.collect::<Vec<_>>())
+    let tabs = tabs.collect::<Vec<_>>();
+    tab_bar(active, tabs)
 }
 
 impl Render for DiaryView {
@@ -705,6 +714,7 @@ impl Render for DiaryView {
                 .into_any_element();
         }
         let head = Head {
+            query: self.search.read(cx).value(),
             height: page_head::height(if is_narrow { 2 } else { 1 }),
             gap: page_head::END,
             draw: Box::new(move |this: &mut Self, cx| this.head(shelf, &counts, is_narrow, cx)),

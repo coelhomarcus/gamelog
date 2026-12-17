@@ -76,6 +76,7 @@ pub fn width_within(height: Pixels) -> Pixels {
 pub struct Gallery {
     subject: Subject,
     selected: usize,
+    direction: f32,
     /// Fills the window, instead of a part of a dialog.
     is_viewer: bool,
     /// Set by the owner. The viewer decides its own.
@@ -92,6 +93,7 @@ impl Gallery {
         Self {
             subject,
             selected,
+            direction: 1.,
             is_viewer,
             width: px(640.),
             strip,
@@ -112,6 +114,7 @@ impl Gallery {
     }
 
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.direction = if index < self.selected { -1. } else { 1. };
         self.selected = index;
         self.strip.scroll_to_item(index);
         cx.notify();
@@ -128,6 +131,7 @@ impl Gallery {
         if count > 0 {
             let step = if forward { 1 } else { count - 1 };
             self.select((self.selected + step) % count, cx);
+            self.direction = if forward { 1. } else { -1. };
         }
     }
 
@@ -200,6 +204,8 @@ impl Gallery {
         let backdrop = (image.as_ref())
             .filter(|image| (aspect_ratio(image) / RATIO - 1.).abs() > 0.02)
             .and_then(|_| images::load_transient(&shot.thumb_url, ImageSize::Blur, cx));
+        let direction = self.direction;
+        let selected = self.selected;
         let label = format!("{} / {count}", self.selected + 1);
         let view = cx.entity();
         div()
@@ -230,13 +236,48 @@ impl Gallery {
                     .opacity(0.45)
                     .object_fit(ObjectFit::Cover)
             }))
-            .children(image.map(|image| {
-                img(image)
+            .child(crate::motion::draw(move |w, cx| {
+                let explicit = AppState::get(cx).config.show_explicit_covers;
+                let retained = w.use_keyed_state(
+                    ("displayed", usize::from(explicit)),
+                    cx,
+                    |_, _| None::<Frame>,
+                );
+                let current = retained.update(cx, |last, _| {
+                    if !loading {
+                        *last = image.map(|image| Frame(image, selected));
+                    }
+                    last.clone()
+                });
+                let (old, t) = crate::motion::changed(
+                    ("slide", usize::from(explicit)),
+                    current.clone(),
+                    crate::motion::MEDIUM,
+                    w,
+                    cx,
+                );
+                let previous = old.flatten();
+                let shift = crate::motion::distance(cx, 16. * direction)
+                    * if previous.as_ref().is_some_and(|frame| frame.1 != selected) {
+                        1.
+                    } else {
+                        0.
+                    };
+                let picture = |image, opacity, x| {
+                    img(image)
+                        .absolute()
+                        .top_0()
+                        .left(x)
+                        .size_full()
+                        .rounded(theme::RADIUS)
+                        .opacity(opacity)
+                        .object_fit(ObjectFit::Contain)
+                };
+                div()
                     .absolute()
                     .inset_0()
-                    .size_full()
-                    .rounded(theme::RADIUS)
-                    .object_fit(ObjectFit::Contain)
+                    .children(previous.map(|frame| picture(frame.0, 1. - t, -shift * t)))
+                    .children(current.map(|frame| picture(frame.0, t, shift * (1. - t))))
             }))
             .when(!self.is_viewer, |this| {
                 this.cursor_pointer().on_click(move |_, window, cx| {
@@ -260,7 +301,7 @@ impl Gallery {
                     .text_step(theme::LABEL)
                     .text_color(color(theme::STRONG))
                     .bg(color(theme::BACKGROUND).opacity(0.7))
-                    .child(label),
+                    .child(crate::motion::counter(label)),
             )
     }
 
@@ -326,12 +367,19 @@ pub fn thumb(
             Picture::Ready(image) => this.child(
                 // Out of the flow, where an image takes the height of its own proportions, not that of
                 // the frame, which then cuts its corners off.
-                img(image)
-                    .absolute()
-                    .inset_0()
-                    .size_full()
-                    .rounded(theme::RADIUS_SM)
-                    .object_fit(ObjectFit::Cover),
+                crate::motion::draw(move |w, cx| {
+                    let t = images::arrival(&image, cx);
+                    if t < 1. {
+                        w.request_animation_frame();
+                    }
+                    img(image)
+                        .absolute()
+                        .inset_0()
+                        .size_full()
+                        .rounded(theme::RADIUS_SM)
+                        .opacity(t)
+                        .object_fit(ObjectFit::Cover)
+                }),
             ),
             Picture::Loading => this.child(placeholder().size_full()),
             Picture::Missing => this,
@@ -422,5 +470,13 @@ impl Render for Gallery {
                 this.child(self.strip(&shots, width, cx))
             })
             .children(hidden_note)
+    }
+}
+
+#[derive(Clone)]
+struct Frame(std::sync::Arc<RenderImage>, usize);
+impl PartialEq for Frame {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.id == other.0.id
     }
 }

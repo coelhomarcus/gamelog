@@ -46,6 +46,7 @@ impl Scheme {
 pub struct Config {
     pub layout: Layout,
     pub theme: Scheme,
+    pub motion: crate::motion::Mode,
     /// Only the logo in the title bar, without the name of the app.
     pub hide_app_name: bool,
     /// Where the window of the friends was left: its corner, width and height.
@@ -263,6 +264,26 @@ mod tests {
         .unwrap();
         assert_eq!(config.theme, Scheme::Purple);
         assert!(!config.show_3d_boxes);
+    }
+
+    #[test]
+    fn remembers_motion_and_defaults_old_files_to_system() {
+        use crate::motion::Mode;
+        assert_eq!(
+            serde_json::from_str::<Config>("{}").unwrap().motion,
+            Mode::Auto
+        );
+        for motion in Mode::ALL {
+            let saved = serde_json::to_string(&Config {
+                motion,
+                ..Config::default()
+            })
+            .unwrap();
+            assert_eq!(
+                serde_json::from_str::<Config>(&saved).unwrap().motion,
+                motion
+            );
+        }
     }
 
     #[test]

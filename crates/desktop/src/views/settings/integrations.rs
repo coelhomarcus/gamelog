@@ -1,9 +1,8 @@
 //! The integrations tab: the keys and accounts of each service, one card each.
 
+use crate::widgets::Button;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    Disableable as _, Icon, button::Button, h_flex, input::Input, link::Link, v_flex,
-};
+use gpui_kit::component::{Disableable as _, Icon, h_flex, input::Input, link::Link, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_backend::config::ProviderSettings;
 use uroboros_shared::IntegrationStatus;

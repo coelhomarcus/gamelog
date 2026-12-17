@@ -2,12 +2,11 @@
 //! it, the action the page leads with and what matters most beside it, and two columns under them.
 //! Scrolled past, that line stays at the top, so that where the game stands is never out of reach.
 
+use crate::widgets::Button;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    button::Button, h_flex, scroll::ScrollableElement as _, spinner::Spinner, v_flex,
-};
+use gpui_kit::component::{h_flex, scroll::ScrollableElement as _, spinner::Spinner, v_flex};
 use gpui_kit::{prelude::*, *};
 
 use super::{
@@ -105,12 +104,26 @@ impl Page {
                 ScrollHandle::default()
             });
         let scroll = scroll.read(cx).clone();
-        let is_pinned = -scroll.offset().y > banner::height(window, cx) + (BAR - PINNED) / 2.;
+        let scrolled = -scroll.offset().y;
+        let threshold = banner::height(window, cx) + (BAR - PINNED) / 2.;
+        let pin = if cx.reduce_motion() {
+            u8::from(scrolled > threshold) as f32
+        } else {
+            crate::motion::ease((scrolled - threshold) / px(32.))
+        };
         let placing = (AppState::get(cx).placing_logo.clone())
             .filter(|(subject, _)| *subject == self.subject)
             .map(|(_, place)| place);
 
-        let banner = banner::render(&self.subject, &self.art, placing, room, window, cx);
+        let banner = banner::render(
+            &self.subject,
+            &self.art,
+            placing,
+            room,
+            scrolled,
+            window,
+            cx,
+        );
         let glow = banner::glow(&self.art, BAR, window, cx);
         let bar = match placing {
             Some(place) => banner::controls(self.subject.clone(), place).into_any_element(),
@@ -130,13 +143,14 @@ impl Page {
                 )
                 .into_any_element(),
         };
-        let pinned = is_pinned.then(|| {
+        let pinned = (pin > 0.).then(|| {
             let top = scroll.clone();
             div()
                 .id("pinned")
                 .occlude()
                 .absolute()
-                .top_0()
+                .opacity(pin)
+                .top(-px(10.) * (1. - pin))
                 .left_0()
                 .right_0()
                 .h(PINNED)
@@ -163,9 +177,8 @@ impl Page {
                         .child(
                             manage::square(Button::new("to-top"), IconName::ArrowUp)
                                 .tooltip("Ir para o topo")
-                                .on_click(move |_, window, _| {
-                                    top.set_offset(Point::default());
-                                    window.refresh();
+                                .on_click(move |_, window, cx| {
+                                    crate::motion::to_top(top.clone(), window, cx);
                                 }),
                         )
                         .child(gear(self.items)),

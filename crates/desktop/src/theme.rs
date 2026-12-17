@@ -3,10 +3,7 @@
 //! A theme is a [`Palette`]. The screens name a colour by what it is for, and [`color`] reads it from
 //! the theme in use, so that changing the theme repaints everything without touching a screen.
 
-use std::{
-    borrow::Cow,
-    sync::atomic::{AtomicUsize, Ordering},
-};
+use std::{borrow::Cow, cell::Cell, time::Instant};
 
 use gpui_kit::base::{ScrollbarStyles, Theme as BaseTheme};
 use gpui_kit::component::{Theme, ThemeMode, ThemeToken};
@@ -16,6 +13,7 @@ use uroboros_shared::GameStatus;
 use crate::{config::Scheme, widgets::tinted};
 
 /// The colours a theme decides. The others mean the same in all of them.
+#[derive(Clone, Copy)]
 struct Palette {
     background: u32,
     /// The bar at the left, barely apart from the page.
@@ -89,13 +87,80 @@ fn palette_of(scheme: Scheme) -> &'static Palette {
     }
 }
 
-/// The theme in use, by its place in [`Scheme::ALL`]. Global because a colour is asked for where
-/// there is no context to read it from.
-static CURRENT: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    static CURRENT: Cell<Palette> = Cell::new(*palette_of(Scheme::default()));
+    static GENERATION: Cell<u64> = const { Cell::new(0) };
+}
 
-fn palette() -> &'static Palette {
-    let current = Scheme::ALL.get(CURRENT.load(Ordering::Relaxed)).copied();
-    palette_of(current.unwrap_or_default())
+fn palette() -> Palette {
+    CURRENT.get()
+}
+
+fn mix(from: Palette, to: Palette, amount: f32) -> Palette {
+    let lerp = |a: f32, b: f32| a + (b - a) * amount;
+    let blend = |a: u32, b: u32| {
+        let channel =
+            |n: u32| lerp(((a >> n) & 255) as f32, ((b >> n) & 255) as f32).round() as u32;
+        (channel(16) << 16) | (channel(8) << 8) | channel(0)
+    };
+    Palette {
+        background: blend(from.background, to.background),
+        sidebar: blend(from.sidebar, to.sidebar),
+        surface: blend(from.surface, to.surface),
+        raised: blend(from.raised, to.raised),
+        border: blend(from.border, to.border),
+        text: blend(from.text, to.text),
+        strong: blend(from.strong, to.strong),
+        muted: blend(from.muted, to.muted),
+        primary: blend(from.primary, to.primary),
+        accent: blend(from.accent, to.accent),
+        no_art: blend(from.no_art, to.no_art),
+        danger: blend(from.danger, to.danger),
+        success: blend(from.success, to.success),
+        overlay: blend(from.overlay, to.overlay),
+
+        glow: lerp(from.glow, to.glow),
+        edge: lerp(from.edge, to.edge),
+    }
+}
+
+pub fn transition(scheme: Scheme, window: &mut gpui_kit::Window, cx: &mut App) {
+    let generation = GENERATION.get().wrapping_add(1);
+    GENERATION.set(generation);
+    animate(
+        generation,
+        palette(),
+        *palette_of(scheme),
+        Instant::now(),
+        window,
+        cx,
+    );
+}
+
+fn animate(
+    generation: u64,
+    from: Palette,
+    to: Palette,
+    start: Instant,
+    window: &mut gpui_kit::Window,
+    cx: &mut App,
+) {
+    if generation != GENERATION.get() {
+        return;
+    }
+    let length = crate::motion::duration(cx, crate::motion::MEDIUM);
+    let elapsed = start.elapsed();
+    if elapsed >= length {
+        CURRENT.set(to);
+    } else {
+        CURRENT.set(mix(
+            from,
+            to,
+            crate::motion::ease(elapsed.as_secs_f32() / length.as_secs_f32()),
+        ));
+        window.on_next_frame(move |window, cx| animate(generation, from, to, start, window, cx));
+    }
+    paint(cx);
 }
 
 /// A colour by what it is for, whichever theme is in use.
@@ -251,7 +316,7 @@ const FONT_FILES: [&[u8]; 4] = [
 ];
 
 pub fn color(tone: Tone) -> Hsla {
-    rgb(tone.0(palette())).into()
+    rgb(tone.0(&palette())).into()
 }
 
 /// How much of [`PRIMARY`] its glass takes at the top.
@@ -316,7 +381,11 @@ pub fn init(cx: &mut App) {
 
 /// Paints the app, and the components of the kit, in a theme.
 pub fn apply(scheme: Scheme, cx: &mut App) {
-    CURRENT.store(scheme as usize, Ordering::Relaxed);
+    GENERATION.set(GENERATION.get().wrapping_add(1));
+    CURRENT.set(*palette_of(scheme));
+    paint(cx);
+}
+fn paint(cx: &mut App) {
     let palette = palette();
     let hex = |value: u32| -> Hsla { rgb(value).into() };
     // The components of the kit are of the glass of `widgets::glass`, as far as it takes one colour.
@@ -332,8 +401,8 @@ pub fn apply(scheme: Scheme, cx: &mut App) {
         colors.input = light(0.16);
         // A line on the edge of what has the focus. The halo the kit adds around it is too strong a
         // light beside glass.
-        colors.ring = hex(palette.accent).opacity(0.5);
-        theme.focus_ring = false;
+        colors.ring = hex(palette.accent).opacity(0.32);
+        theme.focus_ring = true;
         colors.caret = hex(palette.accent);
         colors.selection = hex(palette.primary).opacity(0.4);
         // Lists and tooltips lie over text, so they let nothing through.
@@ -458,6 +527,18 @@ mod tests {
         u32::from_be_bytes(mixed)
     }
 
+    #[test]
+    fn interpolation_preserves_both_palettes() {
+        let from = *palette_of(Scheme::Carbon);
+        let to = *palette_of(Scheme::Purple);
+        for (t, expected) in [(0., from), (1., to)] {
+            let frame = mix(from, to, t);
+            assert_eq!(frame.primary, expected.primary);
+            assert_eq!(frame.background, expected.background);
+            assert_eq!(frame.accent, expected.accent);
+            assert!((frame.glow - expected.glow).abs() < f32::EPSILON);
+        }
+    }
     #[test]
     fn every_theme_can_be_read() {
         for scheme in Scheme::ALL {

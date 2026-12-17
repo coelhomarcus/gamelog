@@ -274,7 +274,11 @@ impl FinishedForm {
                 match result {
                     Ok(edits) => {
                         window.close_dialog(cx);
-                        toast::success("Jogos zerados atualizados", window, cx);
+                        if entry_id.is_none() {
+                            toast::finished("Zerado registrado", window, cx);
+                        } else {
+                            toast::success("Jogos zerados atualizados", window, cx);
+                        }
                         state.update(cx, |state, cx| state.apply(edits, cx));
                     }
                     // A failure may come after the game was created.

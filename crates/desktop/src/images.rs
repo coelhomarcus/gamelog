@@ -45,6 +45,8 @@ type Key = (String, ImageSize, Cache);
 
 #[derive(Default)]
 struct ImageStore {
+    arrivals: HashMap<usize, std::time::Instant>,
+    previews: HashMap<usize, Arc<RenderImage>>,
     entries: HashMap<Key, Entry>,
     portrait: Option<(Shows, Arc<RenderImage>)>,
     /// What the loaded images take.
@@ -193,6 +195,17 @@ fn mark_used(path: &Path) {
 pub fn begin_frame(cx: &mut App) {
     let store = cx.global_mut::<ImageStore>();
     store.frame_start = store.clock + 1;
+    store
+        .arrivals
+        .retain(|_, t| t.elapsed() < crate::motion::EMPHASIS);
+    let expired: Vec<_> = store
+        .previews
+        .extract_if(|id, _| !store.arrivals.contains_key(id))
+        .map(|(_, image)| image)
+        .collect();
+    for image in expired {
+        cx.drop_image(image, None);
+    }
 }
 
 /// Where an image stands.
@@ -272,15 +285,30 @@ fn request(url: &str, size: ImageSize, cache: Cache, persist: bool, cx: &mut App
     );
 
     let ticket = cache.ticket();
-    let request = runtime().spawn(fetch(url.to_owned(), size, persist, ticket));
+    let preview = size != ImageSize::Blur
+        && matches!(cache, Cache::Covers | Cache::Banners)
+        && !crate::motion::duration(cx, crate::motion::EMPHASIS).is_zero();
+    let request = runtime().spawn(fetch(url.to_owned(), size, persist, ticket, preview));
     cx.spawn(async move |cx| {
-        let image = match request.await {
-            Ok(Ok(image)) => Loadable::Ready(Arc::new(image)),
-            _ => Loadable::Failed,
+        let (image, preview) = match request.await {
+            Ok(Ok((image, preview))) => {
+                let id = image.id.0;
+                (Loadable::Ready(Arc::new(image)), preview.map(|p| (id, p)))
+            }
+            _ => (Loadable::Failed, None),
         };
         cx.update(|cx| {
             let store = cx.global_mut::<ImageStore>();
-            if ticket.current() && store.arrived(&key, image) {
+            if !ticket.current() {
+                return;
+            }
+            let evict_now = store.arrived(&key, image);
+            if let Some((id, preview)) = preview
+                && store.arrivals.contains_key(&id)
+            {
+                store.previews.insert(id, Arc::new(preview));
+            }
+            if evict_now {
                 // Evicting in the middle of a frame could drop an image the rest of it is about
                 // to draw. It would load again, redraw the window and be evicted again, forever.
                 cx.defer(evict);
@@ -337,6 +365,11 @@ fn evict(cx: &mut App) {
 fn drop_images(images: impl IntoIterator<Item = Loadable>, cx: &mut App) {
     for image in images {
         if let Loadable::Ready(image) = image {
+            let store = cx.global_mut::<ImageStore>();
+            store.arrivals.remove(&image.id.0);
+            if let Some(preview) = store.previews.remove(&image.id.0) {
+                cx.drop_image(preview, None);
+            }
             cx.drop_image(image, None);
         }
     }
@@ -375,6 +408,10 @@ impl ImageStore {
         // Released and asked for again meanwhile, it arrives twice.
         if matches!(entry.image, Loadable::Ready(_)) {
             return false;
+        }
+        if let Loadable::Ready(ready) = &image {
+            let now = std::time::Instant::now();
+            self.arrivals.insert(ready.id.0, now);
         }
         self.bytes += image.bytes();
         entry.image = image;
@@ -420,7 +457,8 @@ async fn fetch(
     size: ImageSize,
     persist: bool,
     ticket: cache::Ticket,
-) -> Result<RenderImage> {
+    preview: bool,
+) -> Result<(RenderImage, Option<RenderImage>)> {
     static DOWNLOADS: Semaphore = Semaphore::const_new(MAX_PARALLEL_DOWNLOADS);
     static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
 
@@ -430,7 +468,7 @@ async fn fetch(
             let path = paths.existing();
             let image = decode(&fs::read(&path)?)?;
             mark_used(&path);
-            Ok(to_render_image(image))
+            Ok(render_pair(image, preview))
         })
         .await?;
         if hit.is_ok() {
@@ -472,7 +510,7 @@ async fn fetch(
                 let _ = store(&copy, path.current, ticket);
             });
         }
-        Ok(to_render_image(image))
+        Ok(render_pair(image, preview))
     })
     .await?
 }
@@ -501,12 +539,42 @@ fn store(image: &DynamicImage, path: PathBuf, ticket: cache::Ticket) -> Result<(
 }
 
 /// GPUI textures are BGRA.
+// Build both textures from one decode on the worker. The small one lives only for the fade.
+fn render_pair(image: DynamicImage, preview: bool) -> (RenderImage, Option<RenderImage>) {
+    let small = preview.then(|| to_render_image(image.thumbnail(32, 32).blur(1.6)));
+    (to_render_image(image), small)
+}
+
+pub fn preview(image: &RenderImage, cx: &App) -> Option<Arc<RenderImage>> {
+    cx.global::<ImageStore>().previews.get(&image.id.0).cloned()
+}
+
 fn to_render_image(image: DynamicImage) -> RenderImage {
     let mut pixels = image.into_rgba8();
     for pixel in pixels.pixels_mut() {
         pixel.0.swap(0, 2);
     }
     RenderImage::new(vec![Frame::new(pixels)])
+}
+
+/// Share a single fade across every instance. Scrolling a cached picture back
+/// into view must never restart it. Initial portraits bypass the arrival map.
+pub fn arrival(image: &RenderImage, cx: &App) -> f32 {
+    let Some(start) = cx.global::<ImageStore>().arrivals.get(&image.id.0) else {
+        return 1.;
+    };
+    let length = crate::motion::duration(
+        cx,
+        if cx.global::<ImageStore>().previews.contains_key(&image.id.0) {
+            crate::motion::EMPHASIS
+        } else {
+            crate::motion::NORMAL
+        },
+    );
+    if start.elapsed() >= length {
+        return 1.;
+    }
+    crate::motion::ease(start.elapsed().as_secs_f32() / length.as_secs_f32())
 }
 
 #[cfg(test)]
@@ -535,6 +603,17 @@ mod tests {
 
     /// What each image of these tests takes.
     const PIXEL: usize = 4;
+
+    #[test]
+    fn preview_is_small_and_preserves_the_final_aspect_ratio() {
+        let original = DynamicImage::new_rgba8(120, 160);
+        let (image, preview) = render_pair(original.clone(), true);
+        let small = preview.unwrap().size(0);
+        assert_eq!(u32::from(small.width), 24);
+        assert_eq!(u32::from(small.height), 32);
+        assert_eq!(u32::from(image.size(0).width), 120);
+        assert!(render_pair(original, false).1.is_none());
+    }
 
     fn ready() -> Loadable {
         let pixels = RgbaImage::new(1, 1);

@@ -1,6 +1,7 @@
 //! The description, the notes and the screenshots of the game.
 
-use gpui_kit::component::{Theme, button::Button, h_flex, v_flex};
+use crate::widgets::Button;
+use gpui_kit::component::{Theme, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 
 use crate::{
@@ -76,14 +77,17 @@ pub(super) fn text_section(
             .gap_3()
             .w(column_width)
             .child(section_row(section_title(title), around.aside))
-            .child(
+            .child(crate::grow::grow(
+                SharedString::from(format!("height-{key}-{title}")),
                 div()
                     .line_height(relative(LINE_HEIGHT))
                     .when(long && !is_open, |this| {
                         this.max_h(clamped).overflow_hidden()
                     })
                     .child(text),
-            )
+                window,
+                cx,
+            ))
             .children(around.note)
             .when(long, |this| {
                 this.child(

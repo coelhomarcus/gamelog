@@ -1,8 +1,9 @@
 //! What the Steam store says beyond the presentation of a game: the content sold apart from it,
 //! and what a computer needs to run it.
 
+use crate::widgets::Button;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, button::Button, h_flex, v_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{
     AccountList, Dlc, Platform, PlatformGame, Requirement, Requirements, Showcase,

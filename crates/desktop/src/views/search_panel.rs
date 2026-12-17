@@ -1,12 +1,11 @@
 //! Search in the metadata providers. Used to add games and to fix the metadata of one.
 
+use crate::widgets::Button;
 use std::{rc::Rc, time::Duration};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon, WindowExt as _,
-    button::Button,
-    h_flex,
+    Disableable as _, Icon, WindowExt as _, h_flex,
     input::{Input, InputEvent, InputState},
     scroll::ScrollableElement as _,
     spinner::Spinner,
@@ -40,6 +39,7 @@ pub struct SearchPanel {
     /// `None` until the user picks one; see [`Self::provider`].
     provider: Option<Provider>,
     results: Results,
+    revision: u64,
     pick: Pick,
     /// Takes the place of the pick in a result that is already in the catalogue.
     known: Option<(&'static str, OnKnown)>,
@@ -73,6 +73,7 @@ impl SearchPanel {
             input,
             provider: None,
             results: Results::Idle,
+            revision: 0,
             pick: Pick {
                 label: pick_label,
                 run: Rc::new(on_pick),
@@ -114,7 +115,9 @@ impl SearchPanel {
         if self.input.read(cx).value().trim().is_empty() {
             return self.run(cx);
         }
-        self.results = Results::Loading;
+        if !matches!(&self.results,Results::Ready(r) if !r.is_empty()) {
+            self.results = Results::Loading;
+        }
         cx.notify();
         self.search = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(TYPING_PAUSE).await;
@@ -135,10 +138,14 @@ impl SearchPanel {
         };
         let provider = self.provider(cx);
         let request = api.spawn(move |api| api.search(provider, query));
-        self.results = Results::Loading;
+        if !matches!(&self.results,Results::Ready(r) if !r.is_empty()) {
+            self.results = Results::Loading;
+        }
         self.search = Some(cx.spawn(async move |this, cx| {
             let result = flatten(request.await);
             this.update(cx, |this, cx| {
+                this.search = None;
+                this.revision += 1;
                 this.results = match result {
                     Ok(results) => Results::Ready(results),
                     Err(error) => Results::Failed(error),
@@ -231,8 +238,13 @@ impl SearchPanel {
             .into_iter()
             .chain(result.developer.clone())
             .collect();
-        let actions = self.actions(index, &result, cx);
+        let actions = self
+            .actions(index, &result, cx)
+            .into_iter()
+            .map(|button| button.disabled(self.search.is_some()))
+            .collect::<Vec<_>>();
         h_flex()
+            .id(("search-result", index))
             .flex_none()
             .items_start()
             .gap_4()
@@ -257,7 +269,10 @@ impl SearchPanel {
                             .text_step(theme::BODY)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(color(theme::STRONG))
-                            .child(result.title),
+                            .child(crate::widgets::highlight(
+                                result.title,
+                                &self.input.read(cx).value(),
+                            )),
                     )
                     .child(
                         div()
@@ -286,9 +301,19 @@ impl SearchPanel {
 }
 
 impl Render for SearchPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let providers = [Provider::Igdb, Provider::Vndb, Provider::Steam];
         let current = self.provider(cx);
+        let busy = self.search.is_some();
+        let (_, t) =
+            crate::motion::changed("results", self.revision, crate::motion::NORMAL, window, cx);
+        let dim = crate::motion::value(
+            "pending",
+            if busy { 0.64 } else { 1. },
+            crate::motion::FAST,
+            window,
+            cx,
+        );
         v_flex()
             .size_full()
             .min_h_0()
@@ -298,22 +323,42 @@ impl Render for SearchPanel {
                 h_flex()
                     .flex_none()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().child(
-                        Input::new(&self.input).prefix(Icon::new(IconName::Search).size_4()),
-                    ))
-                    .child(choices(providers.into_iter().map(|provider| {
-                        choice(
-                            provider.as_str(),
-                            format::provider(provider),
-                            current == provider,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.provider = Some(provider);
-                            this.run(cx);
-                        }))
-                    }))),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.input).prefix(if busy {
+                                Spinner::new().into_any_element()
+                            } else {
+                                Icon::new(IconName::Search).size_4().into_any_element()
+                            })),
+                    )
+                    .child(choices(
+                        providers.iter().position(|v| *v == current),
+                        providers.into_iter().map(|provider| {
+                            choice(
+                                provider.as_str(),
+                                format::provider(provider),
+                                current == provider,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.provider = Some(provider);
+                                    this.run(cx);
+                                },
+                            ))
+                        }),
+                    )),
             )
-            .child(self.results(cx))
+            .child(
+                v_flex()
+                    .min_h_0()
+                    .flex_1()
+                    .opacity(dim * (0.55 + 0.45 * t))
+                    .relative()
+                    .top(crate::motion::distance(cx, 4.) * (1. - t))
+                    .child(self.results(cx)),
+            )
     }
 }
 

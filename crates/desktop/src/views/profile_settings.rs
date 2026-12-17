@@ -1,12 +1,11 @@
 //! The tab of the profile in the settings: its name, its picture and the accounts it gathers.
 
+use crate::widgets::Button;
 use std::path::PathBuf;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _,
-    button::Button,
-    h_flex,
+    Disableable as _, h_flex,
     input::{Input, InputEvent, InputState},
     v_flex,
 };

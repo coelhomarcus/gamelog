@@ -104,7 +104,7 @@ impl SettingsView {
                 };
                 let scheme = *scheme;
                 configure(window, cx, |config| config.theme = scheme);
-                theme::apply(scheme, cx);
+                theme::transition(scheme, window, cx);
             }),
             themes,
             profile: cx.new(|cx| ProfileSettings::new(window, cx)),
@@ -131,6 +131,7 @@ impl Render for SettingsView {
             ),
         };
         let header = page_header(title, subtitle);
+        let (_, t) = crate::motion::changed("panel", tab, crate::motion::NORMAL, window, cx);
         let parts: Vec<AnyElement> = match tab {
             SettingsTab::Profile => vec![self.profile.clone().into_any_element()],
             SettingsTab::General => vec![
@@ -159,6 +160,9 @@ impl Render for SettingsView {
             .overflow_y_scrollbar()
             // Each tab starts at its top, wherever the last one was left.
             .id(("settings", tab as usize))
+            .relative()
+            .opacity(t)
+            .top(crate::motion::distance(cx, 6.) * (1. - t))
             .child(centered(
                 v_flex()
                     .pt_6()

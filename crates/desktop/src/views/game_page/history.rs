@@ -2,8 +2,9 @@
 //! measures, and the times it was finished, newest first, on a line. Each fact is said once: the
 //! hours and the last time played are the accounts', how a playthrough went is its own.
 
+use crate::widgets::Button;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, button::Button, h_flex, v_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{FinishedEntry, Game, PlatformGame};
 
@@ -66,48 +67,63 @@ pub(super) fn history(
         .collect();
     let has_rows = !rows.is_empty();
     let has_steps = !steps.is_empty();
-    v_flex()
-        .gap_3()
-        .child(section_row(
-            section_heading("Histórico", summary),
-            Some(
-                Button::new("link-account")
-                    .glassy()
-                    .icon(IconName::Link)
-                    .label("Vincular conta")
-                    .on_click(move |_, window, cx| {
-                        AccountPicker::open(game_id, None, window, cx);
-                    })
-                    .into_any_element(),
-            ),
-        ))
-        .when(is_empty, |this| {
-            this.child(
-                div()
-                    .text_color(color(theme::MUTED))
-                    .child("Nenhuma conta ligada a esse jogo, e nenhum zerado ainda."),
-            )
-        })
-        .when(!is_empty, |this| {
-            this.child(
-                panel()
-                    .p_0()
-                    .gap_0()
-                    .overflow_hidden()
-                    .when(has_rows, |this| {
-                        this.child(
-                            v_flex()
-                                .when(has_steps, |this| {
-                                    this.border_b_1().border_color(color(theme::BORDER))
-                                })
-                                .children(rows),
-                        )
-                    })
-                    .when(has_steps, |this| {
-                        this.child(v_flex().px_4().pt_4().pb_2().children(steps))
-                    }),
-            )
-        })
+    crate::motion::draw(move |w, cx| {
+        let (_, t) = crate::motion::changed(
+            "history-count",
+            (rows.len(), count),
+            crate::motion::NORMAL,
+            w,
+            cx,
+        );
+        crate::grow::grow(
+            ("history-block", game_id as u64),
+            v_flex()
+                .gap_3()
+                .opacity(0.65 + t * 0.35)
+                .child(section_row(
+                    section_heading("Histórico", summary),
+                    Some(
+                        Button::new("link-account")
+                            .glassy()
+                            .icon(IconName::Link)
+                            .label("Vincular conta")
+                            .on_click(move |_, window, cx| {
+                                AccountPicker::open(game_id, None, window, cx);
+                            })
+                            .into_any_element(),
+                    ),
+                ))
+                .when(is_empty, |this| {
+                    this.child(
+                        div()
+                            .text_color(color(theme::MUTED))
+                            .child("Nenhuma conta ligada a esse jogo, e nenhum zerado ainda."),
+                    )
+                })
+                .when(!is_empty, |this| {
+                    this.child(
+                        panel()
+                            .p_0()
+                            .gap_0()
+                            .overflow_hidden()
+                            .when(has_rows, |this| {
+                                this.child(
+                                    v_flex()
+                                        .when(has_steps, |this| {
+                                            this.border_b_1().border_color(color(theme::BORDER))
+                                        })
+                                        .children(rows),
+                                )
+                            })
+                            .when(has_steps, |this| {
+                                this.child(v_flex().px_4().pt_4().pb_2().children(steps))
+                            }),
+                    )
+                }),
+            w,
+            cx,
+        )
+    })
 }
 
 /// One account that has the game, and what it measures of it.

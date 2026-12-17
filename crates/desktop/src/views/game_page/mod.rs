@@ -21,7 +21,7 @@ use crate::{
 
 mod about;
 mod achievements;
-mod banner;
+pub(crate) mod banner;
 mod diary;
 mod facts;
 mod history;

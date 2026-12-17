@@ -1,11 +1,12 @@
 //! A date, typed as dd/mm/aaaa or picked from a calendar. Typing stays: a date years back is a
 //! few keys away, and a few dozen clicks through the months.
 
+use crate::widgets::Button;
 use chrono::{Datelike, Local, NaiveDate};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Sizable as _,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     calendar::{Calendar, CalendarEvent, CalendarState, Date},
     input::{Input, InputState},
     popover::Popover,

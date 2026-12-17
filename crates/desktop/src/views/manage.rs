@@ -1,8 +1,9 @@
 //! What can be done to a game now and then, gathered in one menu so that its page stays about the
 //! game: a gear beside the title opens it, and a right click on the game elsewhere has it too.
 
+use crate::widgets::Button;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{WindowExt as _, button::Button};
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{Game, LogoPlace, Platform};
 

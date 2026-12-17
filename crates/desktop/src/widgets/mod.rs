@@ -3,17 +3,19 @@
 mod art;
 mod badges;
 mod buttons;
-mod controls;
+pub(crate) mod controls;
 mod dialogs;
 mod glass;
+mod highlight;
+pub use highlight::highlight;
 mod titles;
 
 pub use art::{
     Shape, artwork, aspect_ratio, avatar, cover, cover_image, no_art, profile_picture, whole,
 };
 pub use badges::{
-    account_logo, discount_badge, meter, platform_icon, platform_logo, platform_tag, star, stars,
-    status_badge, system_icon, system_tag, tag,
+    account_logo, discount_badge, meter, platform_icon, platform_logo, platform_tag, star,
+    star_fill, stars, status_badge, status_label, system_icon, system_tag, tag,
 };
 pub use buttons::{
     ICON_BUTTON, ICON_BUTTON_XS, REFRESH_TURN, action_button, bar_button, bar_icons,
@@ -25,8 +27,8 @@ pub use dialogs::{
     open_form_dialog,
 };
 pub use glass::{
-    Glassy, accent, accent_edge, accent_glow, accent_outline, accent_sheen, chosen, frosted, glass,
-    lit, prepare as prepare_glass, pressed, sheen, tinted,
+    Glassy, accent, accent_edge, accent_outline, accent_sheen, chosen, frosted, glass, lit,
+    prepare as prepare_glass, pressed, sheen, tinted,
 };
 pub use titles::{
     block_title, empty_state, fact_card, group_heading, page_header, platform_header,
@@ -47,3 +49,6 @@ pub fn placeholder() -> Skeleton {
 pub fn panel() -> Div {
     glass(v_flex().p_5().gap_4().rounded(theme::RADIUS_XL))
 }
+
+mod button;
+pub use button::Button;

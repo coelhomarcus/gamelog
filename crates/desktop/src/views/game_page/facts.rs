@@ -85,11 +85,14 @@ pub(super) fn achievements(subject: &Subject, cx: &App) -> Option<Div> {
     let count = h_flex()
         .gap_2()
         .child(value(format!("{unlocked} de {total}")))
-        .child(
-            div()
-                .w(px(72.))
-                .child(meter(unlocked as f32 / total as f32, color(theme::ACCENT))),
-        );
+        .child(div().w(px(72.)).child(meter(
+            unlocked as f32 / total as f32,
+            color(if unlocked == total {
+                theme::GOLD
+            } else {
+                theme::ACCENT
+            }),
+        )));
     Some(cell(IconName::Award, "Conquistas", count))
 }
 

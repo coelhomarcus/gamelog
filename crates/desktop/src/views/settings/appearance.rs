@@ -75,7 +75,44 @@ pub(super) fn theme_select(window: &mut Window, cx: &mut App) -> Entity<ThemeSel
 
 pub(super) fn appearance(themes: &Entity<ThemeSelect>, cx: &App) -> Div {
     let hide_app_name = AppState::get(cx).config.hide_app_name;
+    let mode = AppState::get(cx).config.motion;
     panel()
+        .child(setting_row(
+            "Animações da interface",
+            "O modo automático segue o sistema. O modo reduzido usa transições curtas, sem deslocamento.",
+            crate::menu::Dropdown::new(
+                "motion-mode",
+                move |open| {
+                    use crate::widgets::Glassy as _;
+                    crate::widgets::Button::new("motion-choice")
+                        .glassy_open(open)
+                        .label(mode.label())
+                        .dropdown_caret(true)
+                },
+                move |_, _| {
+                    use crate::menu::{Menu, MenuItem};
+                    use crate::motion::Mode;
+                    use gpui_kit::assets::IconName;
+                    Mode::ALL.into_iter().fold(Menu::new(), |menu, option| {
+                        let icon = match option {
+                            Mode::Auto => IconName::Settings,
+                            Mode::Full => IconName::Play,
+                            Mode::Reduced => IconName::Pause,
+                            Mode::Off => IconName::X,
+                        };
+                        menu.item(
+                            MenuItem::new(option.label(), icon)
+                                .checked(mode == option)
+                                .on_click(move |window, cx| {
+                                    configure(window, cx, |config| config.motion = option);
+                                    option.apply(cx);
+                                }),
+                        )
+                    })
+                },
+            )
+            .anchor(Anchor::TopRight),
+        ))
         .flex_none()
         .child(setting_row(
             "Tema",

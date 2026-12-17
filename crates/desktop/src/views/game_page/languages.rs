@@ -1,7 +1,8 @@
 //! The languages a game speaks, and how much of it in each, as the Steam store lists them.
 
+use crate::widgets::Button;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, button::Button, h_flex, v_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{Language, Platform, Showcase};
 

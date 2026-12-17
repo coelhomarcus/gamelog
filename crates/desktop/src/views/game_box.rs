@@ -2,6 +2,7 @@
 //! click, to see what came in it. It is drawn away from the main thread (`boxes`), one picture after
 //! the other, and the last one drawn stays until the next is ready.
 
+use crate::widgets::Button;
 use std::{
     cell::Cell,
     f32::consts::{PI, TAU},
@@ -12,7 +13,7 @@ use std::{
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{FocusTrapElement as _, Root, RootPlugin};
-use gpui_kit::component::{WindowExt as _, button::Button, h_flex, spinner::Spinner};
+use gpui_kit::component::{WindowExt as _, h_flex, spinner::Spinner};
 use gpui_kit::{prelude::*, *};
 use image::{Frame, RgbaImage};
 use uroboros_shared::{BoxArt, BoxImage};

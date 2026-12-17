@@ -1,5 +1,6 @@
 //! Disk usage and cleanup, both overall and by the purpose of the image.
-use gpui_kit::component::{Disableable as _, button::Button, h_flex, v_flex};
+use crate::widgets::Button;
+use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 
 use super::SettingsView;

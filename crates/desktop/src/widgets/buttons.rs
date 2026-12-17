@@ -1,9 +1,10 @@
 //! Buttons of icons, those of the title bar, and the button a page leads with.
 
+use crate::widgets::Button;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _, Size, button::Button};
+use gpui_kit::component::{Disableable as _, Icon, Sizable as _, Size};
 use gpui_kit::{prelude::*, *};
 
 use crate::{theme, widgets::Glassy as _};
@@ -22,23 +23,64 @@ pub const REFRESH_TURN: Duration = Duration::from_millis(800);
 /// whole and leave a whole margin on every side, and the icon is odd-sized so the 1px strokes of
 /// "+" and "x" fall on one pixel column instead of blurring over two.
 pub fn icon_only(button: Button, icon: IconName, side: f32) -> Button {
-    sized_icon_button(button, side).child(Icon::new(icon).size(px(side - 8.)))
+    let (turn, x) = match icon {
+        IconName::ArrowLeft | IconName::ChevronLeft => (0., -1.5),
+        IconName::ArrowRight | IconName::ChevronRight => (0., 1.5),
+        IconName::X | IconName::Plus => (0.025, 0.),
+        _ => (0., 0.),
+    };
+    sized_icon_button(button, side).glyph(Icon::new(icon).size(px(side - 8.)), turn, x)
 }
 
 /// The ↻ of something that can be read again. It turns, and takes no clicks, while `pending`.
 pub fn refresh_button(button: Button, pending: bool, side: f32) -> Button {
-    let button = button.glassy();
-    if !pending {
-        return icon_only(button, IconName::RefreshCw, side);
+    sized_icon_button(button.glassy().disabled(pending), side).child(crate::motion::draw(
+        move |w, cx| {
+            let angle = turn(pending, w, cx);
+            Icon::new(IconName::RefreshCw)
+                .size(px(side - 8.))
+                .transform(Transformation::rotate(percentage(angle)))
+        },
+    ))
+}
+
+#[derive(Default)]
+struct Rotation {
+    started: Option<std::time::Instant>,
+    finish: Option<(std::time::Instant, f32)>,
+}
+
+fn turn(pending: bool, w: &mut Window, cx: &mut App) -> f32 {
+    if cx.reduce_motion() {
+        return 0.;
     }
-    let icon = Icon::new(IconName::RefreshCw)
-        .size(px(side - 8.))
-        .with_animation(
-            "turning",
-            Animation::new(REFRESH_TURN).repeat(),
-            |icon, delta| icon.transform(Transformation::rotate(percentage(delta))),
-        );
-    sized_icon_button(button.disabled(true), side).child(icon)
+    let state = w.use_keyed_state("rotation", cx, |_, _| Rotation::default());
+    let now = std::time::Instant::now();
+    let phase =
+        |start| (now.duration_since(start).as_secs_f32() / REFRESH_TURN.as_secs_f32()).fract();
+    state.update(cx, |rotation, _| {
+        if pending {
+            rotation.finish = None;
+            w.request_animation_frame();
+            return phase(*rotation.started.get_or_insert(now));
+        }
+        if let Some(start) = rotation.started.take() {
+            rotation.finish = Some((now, phase(start)));
+        }
+        if let Some((start, angle)) = rotation.finish {
+            let elapsed = now.duration_since(start);
+            if elapsed < crate::motion::MEDIUM {
+                w.request_animation_frame();
+                return angle
+                    + (1. - angle)
+                        * crate::motion::ease(
+                            elapsed.as_secs_f32() / crate::motion::MEDIUM.as_secs_f32(),
+                        );
+            }
+            rotation.finish = None;
+        }
+        0.
+    })
 }
 
 /// The symbols of the title bar, drawn for it on a grid of the size they are shown at,
@@ -57,32 +99,33 @@ const BAR_ICON: Pixels = px(15.);
 
 /// A button of the title bar with one of [`bar_icons`].
 pub fn bar_button(id: impl Into<ElementId>, icon: &'static [u8]) -> Button {
-    bar_button_with(id, Icon::empty().data(icon).size(BAR_ICON))
+    let turn = if icon == bar_icons::SETTINGS {
+        0.08
+    } else if icon == bar_icons::ADD {
+        0.035
+    } else {
+        0.
+    };
+    bar_button_with(id).glyph(Icon::empty().data(icon).size(BAR_ICON), turn, 0.)
 }
 
 /// The button of the title bar that reads the catalogue again. Its square cannot turn as the ↻ of
 /// [`refresh_button`] does, so it breathes while `pending`.
 pub fn bar_reload_button(pending: bool) -> Button {
-    if !pending {
-        return bar_button("reload", bar_icons::RELOAD);
-    }
-    let icon = div()
-        .child(Icon::empty().data(bar_icons::RELOAD).size(BAR_ICON))
-        .with_animation(
-            "breathing",
-            Animation::new(REFRESH_TURN).repeat(),
-            |this, delta| this.opacity(1. - 0.6 * (delta * std::f32::consts::PI).sin()),
-        );
-    bar_button_with("reload", icon)
+    bar_button_with("reload").child(crate::motion::draw(move |w, cx| {
+        let phase = turn(pending, w, cx);
+        div()
+            .opacity(1. - 0.6 * (phase * std::f32::consts::PI).sin())
+            .child(Icon::empty().data(bar_icons::RELOAD).size(BAR_ICON))
+    }))
 }
 
-fn bar_button_with(id: impl Into<ElementId>, icon: impl IntoElement) -> Button {
+fn bar_button_with(id: impl Into<ElementId>) -> Button {
     Button::new(id)
         .glassy()
         .size(px(ICON_BUTTON))
         .rounded(theme::RADIUS_SM)
         .p_0()
-        .child(icon)
 }
 
 fn sized_icon_button(button: Button, side: f32) -> Button {

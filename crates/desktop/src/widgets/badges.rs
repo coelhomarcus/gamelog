@@ -13,13 +13,13 @@ use crate::{
     theme::{self, TypeScale as _, color},
 };
 
-/// One of five stars. `rating` goes from 1 to 10, so each point is half a star.
-pub fn star(index: u8, rating: u8, size: Pixels) -> Div {
-    let filled = match rating.saturating_sub(index * 2) {
-        0 => 0.,
-        1 => 0.5,
-        _ => 1.,
-    };
+/// One rating point fills half a star, both in the picker and on the shelf.
+pub fn star_fill(index: u8, rating: u8) -> f32 {
+    f32::from(rating.saturating_sub(index * 2).min(2)) / 2.
+}
+
+/// A star filled from the left, including intermediate frames of the picker.
+pub fn star(filled: f32, size: Pixels) -> Div {
     let icon = || Icon::new(IconName::StarFill).size(size).flex_none();
     div()
         .relative()
@@ -42,7 +42,7 @@ pub fn stars(rating: u8, size: Pixels) -> Div {
     h_flex()
         .flex_none()
         .gap(size * 0.14)
-        .children((0..5).map(|index| star(index, rating, size)))
+        .children((0..5).map(|index| star(star_fill(index, rating), size)))
 }
 
 /// A small read-only label.
@@ -99,18 +99,39 @@ pub fn system_icon(system: &str) -> Option<Icon> {
 }
 
 pub fn status_badge(status: GameStatus) -> Div {
+    status_label(Some(status))
+        .text_step(theme::LABEL)
+        .text_color(color(theme::TEXT))
+}
+
+pub fn status_label(status: Option<GameStatus>) -> Div {
     h_flex()
         .flex_none()
         .gap_1p5()
-        .text_step(theme::LABEL)
-        .text_color(color(theme::TEXT))
-        .child(
+        .child(crate::motion::draw(move |w, cx| {
+            let (old, t) = crate::motion::changed("status", status, crate::motion::MEDIUM, w, cx);
+            let tint = |s: Option<GameStatus>| s.map_or(color(theme::MUTED), theme::status_color);
+            let shown = old.map_or(tint(status), |s| tint(s).blend(tint(status).opacity(t)));
+            let shift = crate::motion::distance(cx, 5.);
+            let glyph = |s: Option<GameStatus>, alpha: f32, offset: Pixels| {
+                div().absolute().left_0().top(offset).opacity(alpha).child(
+                    Icon::new(
+                        s.map_or(IconName::CircleDashed, crate::views::game_page::status_icon),
+                    )
+                    .size(px(14.))
+                    .text_color(shown),
+                )
+            };
             div()
-                .size(px(8.))
-                .rounded_full()
-                .bg(theme::status_color(status)),
-        )
-        .child(format::status(status))
+                .relative()
+                .flex_none()
+                .size(px(14.))
+                .children(old.map(|s| glyph(s, 1. - t, -shift * t)))
+                .child(glyph(status, t, shift * (1. - t)))
+        }))
+        .child(div().id("shelf-caption").child(crate::motion::counter(
+            status.map_or("Sem situação", format::status),
+        )))
 }
 
 /// The logo of a platform where its name would be a badge, with the name on hover.
@@ -136,22 +157,32 @@ pub fn discount_badge(percent: u8) -> Div {
         .text_step(theme::LABEL)
         .font_weight(FontWeight::BOLD)
         .text_color(tint)
-        .child(format!("-{percent}%"))
+        .child(crate::motion::counter(format!("-{percent}%")))
 }
 
 /// A bar of how far a value goes, as the boxes of facts draw their numbers.
 pub fn meter(share: f32, tint: Hsla) -> Div {
-    div().h(px(4.)).w_full().rounded_full().bg(sheen()).child(
-        div()
-            .h_full()
-            .w(relative(share.clamp(0., 1.)))
-            .rounded_full()
-            .bg(linear_gradient(
-                90.,
-                linear_color_stop(tint.opacity(0.45), 0.),
-                linear_color_stop(tint, 1.),
-            )),
-    )
+    div()
+        .h(px(4.))
+        .w_full()
+        .rounded_full()
+        .bg(sheen())
+        .child(crate::motion::draw(move |w, cx| {
+            let share = if cx.reduce_motion() {
+                share
+            } else {
+                crate::motion::value("meter", share, crate::motion::EMPHASIS, w, cx)
+            };
+            div()
+                .h_full()
+                .w(relative(share.clamp(0., 1.)))
+                .rounded_full()
+                .bg(linear_gradient(
+                    90.,
+                    linear_color_stop(tint.opacity(0.45), 0.),
+                    linear_color_stop(tint, 1.),
+                ))
+        }))
 }
 
 /// An account as the app shows it: the logo of its platform on a rounded square, filling what it is

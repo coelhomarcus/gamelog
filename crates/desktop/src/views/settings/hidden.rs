@@ -1,7 +1,8 @@
 //! The tab of the games hidden from their accounts.
 
+use crate::widgets::Button;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Disableable as _, Icon, button::Button, h_flex, input::Input};
+use gpui_kit::component::{Disableable as _, Icon, h_flex, input::Input};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::PlatformGame;
 
@@ -42,8 +43,18 @@ impl SettingsView {
         let row = |id: (&'static str, usize), game: PlatformGame, hide: bool| {
             let label = if hide { "Ocultar" } else { "Mostrar" };
             h_flex()
+                .id(id)
                 .gap_3()
-                .child(div().flex_1().min_w_0().truncate().child(game.name.clone()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(crate::widgets::highlight(
+                            game.name.clone(),
+                            if hide { &query } else { "" },
+                        )),
+                )
                 .child(platform_logo((id.0, id.1 + 50_000), game.platform, px(16.)))
                 .child(
                     Button::new(id)

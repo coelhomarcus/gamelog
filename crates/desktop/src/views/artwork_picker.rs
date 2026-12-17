@@ -1,11 +1,10 @@
 //! Dialog to choose a cover, a banner, a logo or an icon from the sources that offer them. Which is
 //! decided before it opens: by the row of "Personalização", or by the shortcut it is for.
 
+use crate::widgets::Button;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon, IndexPath, WindowExt as _,
-    button::Button,
-    h_flex,
+    Icon, IndexPath, WindowExt as _, h_flex,
     input::{Input, InputEvent, InputState},
     scroll::ScrollableElement as _,
     searchable_list::{SearchableListItem, SearchableVec},
@@ -275,16 +274,19 @@ impl ArtworkPicker {
                     .text_color(color(theme::MUTED))
                     .child("Imagens do"),
             )
-            .child(choices(sources.into_iter().map(|source| {
-                choice(
-                    source_name(source),
-                    source_name(source),
-                    self.source == source,
-                )
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.set_source(source, window, cx)),
-                )
-            })))
+            .child(choices(
+                sources.iter().position(|v| *v == self.source),
+                sources.into_iter().map(|source| {
+                    choice(
+                        source_name(source),
+                        source_name(source),
+                        self.source == source,
+                    )
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.set_source(source, window, cx)),
+                    )
+                }),
+            ))
     }
 
     fn search_field(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -429,6 +431,13 @@ impl Render for ArtworkPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Covers and icons come from one source: only banners have two.
         let options = (self.kind == ArtworkKind::Hero).then(|| self.options(cx));
+        let (_, t) = crate::motion::changed(
+            "artwork-results",
+            (self.source, self.selected, self.images.is_some()),
+            crate::motion::NORMAL,
+            window,
+            cx,
+        );
         v_flex()
             .h(dialog_body_height(px(580.), false, window))
             .pt_2()
@@ -436,7 +445,15 @@ impl Render for ArtworkPicker {
             .children(options)
             .child(self.search_field(cx))
             .children(self.game_field())
-            .child(self.gallery(cx))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .opacity(t)
+                    .relative()
+                    .top(crate::motion::distance(cx, 4.) * (1. - t))
+                    .child(self.gallery(cx)),
+            )
     }
 }
 

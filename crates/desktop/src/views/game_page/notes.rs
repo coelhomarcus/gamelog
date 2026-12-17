@@ -1,10 +1,10 @@
 //! What the user writes about the game, as it goes: written and changed from the page, without the
 //! form of the game. Each playthrough has notes of its own; these are of the game.
 
+use crate::widgets::Button;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     WindowExt as _,
-    button::Button,
     input::{Textarea, TextareaState},
     v_flex,
 };

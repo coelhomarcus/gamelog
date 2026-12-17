@@ -1,6 +1,7 @@
 //! The backup tab: saving the catalogue, restoring it, the simple list and the copies the app
 //! makes by itself.
 
+use crate::widgets::Button;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -10,10 +11,7 @@ use anyhow::{Context as _, Result, bail};
 use chrono::Local;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, WindowExt as _,
-    button::{Button, ButtonVariant},
-    dialog::DialogButtonProps,
-    h_flex,
+    Disableable as _, WindowExt as _, button::ButtonVariant, dialog::DialogButtonProps, h_flex,
 };
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{BACKUP_VERSION, Backup};

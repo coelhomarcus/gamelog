@@ -151,6 +151,8 @@ impl MenuItem {
 #[derive(Default)]
 struct Slot {
     open: Option<Open>,
+    leaving: Option<Open>,
+    cleanup: Option<Task<()>>,
     /// Of the element, as it was last drawn: a dropdown opens below it.
     bounds: Measured,
 }
@@ -186,7 +188,30 @@ fn open(slot: &Entity<Slot>, place: Place, build: &Build, window: &mut Window, c
                 window.focus(&focus, cx);
             }
             slot.update(cx, |slot, cx| {
-                slot.open = None;
+                let Some(open) = slot.open.take() else {
+                    return;
+                };
+                let duration = crate::motion::duration(cx, crate::motion::FAST);
+                if !duration.is_zero() {
+                    // Keyboard activation may still hold a mutable borrow of this menu.
+                    let view = open.view.clone();
+                    cx.defer(move |cx| {
+                        view.update(cx, |menu, cx| {
+                            menu.closing = true;
+                            menu.submenu = None;
+                            cx.notify();
+                        })
+                    });
+                    slot.leaving = Some(open);
+                    slot.cleanup = Some(cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(duration).await;
+                        this.update(cx, |slot, cx| {
+                            slot.leaving = None;
+                            cx.notify();
+                        })
+                        .ok();
+                    }));
+                }
                 cx.notify();
             })
             .ok();
@@ -195,6 +220,8 @@ fn open(slot: &Entity<Slot>, place: Place, build: &Build, window: &mut Window, c
     let view = cx.new(|cx| MenuView::new(menu, close, None, cx));
     view.read(cx).focus.clone().focus(window, cx);
     slot.update(cx, |slot, cx| {
+        slot.cleanup = None;
+        slot.leaving = None;
         slot.open = Some(Open { view, place });
         cx.notify();
     });
@@ -232,7 +259,12 @@ fn popup(open: &Open, window: &Window, cx: &App) -> impl IntoElement + use<> {
                 .snap_to_window_with_margin(MARGIN)
         }
     };
-    deferred(div().child(outside).child(placed.child(open.view.clone()))).with_priority(PRIORITY)
+    deferred(
+        div()
+            .children((!open.view.read(cx).closing).then_some(outside))
+            .child(placed.child(open.view.clone())),
+    )
+    .with_priority(PRIORITY)
 }
 
 /// Gives an element a menu that a right click opens where the pointer is. `trigger` is told whether
@@ -260,9 +292,15 @@ struct ContextMenu {
 impl RenderOnce for ContextMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let slot = window.use_keyed_state(self.id, cx, |_, _| Slot::default());
-        let popup = (slot.read(cx).open.as_ref()).map(|open| popup(open, window, cx));
+        let is_open = slot.read(cx).open.is_some();
+        let popup = slot
+            .read(cx)
+            .open
+            .as_ref()
+            .or(slot.read(cx).leaving.as_ref())
+            .map(|open| popup(open, window, cx));
         let build = self.build;
-        (self.trigger)(popup.is_some())
+        (self.trigger)(is_open)
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 cx.stop_propagation();
                 open(&slot, Place::At(event.position), &build, window, cx);
@@ -321,13 +359,19 @@ impl Styled for Dropdown {
 impl RenderOnce for Dropdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let slot = window.use_keyed_state(self.id.clone(), cx, |_, _| Slot::default());
-        let popup = (slot.read(cx).open.as_ref()).map(|open| popup(open, window, cx));
+        let is_open = slot.read(cx).open.is_some();
+        let popup = slot
+            .read(cx)
+            .open
+            .as_ref()
+            .or(slot.read(cx).leaving.as_ref())
+            .map(|open| popup(open, window, cx));
         let bounds = slot.read(cx).bounds.clone();
         let (build, anchor) = (self.build, self.anchor);
         let mut element = div().id(self.id);
         element.style().refine(&self.style);
         element
-            .child((self.trigger)(popup.is_some(), bounds.clone()))
+            .child((self.trigger)(is_open, bounds.clone()))
             .on_click(move |_, window, cx| {
                 let place = Place::Below(bounds.get(), anchor);
                 open(&slot, place, &build, window, cx);
@@ -404,6 +448,9 @@ impl Element for Measure {
 
 /// A menu on screen. A submenu is another, opened beside the line that has it.
 struct MenuView {
+    closing: bool,
+    delay: Option<Task<()>>,
+    appeared: std::time::Instant,
     menu: Menu,
     focus: FocusHandle,
     scroll: ScrollHandle,
@@ -438,6 +485,9 @@ impl MenuView {
         }
         Self {
             menu,
+            closing: false,
+            delay: None,
+            appeared: std::time::Instant::now(),
             focus: cx.focus_handle(),
             scroll,
             hovered: None,
@@ -457,6 +507,24 @@ impl MenuView {
     }
 
     fn hover(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.delay = None;
+        if self.closing {
+            return;
+        }
+        if let Some(parent) = &self.parent {
+            parent.update(cx, |menu, _| menu.delay = None).ok();
+        }
+        if self.submenu.is_some() && self.submenu != Some(index) {
+            self.delay = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(crate::motion::FAST).await;
+                this.update(cx, |menu, cx| {
+                    menu.submenu = None;
+                    menu.hover(index, cx);
+                })
+                .ok();
+            }));
+            return;
+        }
         self.hovered = Some(index);
         if matches!(self.menu.entries.get(index), Some(Entry::Submenu { .. })) {
             self.open_submenu(index, cx);
@@ -484,6 +552,7 @@ impl MenuView {
         if self.submenu != Some(index) {
             self.submenu = Some(index);
             view.update(cx, |view, _| {
+                view.appeared = std::time::Instant::now();
                 view.hovered = None;
                 view.submenu = None;
             });
@@ -492,7 +561,7 @@ impl MenuView {
     }
 
     fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.is_enabled(index) {
+        if self.closing || !self.is_enabled(index) {
             return;
         }
         match self.menu.entries.get(index) {
@@ -640,7 +709,22 @@ impl MenuView {
             .when(checked, |row| {
                 row.bg(accent_sheen()).font_weight(FontWeight::MEDIUM)
             })
-            .when(is_lit, |row| row.bg(sheen()))
+            .relative()
+            .child(crate::motion::draw(move |w, cx| {
+                let lit = crate::motion::value(
+                    "highlight",
+                    u8::from(is_lit) as f32,
+                    crate::motion::PRESS,
+                    w,
+                    cx,
+                );
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(theme::RADIUS_SM)
+                    .bg(sheen())
+                    .opacity(lit)
+            }))
             .cursor_pointer()
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 if *hovered {
@@ -684,6 +768,22 @@ fn menu_height(height: Pixels) -> Pixels {
 
 impl Render for MenuView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let time = crate::motion::duration(cx, crate::motion::FAST);
+        let elapsed = self.appeared.elapsed();
+        let enter = if elapsed >= time {
+            1.
+        } else {
+            window.request_animation_frame();
+            crate::motion::ease(elapsed.as_secs_f32() / time.as_secs_f32())
+        };
+        let t = enter
+            * crate::motion::value(
+                "visible",
+                u8::from(!self.closing) as f32,
+                crate::motion::FAST,
+                window,
+                cx,
+            );
         let lines: Vec<AnyElement> = (self.menu.shown().into_iter())
             .map(|index| self.line(index, cx))
             .collect();
@@ -697,6 +797,9 @@ impl Render for MenuView {
             .children(lines);
         frosted(v_flex())
             .id("menu")
+            .relative()
+            .opacity(t)
+            .top(crate::motion::distance(cx, -4.) * (1. - t))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .occlude()

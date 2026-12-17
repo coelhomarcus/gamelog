@@ -1,10 +1,11 @@
 //! Dialogs and forms: how they open, their titles, fields and buttons.
 
+use crate::widgets::Button;
 use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::component::{
     Disableable as _, WindowExt as _,
-    button::{Button, ButtonVariant},
+    button::ButtonVariant,
     dialog::{Dialog, DialogButtonProps, DialogClose, DialogEntrance, DialogId},
     h_flex, v_flex,
 };
@@ -21,7 +22,11 @@ pub fn open_dialog(
     build: impl Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static,
 ) -> DialogId {
     window.open_dialog(cx, move |dialog, window, cx| {
-        frosted(build(dialog.entrance(DialogEntrance::Fade), window, cx))
+        frosted(build(
+            dialog.entrance(DialogEntrance::FadeSlide),
+            window,
+            cx,
+        ))
     })
 }
 

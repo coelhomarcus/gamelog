@@ -2,8 +2,9 @@
 //! the user got and the last ones unlocked, as the library of Steam has it; the whole list opens in
 //! a dialog of its own, where each one has room for its name, what it asks and how rare it is.
 
+use crate::widgets::Button;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, button::Button, h_flex, scroll::ScrollableElement as _, v_flex};
+use gpui_kit::component::{Icon, h_flex, scroll::ScrollableElement as _, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{Achievement, AchievementSet, TrophyGrade};
 
@@ -306,6 +307,7 @@ fn sort(achievements: &mut [Achievement]) {
 /// How far an account got, over its bar.
 fn progress(set: &AchievementSet) -> impl IntoElement + use<> {
     v_flex()
+        .id(format::platform(set.platform))
         .gap_1p5()
         .child(progress_line(set, true))
         .child(progress_meter(set))
@@ -325,29 +327,48 @@ fn progress_line(set: &AchievementSet, logo: bool) -> Div {
             div()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color(theme::STRONG))
-                .child(format!("{unlocked} de {total}")),
+                .child(crate::motion::counter(format!("{unlocked} de {total}"))),
         )
         .child(div().flex_1())
-        .child(
-            div()
-                .text_color(color(if platinum {
-                    theme::PLATINUM
-                } else {
-                    theme::MUTED
-                }))
-                .child(if platinum {
-                    "Platinado".to_owned()
-                } else {
-                    format!("{}%", (share * 100.).round())
-                }),
-        )
+        .when(total > 0 && unlocked == total, |el| {
+            el.child(crate::motion::draw(|w, cx| {
+                let t = crate::motion::enter("perfect", crate::motion::EMPHASIS, w, cx);
+                let gold = color(theme::GOLD);
+                h_flex()
+                    .gap_1()
+                    .px_2()
+                    .rounded_full()
+                    .bg(gold.opacity(0.14 + 0.2 * (1. - t)))
+                    .text_color(gold)
+                    .font_weight(FontWeight::BOLD)
+                    .child(Icon::new(IconName::Trophy).size(px(13.)))
+                    .child("100%")
+            }))
+        })
+        .when(platinum || total == 0 || unlocked != total, |el| {
+            el.child(
+                div()
+                    .text_color(color(if platinum {
+                        theme::PLATINUM
+                    } else {
+                        theme::MUTED
+                    }))
+                    .child(if platinum {
+                        "Platinado".to_owned()
+                    } else {
+                        format!("{}%", (share * 100.).round().min(99.))
+                    }),
+            )
+        })
 }
 
 fn progress_meter(set: &AchievementSet) -> Div {
     let (_, _, share, platinum) = standing(set);
     meter(
         share,
-        color(if platinum {
+        color(if share == 1. {
+            theme::GOLD
+        } else if platinum {
             theme::PLATINUM
         } else {
             theme::ACCENT
@@ -614,17 +635,20 @@ impl Render for AchievementsDialog {
             return v_flex().into_any_element();
         };
         let count = |filter: Filter| set.achievements.iter().filter(|a| filter.keeps(a)).count();
-        let filters = choices(Filter::ALL.map(|filter| {
-            choice(
-                ("achievements-filter", filter as usize),
-                format!("{} · {}", filter.label(), count(filter)),
-                self.filter == filter,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.filter = filter;
-                cx.notify();
-            }))
-        }));
+        let filters = choices(
+            Filter::ALL.iter().position(|f| *f == self.filter),
+            Filter::ALL.map(|filter| {
+                choice(
+                    ("achievements-filter", filter as usize),
+                    format!("{} · {}", filter.label(), count(filter)),
+                    self.filter == filter,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.filter = filter;
+                    cx.notify();
+                }))
+            }),
+        );
         let has_tabs = !tabs.is_empty();
         let standing = v_flex()
             .gap_3()
@@ -635,14 +659,24 @@ impl Render for AchievementsDialog {
                     .child(filters),
             )
             .child(progress_meter(&set));
+        let (_, t) = crate::motion::changed(
+            "achievement-filter",
+            (current, self.filter),
+            crate::motion::NORMAL,
+            window,
+            cx,
+        );
         let shown = group(current, set, self.filter, cx);
         v_flex()
             .gap_4()
-            .when(has_tabs, |this| this.child(tab_bar(tabs)))
+            .when(has_tabs, |this| this.child(tab_bar(Some(current), tabs)))
             .child(standing)
             .child(
                 v_flex()
                     .id("achievements-list")
+                    .opacity(t)
+                    .relative()
+                    .top(crate::motion::distance(cx, 5.) * (1. - t))
                     .h(dialog_body_height(px(560.), false, window))
                     .overflow_y_scrollbar()
                     .pr(theme::SCROLL_GUTTER)
