@@ -202,6 +202,8 @@ fn playthrough(
         .filter(|account| account.finished_id == Some(id))
         .map(|account| account.platform)
         .collect();
+    // On what its version was made for, the system says it all.
+    let elsewhere = (data.played_on.clone()).filter(|on| data.platform.as_ref() != Some(on));
     let headline = match (data.started_on, data.finished_on) {
         (_, Some(finish)) => format!("Zerado em {}", format::date(finish)),
         (Some(start), None) => format!("Começou em {}", format::date(start)),
@@ -281,7 +283,10 @@ fn playthrough(
                         .child(more),
                 )
                 .when(
-                    !played_on.is_empty() || took.is_some() || data.platform.is_some(),
+                    !played_on.is_empty()
+                        || took.is_some()
+                        || data.platform.is_some()
+                        || elsewhere.is_some(),
                     |this| {
                         this.child(
                             h_flex()
@@ -289,6 +294,12 @@ fn playthrough(
                                 .text_step(theme::CAPTION)
                                 .text_color(color(theme::MUTED))
                                 .children(data.platform.clone().map(system_tag))
+                                .children(elsewhere.clone().map(|system| {
+                                    h_flex()
+                                        .gap_1p5()
+                                        .child("jogado em")
+                                        .child(system_tag(system))
+                                }))
                                 .children(played_on.iter().enumerate().map(|(n, platform)| {
                                     platform_logo(
                                         ("played-on", id as usize * 8 + n),

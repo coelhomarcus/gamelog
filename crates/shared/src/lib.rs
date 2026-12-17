@@ -119,6 +119,8 @@ pub struct FinishedInput {
     pub finished_on: Option<NaiveDate>,
     /// The version of the game.
     pub platform: Option<String>,
+    /// What it was played on, which an emulator makes another one. `None` when the user did not say.
+    pub played_on: Option<String>,
     pub notes: String,
     /// 1 to 10.
     pub rating: Option<u8>,

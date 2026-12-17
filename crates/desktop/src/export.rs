@@ -43,6 +43,7 @@ pub struct Row {
     pub shelf: Option<&'static str>,
     #[serde(rename = "plataforma")]
     pub platform: Option<String>,
+    pub played_on: Option<String>,
     #[serde(rename = "inicio")]
     pub started_on: Option<NaiveDate>,
     #[serde(rename = "termino")]
@@ -63,10 +64,11 @@ pub struct Row {
     pub notes: String,
 }
 
-const HEADER: [&str; 11] = [
+const HEADER: [&str; 12] = [
     "Jogo",
     "Estante",
     "Plataforma",
+    "Onde jogou",
     "Início",
     "Término",
     "Nota",
@@ -90,6 +92,7 @@ pub fn rows(backup: &Backup) -> Vec<Row> {
         title: game.data.title.clone(),
         shelf: game.data.status.map(format::status),
         platform: system_name(game.data.platform.as_deref()),
+        played_on: None,
         started_on: game.data.started_on,
         finished_on: None,
         stars: None,
@@ -110,6 +113,7 @@ pub fn rows(backup: &Backup) -> Vec<Row> {
         let base = row(game);
         rows.push(Row {
             platform: system_name(finished.platform.as_deref()).or(base.platform.clone()),
+            played_on: system_name(finished.played_on.as_deref()),
             started_on: finished.started_on.or(base.started_on),
             finished_on: finished.finished_on,
             stars: finished.rating.map(|rating| f32::from(rating) / 2.),
@@ -164,6 +168,7 @@ fn csv(rows: &[Row]) -> String {
             row.title.clone(),
             row.shelf.unwrap_or_default().to_owned(),
             row.platform.clone().unwrap_or_default(),
+            row.played_on.clone().unwrap_or_default(),
             date(row.started_on),
             date(row.finished_on),
             number(row.stars),
@@ -272,7 +277,7 @@ mod tests {
     fn writes_a_csv_excel_opens_in_portuguese() {
         let text = Kind::Csv.write(&backup()).unwrap();
         let lines: Vec<_> = text.split("\r\n").collect();
-        assert!(lines[0].starts_with("\u{feff}Jogo;Estante;Plataforma;Início"));
+        assert!(lines[0].starts_with("\u{feff}Jogo;Estante;Plataforma;Onde jogou;Início"));
         assert!(lines[1].starts_with("Outer Wilds;;"));
         assert!(lines[1].contains(";2024-03-10;4,5;2,5;"));
         assert!(lines[2].contains(";5;"));

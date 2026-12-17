@@ -102,20 +102,38 @@ pub fn chosen_system(select: &Entity<SystemSelect>, cx: &App) -> Option<String> 
 }
 
 pub fn system_field(select: &Entity<SystemSelect>) -> Div {
-    field(
-        "Plataforma",
-        Select::new(select)
-            .placeholder("Escolha a plataforma")
-            .search_placeholder("Buscar plataforma")
-            .cleanable(true)
-            .empty(|_, _| {
-                div()
-                    .p_3()
-                    .text_step(theme::CAPTION)
-                    .text_color(color(theme::MUTED))
-                    .child("Nenhuma plataforma com esse nome.")
-            }),
-    )
+    field("Plataforma", picker(select, "Escolha a plataforma"))
+}
+
+/// The two of a playthrough: the version of the game, and what it was played on.
+pub fn version_fields(version: &Entity<SystemSelect>, played_on: &Entity<SystemSelect>) -> Div {
+    h_flex()
+        .items_end()
+        .gap_3()
+        .child(
+            field("Versão do jogo", picker(version, "Escolha a versão"))
+                .flex_1()
+                .min_w_0(),
+        )
+        .child(
+            field("Onde jogou", picker(played_on, "Escolha onde jogou"))
+                .flex_1()
+                .min_w_0(),
+        )
+}
+
+fn picker(select: &Entity<SystemSelect>, hint: &'static str) -> impl IntoElement + use<> {
+    Select::new(select)
+        .placeholder(hint)
+        .search_placeholder("Buscar plataforma")
+        .cleanable(true)
+        .empty(|_, _| {
+            div()
+                .p_3()
+                .text_step(theme::CAPTION)
+                .text_color(color(theme::MUTED))
+                .child("Nenhuma plataforma com esse nome.")
+        })
 }
 
 #[cfg(test)]

@@ -171,6 +171,8 @@ set by each theme, since white lets the text be read only when faint.
    replaces every table in one transaction. `GameStatus` has no `Finished` variant on purpose: do
    not add one. `tests/api.rs` guards this rule.
 2. A game may be finished many times (replays, other platforms): one `Game`, many `FinishedEntry`.
+   Each says the version of the game (`platform`) and what it was played on (`played_on`), which an
+   emulator makes another one.
 3. Account syncs (Steam, PlayStation, VNDB) write only to `platform_games`. A synced game
    enters the catalogue only when the user clicks to add it. `AccountList::Finished` is what VNDB
    says; it may prefill the form for "Zerados", which the user still has to save. A sync may link

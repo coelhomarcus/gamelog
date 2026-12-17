@@ -643,6 +643,7 @@ fn clean_finished(mut input: FinishedInput) -> Result<FinishedInput> {
         return Err(Error::Invalid("rating must be between 1 and 10".into()));
     }
     input.platform = clean_text(input.platform);
+    input.played_on = clean_text(input.played_on);
     Ok(input)
 }
 

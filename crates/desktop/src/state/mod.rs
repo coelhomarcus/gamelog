@@ -403,7 +403,8 @@ impl AppState {
             .library
             .finished
             .iter()
-            .filter_map(|entry| entry.data.platform.as_deref())
+            .flat_map(|entry| [&entry.data.platform, &entry.data.played_on])
+            .filter_map(|system| system.as_deref())
             .chain(
                 self.library
                     .games

@@ -26,7 +26,7 @@ use crate::{
         finished_form::FinishedForm,
         game_page::status_icon,
         playthrough_fields::{RatingPicker, playthrough_dates},
-        system_select::{SystemSelect, chosen_system, system_field, system_select},
+        system_select::{SystemSelect, chosen_system, system_field, system_select, version_fields},
     },
     widgets::{Glassy as _, cover, dialog_title, field, form_footer, open_form_dialog, tag},
 };
@@ -129,6 +129,8 @@ pub struct GameForm {
     is_finished: bool,
     title: Entity<InputState>,
     system: Entity<SystemSelect>,
+    /// Of a finished game.
+    played_on: Entity<SystemSelect>,
     started_on: Entity<DateField>,
     finished_on: Entity<DateField>,
     rating: Entity<RatingPicker>,
@@ -204,6 +206,7 @@ impl GameForm {
             is_finished: purpose == Purpose::Finished,
             title,
             system: system_select(game.platform.as_deref(), window, cx),
+            played_on: system_select(game.platform.as_deref(), window, cx),
             started_on: date_input(game.started_on, window, cx),
             finished_on: date_input(Some(Local::now().date_naive()), window, cx),
             rating: cx.new(|_| RatingPicker::new(None)),
@@ -306,6 +309,7 @@ impl GameForm {
             started_on,
             finished_on,
             platform,
+            played_on: chosen_system(&self.played_on, cx),
             notes: std::mem::take(&mut game.notes),
             rating: self.rating.read(cx).rating,
             ..Default::default()
@@ -487,7 +491,6 @@ impl GameForm {
 impl Render for GameForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let asks_start = !self.is_finished && self.asks_start();
-        let system = system_field(&self.system).flex_1().min_w_0();
         let fields = v_flex()
             .flex_1()
             .min_w_0()
@@ -506,16 +509,17 @@ impl Render for GameForm {
                 this.child(self.rating.clone())
                     .child(playthrough_dates(&self.started_on, &self.finished_on))
             })
-            .child(
-                h_flex()
+            .child(match self.is_finished {
+                true => version_fields(&self.system, &self.played_on),
+                false => h_flex()
                     .items_end()
                     .gap_3()
-                    .child(system)
+                    .child(system_field(&self.system).flex_1().min_w_0())
                     .when(asks_start, |this| {
                         let start = field("Começou em", self.started_on.clone());
                         this.child(start.flex_1().min_w_0())
                     }),
-            )
+            })
             // A game of the catalogue changes its art in "Personalizar", where it is chosen by sight.
             .when(self.is_typed && self.purpose != Purpose::Edit, |this| {
                 this.child(field(

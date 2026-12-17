@@ -20,7 +20,7 @@ use crate::{
         date_field::DateField,
         game_form::{COVER_WIDTH, date_input},
         playthrough_fields::{RatingPicker, playthrough_dates},
-        system_select::{SystemSelect, chosen_system, system_field, system_select},
+        system_select::{SystemSelect, chosen_system, system_select, version_fields},
     },
     widgets::{
         cover, cover_image, dialog_title, field, form_footer, open_form_dialog, platform_logo,
@@ -35,7 +35,7 @@ enum Subject {
 }
 
 /// Everything the user can change in the form.
-type Fields = ([SharedString; 3], Option<String>, Option<u8>);
+type Fields = ([SharedString; 3], [Option<String>; 2], Option<u8>);
 
 pub struct FinishedForm {
     game: Subject,
@@ -45,6 +45,7 @@ pub struct FinishedForm {
     started_on: Entity<DateField>,
     finished_on: Entity<DateField>,
     system: Entity<SystemSelect>,
+    played_on: Entity<SystemSelect>,
     notes: Entity<TextareaState>,
     rating: Entity<RatingPicker>,
     saving: bool,
@@ -62,6 +63,7 @@ impl FinishedForm {
             started_on: game.data.started_on,
             finished_on: Some(Local::now().date_naive()),
             platform: game.data.platform.clone(),
+            played_on: game.data.platform.clone(),
             ..Default::default()
         };
         let game = Subject::Known(game.id, game.data.title.clone().into());
@@ -72,13 +74,12 @@ impl FinishedForm {
     /// created, not even the game, until they save.
     pub fn open_from_account(source: &PlatformGame, window: &mut Window, cx: &mut App) {
         let known = source.game_id.and_then(|id| AppState::get(cx).game(id));
+        let platform = (source.system.clone()).or_else(|| known?.data.platform.clone());
         let input = FinishedInput {
             started_on: source.started_on,
             finished_on: source.finished_on,
-            platform: source
-                .system
-                .clone()
-                .or_else(|| known?.data.platform.clone()),
+            played_on: platform.clone(),
+            platform,
             rating: source.rating,
             ..Default::default()
         };
@@ -147,10 +148,11 @@ impl FinishedForm {
             started_on: date_input(input.started_on, window, cx),
             finished_on: date_input(input.finished_on, window, cx),
             system: system_select(input.platform.as_deref(), window, cx),
+            played_on: system_select(input.played_on.as_deref(), window, cx),
             notes: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .rows(5)
-                    .placeholder("O que achou? Rota, final, emulador, com quem jogou...")
+                    .placeholder("O que achou? Rota, final, com quem jogou...")
                     .default_value(input.notes)
             }),
             rating: cx.new(|_| RatingPicker::new(input.rating)),
@@ -168,7 +170,7 @@ impl FinishedForm {
                 self.finished_on.read(cx).text(cx),
                 self.notes.read(cx).value(),
             ],
-            chosen_system(&self.system, cx),
+            [&self.system, &self.played_on].map(|system| chosen_system(system, cx)),
             self.rating.read(cx).rating,
         )
     }
@@ -203,6 +205,7 @@ impl FinishedForm {
             started_on,
             finished_on,
             platform: chosen_system(&self.system, cx),
+            played_on: chosen_system(&self.played_on, cx),
             notes: self.notes.read(cx).value().trim().to_owned(),
             rating: self.rating.read(cx).rating,
         };
@@ -332,7 +335,7 @@ impl Render for FinishedForm {
             .gap_5()
             .child(self.rating.clone())
             .child(playthrough_dates(&self.started_on, &self.finished_on))
-            .child(system_field(&self.system))
+            .child(version_fields(&self.system, &self.played_on))
             .child(field("Avaliação", Textarea::new(&self.notes)));
         h_flex()
             .pt_2()

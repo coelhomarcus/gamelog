@@ -132,6 +132,7 @@ struct FinishedRow {
     started_on: Option<NaiveDate>,
     finished_on: Option<NaiveDate>,
     platform: Option<String>,
+    played_on: Option<String>,
     notes: String,
     rating: Option<i16>,
 }
@@ -145,6 +146,7 @@ impl From<FinishedRow> for FinishedEntry {
                 started_on: row.started_on,
                 finished_on: row.finished_on,
                 platform: row.platform,
+                played_on: row.played_on,
                 notes: row.notes,
                 rating: row.rating.and_then(|rating| rating.try_into().ok()),
             },
@@ -588,8 +590,9 @@ impl Db {
         self.game(input.game_id).await?;
         let result = sqlx::query(
             "UPDATE finished_entries
-             SET game_id = $1, started_on = $2, finished_on = $3, platform = $4, notes = $5, rating = $6
-             WHERE id = $7",
+             SET game_id = $1, started_on = $2, finished_on = $3, platform = $4, notes = $5, rating = $6,
+                 played_on = $7
+             WHERE id = $8",
         )
         .bind(input.game_id)
         .bind(input.started_on)
@@ -597,6 +600,7 @@ impl Db {
         .bind(&input.platform)
         .bind(&input.notes)
         .bind(input.rating.map(i16::from))
+        .bind(&input.played_on)
         .bind(id)
         .execute(&self.pool)
         .await?;
@@ -997,7 +1001,7 @@ impl Db {
         for chunk in backup.finished.chunks(INSERT_CHUNK) {
             let mut insert = QueryBuilder::new(
                 "INSERT INTO finished_entries (id, game_id, started_on, finished_on, platform,
-                     notes, rating) ",
+                     notes, rating, played_on) ",
             );
             insert.push_values(chunk, |mut row, entry| {
                 let data = &entry.data;
@@ -1007,7 +1011,8 @@ impl Db {
                     .push_bind(data.finished_on)
                     .push_bind(&data.platform)
                     .push_bind(&data.notes)
-                    .push_bind(data.rating.map(i16::from));
+                    .push_bind(data.rating.map(i16::from))
+                    .push_bind(&data.played_on);
             });
             insert.build().execute(&mut *transaction).await?;
         }
@@ -1133,8 +1138,9 @@ async fn insert_game(connection: &mut SqliteConnection, input: &GameInput) -> Re
 
 async fn insert_finished(connection: &mut SqliteConnection, input: &FinishedInput) -> Result<i64> {
     let id = sqlx::query_scalar(
-        "INSERT INTO finished_entries (game_id, started_on, finished_on, platform, notes, rating)
-         VALUES ($1, $2, $3, $4, $5, $6)
+        "INSERT INTO finished_entries (game_id, started_on, finished_on, platform, notes, rating,
+             played_on)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
          RETURNING id",
     )
     .bind(input.game_id)
@@ -1143,6 +1149,7 @@ async fn insert_finished(connection: &mut SqliteConnection, input: &FinishedInpu
     .bind(&input.platform)
     .bind(&input.notes)
     .bind(input.rating.map(i16::from))
+    .bind(&input.played_on)
     .fetch_one(connection)
     .await?;
     Ok(id)
