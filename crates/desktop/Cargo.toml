@@ -10,6 +10,7 @@ anyhow.workspace = true
 uroboros-backend.workspace = true
 uroboros-shared.workspace = true
 chrono.workspace = true
+euclid = "0.22"
 gpui-kit = "0.13"
 image = { version = "0.25", default-features = false, features = ["gif", "ico", "jpeg", "png", "webp"] }
 jiff.workspace = true

@@ -40,6 +40,59 @@ impl Texture {
         Self::from_pixels(width, height, pixels)
     }
 
+    /// A photograph of something on its own, as a disc or a cartridge: what is see-through around it
+    /// is cut off, and what is left keeps how much it lets through, its colour taken by it already.
+    /// None when nothing is left.
+    pub fn cut_out(width: u32, height: u32, bytes: &[u8]) -> Option<Self> {
+        /// Of 255: less is a shadow or a speck around it.
+        const SOLID: u8 = 24;
+        let pixels = bytes.as_chunks::<4>().0;
+        if width == 0 || pixels.len() < (width * height) as usize {
+            return None;
+        }
+        let at = |x: u32, y: u32| pixels[(y * width + x) as usize];
+        let rows: Vec<u32> = (0..height)
+            .filter(|&y| (0..width).any(|x| at(x, y)[3] > SOLID))
+            .collect();
+        let columns: Vec<u32> = (0..width)
+            .filter(|&x| rows.iter().any(|&y| at(x, y)[3] > SOLID))
+            .collect();
+        let (&top, &bottom) = (rows.first()?, rows.last()?);
+        let (&left, &right) = (columns.first()?, columns.last()?);
+        let (wide, tall) = (right - left + 1, bottom - top + 1);
+        let kept = (top..=bottom)
+            .flat_map(|y| (left..=right).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                let [b, g, r, a] = at(x, y);
+                let over = |part: u8| (u16::from(part) * u16::from(a) / 255) as u8;
+                [over(b), over(g), over(r), a]
+            })
+            .collect();
+        Some(Self::from_pixels(wide, tall, kept))
+    }
+
+    /// The colour of what is solid along its edges: of a cartridge, its plastic, around its label.
+    pub fn edge_tone(&self) -> Option<[f32; 3]> {
+        let level = &self.levels[0];
+        let band = (self.width.min(self.height) / 16).max(1);
+        let mut sum = [0.; 3];
+        let mut count = 0.;
+        for y in 0..self.height {
+            for x in 0..self.width {
+                let is_edge =
+                    x < band || y < band || x >= self.width - band || y >= self.height - band;
+                let pixel = level.pixels[(y * self.width + x) as usize];
+                if is_edge && pixel[3] > 230 {
+                    for (total, part) in sum.iter_mut().zip(pixel) {
+                        *total += f32::from(part);
+                    }
+                    count += 1.;
+                }
+            }
+        }
+        (count > 0.).then(|| sum.map(|total| total / count))
+    }
+
     pub fn from_pixels(width: u32, height: u32, pixels: Vec<[u8; 4]>) -> Self {
         // One pixel stands for an image that came empty.
         let mut level = match pixels.len() as u32 == width * height && !pixels.is_empty() {
@@ -135,6 +188,31 @@ impl Texture {
         sum.map(|total| total / margin.height as f32)
     }
 
+    /// The colours along its top, its bottom and its right side: what the sides of a box of
+    /// cardboard that have nothing printed on them are covered with, so that the front goes on.
+    pub fn rims(&self) -> [[f32; 3]; 3] {
+        let (wide, tall) = (self.width, self.height);
+        let (across, down) = ((wide / 40).max(1), (tall / 40).max(1));
+        [
+            self.average(0..wide, 0..down),
+            self.average(0..wide, tall - down..tall),
+            self.average(wide - across..wide, 0..tall),
+        ]
+    }
+
+    fn average(&self, xs: std::ops::Range<u32>, ys: std::ops::Range<u32>) -> [f32; 3] {
+        let mut sum = [0.; 3];
+        let count = (xs.len() * ys.len()).max(1) as f32;
+        for y in ys {
+            for x in xs.clone() {
+                for (total, part) in sum.iter_mut().zip(self.pixel(x, y)) {
+                    *total += f32::from(part);
+                }
+            }
+        }
+        sum.map(|total| total / count)
+    }
+
     /// For a side that takes this many pixels of the picture, across and down.
     pub fn reading(&self, across: f32, down: f32) -> Reading<'_> {
         let shown = (across.max(1.), down.max(1.));
@@ -180,8 +258,9 @@ impl Level {
         }
     }
 
-    /// The colour at a point, from 0 to 1 each way, between those of the pixels around it.
-    fn at(&self, u: f32, v: f32) -> [f32; 3] {
+    /// The colour at a point, from 0 to 1 each way, between those of the pixels around it, and how
+    /// solid it is.
+    fn at(&self, u: f32, v: f32) -> [f32; 4] {
         let place = |part: f32, size: u32| {
             let last = (size - 1) as f32;
             let place = (part * size as f32 - 0.5).clamp(0., last);
@@ -211,7 +290,13 @@ impl Level {
 
 impl Reading<'_> {
     pub fn at(&self, u: f32, v: f32) -> [f32; 3] {
-        let mut colour = [0.; 3];
+        let [b, g, r, _] = self.solid_at(u, v);
+        [b, g, r]
+    }
+
+    /// The colour, with what is behind it already taken out, and how solid it is from 0 to 255.
+    pub fn solid_at(&self, u: f32, v: f32) -> [f32; 4] {
+        let mut colour = [0.; 4];
         for (du, dv) in &self.steps {
             for (total, part) in colour.iter_mut().zip(self.level.at(u + du, v + dv)) {
                 *total += part;
@@ -259,6 +344,43 @@ mod tests {
         assert_eq!((margin.width, margin.height), (1, 80));
         assert_eq!(margin.pixel(0, 0), RED);
         assert_eq!(margin.pixel(0, 79), BLUE);
+    }
+
+    #[test]
+    fn takes_the_colours_of_its_edges() {
+        // Red at the top, blue at the bottom, green on the right.
+        let pixels = (0..40 * 40)
+            .map(|at| match (at % 40, at / 40) {
+                (39, _) => [0, 200, 0, 255],
+                (_, 0) => RED,
+                (_, 39) => BLUE,
+                _ => [0; 4],
+            })
+            .collect();
+        let [top, bottom, right] = Texture::from_pixels(40, 40, pixels).rims();
+        assert!(top[2] > 190. && top[0] < 10., "{top:?}");
+        assert!(bottom[0] > 190. && bottom[2] < 10., "{bottom:?}");
+        assert!(right[1] > 190., "{right:?}");
+    }
+
+    #[test]
+    fn cuts_out_what_is_around_a_photograph() {
+        // A blue square in the middle of nothing, half see-through on its right.
+        let mut bytes = vec![0; 6 * 6 * 4];
+        for y in 2..4 {
+            for x in 1..4 {
+                let start = (y * 6 + x) * 4;
+                let alpha = if x == 3 { 128 } else { 255 };
+                bytes[start..start + 4].copy_from_slice(&[200, 0, 0, alpha]);
+            }
+        }
+        let cut = Texture::cut_out(6, 6, &bytes).unwrap();
+        assert_eq!((cut.width, cut.height), (3, 2));
+        assert_eq!(cut.pixel(0, 0), [200, 0, 0, 255]);
+        assert_eq!(cut.pixel(2, 1), [100, 0, 0, 128]);
+        assert_eq!(cut.edge_tone(), Some([200., 0., 0.]));
+        assert!(Texture::cut_out(6, 6, &[0; 6 * 6 * 4]).is_none());
+        assert!(Texture::cut_out(6, 6, &[255; 4]).is_none());
     }
 
     #[test]
