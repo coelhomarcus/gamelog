@@ -611,6 +611,22 @@ impl Db {
         })
     }
 
+    /// Empties what the user wrote about every playthrough, and nothing else of them.
+    pub async fn clear_reviews(&self) -> Result<()> {
+        sqlx::query("UPDATE finished_entries SET notes = '' WHERE notes <> ''")
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Empties the notes of every game.
+    pub async fn clear_notes(&self) -> Result<()> {
+        sqlx::query("UPDATE games SET notes = '' WHERE notes <> ''")
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
     pub async fn delete_finished(&self, id: i64) -> Result<()> {
         let result = sqlx::query("DELETE FROM finished_entries WHERE id = $1")
             .bind(id)

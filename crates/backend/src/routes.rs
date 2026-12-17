@@ -86,12 +86,14 @@ pub fn router(state: AppState) -> Router {
         .route("/library", get(library))
         .route("/games", post(create_game))
         .route("/games/{id}", put(update_game).delete(delete_game))
+        .route("/games/notes", delete(clear_notes))
         .route("/games/{id}/match", post(match_game))
         .route("/games/{id}/time-to-beat", post(find_time_to_beat))
         .route("/games/{id}/achievements", get(achievements))
         .route("/games/{id}/showcase", get(game_showcase))
         .route("/finished", post(create_finished))
         .route("/finished/{id}", put(update_finished))
+        .route("/finished/notes", delete(clear_reviews))
         .route("/finished/{id}", delete(delete_finished))
         .route("/integrations", get(integrations))
         .route("/search", get(search))
@@ -250,6 +252,16 @@ async fn update_finished(
 
 async fn delete_finished(State(state): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode> {
     state.db.delete_finished(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn clear_reviews(State(state): State<AppState>) -> Result<StatusCode> {
+    state.db.clear_reviews().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn clear_notes(State(state): State<AppState>) -> Result<StatusCode> {
+    state.db.clear_notes().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

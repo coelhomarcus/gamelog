@@ -2916,3 +2916,35 @@ async fn lists_what_a_steam_game_announced() {
     assert_eq!(news[1].title, "Hotfix 2");
     assert_eq!(news[1].image_url, None);
 }
+
+#[tokio::test]
+async fn clears_only_what_was_written() {
+    let app = TestApp::new().await;
+    let game = json!({ "title": "God of War", "platform": "PS2", "notes": "Comprar" });
+    let game: Game = app.ok(Method::POST, "/api/games", game).await;
+    let entry = json!({
+        "game_id": game.id, "platform": "PS2", "played_on": " PC ", "notes": "Bom", "rating": 9,
+    });
+    let entry: FinishedEntry = app.ok(Method::POST, "/api/finished", entry).await;
+    assert_eq!(entry.data.played_on.as_deref(), Some("PC"));
+
+    let clear = async |uri| {
+        let (status, _) = app.send(Method::DELETE, uri, Body::empty()).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        app.library().await
+    };
+    let library = clear("/api/finished/notes").await;
+    let mut expected = entry.data.clone();
+    expected.notes.clear();
+    assert_eq!(library.finished[0].data, expected);
+    assert_eq!(library.games[0].data.notes, "Comprar");
+    let library = clear("/api/games/notes").await;
+    assert_eq!(library.games[0].data.notes, "");
+    assert_eq!(library.finished[0].data, expected);
+
+    let backup: Value = app.ok(Method::GET, "/api/backup", Value::Null).await;
+    let body = Body::from(backup.to_string());
+    let (status, _) = app.send(Method::POST, "/api/restore", body).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(app.library().await.finished[0].data, expected);
+}

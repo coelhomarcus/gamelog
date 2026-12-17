@@ -145,6 +145,16 @@ impl Api {
         self.delete(&format!("finished/{id}")).await
     }
 
+    /// Empties the reviews of every playthrough.
+    pub async fn clear_reviews(&self) -> ApiResult<()> {
+        self.delete("finished/notes").await
+    }
+
+    /// Empties the notes of every game.
+    pub async fn clear_notes(&self) -> ApiResult<()> {
+        self.delete("games/notes").await
+    }
+
     /// Everything in the catalogue, as the JSON of a backup file.
     pub async fn backup(self) -> ApiResult<String> {
         self.text(self.request(Method::GET, "backup")?).await

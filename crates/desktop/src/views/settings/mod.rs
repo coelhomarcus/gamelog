@@ -2,7 +2,7 @@
 use appearance::ThemeSelect;
 use appearance::appearance;
 use appearance::theme_select;
-use backups::automatic_backups;
+use backups::{automatic_backups, written};
 use general::updates;
 use integrations::Group;
 use integrations::INTEGRATIONS;
@@ -146,6 +146,7 @@ impl Render for SettingsView {
             SettingsTab::Hidden => vec![self.hidden_games(cx).into_any_element()],
             SettingsTab::Backup => vec![
                 self.backup(cx).into_any_element(),
+                written(cx).into_any_element(),
                 automatic_backups().into_any_element(),
             ],
         };

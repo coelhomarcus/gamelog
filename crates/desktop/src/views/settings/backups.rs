@@ -26,7 +26,7 @@ use crate::{
     export, format,
     state::{AppState, notify_error, submit},
     toast,
-    widgets::{Glassy as _, dialog_title, frosted},
+    widgets::{Glassy as _, confirm_removal, dialog_title, frosted},
 };
 
 impl SettingsView {
@@ -200,6 +200,115 @@ impl SettingsView {
     }
 }
 
+/// What the user wrote, emptied everywhere at once.
+pub(super) fn written(cx: &App) -> impl IntoElement + use<> {
+    let state = AppState::get(cx);
+    let reviews = (state.library.finished.iter()).filter(|entry| !entry.data.notes.is_empty());
+    let notes = (state.library.games.iter()).filter(|game| !game.data.notes.is_empty());
+    let button = |id: &'static str, count: usize| {
+        Button::new(id)
+            .glassy()
+            .icon(IconName::Trash)
+            .label("Limpar tudo")
+            .disabled(count == 0 || state.api().is_none())
+    };
+    let (reviews, notes) = (reviews.count(), notes.count());
+    section("Textos")
+        .child(setting_row(
+            "Avaliações do histórico",
+            format!(
+                "Apaga o texto de {}. As datas, as estrelas e os jogos zerados ficam.",
+                format::count(reviews, "avaliação", "avaliações")
+            ),
+            button("clear-reviews", reviews).on_click(move |_, window, cx| {
+                let what = format::count(
+                    reviews,
+                    "avaliação será apagada",
+                    "avaliações serão apagadas",
+                );
+                confirm_removal(
+                    "Limpar todas as avaliações?",
+                    emptied(&what),
+                    window,
+                    cx,
+                    |window, cx| {
+                        clear(
+                            "Avaliações apagadas",
+                            |api| async move { api.clear_reviews().await },
+                            window,
+                            cx,
+                        );
+                    },
+                );
+            }),
+        ))
+        .child(setting_row(
+            "Notas dos jogos",
+            format!(
+                "Apaga as anotações de {}, as que aparecem na página de cada um.",
+                format::count(notes, "jogo", "jogos")
+            ),
+            button("clear-notes", notes).on_click(move |_, window, cx| {
+                let what = format::count(notes, "nota será apagada", "notas serão apagadas");
+                confirm_removal(
+                    "Limpar todas as notas?",
+                    emptied(&what),
+                    window,
+                    cx,
+                    |window, cx| {
+                        clear(
+                            "Notas apagadas",
+                            |api| async move { api.clear_notes().await },
+                            window,
+                            cx,
+                        );
+                    },
+                );
+            }),
+        ))
+}
+
+/// Copies the catalogue, and only then runs `request`.
+fn clear<F>(
+    done: &'static str,
+    request: impl FnOnce(Api) -> F + Send + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) where
+    F: Future<Output = Result<(), ApiError>> + Send + 'static,
+{
+    submit(
+        window,
+        cx,
+        move |api| async move {
+            copy_before(&api, "antes-de-limpar").await?;
+            request(api).await
+        },
+        move |result, window, cx| {
+            if result.is_ok() {
+                AppState::global(cx).update(cx, |state, cx| state.reload(cx));
+                toast::success(done, window, cx);
+            }
+        },
+    );
+}
+
+/// The catalogue of now, to go back to.
+async fn copy_before(api: &Api, reason: &str) -> Result<(), ApiError> {
+    backup::write(api, Some(reason)).await.map_err(|error| {
+        ApiError::Other(format!(
+            "não foi possível guardar uma cópia antes: {error:#}"
+        ))
+    })
+}
+
+fn emptied(what: &str) -> String {
+    format!(
+        "{what}. Antes, o Uroboros guarda uma cópia do catálogo entre as cópias automáticas, para \
+         você poder voltar atrás."
+    )
+}
+
 /// The copies the app makes by itself, and where the catalogue is.
 pub(super) fn automatic_backups() -> impl IntoElement {
     let folder = |id: &'static str, dir: fn() -> Result<PathBuf>| {
@@ -216,7 +325,7 @@ pub(super) fn automatic_backups() -> impl IntoElement {
         .child(setting_row(
             "Uma por dia",
             format!(
-                "O Uroboros salva uma cópia do catálogo por dia, e outras antes e depois de restaurar um backup. Ficam as últimas {}. Para restaurar uma delas, use Escolher arquivo acima.",
+                "O Uroboros salva uma cópia do catálogo por dia, e outras antes de limpar textos e antes e depois de restaurar um backup. Ficam as últimas {}. Para restaurar uma delas, use Escolher arquivo acima.",
                 backup::KEPT
             ),
             folder("backups-folder", config::backup_dir),
@@ -259,14 +368,7 @@ fn restore(view: WeakEntity<SettingsView>, content: String, window: &mut Window,
         window,
         cx,
         move |api| async move {
-            // The catalogue of now, to go back to: the restore replaces all of it.
-            backup::write(&api, Some("antes-de-restaurar"))
-                .await
-                .map_err(|error| {
-                    ApiError::Other(format!(
-                        "não foi possível guardar uma cópia antes: {error:#}"
-                    ))
-                })?;
+            copy_before(&api, "antes-de-restaurar").await?;
             api.clone().restore(content).await?;
             // The copy of the day may be of what was just replaced. The restore is done: without
             // this copy there is still the file it came from.
