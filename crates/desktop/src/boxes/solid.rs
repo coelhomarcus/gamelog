@@ -1,5 +1,5 @@
-//! A case seen in perspective, under the light of a room. Each of its pieces (the case, or its two
-//! halves and what came in it once it is open) is solid and round outside, so that no part of a piece
+//! A case seen in perspective, under the light of a room. Each articulated piece
+//! is solid and round outside, so that no part of a piece
 //! hides another, and the edge of its whole is the only one to soften. Where pieces cover each other,
 //! each pixel puts them one over the other from the nearest, each as much as it covers the pixel: what
 //! a buffer of depth would do, but with edges as soft as those of a single piece.
@@ -288,16 +288,48 @@ impl Triangle {
                 .map(|edge| on(edge, x, y))
                 .fold(f32::INFINITY, f32::min);
             if inside > best.0 {
-                *best = (inside, index);
+                // Beyond a corner the extended edge lines can pass close to
+                // the pixel while the triangle itself is several pixels away.
+                let distance = if inside < 0. {
+                    -self.closest(x, y).0.sqrt()
+                } else {
+                    inside
+                };
+                if distance > best.0 {
+                    *best = (distance, index);
+                }
             }
         }
     }
 
+    /// Squared distance and barycentric weights of the nearest boundary point.
+    fn closest(&self, x: f32, y: f32) -> (f32, [f32; 3]) {
+        let mut best = f32::INFINITY;
+        let mut weights = [0.; 3];
+        for i in 0..3 {
+            let j = (i + 1) % 3;
+            let (a, b) = (self.corners[i].at, self.corners[j].at);
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            let t = (((x - a.0) * dx + (y - a.1) * dy) / (dx * dx + dy * dy).max(f32::EPSILON))
+                .clamp(0., 1.);
+            let d = (a.0 + t * dx - x).powi(2) + (a.1 + t * dy - y).powi(2);
+            if d < best {
+                best = d;
+                weights = [0.; 3];
+                weights[i] = 1. - t;
+                weights[j] = t;
+            }
+        }
+        (best, weights)
+    }
+
     fn look(&self, x: f32, y: f32) -> (Vec3, Vec3) {
-        // A pixel of the edge may be out of the triangle, and has what is nearest to it. What is
-        // closer to the eye takes more of the picture than its part of the triangle.
-        let shares: [f32; 3] =
-            std::array::from_fn(|i| on(&self.shares[i], x, y).max(0.) * self.corners[i].at.2);
+        // Sample the nearest point at the softened edge, then correct for perspective.
+        let mut weights: [f32; 3] = std::array::from_fn(|i| on(&self.shares[i], x, y));
+        if weights.iter().any(|&w| w < 0.) {
+            weights = self.closest(x, y).1;
+        }
+        let shares: [f32; 3] = std::array::from_fn(|i| weights[i] * self.corners[i].at.2);
         let whole = 1. / (shares[0] + shares[1] + shares[2]).max(f32::EPSILON);
         let mix = |read: fn(&Corner) -> Vec3| {
             let [a, b, c] = std::array::from_fn(|i| read(&self.corners[i]) * shares[i]);
@@ -418,13 +450,19 @@ impl<'a> Scene<'a> {
             placed(Look::Lid, Vec3(-x, 0., z)),
             placed(Look::Lid, Vec3(x, 0., z)),
         );
-        let back = side(Vec3(-x, 0., -z), Vec3(x, 0., -z));
+        let back = side(
+            placed(Look::Base, Vec3(-x, 0., -z)),
+            placed(Look::Base, Vec3(x, 0., -z)),
+        );
         let spine = match shape.spine {
-            Spine::Left if shape.kind == Kind::Keep && open > 0. => side(
+            Spine::Left if shape.kind == Kind::Keep => side(
                 placed(Look::Spine, Vec3(-z, 0., 0.)),
                 placed(Look::Spine, Vec3(z, 0., 0.)),
             ),
-            Spine::Left => side(Vec3(-x, 0., -z), Vec3(-x, 0., z)),
+            Spine::Left => side(
+                placed(Look::Base, Vec3(-x, 0., -z)),
+                placed(Look::Base, Vec3(-x, 0., z)),
+            ),
             // Read across from the front to the back, and along from the left to the right.
             Spine::Top => (
                 span(Vec3(0., 0.5, -z), Vec3(0., 0.5, z)),
@@ -463,13 +501,9 @@ impl<'a> Scene<'a> {
         let shape = &self.case.shape;
         let mm = self.mm();
         let meet = parts::tray(shape);
-        let lid = if shape.kind == Kind::Keep {
-            -meet
-        } else {
-            meet
-        };
+        let lid = parts::lid_inside(shape);
         match look {
-            Look::Whole => self.matter(place, facing),
+            Look::Sleeve => self.cardboard(place, facing),
             // Its edge too, which is round, and would take the seam of the sides.
             Look::Base if facing.2 > 0.2 && place.2 > meet - mm => self.inner(place, facing, true),
             Look::Lid if facing.2 < -0.2 && place.2 < lid + mm => self.inner(place, facing, false),
@@ -487,7 +521,16 @@ impl<'a> Scene<'a> {
                 self.plastic(place, facing, mm)
             }
             Look::Base | Look::Lid => self.matter(place, facing),
-            Look::Rim => Matter::of(self.case.plastic, 0.88, facing),
+            Look::Rim if shape.kind == Kind::Jewel => {
+                let spine = facing.0.abs() > 0.7 && place.0.abs() > shape.width / 2. - mm;
+                let bridge = facing.2 > 0.7 && place.0 < shape.hinge - shape.width / 2.;
+                if spine || bridge || facing.1.abs() > 0.7 {
+                    self.jewel(place, facing)
+                } else {
+                    Matter::of(self.case.plastic, 0.88, facing)
+                }
+            }
+            Look::Rim => self.plastic(place, facing, mm),
             Look::Rail => Matter::of(self.case.inside_plastic, 0.62, facing),
             Look::Board => self.contacts(place, facing),
             Look::Disc => self.disc(place, facing),
@@ -622,7 +665,7 @@ impl<'a> Scene<'a> {
         };
         Matter {
             colour: self.blend(CLEAR, matter.colour, part),
-            solid: part + 0.3 * (1. - part),
+            solid: part + 0.16 * (1. - part),
             ..matter
         }
     }
@@ -1016,18 +1059,15 @@ impl<'a> Scene<'a> {
     fn keep(&self, place: Vec3, facing: Vec3) -> Matter {
         let shape = &self.case.shape;
         let mm = self.mm();
-        let (x, z) = (shape.width / 2., shape.depth / 2.);
+        let x = shape.width / 2.;
         let (bend, flat) = (shape.half_fold(), shape.fold);
-        // Along the paper, from the middle of the fold: onto the front or the back, and the other way
-        // onto the spine.
+        // Map the paper from the middle of the fold to the free edge.
         let on_fold = place.0 < -x + flat && facing.0 < -1e-3;
         let from_fold = match on_fold {
             // Half of a right angle is the middle.
             true => {
                 let turned = facing.2.abs().atan2(-facing.0) / std::f32::consts::FRAC_PI_4 - 1.;
-                let along = turned * bend;
-                // Past the fold, on the flat of the spine.
-                along + (place.2.abs() - (z - flat)).min(0.)
+                turned * bend
             }
             false => place.0 + x - flat + bend,
         };
@@ -1042,28 +1082,12 @@ impl<'a> Scene<'a> {
         }
         let v = 0.5 - place.1 / (2. * tall);
         let is_front = place.2 > 0.;
-        // Both meet in the pixels of the fold.
-        let on_spine = if self.open > 0. {
-            0.
+        let u = from_fold.max(0.) / length;
+        let paper = if is_front {
+            self.front.at(u, v)
         } else {
-            1. - self.past(from_fold)
+            self.back.at(1. - u, v)
         };
-        let mut paper = [0.; 3];
-        if on_spine < 1. {
-            let u = from_fold.max(0.) / length;
-            let side = match is_front {
-                true => self.front.at(u, v),
-                false => self.back.at(1. - u, v),
-            };
-            paper = side.map(|part| part * (1. - on_spine));
-        }
-        if on_spine > 0. {
-            let thick = shape.depth - 2. * flat + 2. * bend;
-            let u = 0.5 + place.2.signum() * (0.5 + from_fold.min(0.) / thick);
-            for (total, part) in paper.iter_mut().zip(self.spine.at(u, v)) {
-                *total += part * on_spine;
-            }
-        }
         let part = self.past(inside);
         // The plastic stands a little over the paper, which is in its shade along the edge.
         let shade = 1. - 0.3 * (1. - (inside / (0.9 * mm)).clamp(0., 1.));
@@ -1332,7 +1356,7 @@ fn surface(part: &Part, turn: &Turn, eye: &Eye) -> (Vec<Corner>, Vec<Triangle>) 
 
 /// A piece ready to be drawn.
 struct Drawn<'a> {
-    part: &'a Part,
+    part: &'a Part<'a>,
     triangles: Vec<Triangle>,
     outline: Vec<Plane>,
     top: f32,
@@ -1369,8 +1393,8 @@ pub struct Picture {
     pub hits: Hits,
 }
 
-struct Composition {
-    parts: Vec<Part>,
+struct Composition<'a> {
+    parts: Vec<Part<'a>>,
     case_eye: Eye,
     media_eye: Eye,
     light: f32,
@@ -1408,25 +1432,38 @@ fn tray_pose(case: &Case, mut pose: Pose, open: f32, out: f32) -> Pose {
     pose
 }
 
-fn disc_clearance(parts: &[Part], turn: &Turn, release: Vec3) -> f32 {
+fn disc_clearance(parts: &[Part], turn: &Turn, mut release: Vec3) -> (Vec3, f32) {
+    let Some(disc) = parts.iter().find(|p| p.look.is_media()) else {
+        return (release, 0.95);
+    };
+    let normal = disc.placed.way(Vec3(0., 0., 1.));
+    let mut case_top = f32::NEG_INFINITY;
+    let mut disc_bottom = f32::INFINITY;
     let mut nearest = f32::NEG_INFINITY;
     let mut radius_squared = 0_f32;
-    let mut farthest_centre = 0_f32;
+
     for part in parts {
         if part.look.is_media() {
-            // The centre travels on a straight segment from the lifted
-            // position to the origin. Either endpoint can be farther away.
-            farthest_centre = farthest_centre.min(turn.apply(part.placed.point(release)).2);
             for &(point, _) in part.rings.iter().flatten() {
                 radius_squared = radius_squared.max(point.dot(point));
+                disc_bottom = disc_bottom.min(point.2);
             }
         } else {
             for &(point, _) in part.rings.iter().flatten() {
-                nearest = nearest.max(turn.apply(part.placed.point(point)).2);
+                let position = part.placed.point(point);
+                case_top = case_top.max(normal.dot(position - disc.placed.shift));
+                nearest = nearest.max(turn.apply(position).2);
             }
         }
     }
-    (nearest - farthest_centre + radius_squared.sqrt() + 0.02).max(0.95)
+    // First clear the raised hinge and the far edge of the open lid along
+    // the tray normal. Then reserve the disc's swept radius in camera space.
+    release.2 = release.2.max(case_top - disc_bottom + 0.01);
+    let farthest_centre = turn.apply(disc.placed.point(release)).2.min(0.);
+    (
+        release,
+        (nearest - farthest_centre + radius_squared.sqrt() + 0.02).max(0.95),
+    )
 }
 
 /// A short lift, then the case recedes into the shade. Only the foreground
@@ -1438,7 +1475,7 @@ fn compose(
     view: View,
     lens: Lens,
     inspection: Inspection,
-) -> Composition {
+) -> Composition<'_> {
     let out = inspection.out;
     let mut parts = parts::assemble(case, open);
     let (reach, tall) = parts::extent(&parts);
@@ -1455,19 +1492,21 @@ fn compose(
     let inverse = pose.rotation().inverse();
     let camera = Placed::rotated(inverse, Vec3(0., 0., 0.));
     let release = parts::release(case);
-    let (lift, centre, retreat) = if disc_tray(case) {
+    let (release, lift, centre, retreat) = if disc_tray(case) {
         let lift = smooth(out, 0., UNSEATED);
         let back = smooth(out, UNSEATED, CLEAR_OF_CASE);
         let centre = smooth(out, CLEAR_OF_CASE, 0.92);
-        let distance = disc_clearance(&parts, &turn, release);
+        let (release, distance) = disc_clearance(&parts, &turn, release);
         // No sideways movement while the disc is still over the spindle.
         (
+            release,
             lift,
             centre,
             Vec3(-0.06 * centre, -0.22 * centre, -distance * back),
         )
     } else {
         (
+            release,
             smooth(out, 0., 0.35),
             smooth(out, 0.32, 0.86),
             Vec3(-0.06, -0.22, -0.95) * smooth(out, 0.24, 0.84),
@@ -1725,8 +1764,6 @@ fn draw_row(
                 // Media always covers the recessed case, but the rails must
                 // still occlude contacts when the card turns edge-on.
                 2. * DISTANCE + scene.turn.apply(piece.part.placed.point(place)).2
-            } else if drawn.len() == 1 {
-                0.
             } else {
                 scene.turn.apply(piece.part.placed.point(place)).2
             };
@@ -1790,6 +1827,7 @@ mod tests {
         let is_boxed = kind == Kind::Cardboard;
         let round = |by: f32| if is_boxed { 0.003 } else { by };
         Case {
+            model: Default::default(),
             system: String::new(),
             shape: Shape {
                 kind,
@@ -2004,6 +2042,47 @@ mod tests {
     }
 
     #[test]
+    fn the_first_motion_keeps_the_closed_case_and_its_art() {
+        for system in ["PS1", "PS4", "NS", "MD", "XONE", "SNES"] {
+            let game = sample(system);
+            for yaw in [0., 38., 90., -75., 160.] {
+                let pose = at(yaw, 0.2);
+                let draw_at = |open| {
+                    frame(
+                        &game,
+                        pose,
+                        open,
+                        VIEW,
+                        Lens::default(),
+                        Inspection::default(),
+                    )
+                };
+                let closed = draw_at(0.);
+                assert!(
+                    !closed
+                        .hits
+                        .pieces
+                        .iter()
+                        .flatten()
+                        .any(|look| look.is_media()),
+                    "{system} {yaw}"
+                );
+                let first = draw_at(0.000001);
+                let change: u64 = closed
+                    .pixels
+                    .iter()
+                    .zip(&first.pixels)
+                    .map(|(a, b)| u64::from(a.abs_diff(*b)))
+                    .sum();
+                assert!(
+                    change < closed.pixels.len() as u64 / 10,
+                    "{system} {yaw} {change}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn no_daylight_between_covers_throughout_the_turn() {
         for kind in [Kind::Keep, Kind::Jewel] {
             let case = case(kind);
@@ -2033,7 +2112,7 @@ mod tests {
         let mut case = case(Kind::Keep);
         case.spine = Texture::from_pixels(128, 1, (0..128).map(|u| [u * 2, 0, 0, 255]).collect());
         let z = case.shape.depth / 2.;
-        for open in [0.01, 0.4, 0.7, 1.] {
+        for open in [0., 0.01, 0.4, 0.7, 1.] {
             let pieces = parts::assemble(&case, open);
             let strip = pieces.iter().find(|p| p.look == Look::Spine).unwrap();
             let pose = Pose {

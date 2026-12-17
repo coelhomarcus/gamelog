@@ -5,19 +5,13 @@
 
 use super::{
     case::{Case, extrude},
-    parts::{Look, Part, Placed, block, inside_size},
+    parts::{Joint, Look, Mesh, block, inside_size},
     solid::Vec3,
 };
 
-pub(super) fn assemble(parts: &mut Vec<Part>, case: &Case, placed: Placed) {
+pub(super) fn assemble(parts: &mut Vec<Mesh>, case: &Case) {
     let (w, h, d) = inside_size(case);
-    let mut shell = Shell {
-        parts,
-        placed,
-        w,
-        h,
-        d,
-    };
+    let mut shell = Shell { parts, w, h, d };
     match case.system.as_str() {
         "PSVITA" => shell.vita(),
         "NS" | "NS2" => shell.switch(),
@@ -27,8 +21,7 @@ pub(super) fn assemble(parts: &mut Vec<Part>, case: &Case, placed: Placed) {
 }
 
 struct Shell<'a> {
-    parts: &'a mut Vec<Part>,
-    placed: Placed,
+    parts: &'a mut Vec<Mesh>,
     w: f32,
     h: f32,
     d: f32,
@@ -44,7 +37,7 @@ impl Shell<'_> {
         );
         let bevel = (self.w * radius).min(0.48 * size.0.min(size.1).min(size.2));
         self.parts
-            .push(block(look, self.placed, centre, size, bevel));
+            .push(block(look, Joint::Media, centre, size, bevel));
     }
 
     fn body(&mut self, rect: [f32; 4]) {
@@ -65,10 +58,10 @@ impl Shell<'_> {
             }
         }
         let rings = extrude(&outline, depth[0] * self.d, depth[1] * self.d, |_, _| 0.);
-        self.parts.push(Part {
+        self.parts.push(Mesh {
             look: Look::Card,
             rings,
-            placed: self.placed,
+            joint: Joint::Media,
         });
     }
 
@@ -100,10 +93,10 @@ impl Shell<'_> {
             }
         }
         let rings = extrude(&outline, -self.d / 2., self.d / 2., |_, _| 0.004 * self.w);
-        self.parts.push(Part {
+        self.parts.push(Mesh {
             look: Look::Card,
             rings,
-            placed: self.placed,
+            joint: Joint::Media,
         });
     }
 

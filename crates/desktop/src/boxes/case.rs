@@ -178,8 +178,8 @@ fn bgr(colour: u32) -> [f32; 3] {
 }
 
 /// A case with what is printed on it, one unit tall.
-#[derive(Debug, Clone, PartialEq)]
 pub struct Case {
+    pub(super) model: std::sync::OnceLock<Vec<super::parts::Mesh>>,
     /// The mould and tray layout are independent of the format of the cover scan.
     pub system: String,
     pub shape: Shape,
@@ -424,14 +424,7 @@ impl Shape {
         self.slab_with_steps(low, high, round_low, round_high, 6)
     }
 
-    pub fn slab_with_steps(
-        &self,
-        low: f32,
-        high: f32,
-        round_low: bool,
-        round_high: bool,
-        steps: usize,
-    ) -> Vec<Vec<Ring>> {
+    pub(super) fn outline(&self, steps: usize) -> Vec<Edge> {
         let (x, y) = (self.width / 2., self.height / 2.);
         // From the corner at the top of the side that opens, as a clock goes.
         let corners = [
@@ -440,7 +433,7 @@ impl Shape {
             (-x, -y, self.heel, 2.),
             (-x, y, self.heel, 3.),
         ];
-        let outline: Vec<_> = (corners.into_iter())
+        (corners.into_iter())
             .flat_map(|(cx, cy, radius, quarter)| {
                 let middle = (cx - cx.signum() * radius, cy - cy.signum() * radius);
                 (0..=steps).map(move |step| {
@@ -450,7 +443,18 @@ impl Shape {
                     (at, (out_x, out_y))
                 })
             })
-            .collect();
+            .collect()
+    }
+
+    pub fn slab_with_steps(
+        &self,
+        low: f32,
+        high: f32,
+        round_low: bool,
+        round_high: bool,
+        steps: usize,
+    ) -> Vec<Vec<Ring>> {
+        let outline = self.outline(steps);
         let radius = |is_round: bool, out_x: f32| {
             // The fold is rounder all along the corners by the spine, and becomes the other edges
             // along the top and the bottom. Changing along a corner, the flat of the side set in from
@@ -567,6 +571,7 @@ pub fn build(recipe: &Recipe) -> Case {
         }
     };
     Case {
+        model: Default::default(),
         system: recipe
             .system
             .as_deref()
