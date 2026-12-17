@@ -49,6 +49,8 @@ crates/
     src/sync.rs          Account syncs: on request, and every 2 hours for each configured account.
     src/integrations/    One module per provider, each with an overridable base URL.
   desktop/   GPUI application.
+    src/boxes/           The box of a game in 3D, drawn pixel by pixel on the processor: `case.rs` what
+                         it is made of, `solid.rs` how it looks from any side, `texture.rs` its scans.
     src/api.rs           The calls to the backend, run on a Tokio runtime, awaited from GPUI tasks.
     src/backup.rs        The copies of the catalogue the app makes by itself.
     src/grow.rs          A block that eases to the height of its content when the content changes.
@@ -79,6 +81,7 @@ crates/
                          `friends.rs` a window of its own, `manage.rs` the menu of a game (its gear
                          and a right click: what is done now and then goes there, not on the page),
                          `personalize.rs` its art and `artwork_picker.rs` the images of one kind,
+                         `game_box.rs` its box, to turn around, and `box_picker.rs` the editions of it,
                          `settings/` the settings, one file per tab.
     assets/              `logo.svg` and `logo_24.svg` (pixel art of 16 and 24 pixels) and the
                          `icon.ico` made from them by `examples/render_icon.rs`; `systems/` the icons
@@ -150,6 +153,11 @@ Images:
 - The banners of Steam are only for the dialog of an account game (`Shape::in_store`); every wall
   shows the cover.
 
+The box of a game (the cube beside the gear of its page) shows only scans of real ones, from LaunchBox
+or VNDB: without any there is no button, and a side nobody scanned is left plain, never made up. A
+front alone is enough for a console, but not for the computer, where it is mostly the cover of a store.
+The one chosen is `GameInput::box_art`; without one it is the first found (`matching::boxes`).
+
 A theme is a `Scheme` of the config and its `Palette`, chosen in **Configurações > Aparência**, where
 the name of the app in the title bar is also turned off; "Carbon Dark" is the default. Text over
 glass of the primary colour is `theme::STRONG`: how much of that colour the glass takes (`glow`) is
@@ -200,6 +208,7 @@ set by each theme, since white lets the text be read only when faint.
 | Steam         | Prices, screenshots, reviews, languages, system requirements, add-ons, banners and logos, news, games, family, wishlist, achievements, friends | `STEAM_API_KEY` and `STEAM_ID` for account data; profile, game details and friends list visibility apply |
 | PlayStation   | Games, trophies, wishlist, friends                           | `PSN_NPSSO` (unofficial API, ~60 days)    |
 | SteamGridDB   | Alternative covers, heroes and logos                         | `STEAMGRIDDB_API_KEY`                     |
+| LaunchBox     | Scans of boxes: one file of over 100 MB, read once every 30 days into `launchbox_*` | None |
 | RAWG          | Alternative heroes: page art and screenshots (no covers, logos or icons) | `RAWG_API_KEY`                |
 | HowLongToBeat | Time to beat when IGDB has none                              | None (private site API, renamed at times) |
 | DeepL         | Descriptions in Portuguese, on request                       | `DEEPL_API_KEY`                           |

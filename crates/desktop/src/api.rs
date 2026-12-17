@@ -15,7 +15,7 @@ use uroboros_backend::{
 };
 use uroboros_shared::{
     AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame,
-    ArtworkKind, ArtworkSource, ErrorBody, FinishedEntry, FinishedInput, FriendOwner, Game,
+    ArtworkKind, ArtworkSource, BoxArt, ErrorBody, FinishedEntry, FinishedInput, FriendOwner, Game,
     GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport,
     NewsItem, PageArt, Platform, PlatformGame, Provider, SearchResult, Showcase, StorePrice,
     SyncReport, Translation, TranslationRequest,
@@ -181,6 +181,15 @@ impl Api {
             .query(&[("title", &title)]);
         if let Some(id) = steam_app_id {
             request = request.query(&[("steam_app_id", &id.to_string())]);
+        }
+        self.decode(request).await
+    }
+
+    /// The boxes a game was sold in, the best first. `novel` is its id on VNDB.
+    pub async fn game_boxes(self, id: i64, novel: Option<String>) -> ApiResult<Vec<BoxArt>> {
+        let mut request = self.request(Method::GET, &format!("games/{id}/boxes"))?;
+        if let Some(novel) = novel {
+            request = request.query(&[("novel", &novel)]);
         }
         self.decode(request).await
     }

@@ -22,7 +22,7 @@ use gpui_kit::{
 };
 use uroboros_backend::{Backend, config::ProviderSettings};
 use uroboros_shared::{
-    AccountFriends, AccountProfile, AchievementReport, FinishedEntry, FriendOwner, Game,
+    AccountFriends, AccountProfile, AchievementReport, BoxArt, FinishedEntry, FriendOwner, Game,
     GameStatus, IntegrationStatus, Library, LogoPlace, NewsItem, PageArt, Platform, PlatformGame,
     Showcase, StorePrice,
 };
@@ -152,6 +152,8 @@ pub struct AppState {
     /// The logos and banners looked up for the pages opened since the app started, by what they are
     /// looked up by: the title and the Steam app.
     pub page_art: HashMap<(String, Option<i64>), Loaded<PageArt>>,
+    /// The boxes found for the games whose page was opened, by their id.
+    boxes: HashMap<i64, Vec<BoxArt>>,
     /// What the developer of each Steam game announced, and when it was asked for.
     pub news: HashMap<i64, (Instant, Loaded<Vec<NewsItem>>)>,
     /// The logo the user is placing on the page open now, and where it is so far.
@@ -196,6 +198,7 @@ impl AppState {
             friends: Friends::Pending,
             achievements: HashMap::new(),
             page_art: HashMap::new(),
+            boxes: HashMap::new(),
             news: HashMap::new(),
             placing_logo: None,
             presentations: HashMap::new(),

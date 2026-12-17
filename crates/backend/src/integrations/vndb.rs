@@ -1,12 +1,12 @@
-use std::collections::HashMap;
+use std::{cmp::Reverse, collections::HashMap};
 
 use chrono::{DateTime, NaiveDate};
 use reqwest::{Client, RequestBuilder, header};
-use serde::Deserialize;
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::{Value, json};
 use uroboros_shared::{
-    AccountList, DatePrecision, Platform, PlatformGame, Provider, Release, Screenshot,
-    SearchResult, Showcase,
+    AccountList, BoxArt, BoxImage, DatePrecision, Platform, PlatformGame, Provider, Release,
+    Screenshot, SearchResult, Showcase,
 };
 
 use super::fetch_json;
@@ -115,7 +115,7 @@ struct Title {
 #[derive(Deserialize)]
 struct Image {
     url: String,
-    /// Only screenshots have one.
+    /// Covers have none.
     thumbnail: Option<String>,
     sexual: f32,
     violence: f32,
@@ -124,6 +124,83 @@ struct Image {
 impl Image {
     fn is_explicit(&self) -> bool {
         self.sexual >= EXPLICIT_THRESHOLD || self.violence >= EXPLICIT_THRESHOLD
+    }
+}
+
+/// A release, for what it was sold in.
+#[derive(Deserialize)]
+struct Package {
+    #[serde(default)]
+    vns: Vec<IgnoredAny>,
+    #[serde(default)]
+    images: Vec<PackageImage>,
+}
+
+#[derive(Deserialize)]
+struct PackageImage {
+    #[serde(rename = "type")]
+    side: PackageSide,
+    #[serde(flatten)]
+    image: Image,
+    dims: [u32; 2],
+    /// Taken with a camera, at whatever angle, and not scanned.
+    #[serde(default)]
+    photo: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+enum PackageSide {
+    #[serde(rename = "pkgfront")]
+    Front,
+    #[serde(rename = "pkgback")]
+    Back,
+    #[serde(rename = "pkgside")]
+    Spine,
+    /// What comes in the box, and the art of those sold without one.
+    #[serde(other)]
+    Other,
+}
+
+impl Package {
+    fn side(&self, side: PackageSide) -> Option<&PackageImage> {
+        self.images.iter().find(|image| image.side == side)
+    }
+
+    fn art(&self) -> Option<BoxArt> {
+        let side = |side| {
+            let image = &self.side(side)?.image;
+            Some(BoxImage {
+                url: image.url.clone(),
+                explicit: image.is_explicit(),
+            })
+        };
+        Some(BoxArt {
+            front: side(PackageSide::Front)?,
+            spine: side(PackageSide::Spine),
+            back: Some(side(PackageSide::Back)?),
+            system: None,
+            region: None,
+        })
+    }
+
+    /// How good the images are to draw the box with, from what matters most: all the sides, of this
+    /// novel alone, which the user would not rather have hidden, flat and large enough.
+    fn worth(&self) -> (bool, bool, bool, bool, u32) {
+        /// Pixels past which a larger scan shows no better.
+        const ENOUGH: u32 = 1_000_000;
+        let drawn = [PackageSide::Front, PackageSide::Spine, PackageSide::Back];
+        let sides: Vec<_> = (drawn.into_iter())
+            .filter_map(|side| self.side(side))
+            .collect();
+        let size = (self.side(PackageSide::Front))
+            .map_or(0, |image| image.dims[0].saturating_mul(image.dims[1]));
+        (
+            self.side(PackageSide::Spine).is_some(),
+            self.vns.len() <= 1,
+            !sides.iter().any(|image| image.image.is_explicit()),
+            !sides.iter().any(|image| image.photo),
+            size.min(ENOUGH),
+        )
     }
 }
 
@@ -179,6 +256,28 @@ impl Vndb {
             .results
             .into_iter()
             .map(SearchResult::from)
+            .collect())
+    }
+
+    /// The boxes of a novel that have both a front and a back, the best first.
+    pub async fn boxes(&self, novel: &str) -> Result<Vec<BoxArt>> {
+        /// Some were sold again and again.
+        const ENOUGH: usize = 12;
+        let body = json!({
+            "filters": ["vn", "=", ["id", "=", novel]],
+            "fields": "vns.id, images.type, images.url, images.dims, images.sexual, \
+                       images.violence, images.photo",
+            "sort": "released",
+            "results": 100,
+        });
+        let request = self.http.post(format!("{}/release", self.api));
+        let response: Response<Package> = fetch_json(NAME, request.json(&body)).await?;
+        let mut releases = response.results;
+        // The oldest first among equals, as they came.
+        releases.sort_by_key(|release| Reverse(release.worth()));
+        Ok((releases.iter())
+            .filter_map(Package::art)
+            .take(ENOUGH)
             .collect())
     }
 

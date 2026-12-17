@@ -15,12 +15,15 @@ use sqlx::{
     types::Json,
 };
 use uroboros_shared::{
-    AccountArtwork, AccountList, BACKUP_VERSION, Backup, ChosenArtwork, FinishedEntry,
+    AccountArtwork, AccountList, BACKUP_VERSION, Backup, BoxArt, ChosenArtwork, FinishedEntry,
     FinishedInput, Game, GameInput, GameStatus, HiddenPlatformGame, HidePlatformGame, Library,
     LinkPlatformGame, LogoPlace, PageArt, Platform, PlatformGame, Release, TimeToBeat,
 };
 
-use crate::error::{Error, Result};
+use crate::{
+    error::{Error, Result},
+    integrations::{BoxedGame, Sides},
+};
 
 /// What a sync needs to know of an account game it is about to replace.
 #[derive(FromRow)]
@@ -30,6 +33,14 @@ struct LinkRow {
     game_id: Option<i64>,
     finished_id: Option<i64>,
     unlinked: bool,
+}
+
+#[derive(FromRow)]
+struct BoxedRow {
+    system: String,
+    year: Option<i32>,
+    explicit: bool,
+    boxes: Json<Vec<Sides>>,
 }
 
 /// Rows per INSERT, well under the limit of 32766 parameters.
@@ -70,6 +81,7 @@ struct GameRow {
     hero_url: Option<String>,
     logo_url: Option<String>,
     logo_place: Option<Json<LogoPlace>>,
+    box_art: Option<Json<BoxArt>>,
     summary: Option<String>,
     release_date: Option<NaiveDate>,
     developer: Option<String>,
@@ -97,6 +109,7 @@ impl From<GameRow> for Game {
                 hero_url: row.hero_url,
                 logo_url: row.logo_url,
                 logo_place: row.logo_place.map(|place| place.0),
+                box_art: row.box_art.map(|art| art.0),
                 summary: row.summary,
                 release_date: row.release_date,
                 developer: row.developer,
@@ -365,6 +378,100 @@ impl Db {
         Ok(())
     }
 
+    /// The boxes found for a visual novel, and when.
+    pub async fn novel_boxes(&self, novel: &str) -> Result<Option<(Vec<BoxArt>, DateTime<Utc>)>> {
+        let row: Option<(Json<Vec<BoxArt>>, DateTime<Utc>)> =
+            sqlx::query_as("SELECT boxes, looked_at FROM novel_boxes WHERE novel = $1")
+                .bind(novel)
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(row.map(|(boxes, looked_at)| (boxes.0, looked_at)))
+    }
+
+    pub async fn save_novel_boxes(&self, novel: &str, boxes: &[BoxArt]) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO novel_boxes (novel, boxes, looked_at) VALUES ($1, $2, $3)
+             ON CONFLICT (novel) DO UPDATE SET boxes = excluded.boxes,
+                 looked_at = excluded.looked_at",
+        )
+        .bind(novel)
+        .bind(Json(boxes))
+        .bind(Utc::now())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// When the file of LaunchBox was last read.
+    pub async fn launchbox_read_at(&self) -> Result<Option<DateTime<Utc>>> {
+        Ok(
+            sqlx::query_scalar("SELECT read_at FROM launchbox_reads ORDER BY read_at DESC LIMIT 1")
+                .fetch_optional(&self.pool)
+                .await?,
+        )
+    }
+
+    /// The games LaunchBox has boxes of under any of these titles, already normalised.
+    pub async fn boxed_games(&self, titles: &[String]) -> Result<Vec<BoxedGame>> {
+        let rows: Vec<BoxedRow> = sqlx::query_as(
+            "SELECT system, year, explicit, boxes FROM launchbox_games
+             WHERE id IN (SELECT game FROM launchbox_titles
+                          WHERE title IN (SELECT value FROM json_each($1)))
+             ORDER BY id",
+        )
+        .bind(Json(titles))
+        .fetch_all(&self.pool)
+        .await?;
+        Ok((rows.into_iter())
+            .map(|row| BoxedGame {
+                titles: vec![],
+                system: row.system,
+                year: row.year,
+                explicit: row.explicit,
+                boxes: row.boxes.0,
+            })
+            .collect())
+    }
+
+    /// Takes these in the place of all LaunchBox had before.
+    pub async fn replace_boxed_games(&self, games: &[BoxedGame]) -> Result<()> {
+        let mut transaction = self.write().await?;
+        for statement in [
+            "DELETE FROM launchbox_games",
+            "DELETE FROM launchbox_titles",
+            "DELETE FROM launchbox_reads",
+        ] {
+            sqlx::query(statement).execute(&mut *transaction).await?;
+        }
+        for (id, game) in (1_i64..).zip(games) {
+            sqlx::query(
+                "INSERT INTO launchbox_games (id, system, year, explicit, boxes)
+                 VALUES ($1, $2, $3, $4, $5)",
+            )
+            .bind(id)
+            .bind(&game.system)
+            .bind(game.year)
+            .bind(game.explicit)
+            .bind(Json(&game.boxes))
+            .execute(&mut *transaction)
+            .await?;
+            sqlx::query(
+                "INSERT OR IGNORE INTO launchbox_titles (title, game)
+                 SELECT value, $2 FROM json_each($1)",
+            )
+            .bind(Json(&game.titles))
+            .bind(id)
+            .execute(&mut *transaction)
+            .await?;
+        }
+        sqlx::query("INSERT INTO launchbox_reads (read_at) VALUES ($1)")
+            .bind(Utc::now())
+            .execute(&mut *transaction)
+            .await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
     pub async fn game(&self, id: i64) -> Result<Game> {
         let mut connection = self.pool.acquire().await?;
         fetch_game(&mut connection, id).await
@@ -384,7 +491,7 @@ impl Db {
             "UPDATE games SET title = $1, status = $2, platform = $3, started_on = $4, notes = $5,
                  cover_url = $6, cover_explicit = $7, hero_url = $8, summary = $9, release_date = $10,
                  developer = $11, genres = $12, igdb_id = $13, vndb_id = $14, steam_app_id = $15,
-                 updated_at = $16, logo_url = $18, logo_place = $19,
+                 updated_at = $16, logo_url = $18, logo_place = $19, box_art = $20,
                  -- The times belong to the game they were looked up for. Another title or
                  -- IGDB game may be another game, so they are forgotten.
                  time_to_beat = CASE WHEN title = $1 AND igdb_id IS $13
@@ -410,6 +517,7 @@ impl Db {
         .bind(id)
         .bind(&input.logo_url)
         .bind(input.logo_place.map(Json))
+        .bind(input.box_art.as_ref().map(Json))
         .execute(&mut *transaction)
         .await?;
         found(result.rows_affected(), "game")?;
@@ -856,7 +964,7 @@ impl Db {
                 "INSERT INTO games (id, title, status, platform, started_on, notes, cover_url,
                      cover_explicit, hero_url, summary, release_date, developer, genres, igdb_id,
                      vndb_id, steam_app_id, time_to_beat, created_at, updated_at, logo_url,
-                     logo_place) ",
+                     logo_place, box_art) ",
             );
             insert.push_values(chunk, |mut row, game| {
                 let data = &game.data;
@@ -880,7 +988,8 @@ impl Db {
                     .push_bind(game.created_at)
                     .push_bind(game.updated_at)
                     .push_bind(&data.logo_url)
-                    .push_bind(data.logo_place.map(Json));
+                    .push_bind(data.logo_place.map(Json))
+                    .push_bind(data.box_art.as_ref().map(Json));
             });
             insert.build().execute(&mut *transaction).await?;
         }
@@ -991,8 +1100,10 @@ async fn insert_game(connection: &mut SqliteConnection, input: &GameInput) -> Re
     let id = sqlx::query_scalar(
         "INSERT INTO games (title, status, platform, started_on, notes, cover_url,
              cover_explicit, hero_url, summary, release_date, developer, genres, igdb_id,
-             vndb_id, steam_app_id, created_at, updated_at, logo_url, logo_place)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+             vndb_id, steam_app_id, created_at, updated_at, logo_url, logo_place,
+             box_art)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
+             $19, $20)
          RETURNING id",
     )
     .bind(&input.title)
@@ -1014,6 +1125,7 @@ async fn insert_game(connection: &mut SqliteConnection, input: &GameInput) -> Re
     .bind(now)
     .bind(&input.logo_url)
     .bind(input.logo_place.map(Json))
+    .bind(input.box_art.as_ref().map(Json))
     .fetch_one(connection)
     .await?;
     Ok(id)

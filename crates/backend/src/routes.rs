@@ -16,10 +16,10 @@ use chrono::{TimeDelta, Utc};
 use serde::Deserialize;
 use uroboros_shared::{
     AccountArtwork, AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork,
-    ArtworkGame, ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, FinishedEntry, FinishedInput,
-    FriendOwner, Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library,
-    LinkPlatformGame, LogoPlace, MatchReport, NewsItem, PageArt, Platform, PlatformGame, Provider,
-    SearchResult, Showcase, StorePrice, SyncReport, Translation, TranslationRequest,
+    ArtworkGame, ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, BoxArt, FinishedEntry,
+    FinishedInput, FriendOwner, Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus,
+    Library, LinkPlatformGame, LogoPlace, MatchReport, NewsItem, PageArt, Platform, PlatformGame,
+    Provider, SearchResult, Showcase, StorePrice, SyncReport, Translation, TranslationRequest,
 };
 
 use crate::{
@@ -98,6 +98,7 @@ pub fn router(state: AppState) -> Router {
         .route("/artwork", get(artwork))
         .route("/artwork/games", get(artwork_games))
         .route("/page-art", get(page_art))
+        .route("/games/{id}/boxes", get(game_boxes))
         .route("/prices/steam", post(steam_prices))
         .route("/translations", post(translate))
         .route("/accounts/profiles", get(account_profiles))
@@ -371,6 +372,52 @@ async fn page_art(
     Ok(Json(found.art))
 }
 
+#[derive(Deserialize)]
+struct BoxParams {
+    /// The id on VNDB of the visual novel the game is.
+    novel: Option<String>,
+}
+
+/// The boxes a game was sold in, the best first. Those of VNDB come before: they are of that very
+/// novel, while LaunchBox goes by the title.
+async fn game_boxes(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Query(params): Query<BoxParams>,
+) -> Result<Json<Vec<BoxArt>>> {
+    let game = state.db.game(id).await?.data;
+    let titles = matching::titles(&game.title);
+    let found = matching::boxes(&game, state.db.boxed_games(&titles).await?);
+    let of_novel = match params.novel {
+        Some(novel) => novel_boxes(&state, &novel).await,
+        None => Ok(vec![]),
+    };
+    match of_novel {
+        Ok(boxes) => Ok(Json(boxes.into_iter().chain(found).collect())),
+        Err(error) if found.is_empty() => Err(error),
+        Err(error) => {
+            tracing::warn!(%error, "the boxes of a visual novel could not be read");
+            Ok(Json(found))
+        }
+    }
+}
+
+async fn novel_boxes(state: &AppState, novel: &str) -> Result<Vec<BoxArt>> {
+    let known = state.db.novel_boxes(novel).await?;
+    if let Some((boxes, looked_at)) = &known
+        && *looked_at > Utc::now() - PAGE_ART_FOR
+    {
+        return Ok(boxes.clone());
+    }
+    let boxes = match state.integrations().novel_boxes(novel).await {
+        Ok(boxes) => boxes,
+        // An old answer is better than none.
+        Err(error) => return known.map(|(boxes, _)| boxes).ok_or(error),
+    };
+    state.db.save_novel_boxes(novel, &boxes).await?;
+    Ok(boxes)
+}
+
 async fn steam_news(
     State(state): State<AppState>,
     Path(app_id): Path<i64>,
@@ -541,7 +588,7 @@ async fn set_account_artwork(
     Json(request): Json<AccountArtwork>,
 ) -> Result<Json<PlatformGame>> {
     let artwork = &request.artwork;
-    check_images([&artwork.cover_url, &artwork.hero_url, &artwork.logo_url])?;
+    check_images([&artwork.cover_url, &artwork.hero_url, &artwork.logo_url].map(Option::as_ref))?;
     check_logo(artwork.logo_place)?;
     Ok(Json(state.db.set_account_artwork(&request).await?))
 }
@@ -553,7 +600,7 @@ fn check_logo(place: Option<LogoPlace>) -> Result<()> {
     }
 }
 
-fn check_images(urls: [&Option<String>; 3]) -> Result<()> {
+fn check_images<const N: usize>(urls: [Option<&String>; N]) -> Result<()> {
     match urls
         .into_iter()
         .flatten()
@@ -569,7 +616,11 @@ fn clean_game(mut input: GameInput) -> Result<GameInput> {
     if input.title.is_empty() {
         return Err(Error::Invalid("title must not be empty".into()));
     }
-    check_images([&input.cover_url, &input.hero_url, &input.logo_url])?;
+    check_images([&input.cover_url, &input.hero_url, &input.logo_url].map(Option::as_ref))?;
+    if let Some(art) = &input.box_art {
+        let others = [&art.spine, &art.back].map(|side| side.as_ref().map(|side| &side.url));
+        check_images([Some(&art.front.url), others[0], others[1]])?;
+    }
     check_logo(input.logo_place)?;
     input.platform = clean_text(input.platform);
     input.developer = clean_text(input.developer);

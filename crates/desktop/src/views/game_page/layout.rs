@@ -19,7 +19,7 @@ use crate::{
     shell::game_page_width,
     state::AppState,
     theme::{self, TypeScale as _, color},
-    views::{manage, tiles::PAGE_PADDING},
+    views::{game_box::GameBox, manage, tiles::PAGE_PADDING},
 };
 
 /// From this width of the page on, the cards get a column of their own.
@@ -80,6 +80,8 @@ pub(super) struct Page {
     /// top.
     pub(super) action: Action,
     pub(super) facts: Vec<Div>,
+    /// The game whose box can be seen, when its scans were found.
+    pub(super) case: Option<i64>,
     /// Of the gear.
     pub(super) items: Items,
     /// What the game is and how it went. The cards come after it when there is one column only.
@@ -113,7 +115,17 @@ impl Page {
                 .gap_6()
                 .child(slot((self.action)(cx)))
                 .child(facts(self.facts))
-                .child(gear(self.items.clone()))
+                .child(
+                    h_flex()
+                        .flex_none()
+                        .gap_2()
+                        .children(self.case.map(|game| {
+                            manage::square(Button::new("box"), IconName::Box)
+                                .tooltip("Ver caixa")
+                                .on_click(move |_, window, cx| GameBox::open(game, window, cx))
+                        }))
+                        .child(gear(self.items.clone())),
+                )
                 .into_any_element(),
         };
         let pinned = is_pinned.then(|| {

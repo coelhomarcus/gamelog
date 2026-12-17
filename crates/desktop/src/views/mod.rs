@@ -1,11 +1,13 @@
 pub mod add_game;
 pub mod artwork_picker;
+pub mod box_picker;
 pub mod date_field;
 pub mod diary;
 pub mod finish_picker;
 pub mod finished_form;
 pub mod friends;
 pub mod gallery;
+pub mod game_box;
 pub mod game_form;
 pub mod game_page;
 pub mod link;

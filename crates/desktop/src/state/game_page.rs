@@ -4,7 +4,9 @@
 use std::time::Instant;
 
 use gpui_kit::{App, Context};
-use uroboros_shared::{AccountList, Library, LogoPlace, PageArt, Platform, TranslationRequest};
+use uroboros_shared::{
+    AccountList, BoxArt, Library, LogoPlace, PageArt, Platform, TranslationRequest,
+};
 
 use super::{
     Achievements, AppState, Loaded, Lookup, NEWS_LIFETIME, Presentation, Translated, flatten,
@@ -17,6 +19,7 @@ impl AppState {
         self.look_up_time_to_beat(id, false, cx);
         self.load_achievements(Subject::Game(id), false, cx);
         self.load_presentation(Subject::Game(id), cx);
+        self.load_boxes(id, cx);
         let app = self.steam_app_of(id);
         if let Some(title) = self.game(id).map(|game| game.data.title.clone()) {
             self.load_page_art(title, app, cx);
@@ -95,6 +98,48 @@ impl AppState {
             .ok();
         })
         .detach();
+    }
+
+    /// The visual novel a catalogue game is on VNDB: its own, or the one of the account linked to it.
+    pub fn novel_of(&self, game_id: i64) -> Option<String> {
+        self.game(game_id)?.data.vndb_id.clone().or_else(|| {
+            self.platform_games_of(game_id)
+                .find(|game| game.platform == Platform::Vndb)
+                .map(|game| game.external_id.clone())
+        })
+    }
+
+    /// Looks for the boxes a game was sold in. Again each time its page opens: what is known of them
+    /// is on this computer, and the first time the app runs it is still on its way.
+    fn load_boxes(&mut self, game_id: i64, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else { return };
+        let novel = self.novel_of(game_id);
+        let request = api.spawn(move |api| api.game_boxes(game_id, novel));
+        cx.spawn(async move |this, cx| {
+            // Without an answer, what was known stays.
+            let Ok(found) = flatten(request.await) else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                if this.boxes.get(&game_id) != Some(&found) {
+                    this.boxes.insert(game_id, found);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Those found for a game, the best first.
+    pub fn boxes_of(&self, game_id: i64) -> &[BoxArt] {
+        self.boxes.get(&game_id).map_or(&[], Vec::as_slice)
+    }
+
+    /// The box of a game: the one the user chose, or the best of those found.
+    pub fn box_of(&self, game_id: i64) -> Option<&BoxArt> {
+        let chosen = self.game(game_id)?.data.box_art.as_ref();
+        chosen.or_else(|| self.boxes_of(game_id).first())
     }
 
     /// Reads what the developer of a Steam game announced, unless it was read a moment ago.

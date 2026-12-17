@@ -11,15 +11,19 @@ axum = { version = "0.8", default-features = false, features = ["json", "query"]
 uroboros-shared.workspace = true
 chrono.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+# The whole of the LaunchBox Games Database is one XML file in a zip.
+quick-xml = "0.41"
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"
 sqlx = { version = "0.9", default-features = false, features = ["chrono", "json", "macros", "migrate", "runtime-tokio", "sqlite-bundled"] }
+tempfile = "3"
 thiserror.workspace = true
 tokio.workspace = true
 tower = { version = "0.5", default-features = false, features = ["util"] }
 tracing = "0.1"
+zip = { version = "8", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 wiremock = "0.6"

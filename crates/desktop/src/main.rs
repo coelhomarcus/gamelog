@@ -3,6 +3,7 @@
 
 mod api;
 mod backup;
+mod boxes;
 mod config;
 mod edit;
 mod export;

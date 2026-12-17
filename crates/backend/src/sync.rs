@@ -2,9 +2,10 @@
 
 use std::{sync::Arc, time::Duration};
 
+use chrono::{TimeDelta, Utc};
 use tokio::{
     sync::Mutex,
-    time::{MissedTickBehavior, interval},
+    time::{MissedTickBehavior, interval, sleep},
 };
 use uroboros_shared::{AccountList, Platform, SyncReport};
 
@@ -36,6 +37,36 @@ pub async fn run(state: AppState) {
         ticks.tick().await;
         all(&state).await;
     }
+}
+
+/// Reads the boxes of LaunchBox when those known are old, forever. The app shows its first screens
+/// before it starts.
+pub async fn run_boxes(state: AppState) {
+    const AFTER: Duration = Duration::from_secs(20);
+    sleep(AFTER).await;
+    let mut ticks = interval(SYNC_EVERY);
+    ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        ticks.tick().await;
+        match boxes(&state).await {
+            Ok(Some(total)) => tracing::info!(total, "boxes of LaunchBox read"),
+            Ok(None) => {}
+            Err(error) => tracing::warn!(%error, "the boxes of LaunchBox could not be read"),
+        }
+    }
+}
+
+/// Reads the boxes of LaunchBox and says how many games have one, or `None` when those known are
+/// still good: the file has over 100 MB and changes little.
+pub async fn boxes(state: &AppState) -> Result<Option<usize>> {
+    const GOOD_FOR: TimeDelta = TimeDelta::days(30);
+    let read_at = state.db.launchbox_read_at().await?;
+    if read_at.is_some_and(|read_at| read_at > Utc::now() - GOOD_FOR) {
+        return Ok(None);
+    }
+    let games = state.integrations().boxed_games().await?;
+    state.db.replace_boxed_games(&games).await?;
+    Ok(Some(games.len()))
 }
 
 /// Syncs every configured account. Nobody is waiting for the answer, so one that fails is only

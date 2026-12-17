@@ -1,6 +1,9 @@
 //! End-to-end tests of the API, against mocked providers and a SQLite database in memory.
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    io::{Cursor, Write as _},
+};
 
 use axum::{
     body::Body,
@@ -21,10 +24,10 @@ use uroboros_backend::{
 };
 use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, Artwork, ArtworkGame, Backup,
-    DatePrecision, FinishedEntry, FriendOwner, FriendsProblem, Game, GameStatus, IntegrationStatus,
-    Library, LogoPlace, LogoPosition, MatchReport, NewsItem, NewsKind, PageArt, Platform,
-    PlatformGame, Presence, SearchResult, Showcase, StorePrice, SyncReport, TimeSource, TimeToBeat,
-    Translation, TrophyGrade,
+    BoxArt, DatePrecision, FinishedEntry, FriendOwner, FriendsProblem, Game, GameStatus,
+    IntegrationStatus, Library, LogoPlace, LogoPosition, MatchReport, NewsItem, NewsKind, PageArt,
+    Platform, PlatformGame, Presence, SearchResult, Showcase, StorePrice, SyncReport, TimeSource,
+    TimeToBeat, Translation, TrophyGrade,
 };
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -32,6 +35,8 @@ use wiremock::{
         body_partial_json, body_string_contains, header as has_header, method, path, query_param,
     },
 };
+
+use zip::{ZipWriter, write::SimpleFileOptions};
 
 struct TestApp {
     backend: Backend,
@@ -2716,6 +2721,158 @@ async fn keeps_where_the_logo_was_put() {
     assert_eq!(game.data.logo_place.map(|place| place.size), Some(60));
     // A size the page could not draw.
     let body = Body::from(placed(20).to_string());
+    let (status, _) = app.send(Method::PUT, &uri, body).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let backup: Value = app.ok(Method::GET, "/api/backup", Value::Null).await;
+    let (status, _) = app
+        .send(Method::POST, "/api/restore", Body::from(backup.to_string()))
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(app.library().await.games[0].data, game.data);
+}
+
+/// A release on VNDB whose box has these sides.
+fn boxed(id: u32, sides: &[&str]) -> Value {
+    let images: Vec<_> = (sides.iter())
+        .map(|side| {
+            json!({ "type": side, "url": format!("https://vndb/{id}-{side}.jpg"),
+                "thumbnail": format!("https://vndb/t/{id}-{side}.jpg"), "dims": [567, 800],
+                "sexual": 0, "violence": 0, "photo": false })
+        })
+        .collect();
+    json!({ "id": format!("r{id}"), "vns": [{ "id": "v97" }], "images": images })
+}
+
+#[tokio::test]
+async fn offers_the_boxes_of_a_novel_the_most_complete_first() {
+    let app = TestApp::new().await;
+    let game: Game = app
+        .ok(Method::POST, "/api/games", json!({ "title": "Narcissu" }))
+        .await;
+    let mut explicit = boxed(3, &["pkgfront", "pkgside", "pkgback"]);
+    explicit["images"][2]["sexual"] = json!(2);
+    Mock::given(method("POST"))
+        .and(path("/vndb/release"))
+        .and(body_partial_json(
+            json!({ "filters": ["vn", "=", ["id", "=", "v97"]] }),
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "results": [
+                boxed(1, &["pkgfront", "pkgback", "pkgmed", "dig"]),
+                // One without a back is no box to turn around.
+                boxed(2, &["pkgfront", "pkgside"]),
+                explicit,
+                boxed(4, &["pkgcontent", "pkgfront", "pkgside", "pkgback"]),
+                boxed(5, &["pkgfront", "pkgside", "pkgback"]),
+            ]})),
+        )
+        // Remembered from then on.
+        .expect(1)
+        .mount(&app.providers)
+        .await;
+    let uri = format!("/api/games/{}/boxes?novel=v97", game.id);
+    for _ in 0..2 {
+        let boxes: Vec<BoxArt> = app.ok(Method::GET, &uri, Value::Null).await;
+        let fronts: Vec<_> = boxes.iter().map(|art| art.front.url.as_str()).collect();
+        let expected = [4, 5, 3, 1].map(|id| format!("https://vndb/{id}-pkgfront.jpg"));
+        assert_eq!(fronts, expected);
+        let back = boxes[0].back.as_ref().map(|side| side.url.as_str());
+        assert_eq!(back, Some("https://vndb/4-pkgback.jpg"));
+        let spine = boxes[0].spine.as_ref().map(|side| side.url.as_str());
+        assert_eq!(spine, Some("https://vndb/4-pkgside.jpg"));
+        assert!(boxes[2].back.as_ref().unwrap().explicit && boxes[3].spine.is_none());
+    }
+}
+
+/// The file LaunchBox publishes, with these games, each with the front and the back of its box.
+fn metadata(games: &[(u32, &str, &str, u32)]) -> Vec<u8> {
+    let mut entries = String::new();
+    for (id, name, system, year) in games {
+        entries += &format!(
+            "<Game><Name>{name}</Name><ReleaseDate>{year}-01-31</ReleaseDate>\
+             <DatabaseID>{id}</DatabaseID><Platform>{system}</Platform></Game>"
+        );
+    }
+    for (id, ..) in games {
+        for side in ["Front", "Back"] {
+            entries += &format!(
+                "<GameImage><DatabaseID>{id}</DatabaseID><FileName>{id}-{side}.jpg</FileName>\
+                 <Type>Box - {side}</Type><Region>Europe</Region></GameImage>"
+            );
+        }
+    }
+    let mut archive = ZipWriter::new(Cursor::new(Vec::new()));
+    archive
+        .start_file("Metadata.xml", SimpleFileOptions::default())
+        .unwrap();
+    write!(archive, "<LaunchBox>{entries}</LaunchBox>").unwrap();
+    archive.finish().unwrap().into_inner()
+}
+
+#[tokio::test]
+async fn finds_the_box_of_a_game_by_its_title() {
+    let app = TestApp::new().await;
+    let file = metadata(&[
+        (1, "Threshold", "Windows", 1981),
+        (2, "Control", "Sony Playstation 4", 2019),
+        (3, "Control", "Windows", 2019),
+        (4, "God of War", "Sony Playstation 4", 2018),
+        (5, "God of War", "Sony Playstation 2", 2005),
+    ]);
+    Mock::given(method("GET"))
+        .and(path("/launchbox/Metadata.zip"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(file))
+        // Good for a month.
+        .expect(1)
+        .mount(&app.providers)
+        .await;
+    let state = &app.state;
+    assert_eq!(sync::boxes(state).await.unwrap(), Some(5));
+    assert_eq!(sync::boxes(state).await.unwrap(), None);
+
+    for (title, system, released, expected) in [
+        ("Control", "PC", "2019-08-27", vec![3, 2]),
+        ("Control", "PS4", "2019-08-27", vec![2, 3]),
+        ("God of War (2018)", "PC", "2018-04-20", vec![4]),
+        // Of its own system, whenever it says it came out.
+        ("God of War", "PS2", "2005-03-22", vec![5]),
+        // Another game, forty years older.
+        ("Threshold", "PC", "2024-11-19", vec![]),
+        ("Hades", "PC", "2020-09-17", vec![]),
+    ] {
+        let game = json!({ "title": title, "platform": system, "release_date": released });
+        let game: Game = app.ok(Method::POST, "/api/games", game).await;
+        let uri = format!("/api/games/{}/boxes", game.id);
+        let boxes: Vec<BoxArt> = app.ok(Method::GET, &uri, Value::Null).await;
+        let fronts: Vec<_> = boxes.into_iter().map(|art| art.front.url).collect();
+        let expected: Vec<_> = (expected.iter())
+            .map(|id| format!("https://images.launchbox-app.com/{id}-Front.jpg"))
+            .collect();
+        assert_eq!(fronts, expected, "{title} {system}");
+    }
+}
+
+#[tokio::test]
+async fn keeps_the_box_the_user_chose() {
+    let app = TestApp::new().await;
+    let with = |back: &str| {
+        json!({ "title": "Control", "box_art": {
+            "front": { "url": "https://cdn/front.jpg" },
+            "back": { "url": back, "explicit": true },
+            "system": "PS4",
+        }})
+    };
+    let game: Game = app
+        .ok(Method::POST, "/api/games", with("https://cdn/a.jpg"))
+        .await;
+    let uri = format!("/api/games/{}", game.id);
+    let game: Game = app.ok(Method::PUT, &uri, with("https://cdn/b.jpg")).await;
+    let art = game.data.box_art.clone().unwrap();
+    let back = art.back.unwrap();
+    assert!(back.explicit && back.url == "https://cdn/b.jpg");
+    assert!(art.spine.is_none());
+    let body = Body::from(with("http://cdn/b.jpg").to_string());
     let (status, _) = app.send(Method::PUT, &uri, body).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 

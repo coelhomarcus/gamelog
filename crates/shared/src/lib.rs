@@ -57,6 +57,8 @@ pub struct GameInput {
     /// The logo the user chose. Without one, the page looks for it ([`PageArt`]).
     pub logo_url: Option<String>,
     pub logo_place: Option<LogoPlace>,
+    /// The box the user chose. Without one, it is the first of those found.
+    pub box_art: Option<BoxArt>,
     pub summary: Option<String>,
     pub release_date: Option<NaiveDate>,
     pub developer: Option<String>,
@@ -115,6 +117,7 @@ pub struct FinishedInput {
     pub game_id: i64,
     pub started_on: Option<NaiveDate>,
     pub finished_on: Option<NaiveDate>,
+    /// The version of the game.
     pub platform: Option<String>,
     pub notes: String,
     /// 1 to 10.
@@ -452,6 +455,30 @@ impl Default for LogoPlace {
 pub struct PageArt {
     pub logo_url: Option<String>,
     pub hero_url: Option<String>,
+}
+
+/// One side of the box a game was sold in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoxImage {
+    pub url: String,
+    #[serde(default)]
+    pub explicit: bool,
+}
+
+/// A box a game was sold in, as scanned: all of one release, so that the sides belong together.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoxArt {
+    pub front: BoxImage,
+    /// Many were scanned without one.
+    pub spine: Option<BoxImage>,
+    /// `None` while nobody has sent more than its front, as happens with new games.
+    pub back: Option<BoxImage>,
+    /// What it was sold for, as a game has it in `platform`. Only LaunchBox says it.
+    #[serde(default)]
+    pub system: Option<String>,
+    /// Where it was sold, in the words of who has the images.
+    #[serde(default)]
+    pub region: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

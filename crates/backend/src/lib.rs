@@ -79,8 +79,9 @@ impl Backend {
         self.state.providers.reconfigure(settings.credentials())
     }
 
-    /// Syncs every configured account now and then every two hours, for as long as it runs.
+    /// Syncs every configured account now and then every two hours, and keeps what is known of boxes
+    /// up to date, for as long as it runs.
     pub async fn run_syncs(self) {
-        sync::run(self.state).await;
+        tokio::join!(sync::run(self.state.clone()), sync::run_boxes(self.state));
     }
 }

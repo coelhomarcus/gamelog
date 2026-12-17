@@ -7824,17 +7824,20 @@ dependencies = [
  "axum",
  "chrono",
  "futures-util",
+ "quick-xml",
  "reqwest",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "sqlx",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tower",
  "tracing",
  "uroboros-shared",
  "wiremock",
+ "zip",
 ]
 
 [[package]]

@@ -4,13 +4,13 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::Datelike;
 use uroboros_shared::{
-    AccountList, Game, GameInput, Library, LinkPlatformGame, Platform, PlatformGame, Provider,
-    SearchResult, TimeToBeat,
+    AccountList, BoxArt, Game, GameInput, Library, LinkPlatformGame, Platform, PlatformGame,
+    Provider, SearchResult, TimeToBeat,
 };
 
 use crate::{
     error::Result,
-    integrations::{HltbGame, Integrations},
+    integrations::{BoxedGame, HltbGame, Integrations},
 };
 
 /// Systems whose games commonly have a Steam release. For older consoles the Steam page is
@@ -294,6 +294,57 @@ fn may_be(item: &PlatformGame, game: &GameInput) -> bool {
             .platform
             .as_deref()
             .is_some_and(|system| STEAM_ERA_SYSTEMS.contains(&system))
+}
+
+/// What a title of the catalogue goes by, normalised. It may carry the original one too:
+/// "心霊物件 | Haunted Property".
+pub(crate) fn titles(title: &str) -> Vec<String> {
+    (title.split(" | "))
+        .map(|title| normalize(split_year(title).0))
+        .filter(|title| !title.is_empty())
+        .collect()
+}
+
+/// The boxes of a game, the best first, among those of the games that share its title. That of the
+/// system it was played on comes first; a game of the PC, where most were never sold in a box, takes
+/// the most complete of any system.
+pub(crate) fn boxes(game: &GameInput, found: Vec<BoxedGame>) -> Vec<BoxArt> {
+    /// Whose boxes to look at first.
+    const SYSTEMS: &[&str] = &[
+        "PC", "PS5", "PS4", "PS3", "NS2", "NS", "XSX", "XONE", "X360", "PS2", "WIIU", "WII",
+        "XBOX", "GC", "DC", "PS1", "SAT", "N64",
+    ];
+    /// Years between the release of a game and that of the same one for another system. Further
+    /// apart, it is more likely another game with the same title.
+    const APART: i32 = 3;
+    const ENOUGH: usize = 12;
+
+    let own = game.platform.as_deref().unwrap_or("PC").trim();
+    let year = (split_year(&game.title).1).or(game.release_date.map(|date| date.year()));
+    let mut ranked: Vec<_> = (found.into_iter())
+        .filter_map(|game| {
+            let is_own = game.system.eq_ignore_ascii_case(own);
+            let apart = match game.year.zip(year) {
+                Some((sold, released)) => (sold - released).abs(),
+                None if is_own => APART,
+                None => return None,
+            };
+            let is_console = is_own && own != "PC";
+            // Remakes and ports keep the title, but a console has only one game with it.
+            (is_console || apart <= APART).then_some((is_console, apart, game))
+        })
+        .collect();
+    ranked.sort_by_key(|(is_console, apart, game)| {
+        let system =
+            (SYSTEMS.iter().position(|known| *known == game.system)).unwrap_or(SYSTEMS.len());
+        let has_spine = game.boxes.iter().any(|sides| sides.2.is_some());
+        let has_back = game.boxes.iter().any(|sides| sides.3.is_some());
+        (!is_console, !has_back, !has_spine, system, *apart)
+    });
+    (ranked.into_iter())
+        .flat_map(|(_, _, game)| game.into_boxes())
+        .take(ENOUGH)
+        .collect()
 }
 
 /// Splits a trailing year: `"Resident Evil 2 (2019)"` becomes `("Resident Evil 2", 2019)`.

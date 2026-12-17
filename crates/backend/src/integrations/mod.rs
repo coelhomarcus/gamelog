@@ -3,6 +3,7 @@
 mod deepl;
 mod hltb;
 mod igdb;
+mod launchbox;
 mod playstation;
 mod rawg;
 mod steam;
@@ -19,9 +20,9 @@ use serde::de::DeserializeOwned;
 use tokio::sync::Mutex;
 use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, AchievementSet, Artwork,
-    ArtworkGame, ArtworkKind, ArtworkSource, FriendOwner, FriendsProblem, IntegrationStatus,
-    NewsItem, PageArt, Platform, PlatformGame, Provider, SearchResult, Showcase, StorePrice,
-    TimeToBeat,
+    ArtworkGame, ArtworkKind, ArtworkSource, BoxArt, FriendOwner, FriendsProblem,
+    IntegrationStatus, NewsItem, PageArt, Platform, PlatformGame, Provider, SearchResult, Showcase,
+    StorePrice, TimeToBeat,
 };
 
 use crate::{
@@ -30,6 +31,7 @@ use crate::{
 };
 
 pub use hltb::HltbGame;
+pub use launchbox::{BoxedGame, Sides};
 
 /// A duration in whole seconds. Providers report a missing one as zero or less.
 fn seconds<T: TryInto<u32>>(value: Option<T>) -> Option<u32> {
@@ -73,6 +75,7 @@ pub struct Endpoints {
     pub steamgriddb: String,
     pub rawg: String,
     pub hltb: String,
+    pub launchbox: String,
     /// `None` lets the DeepL key pick between the free and the paid API.
     pub deepl: Option<String>,
 }
@@ -94,6 +97,7 @@ impl Default for Endpoints {
             steamgriddb: "https://www.steamgriddb.com/api/v2".into(),
             rawg: "https://api.rawg.io/api".into(),
             hltb: "https://howlongtobeat.com".into(),
+            launchbox: "https://gamesdb.launchbox-app.com".into(),
             deepl: None,
         }
     }
@@ -117,6 +121,7 @@ impl Endpoints {
             steamgriddb: format!("{base}/steamgriddb"),
             rawg: format!("{base}/rawg"),
             hltb: format!("{base}/hltb"),
+            launchbox: format!("{base}/launchbox"),
             deepl: Some(format!("{base}/deepl")),
         }
     }
@@ -167,6 +172,7 @@ pub struct Integrations {
     steamgriddb: steamgriddb::SteamGridDb,
     rawg: rawg::Rawg,
     hltb: hltb::Hltb,
+    launchbox: launchbox::LaunchBox,
     deepl: deepl::DeepL,
     /// Profiles change rarely, and the PlayStation one costs a sign-in.
     profiles: Mutex<Option<(Instant, Vec<AccountProfile>)>>,
@@ -218,6 +224,7 @@ impl Integrations {
             ),
             rawg: rawg::Rawg::new(http.clone(), endpoints.rawg, credentials.rawg_key),
             hltb: hltb::Hltb::new(http.clone(), endpoints.hltb),
+            launchbox: launchbox::LaunchBox::new(http.clone(), endpoints.launchbox),
             deepl: deepl::DeepL::new(http, endpoints.deepl, credentials.deepl_key),
             profiles: Mutex::new(None),
             friends: Mutex::default(),
@@ -329,6 +336,16 @@ impl Integrations {
             }
         }
         found
+    }
+
+    /// The boxes a visual novel was sold in, the best first.
+    pub async fn novel_boxes(&self, novel: &str) -> Result<Vec<BoxArt>> {
+        self.vndb.boxes(novel).await
+    }
+
+    /// Every game LaunchBox has the box of. A large download, which takes a while to read.
+    pub async fn boxed_games(&self) -> Result<Vec<BoxedGame>> {
+        self.launchbox.boxed_games().await
     }
 
     /// What the developer of a Steam game announced lately.

@@ -147,6 +147,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
             false => (None, Some(url)),
         });
     let (shelved, managed) = (game.clone(), game.clone());
+    let has_box = AppState::get(cx).box_of(id).is_some();
     Page {
         art: Art {
             title: data.title.clone(),
@@ -164,6 +165,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         subject: subject.clone(),
         action: Box::new(move |_| diary::action(&shelved, &finished).into_any_element()),
         facts,
+        case: has_box.then_some(id),
         items: Rc::new(move |menu, cx| manage::game_items(menu, &managed, cx)),
         about,
         feed: arriving("news", &subject, announced, window, cx),

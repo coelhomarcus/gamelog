@@ -15,7 +15,10 @@ use crate::{
     images::{self, ImageSize},
     state::{AppState, change},
     theme::{self, TypeScale as _, color},
-    views::artwork_picker::ArtworkPicker,
+    views::{
+        artwork_picker::ArtworkPicker,
+        box_picker::{self, BoxPicker},
+    },
     widgets::{Glassy as _, Shape, artwork, dialog_title, glass, open_dialog, whole},
 };
 
@@ -25,6 +28,8 @@ const NONE_CHOSEN: &str = "Nenhum escolhido.";
 /// fit a window of the usual height without scrolling.
 const COVER: Pixels = px(92.);
 const WIDE: Pixels = px(264.);
+/// Height of the preview of the box.
+const BOX: Pixels = px(128.);
 
 pub struct Personalize {
     /// Whose art it is, by id: the rest is read from the state.
@@ -88,7 +93,7 @@ impl Personalize {
                     .is_some()
                     .then(|| update(id, data.clone(), |input| input.logo_url = None)),
             },
-            _ => {
+            ArtworkKind::Cover => {
                 // The cover of the store the game is linked to, as Steam goes back to its own.
                 let store = (state.platform_games_of(id))
                     .find_map(|game| Some((game.cover()?.to_owned(), game.cover_explicit())))
@@ -130,7 +135,7 @@ impl Personalize {
                  tamanho, use “Ajustar logotipo” na página do jogo.",
                 2_usize,
             ),
-            _ => (
+            ArtworkKind::Cover => (
                 "Capa",
                 "Aparece nas estantes, no Backlog e nas listas. Tamanho ideal: 600 × 900 px.",
                 0_usize,
@@ -148,57 +153,90 @@ impl Personalize {
             }
             (_, None) => empty(art.missing, COVER, Shape::Tall.height(COVER)),
         };
-        let (change, reset) = (art.change.clone(), art.reset.clone());
-        let buttons = h_flex()
-            .flex_none()
-            .gap_2()
-            .child(
-                Button::new(("change", id))
-                    .glassy()
-                    .label("Alterar")
-                    .on_click(move |_, window, cx| change(window, cx)),
-            )
-            .child(
-                Button::new(("reset", id))
-                    .glassy()
-                    .label("Redefinir")
-                    .disabled(reset.is_none())
-                    .on_click(move |_, window, cx| {
-                        if let Some(reset) = &reset {
-                            reset(window, cx);
-                        }
-                    }),
-            );
-        Some(
-            glass(h_flex())
-                .items_start()
-                .gap_5()
-                .p_4()
-                .rounded(theme::RADIUS_LG)
-                .child(
-                    v_flex()
-                        .flex_none()
-                        .gap_2p5()
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(color(theme::STRONG))
-                                .child(label),
-                        )
-                        .child(preview),
-                )
+        Some(row(id, label, about, preview, art.change, art.reset))
+    }
+
+    /// Only of a game that was sold in one.
+    fn box_row(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let (id, state) = (self.game, AppState::get(cx));
+        let art = state.box_of(id)?.clone();
+        let is_hidden = box_picker::is_explicit(&art) && !state.config.show_explicit_covers;
+        let data = state.game(id)?.data.clone();
+        let is_chosen = data.box_art.is_some();
+        let preview = match is_hidden {
+            true => empty("Conteúdo explícito.", WIDE, BOX),
+            false => div()
+                .w(WIDE)
+                .child(box_picker::sides(&art, BOX, cx))
+                .into_any_element(),
+        };
+        Some(row(
+            3,
+            "Caixa",
+            "Aparece em “Ver caixa”, na página do jogo. As artes são das caixas originais, do \
+             LaunchBox Games Database ou do VNDB.",
+            preview,
+            Rc::new(move |window, cx| BoxPicker::open(id, window, cx)),
+            is_chosen.then(|| update(id, data, |input| input.box_art = None)),
+        ))
+    }
+}
+
+fn row(
+    id: usize,
+    label: &'static str,
+    about: &'static str,
+    preview: AnyElement,
+    change: Act,
+    reset: Option<Act>,
+) -> Div {
+    let buttons = h_flex()
+        .flex_none()
+        .gap_2()
+        .child(
+            Button::new(("change", id))
+                .glassy()
+                .label("Alterar")
+                .on_click(move |_, window, cx| change(window, cx)),
+        )
+        .child(
+            Button::new(("reset", id))
+                .glassy()
+                .label("Redefinir")
+                .disabled(reset.is_none())
+                .on_click(move |_, window, cx| {
+                    if let Some(reset) = &reset {
+                        reset(window, cx);
+                    }
+                }),
+        );
+    glass(h_flex())
+        .items_start()
+        .gap_5()
+        .p_4()
+        .rounded(theme::RADIUS_LG)
+        .child(
+            v_flex()
+                .flex_none()
+                .gap_2p5()
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
-                        .self_center()
-                        .text_step(theme::CAPTION)
-                        .text_color(color(theme::MUTED))
-                        .child(about),
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color(theme::STRONG))
+                        .child(label),
                 )
-                .child(buttons),
+                .child(preview),
         )
-    }
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .self_center()
+                .text_step(theme::CAPTION)
+                .text_color(color(theme::MUTED))
+                .child(about),
+        )
+        .child(buttons)
 }
 
 impl Render for Personalize {
@@ -209,6 +247,7 @@ impl Render for Personalize {
             .children(self.row(ArtworkKind::Cover, cx))
             .children(self.row(ArtworkKind::Hero, cx))
             .children(self.row(ArtworkKind::Logo, cx))
+            .children(self.box_row(cx))
     }
 }
 
