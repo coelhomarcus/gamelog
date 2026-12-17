@@ -146,6 +146,7 @@ pub struct AppState {
     pub prices_pending: bool,
     /// The connected accounts as the sidebar shows them.
     pub profiles: Vec<AccountProfile>,
+    reading_profiles: Option<Task<()>>,
     pub friends: Friends,
     /// Achievements of the games opened since the app started.
     pub achievements: HashMap<Subject, Achievements>,
@@ -154,6 +155,10 @@ pub struct AppState {
     pub page_art: HashMap<(String, Option<i64>), Loaded<PageArt>>,
     /// The boxes found for the games whose page was opened, by their id.
     boxes: HashMap<i64, Vec<BoxArt>>,
+    /// The first local edition, available before the page is opened.
+    box_previews: HashMap<i64, BoxArt>,
+    box_revision: u64,
+    pub box_index: uroboros_backend::sync::BoxIndex,
     /// What the developer of each Steam game announced, and when it was asked for.
     pub news: HashMap<i64, (Instant, Loaded<Vec<NewsItem>>)>,
     /// The logo the user is placing on the page open now, and where it is so far.
@@ -177,8 +182,7 @@ struct GlobalState(Entity<AppState>);
 impl Global for GlobalState {}
 
 impl AppState {
-    pub fn init(cx: &mut App) {
-        let config = Config::load();
+    pub fn init(config: Config, profiles: Vec<AccountProfile>, cx: &mut App) {
         theme::apply(config.theme, cx);
         let state = cx.new(|_| Self {
             config,
@@ -194,11 +198,15 @@ impl AppState {
             time_lookups: HashMap::new(),
             prices: HashMap::new(),
             prices_pending: false,
-            profiles: Vec::new(),
+            profiles,
+            reading_profiles: None,
             friends: Friends::Pending,
             achievements: HashMap::new(),
             page_art: HashMap::new(),
             boxes: HashMap::new(),
+            box_previews: HashMap::new(),
+            box_revision: 0,
+            box_index: Default::default(),
             news: HashMap::new(),
             placing_logo: None,
             presentations: HashMap::new(),
@@ -256,6 +264,8 @@ impl AppState {
             this.update(cx, |this, cx| match opened {
                 Ok(backend) => {
                     let api = Api::new(backend.clone());
+                    this.look_again_for_boxes(backend.boxes_read(), cx);
+                    backend.enable_boxes(this.config.show_3d_boxes);
                     runtime().spawn(backend.run_syncs());
                     runtime().spawn(backup::run_daily(api.clone()));
                     this.api = Some(api);
@@ -285,7 +295,11 @@ impl AppState {
             return Ok(());
         };
         api.backend().reconfigure(settings)?;
+        self.box_revision += 1;
+        self.boxes.clear();
+        crate::images::forget_failures(cx);
         self.friends = Friends::Pending;
+        self.reading_profiles = None;
         self.profiles.clear();
         self.reload(cx);
         Ok(())
@@ -353,21 +367,35 @@ impl AppState {
         })
     }
 
-    /// A bonus: without it the sidebar just has no avatars.
+    /// Refresh the names and pictures in the background. A failed provider
+    /// leaves the last good profile in place until its account is disconnected.
     fn load_profiles(&mut self, cx: &mut Context<Self>) {
         let Some(api) = self.api.clone() else { return };
         let request = api.spawn(|api| api.account_profiles());
-        cx.spawn(async move |this, cx| {
-            let Ok(profiles) = flatten(request.await) else {
+        self.reading_profiles = Some(cx.spawn(async move |this, cx| {
+            let Ok(mut profiles) = flatten(request.await) else {
                 return;
             };
             this.update(cx, |this, cx| {
-                this.profiles = profiles;
-                cx.notify();
+                for old in &this.profiles {
+                    if this.is_configured(old.platform)
+                        && !profiles.iter().any(|new| new.platform == old.platform)
+                    {
+                        profiles.push(old.clone());
+                    }
+                }
+                if this.profiles != profiles {
+                    this.profiles.clone_from(&profiles);
+                    runtime().spawn_blocking(move || {
+                        if let Err(error) = crate::profile::cache_accounts(&profiles) {
+                            eprintln!("cannot cache account profiles: {error:#}");
+                        }
+                    });
+                    cx.notify();
+                }
             })
             .ok();
-        })
-        .detach();
+        }));
     }
 
     pub fn game(&self, id: i64) -> Option<&Game> {

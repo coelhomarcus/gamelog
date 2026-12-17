@@ -8,12 +8,16 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{
+    Icon, h_flex,
+    scroll::{Scrollbar, ScrollbarMode},
+    v_flex,
+};
 use gpui_kit::{prelude::*, *};
 
 use crate::{
     theme::{self, TypeScale as _, color},
-    widgets::{frosted, sheen},
+    widgets::{accent_sheen, frosted, sheen},
 };
 
 /// Above the dialogs of the kit, which are deferred at 10 and up, and below the toasts.
@@ -108,14 +112,6 @@ impl Menu {
         }
         shown
     }
-
-    fn has_icons(&self) -> bool {
-        self.entries.iter().any(|entry| match entry {
-            Entry::Item(item) => item.icon.is_some() || item.checked,
-            Entry::Submenu { .. } => true,
-            Entry::Separator => false,
-        })
-    }
 }
 
 impl FluentBuilder for Menu {}
@@ -123,24 +119,19 @@ impl FluentBuilder for Menu {}
 /// A line that does something.
 pub struct MenuItem {
     label: SharedString,
-    icon: Option<IconName>,
+    icon: Box<Icon>,
     checked: bool,
     action: Option<Action>,
 }
 
 impl MenuItem {
-    pub fn new(label: impl Into<SharedString>) -> Self {
+    pub fn new(label: impl Into<SharedString>, icon: impl Into<Icon>) -> Self {
         Self {
             label: label.into(),
-            icon: None,
+            icon: Box::new(icon.into()),
             checked: false,
             action: None,
         }
-    }
-
-    pub fn icon(mut self, icon: IconName) -> Self {
-        self.icon = Some(icon);
-        self
     }
 
     /// The option in use, among others of its kind.
@@ -187,9 +178,13 @@ fn open(slot: &Entity<Slot>, place: Place, build: &Build, window: &mut Window, c
         let width = menu.min_width.unwrap_or(MIN_WIDTH).max(bounds.size.width);
         menu.min_width = Some(width.min(MAX_WIDTH));
     }
+    let previous = window.focused(cx).map(|handle| handle.downgrade());
     let close: Action = {
         let slot = slot.downgrade();
-        Rc::new(move |_, cx| {
+        Rc::new(move |window, cx| {
+            if let Some(focus) = previous.as_ref().and_then(WeakFocusHandle::upgrade) {
+                window.focus(&focus, cx);
+            }
             slot.update(cx, |slot, cx| {
                 slot.open = None;
                 cx.notify();
@@ -411,6 +406,7 @@ impl Element for Measure {
 struct MenuView {
     menu: Menu,
     focus: FocusHandle,
+    scroll: ScrollHandle,
     /// The line under the pointer or chosen with the keys, by its place in the entries.
     hovered: Option<usize>,
     /// The line whose submenu is open.
@@ -432,9 +428,18 @@ impl MenuView {
         cx: &mut Context<Self>,
     ) -> Self {
         let lines = menu.entries.len();
+        let scroll = ScrollHandle::new();
+        if let Some(row) = menu
+            .shown()
+            .iter()
+            .position(|index| matches!(&menu.entries[*index], Entry::Item(item) if item.checked))
+        {
+            scroll.scroll_to_item(row);
+        }
         Self {
             menu,
             focus: cx.focus_handle(),
+            scroll,
             hovered: None,
             submenu: None,
             submenus: vec![None; lines],
@@ -508,6 +513,7 @@ impl MenuView {
         if let Some(view) = self.open_submenu(index, cx) {
             view.update(cx, |view, cx| {
                 view.hovered = view.menu.shown().into_iter().find(|i| view.is_enabled(*i));
+                view.scroll.scroll_to_item(0);
                 view.focus.focus(window, cx);
                 cx.notify();
             });
@@ -531,6 +537,9 @@ impl MenuView {
             None => lines.first(),
         };
         if let Some(next) = next.copied() {
+            if let Some(row) = self.menu.shown().iter().position(|index| *index == next) {
+                self.scroll.scroll_to_item(row);
+            }
             self.hovered = Some(next);
             self.submenu = None;
             cx.notify();
@@ -572,46 +581,27 @@ impl MenuView {
         cx.stop_propagation();
     }
 
-    fn line(&self, index: usize, has_icons: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn line(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let entry = &self.menu.entries[index];
-        if matches!(entry, Entry::Separator) {
-            return div()
-                .flex_none()
-                .my_1()
-                .h(theme::HAIRLINE)
-                .bg(color(theme::BORDER))
-                .into_any_element();
-        }
-        let is_enabled = self.is_enabled(index);
-        let is_lit = is_enabled && self.hovered == Some(index);
-        let (icon, checked) = match entry {
-            Entry::Item(item) => (item.icon, item.checked),
-            Entry::Submenu { icon, .. } => (Some(*icon), false),
-            Entry::Separator => (None, false),
+        let is_lit = self.hovered == Some(index);
+        let (label, icon, checked) = match entry {
+            Entry::Item(item) => (&item.label, item.icon.as_ref().clone(), item.checked),
+            Entry::Submenu { icon, label, .. } => (label, Icon::new(*icon), false),
+            Entry::Separator => {
+                return div()
+                    .flex_none()
+                    .my(px(3.5))
+                    .h(theme::HAIRLINE)
+                    .bg(color(theme::BORDER))
+                    .into_any_element();
+            }
         };
-        let mark = match (checked, icon) {
-            (true, _) => Some(Icon::new(IconName::Check).text_color(color(theme::ACCENT))),
-            (false, Some(icon)) => Some(Icon::new(icon).text_color(color(if is_lit {
-                theme::STRONG
-            } else {
-                theme::MUTED
-            }))),
-            (false, None) => None,
-        };
-        let content = match entry {
-            Entry::Item(item) => div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(item.label.clone())
-                .into_any_element(),
-            Entry::Submenu { label, .. } => div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(label.clone())
-                .into_any_element(),
-            Entry::Separator => div().into_any_element(),
+        let tint = if checked {
+            theme::ACCENT
+        } else if is_lit {
+            theme::STRONG
+        } else {
+            theme::MUTED
         };
         let open = (self.submenu == Some(index))
             .then(|| self.submenus.get(index).cloned().flatten())
@@ -638,19 +628,20 @@ impl MenuView {
         h_flex()
             .id(index)
             .flex_none()
-            .min_h(theme::MENU_ROW)
-            .px(px(12.))
-            .gap(px(10.))
+            .h(theme::MENU_ROW)
+            .px_2p5()
+            .gap_2p5()
             .rounded(theme::RADIUS_SM)
-            .text_color(color(if !is_enabled {
-                theme::MUTED
-            } else if is_lit {
+            .text_color(color(if checked || is_lit {
                 theme::STRONG
             } else {
                 theme::TEXT
             }))
-            .when(is_lit, |this| this.bg(sheen()))
-            .when(is_enabled, |this| this.cursor_pointer())
+            .when(checked, |row| {
+                row.bg(accent_sheen()).font_weight(FontWeight::MEDIUM)
+            })
+            .when(is_lit, |row| row.bg(sheen()))
+            .cursor_pointer()
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 if *hovered {
                     this.hover(index, cx);
@@ -660,15 +651,16 @@ impl MenuView {
                 }
             }))
             .on_click(cx.listener(move |this, _, window, cx| this.activate(index, window, cx)))
-            .when(has_icons, |this| {
-                this.child(
-                    div()
-                        .flex_none()
+            .child(icon.size(px(16.)).flex_none().text_color(color(tint)))
+            .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+            .when(checked, |row| {
+                row.child(
+                    Icon::new(IconName::Check)
                         .size_4()
-                        .children(mark.map(|mark| mark.size_4())),
+                        .flex_none()
+                        .text_color(color(theme::ACCENT)),
                 )
             })
-            .child(content)
             .when(matches!(entry, Entry::Submenu { .. }), |this| {
                 this.child(
                     Icon::new(IconName::ChevronRight)
@@ -683,18 +675,28 @@ impl MenuView {
     }
 }
 
+fn menu_height(height: Pixels) -> Pixels {
+    // Leave room for the trigger and avoid obscuring both sides of a short window.
+    theme::MENU_MAX_HEIGHT
+        .min(height * 0.44)
+        .max(theme::MENU_ROW)
+}
+
 impl Render for MenuView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let has_icons = self.menu.has_icons();
         let lines: Vec<AnyElement> = (self.menu.shown().into_iter())
-            .map(|index| self.line(index, has_icons, cx))
+            .map(|index| self.line(index, cx))
             .collect();
         // A long one scrolls instead of leaving the window.
-        let room = window.viewport_size().height - MARGIN * 2.;
+        let room = menu_height(window.viewport_size().height);
+        let list = v_flex()
+            .id("menu-lines")
+            .max_h(room - (PADDING + theme::HAIRLINE) * 2.)
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .children(lines);
         frosted(v_flex())
             .id("menu")
-            .max_h(room)
-            .overflow_y_scroll()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .occlude()
@@ -704,6 +706,36 @@ impl Render for MenuView {
             .text_step(theme::MENU)
             .rounded(theme::RADIUS)
             .shadow(theme::menu_shadow())
-            .children(lines)
+            .child(list)
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(Scrollbar::vertical(&self.scroll).mode(ScrollbarMode::Always)),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{IconName, Menu, MenuItem, menu_height, px, theme};
+
+    #[test]
+    fn menus_leave_the_trigger_visible_in_short_windows() {
+        assert_eq!(menu_height(px(1200.)), theme::MENU_MAX_HEIGHT);
+        assert!(menu_height(px(480.)) < px(240.));
+        assert!(menu_height(px(600.)) >= theme::MENU_ROW * 8.);
+    }
+
+    #[test]
+    fn only_visible_rows_count_for_keyboard_scrolling() {
+        let menu = Menu::new()
+            .separator()
+            .item(MenuItem::new("A", IconName::Star))
+            .separator()
+            .separator()
+            .item(MenuItem::new("B", IconName::Trophy).checked(true))
+            .separator();
+        assert_eq!(menu.shown(), vec![1, 2, 4]);
     }
 }

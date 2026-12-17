@@ -9,7 +9,7 @@ use uroboros_shared::{GameInput, Platform};
 
 use super::placeholder;
 use crate::{
-    images::{self, ImageSize, Picture},
+    images::{self, Cache, ImageSize, Picture},
     profile,
     state::AppState,
     theme::{self, TypeScale as _, color},
@@ -110,7 +110,7 @@ pub fn artwork(
     let hidden = explicit && !AppState::get(cx).config.show_explicit_covers;
     let veiled = url
         .filter(|_| hidden)
-        .map(|url| images::picture(url, ImageSize::Blur, cx));
+        .map(|url| Cache::Covers.picture(url, ImageSize::Blur, cx));
     let url = url.filter(|_| !hidden);
     let height = shape.height(width);
     let is_small = width <= px(60.) || height <= px(60.);
@@ -126,7 +126,7 @@ pub fn artwork(
     } else {
         theme::RADIUS
     };
-    let picture = url.map(|url| images::picture(url, size, cx));
+    let picture = url.map(|url| Cache::Covers.picture(url, size, cx));
     let frame = div()
         .relative()
         .flex_none()
@@ -148,7 +148,7 @@ pub fn artwork(
         // blurred copy of itself.
         let backdrop = url
             .filter(|_| !fits)
-            .and_then(|url| images::load(url, ImageSize::Blur, cx));
+            .and_then(|url| Cache::Covers.load(url, ImageSize::Blur, cx));
         return frame
             .children(backdrop.map(|image| {
                 img(image)
@@ -270,7 +270,7 @@ pub fn whole(image: Arc<RenderImage>, margin: Pixels) -> Div {
 
 /// The round picture of an account, or the first letter of its name. It fills its frame.
 pub fn avatar(url: Option<&str>, name: &str, cx: &mut App) -> AnyElement {
-    match url.map(|url| images::picture(url, ImageSize::Thumb, cx)) {
+    match url.map(|url| Cache::Other.picture(url, ImageSize::Thumb, cx)) {
         Some(Picture::Ready(image)) => img(image)
             .size_full()
             // Without it a picture takes the height of its own proportions, and stops being round.
@@ -296,6 +296,14 @@ pub fn avatar(url: Option<&str>, name: &str, cx: &mut App) -> AnyElement {
 
 /// The picture of the profile, round, filling what it is put in.
 pub fn profile_picture(shown: &profile::Shown, cx: &mut App) -> AnyElement {
+    if let Some(image) = images::portrait(&shown.picture, cx) {
+        return img(image)
+            .size_full()
+            .aspect_square()
+            .rounded_full()
+            .object_fit(ObjectFit::Cover)
+            .into_any_element();
+    }
     match &shown.picture {
         profile::Shows::Url(url) => avatar(Some(url), &shown.name, cx),
         profile::Shows::File(path) => img(path.clone())

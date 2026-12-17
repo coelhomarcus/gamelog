@@ -46,6 +46,16 @@ pub fn filters(left: Div, right: Div) -> Div {
 
 /// The name of the page and a line about it.
 pub fn names(title: impl Into<SharedString>, details: impl Into<SharedString>) -> Div {
+    names_with_detail(
+        title,
+        div()
+            .truncate()
+            .text_color(color(theme::MUTED))
+            .child(details.into()),
+    )
+}
+
+pub(super) fn names_with_detail(title: impl Into<SharedString>, detail: impl IntoElement) -> Div {
     v_flex()
         .flex_1()
         .min_w_0()
@@ -57,16 +67,11 @@ pub fn names(title: impl Into<SharedString>, details: impl Into<SharedString>) -
                 .text_color(color(theme::STRONG))
                 .child(title.into()),
         )
-        .child(
-            div()
-                .truncate()
-                .text_color(color(theme::MUTED))
-                .child(details.into()),
-        )
+        .child(detail)
 }
 
 /// The page while the catalogue loads: blocks at the sizes of what comes.
-pub fn skeleton(has_picture: bool, shape: Shape, window: &Window) -> Div {
+pub fn skeleton(summary: Option<Div>, shape: Shape, window: &Window) -> Div {
     let names = v_flex()
         .gap_2()
         .child(placeholder().w(px(180.)).h(px(24.)))
@@ -78,14 +83,9 @@ pub fn skeleton(has_picture: bool, shape: Shape, window: &Window) -> Div {
         .px(PAGE_PADDING)
         .pt(PADDING)
         .child(
-            h_flex()
-                .flex_none()
-                .h(SUMMARY)
-                .gap_4()
-                .when(has_picture, |this| {
-                    this.child(placeholder().size(SUMMARY).rounded_full())
-                })
-                .child(names),
+            summary
+                .unwrap_or_else(|| h_flex().h(SUMMARY).child(names))
+                .flex_none(),
         )
         .child(
             h_flex()

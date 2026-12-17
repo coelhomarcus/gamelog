@@ -35,18 +35,20 @@ pub fn action(game: &Game, finished: &[FinishedEntry]) -> Div {
             let item = |status: Option<GameStatus>| {
                 let mut input = data.clone();
                 input.status = status;
-                MenuItem::new(status.map_or("Sem situação", format::status))
-                    .icon(status.map_or(IconName::Layers, status_icon))
-                    .checked(current == status)
-                    .on_click(move |window, cx| {
-                        if input.status == current {
-                            return;
-                        }
-                        let input = input.clone();
-                        change(window, cx, "Situação atualizada", move |api| async move {
-                            api.update_game(id, input).await
-                        });
-                    })
+                MenuItem::new(
+                    status.map_or("Sem situação", format::status),
+                    status.map_or(IconName::Layers, status_icon),
+                )
+                .checked(current == status)
+                .on_click(move |window, cx| {
+                    if input.status == current {
+                        return;
+                    }
+                    let input = input.clone();
+                    change(window, cx, "Situação atualizada", move |api| async move {
+                        api.update_game(id, input).await
+                    });
+                })
             };
             (GameStatus::ALL.into_iter())
                 .fold(Menu::new(), |menu, status| menu.item(item(Some(status))))

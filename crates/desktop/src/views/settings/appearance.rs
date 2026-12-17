@@ -80,7 +80,10 @@ pub(super) fn appearance(themes: &Entity<ThemeSelect>, cx: &App) -> Div {
         .child(setting_row(
             "Tema",
             "As cores do aplicativo.",
-            Select::new(themes).w(px(240.)),
+            Select::new(themes)
+                .menu_max_h(theme::SELECT_LIST_HEIGHT)
+                .accessibility_label("Tema")
+                .w(px(240.)),
         ))
         .child(setting_row(
             "Nome na barra do topo",

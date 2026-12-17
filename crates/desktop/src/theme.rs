@@ -102,6 +102,7 @@ fn palette() -> &'static Palette {
 #[derive(Clone, Copy)]
 pub struct Tone(fn(&Palette) -> u32);
 
+pub const OVERLAY: Tone = Tone(|p| p.overlay);
 pub const BACKGROUND: Tone = Tone(|p| p.background);
 pub const SIDEBAR: Tone = Tone(|p| p.sidebar);
 pub const SURFACE: Tone = Tone(|p| p.surface);
@@ -144,8 +145,11 @@ pub const CONTROL_HEIGHT: Pixels = px(28.);
 pub const CONTROL_HEIGHT_SM: Pixels = px(22.);
 /// Height of the action a page leads with, such as the shelf of a game, as tall as Steam has it.
 pub const ACTION_HEIGHT: Pixels = px(44.);
-/// Height of a line of a menu, as Steam has them.
-pub const MENU_ROW: Pixels = px(34.);
+/// The kit adds its search box above eight rows of 27px and two 4px insets.
+pub const SELECT_LIST_HEIGHT: Pixels = px(224.);
+/// Eight menu rows plus a divider, padding and border.
+pub const MENU_MAX_HEIGHT: Pixels = px(258.);
+pub const MENU_ROW: Pixels = px(30.);
 /// Width of a divider line.
 pub const HAIRLINE: Pixels = px(1.);
 
@@ -212,7 +216,7 @@ pub const LEAD: TextStep = TextStep {
 };
 /// The lines of a menu, read at a glance.
 pub const MENU: TextStep = TextStep {
-    size: px(15.),
+    size: px(14.),
     line: px(20.),
 };
 /// Running text and names. The root size of the app, at the line GPUI gives it.

@@ -398,26 +398,16 @@ fn account_actions(game: &PlatformGame, same_title: bool) -> (Vec<AnyElement>, O
                 AccountList::Wishlist => ("Guardar no catálogo", Some(GameStatus::Wishlist)),
                 _ => ("Adicionar sem situação", None),
             };
-            menu.item(
-                MenuItem::new(label)
-                    .icon(IconName::Plus)
-                    .on_click(join(&game, status)),
-            )
-            .item(
-                MenuItem::new("Já está no Backlog…")
-                    .icon(IconName::Link)
-                    .on_click(link(&game)),
-            )
-            .separator()
+            menu.item(MenuItem::new(label, IconName::Plus).on_click(join(&game, status)))
+                .item(MenuItem::new("Já está no Backlog…", IconName::Link).on_click(link(&game)))
+                .separator()
         };
         let hide = game.clone();
         menu.item(
-            MenuItem::new("Ocultar da conta")
-                .icon(IconName::EyeOff)
-                .on_click(move |window, cx| {
-                    window.close_dialog(cx);
-                    set_hidden(&hide, true, window, cx);
-                }),
+            MenuItem::new("Ocultar da conta", IconName::EyeOff).on_click(move |window, cx| {
+                window.close_dialog(cx);
+                set_hidden(&hide, true, window, cx);
+            }),
         )
     };
     (buttons, Some(Box::new(more)))

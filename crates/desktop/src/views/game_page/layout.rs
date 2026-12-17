@@ -5,7 +5,9 @@
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{button::Button, h_flex, scroll::ScrollableElement as _, v_flex};
+use gpui_kit::component::{
+    button::Button, h_flex, scroll::ScrollableElement as _, spinner::Spinner, v_flex,
+};
 use gpui_kit::{prelude::*, *};
 
 use super::{
@@ -15,11 +17,13 @@ use super::{
 use crate::{
     api::Subject,
     grow::grow,
+    hint::Hint as _,
     menu::Menu,
     shell::game_page_width,
     state::AppState,
     theme::{self, TypeScale as _, color},
     views::{game_box::GameBox, manage, tiles::PAGE_PADDING},
+    widgets::glass,
 };
 
 /// From this width of the page on, the cards get a column of their own.
@@ -119,11 +123,9 @@ impl Page {
                     h_flex()
                         .flex_none()
                         .gap_2()
-                        .children(self.case.map(|game| {
-                            manage::square(Button::new("box"), IconName::Box)
-                                .tooltip("Ver caixa")
-                                .on_click(move |_, window, cx| GameBox::open(game, window, cx))
-                        }))
+                        .when(AppState::get(cx).config.show_3d_boxes, |bar| {
+                            bar.child(box_slot(self.case, cx))
+                        })
                         .child(gear(self.items.clone())),
                 )
                 .into_any_element(),
@@ -272,4 +274,52 @@ fn facts(cells: Vec<Div>) -> Div {
 
 fn gear(items: Items) -> impl IntoElement {
     manage::gear(move |menu, cx| items(menu, cx))
+}
+
+/// Reserve the same square while the index is on its way, including the final lookup.
+fn box_slot(game: Option<i64>, cx: &App) -> AnyElement {
+    use uroboros_backend::sync::BoxPhase;
+    let slot = h_flex().flex_none().size(px(manage::GEAR)).justify_center();
+    if let Some(game) = game {
+        return slot
+            .id("box-slot")
+            .on_hover(move |over, _, cx| {
+                if *over {
+                    GameBox::preload_sides(game, cx);
+                }
+            })
+            .child(
+                manage::square(Button::new("box"), IconName::Box)
+                    .tooltip("Ver caixa")
+                    .on_click(move |_, window, cx| GameBox::open(game, window, cx)),
+            )
+            .into_any_element();
+    }
+    let hint = match AppState::get(cx).box_index.phase {
+        BoxPhase::Downloading { received, total } => {
+            let detail = match total {
+                Some(total) => format!(
+                    "faltam {}",
+                    crate::format::bytes(total.saturating_sub(received))
+                ),
+                None => format!("{} recebidos", crate::format::bytes(received)),
+            };
+            format!("Baixando as caixas do LaunchBox · {detail}")
+        }
+        BoxPhase::Reading => "Lendo o arquivo de caixas do LaunchBox".into(),
+        BoxPhase::Writing => "Salvando o índice de caixas do LaunchBox".into(),
+        _ => return slot.into_any_element(),
+    };
+    slot.child(
+        glass(
+            h_flex()
+                .justify_center()
+                .size_full()
+                .rounded(theme::RADIUS_SM),
+        )
+        .child(Spinner::new().color(color(theme::ACCENT)))
+        .id("box-progress")
+        .hint(hint),
+    )
+    .into_any_element()
 }

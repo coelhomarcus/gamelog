@@ -8,7 +8,7 @@ use uroboros_shared::{NewsItem, NewsKind};
 
 use crate::{
     format,
-    images::{self, ImageSize, Picture},
+    images::{Cache, ImageSize, Picture},
     state::{AppState, Loaded},
     theme::{self, TypeScale as _, color},
     widgets::{Glassy as _, glass, lit, placeholder, section_title},
@@ -77,7 +77,7 @@ fn item(index: usize, news: NewsItem, width: Pixels, cx: &mut App) -> impl IntoE
     let is_small = news.kind == NewsKind::SmallUpdate;
     let picture = (news.image_url)
         .filter(|_| !is_small && width >= ROOMY)
-        .map(|url| images::picture(&url, ImageSize::Cover, cx))
+        .map(|url| Cache::Other.picture(&url, ImageSize::Cover, cx))
         .filter(|picture| !matches!(picture, Picture::Missing));
     let has_picture = picture.is_some();
     let picture = picture.map(|picture| {

@@ -49,6 +49,12 @@ fn main() {
     if !just_updated {
         update::install_pending();
     }
+    // Prepare the local header before the first window. Neither the database
+    // nor a network request belongs on this path.
+    let config = config::Config::load();
+    let accounts = profile::cached_accounts();
+    let me = profile::shown(&profile::current(&config), &accounts);
+    let portrait = images::initial_portrait(me.picture);
     gpui_kit::application()
         // The default bundle only has the icons the components themselves use.
         .with_assets(gpui_kit::assets::AllAssets)
@@ -57,9 +63,10 @@ fn main() {
             // The text the components carry themselves, like the months of the calendar.
             gpui_kit::component::set_locale("pt-BR");
             theme::init(cx);
+            views::game_box::init(cx);
             toast::init(cx);
-            images::init(cx);
-            AppState::init(cx);
+            images::init(portrait, cx);
+            AppState::init(config, accounts, cx);
             update::init(cx);
             if let Some(mut requests) = instance::listen() {
                 cx.spawn(async move |cx| {

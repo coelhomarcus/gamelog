@@ -21,7 +21,7 @@ use crate::{
 };
 
 /// Side of the gear, that of every control.
-const GEAR: f32 = 28.;
+pub(super) const GEAR: f32 = 28.;
 
 /// The gear of a page. `items` are read when the menu opens.
 pub fn gear(items: impl Fn(Menu, &App) -> Menu + 'static) -> impl IntoElement {
@@ -92,7 +92,7 @@ pub fn game_items(menu: Menu, game: &Game, cx: &App) -> Menu {
 }
 
 fn item(label: &'static str, icon: IconName) -> MenuItem {
-    MenuItem::new(label).icon(icon)
+    MenuItem::new(label, icon)
 }
 
 fn store_page(platform: Platform, id: &str) -> Option<MenuItem> {

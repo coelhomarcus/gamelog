@@ -9,6 +9,7 @@ use integrations::INTEGRATIONS;
 
 mod appearance;
 mod backups;
+mod cache;
 mod general;
 mod hidden;
 mod integrations;
@@ -39,7 +40,7 @@ pub struct SettingsView {
     providers: Vec<(&'static str, Entity<InputState>)>,
     steam_country: String,
     saving_providers: bool,
-    clearing_cache: bool,
+    clearing_cache: Option<crate::images::Cache>,
     cache_revision: usize,
     backing_up: bool,
     restoring: bool,
@@ -87,7 +88,7 @@ impl SettingsView {
             providers,
             steam_country: String::new(),
             saving_providers: false,
-            clearing_cache: false,
+            clearing_cache: None,
             cache_revision: 0,
             backing_up: false,
             restoring: false,
@@ -140,9 +141,12 @@ impl Render for SettingsView {
             SettingsTab::Appearance => {
                 vec![appearance(&self.themes, cx).into_any_element()]
             }
-            SettingsTab::Integrations => (self.integration_group(Group::Accounts, cx).into_iter())
-                .chain(self.integration_group(Group::Metadata, cx))
-                .collect(),
+            SettingsTab::Integrations => (self
+                .integration_group(Group::Accounts, window, cx)
+                .into_iter())
+            .chain(self.integration_group(Group::Metadata, window, cx))
+            .chain(self.integration_group(Group::Boxes, window, cx))
+            .collect(),
             SettingsTab::Hidden => vec![self.hidden_games(cx).into_any_element()],
             SettingsTab::Backup => vec![
                 self.backup(cx).into_any_element(),

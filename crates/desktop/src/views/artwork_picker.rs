@@ -19,7 +19,7 @@ use uroboros_shared::{Artwork, ArtworkGame, ArtworkKind, ArtworkSource, GameInpu
 use super::game_form::text_input;
 use crate::{
     api::{ApiError, ApiResult},
-    images::{self, ImageSize},
+    images::{Cache, ImageSize},
     state::{AppState, change, flatten},
     theme::{self, TypeScale as _, color},
     widgets::{Glassy as _, choice, choices, dialog_body_height, dialog_title, empty_state, whole},
@@ -52,6 +52,18 @@ impl SearchableListItem for GameOption {
 
     fn title(&self) -> SharedString {
         self.label.clone()
+    }
+
+    fn render(&self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        h_flex()
+            .gap_2()
+            .child(
+                Icon::new(IconName::Gamepad2)
+                    .size_4()
+                    .flex_none()
+                    .text_color(color(theme::MUTED)),
+            )
+            .child(div().min_w_0().truncate().child(self.label.clone()))
     }
 
     fn value(&self) -> &i64 {
@@ -300,9 +312,12 @@ impl ArtworkPicker {
         let games = self.games.as_ref()?;
         // The select fills the height it is given, which here would be that of the gallery.
         Some(
-            div()
-                .flex_none()
-                .child(Select::new(games).title_prefix("Imagens de ")),
+            div().flex_none().child(
+                Select::new(games)
+                    .menu_max_h(theme::SELECT_LIST_HEIGHT)
+                    .accessibility_label("Jogo de origem das imagens")
+                    .title_prefix("Imagens de "),
+            ),
         )
     }
 
@@ -354,10 +369,10 @@ impl ArtworkPicker {
             .into_any_element();
         }
         // Columns and proportions of each kind; the width follows from the dialog, so a row fills it.
-        let (columns, ratio) = match self.kind {
-            ArtworkKind::Cover => (5., 1.5),
-            ArtworkKind::Hero => (2., 120. / 370.),
-            ArtworkKind::Logo => (3., 0.5),
+        let (columns, ratio, cache) = match self.kind {
+            ArtworkKind::Cover => (5., 1.5, Cache::Covers),
+            ArtworkKind::Hero => (2., 120. / 370., Cache::Banners),
+            ArtworkKind::Logo => (3., 0.5, Cache::Logos),
         };
         let room = theme::DIALOG_LG - theme::DIALOG_FRAME - theme::SCROLL_GUTTER;
         let width = ((room - GAP * (columns - 1.)) / columns).floor();
@@ -368,7 +383,7 @@ impl ArtworkPicker {
             .into_iter()
             .enumerate()
             .map(|(index, artwork)| {
-                let image = images::load(&artwork.thumb_url, ImageSize::Cover, cx);
+                let image = cache.load(&artwork.thumb_url, ImageSize::Cover, cx);
                 div()
                     .id(("artwork", index))
                     .relative()

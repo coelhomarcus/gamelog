@@ -267,17 +267,17 @@ enum Sort {
     Title,
 }
 
-type Sorts = &'static [(Sort, &'static str)];
+type Sorts = &'static [(Sort, &'static str, IconName)];
 
 const EVERY: Sorts = &[
-    (Sort::Added, "Adicionados por último"),
-    (Sort::Cheapest, "Menor preço"),
-    (Sort::Title, "Título"),
+    (Sort::Added, "Adicionados por último", IconName::Plus),
+    (Sort::Cheapest, "Menor preço", IconName::Tag),
+    (Sort::Title, "Título", IconName::ArrowDownAZ),
 ];
 const ON_SALE: Sorts = &[
-    (Sort::Discount, "Maior desconto"),
-    (Sort::Cheapest, "Menor preço"),
-    (Sort::Title, "Título"),
+    (Sort::Discount, "Maior desconto", IconName::Percent),
+    (Sort::Cheapest, "Menor preço", IconName::Tag),
+    (Sort::Title, "Título", IconName::ArrowDownAZ),
 ];
 
 /// The orders that make sense on a tab. It starts with the first. The releases have only theirs.
@@ -485,13 +485,13 @@ impl WishlistView {
                         .ok();
                     }
                 };
-                let every = MenuItem::new("Todas as listas")
+                let every = MenuItem::new("Todas as listas", IconName::Heart)
                     .checked(current.is_none())
                     .on_click(pick(None));
                 let menu = Menu::new().item(every).separator();
                 lists.iter().fold(menu, |menu, &list| {
                     menu.item(
-                        MenuItem::new(list.title())
+                        MenuItem::new(list.title(), list.icon())
                             .checked(current == Some(list))
                             .on_click(pick(Some(list))),
                     )

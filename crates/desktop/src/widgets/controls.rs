@@ -220,14 +220,14 @@ pub fn layout_toggle(cx: &App) -> impl IntoElement + use<> {
 
 /// A menu to choose the order of a screen.
 pub fn sort_menu<S: Copy + PartialEq + 'static>(
-    options: &'static [(S, &'static str)],
+    options: &'static [(S, &'static str, IconName)],
     current: S,
     on_pick: impl Fn(S, &mut App) + 'static,
 ) -> impl IntoElement {
     let label = options
         .iter()
-        .find(|(option, _)| *option == current)
-        .map_or("", |(_, label)| label);
+        .find(|(option, _, _)| *option == current)
+        .map_or("", |(_, label, _)| label);
     let on_pick = Rc::new(on_pick);
     let button = Button::new("sort")
         .icon(IconName::ArrowUpDown)
@@ -237,14 +237,16 @@ pub fn sort_menu<S: Copy + PartialEq + 'static>(
         "sort",
         move |is_open| button.glassy_open(is_open),
         move |_, _| {
-            options.iter().fold(Menu::new(), |menu, &(option, label)| {
-                let on_pick = on_pick.clone();
-                menu.item(
-                    MenuItem::new(label)
-                        .checked(option == current)
-                        .on_click(move |_, cx| on_pick(option, cx)),
-                )
-            })
+            options
+                .iter()
+                .fold(Menu::new(), |menu, &(option, label, icon)| {
+                    let on_pick = on_pick.clone();
+                    menu.item(
+                        MenuItem::new(label, icon)
+                            .checked(option == current)
+                            .on_click(move |_, cx| on_pick(option, cx)),
+                    )
+                })
         },
     )
     .anchor(Anchor::TopRight)

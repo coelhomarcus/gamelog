@@ -236,7 +236,7 @@ impl FinishedForm {
                     let game = api.clone().add_platform_game(request).await?;
                     input.game_id = game.id;
                     let game_id = game.id;
-                    edits.push(Edit::Game(game));
+                    edits.push(Edit::from(game));
                     edits.push(Edit::Linked {
                         platform,
                         external_id,
@@ -259,7 +259,7 @@ impl FinishedForm {
                     // The entry is already saved. Reporting this as a failure would invite
                     // the user to save it twice; the link can be made later.
                     if let Ok(linked) = api.link_platform_game(link).await {
-                        edits.push(Edit::Account(linked));
+                        edits.push(Edit::from(linked));
                     }
                 }
                 Ok(edits)

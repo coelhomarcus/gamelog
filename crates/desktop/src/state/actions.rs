@@ -83,7 +83,7 @@ pub fn save_logo_place(subject: Subject, place: LogoPlace, window: &mut Window, 
             submit(
                 window,
                 cx,
-                move |api| async move { api.update_game(id, input).await.map(Edit::Game) },
+                move |api| async move { api.update_game(id, input).await.map(Edit::from) },
                 finish,
             );
         }
@@ -103,7 +103,7 @@ pub fn add_to_catalogue(request: AddPlatformGame, window: &mut Window, cx: &mut 
             external_id,
             game_id: game.id,
         };
-        Ok(vec![Edit::Game(game), linked])
+        Ok(vec![Edit::from(game), linked])
     });
 }
 

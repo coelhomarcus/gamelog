@@ -362,7 +362,7 @@ impl GameForm {
                 .ok();
                 let Ok((game, recorded)) = result else { return };
                 let message = went_to.saved(&game.data.title);
-                let mut edits = vec![Edit::Game(game)];
+                let mut edits = vec![Edit::from(game)];
                 // The dialog stays open while the playthrough is left to save.
                 match recorded {
                     Ok(entry) => {

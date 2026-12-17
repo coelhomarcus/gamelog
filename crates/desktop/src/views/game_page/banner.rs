@@ -11,7 +11,7 @@ use uroboros_shared::{LogoPlace, LogoPosition, PageArt};
 use super::layout::{Room, centered};
 use crate::{
     api::Subject,
-    images::{self, ImageSize, Picture},
+    images::{Cache, ImageSize, Picture},
     shell::game_page_width,
     state::{AppState, Loaded, save_logo_place},
     theme::{self, TypeScale as _, color},
@@ -81,7 +81,7 @@ impl Art {
             (None, Some(found)) => found.logo_url,
             (None, None) => return Logo::Loading,
         };
-        match url.map(|url| images::picture(&url, ImageSize::Large, cx)) {
+        match url.map(|url| Cache::Logos.picture(&url, ImageSize::Large, cx)) {
             Some(Picture::Ready(image)) => Logo::Ready(image),
             Some(Picture::Loading) => Logo::Loading,
             Some(Picture::Missing) | None => Logo::None,
@@ -102,14 +102,14 @@ impl Art {
                 return Backdrop::Loading;
             }
             let Some(url) = url else { continue };
-            match images::picture(&url, ImageSize::Hero, cx) {
+            match Cache::Banners.picture(&url, ImageSize::Hero, cx) {
                 Picture::Ready(image) => return Backdrop::Banner(image, url),
                 Picture::Loading => return Backdrop::Loading,
                 Picture::Missing => {}
             }
         }
         // Blurred, even an explicit cover the user keeps hidden is only colour.
-        match (self.cover.as_deref()).map(|url| images::picture(url, ImageSize::Blur, cx)) {
+        match (self.cover.as_deref()).map(|url| Cache::Covers.picture(url, ImageSize::Blur, cx)) {
             Some(Picture::Ready(image)) => Backdrop::Blur(image),
             Some(Picture::Loading) => Backdrop::Loading,
             Some(Picture::Missing) | None => Backdrop::None,
@@ -389,7 +389,10 @@ pub(super) fn controls(subject: Subject, place: LogoPlace) -> impl IntoElement {
 /// so they go on from where the banner ends.
 pub(super) fn glow(art: &Art, bar: Pixels, window: &Window, cx: &mut App) -> Option<Div> {
     let (image, shift) = match art.backdrop(cx) {
-        Backdrop::Banner(_, url) => (images::load(&url, ImageSize::Blur, cx)?, BANNER_SHIFT),
+        Backdrop::Banner(_, url) => (
+            Cache::Banners.load(&url, ImageSize::Blur, cx)?,
+            BANNER_SHIFT,
+        ),
         Backdrop::Blur(image) => (image, BLUR_SHIFT),
         Backdrop::Loading | Backdrop::None => return None,
     };

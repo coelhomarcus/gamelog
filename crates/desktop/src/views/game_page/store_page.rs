@@ -9,7 +9,7 @@ use uroboros_shared::{
 };
 
 use crate::{
-    images::{self, ImageSize, Picture},
+    images::{Cache, ImageSize, Picture},
     theme::{self, TypeScale as _, color},
     widgets::{Glassy as _, block_title, glass, placeholder, section_row, section_title},
 };
@@ -82,7 +82,8 @@ fn is_owned(dlc: &Dlc, accounts: &[PlatformGame]) -> bool {
 
 fn dlc_row(index: usize, dlc: &Dlc, is_owned: bool, cx: &mut App) -> impl IntoElement + use<> {
     let url = format!("https://store.steampowered.com/app/{}", dlc.steam_app_id);
-    let picture = (dlc.image_url.as_deref()).map(|url| images::picture(url, ImageSize::Thumb, cx));
+    let picture =
+        (dlc.image_url.as_deref()).map(|url| Cache::Covers.picture(url, ImageSize::Thumb, cx));
     let art = match picture {
         Some(Picture::Ready(image)) => img(image)
             .size_full()

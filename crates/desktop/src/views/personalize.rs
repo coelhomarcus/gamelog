@@ -12,7 +12,7 @@ use gpui_kit::{prelude::*, *};
 use uroboros_shared::{ArtworkKind, GameInput};
 
 use crate::{
-    images::{self, ImageSize},
+    images::{Cache, ImageSize},
     state::{AppState, change},
     theme::{self, TypeScale as _, color},
     views::{
@@ -165,16 +165,13 @@ impl Personalize {
         let is_chosen = data.box_art.is_some();
         let preview = match is_hidden {
             true => empty("Conteúdo explícito.", WIDE, BOX),
-            false => div()
-                .w(WIDE)
-                .child(box_picker::sides(&art, BOX, cx))
-                .into_any_element(),
+            false => box_picker::sides(&art, BOX, WIDE, cx).into_any_element(),
         };
         Some(row(
             3,
             "Caixa",
             "Aparece em “Ver caixa”, na página do jogo. As artes são das caixas originais, do \
-             LaunchBox Games Database ou do VNDB.",
+             LaunchBox Games Database, do VNDB ou do GameTDB.",
             preview,
             Rc::new(move |window, cx| BoxPicker::open(id, window, cx)),
             is_chosen.then(|| update(id, data, |input| input.box_art = None)),
@@ -265,7 +262,7 @@ fn banner(url: &str, cx: &mut App) -> Div {
         .rounded(theme::RADIUS)
         .overflow_hidden()
         .bg(color(theme::BACKGROUND))
-        .children(images::load(url, ImageSize::Cover, cx).map(|image| {
+        .children(Cache::Banners.load(url, ImageSize::Cover, cx).map(|image| {
             img(image)
                 .absolute()
                 .inset_0()
@@ -285,7 +282,11 @@ fn logo(url: &str, cx: &mut App) -> Div {
         .h(width * BANNER)
         .rounded(theme::RADIUS)
         .bg(color(theme::BACKGROUND))
-        .children(images::load(url, ImageSize::Cover, cx).map(|image| whole(image, px(12.))))
+        .children(
+            Cache::Logos
+                .load(url, ImageSize::Cover, cx)
+                .map(|image| whole(image, px(12.))),
+        )
 }
 
 fn empty(text: &'static str, width: Pixels, height: Pixels) -> AnyElement {

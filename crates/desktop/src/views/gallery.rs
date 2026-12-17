@@ -8,7 +8,7 @@ use uroboros_shared::Screenshot;
 use crate::{
     api::Subject,
     hint::Hint as _,
-    images::{self, ImageSize, Picture},
+    images::{self, Cache, ImageSize, Picture},
     state::{AppState, Presentation},
     theme::{self, TypeScale as _, color},
     widgets::{accent, accent_outline, aspect_ratio, dialog_title, placeholder},
@@ -188,7 +188,10 @@ impl Gallery {
         let (image, missing) = match picture {
             Picture::Ready(image) => (Some(image), false),
             // The thumbnail stands in, so something is there at once.
-            Picture::Loading => (images::load(&shot.thumb_url, ImageSize::Cover, cx), false),
+            Picture::Loading => (
+                Cache::Screenshots.load(&shot.thumb_url, ImageSize::Cover, cx),
+                false,
+            ),
             Picture::Missing => (None, true),
         };
         let loading = image.is_none() && !missing;
@@ -308,7 +311,7 @@ pub fn thumb(
     height: Pixels,
     cx: &mut App,
 ) -> Stateful<Div> {
-    let picture = images::picture(&shot.thumb_url, ImageSize::Cover, cx);
+    let picture = Cache::Screenshots.picture(&shot.thumb_url, ImageSize::Cover, cx);
     div()
         .id(id)
         .relative()

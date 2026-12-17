@@ -1,7 +1,7 @@
 //! The field to choose the system a game is played on.
 
 use gpui_kit::component::{
-    Icon, IndexPath, h_flex,
+    IndexPath, h_flex,
     searchable_list::{SearchableListItem, SearchableVec},
     select::{Select, SelectState},
 };
@@ -26,11 +26,10 @@ pub struct Choice {
 
 impl Choice {
     fn label(&self) -> Div {
-        let icon = systems::find(&self.code).map(|system| system.icon());
         h_flex()
             .gap_2()
-            .children(icon.map(Icon::size_4))
-            .child(self.name.clone())
+            .child(systems::icon(&self.code).size(px(16.)).flex_none())
+            .child(div().min_w_0().truncate().child(self.name.clone()))
     }
 }
 
@@ -124,6 +123,8 @@ pub fn version_fields(version: &Entity<SystemSelect>, played_on: &Entity<SystemS
 
 fn picker(select: &Entity<SystemSelect>, hint: &'static str) -> impl IntoElement + use<> {
     Select::new(select)
+        .menu_max_h(theme::SELECT_LIST_HEIGHT)
+        .accessibility_label(hint)
         .placeholder(hint)
         .search_placeholder("Buscar plataforma")
         .cleanable(true)

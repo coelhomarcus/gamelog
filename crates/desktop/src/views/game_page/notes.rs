@@ -140,7 +140,7 @@ impl NotesForm {
         submit(
             window,
             cx,
-            move |api| async move { api.update_game(id, input).await.map(Edit::Game) },
+            move |api| async move { api.update_game(id, input).await.map(Edit::from) },
             move |result, window, cx| {
                 form.update(cx, |form, cx| {
                     form.saving = false;

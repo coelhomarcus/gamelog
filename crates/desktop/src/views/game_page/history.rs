@@ -132,8 +132,7 @@ fn account_row(index: usize, account: &PlatformGame, title: &str) -> impl IntoEl
         move |_, _| {
             let item = item.clone();
             Menu::new().item(
-                MenuItem::new("Mudar vínculo")
-                    .icon(IconName::Link)
+                MenuItem::new("Mudar vínculo", IconName::Link)
                     .on_click(move |window, cx| LinkDialog::open(item.clone(), window, cx)),
             )
         },
@@ -234,16 +233,15 @@ fn playthrough(
             Menu::new()
                 .min_w(px(240.))
                 .item(
-                    MenuItem::new("Vincular a uma conta")
-                        .icon(IconName::Link)
-                        .on_click(move |window, cx| {
+                    MenuItem::new("Vincular a uma conta", IconName::Link).on_click(
+                        move |window, cx| {
                             AccountPicker::open(game_id, Some(id), window, cx);
-                        }),
+                        },
+                    ),
                 )
                 .separator()
                 .item(
-                    MenuItem::new("Remover dos zerados")
-                        .icon(IconName::Trash)
+                    MenuItem::new("Remover dos zerados", IconName::Trash)
                         .on_click(move |window, cx| remove(id, &title, window, cx)),
                 )
         },

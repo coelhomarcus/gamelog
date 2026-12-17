@@ -9,16 +9,16 @@ use uroboros_shared::{ChosenArtwork, FinishedEntry, Game, Library, Platform, Pla
 
 #[derive(Debug, Clone)]
 pub enum Edit {
-    /// A game created or updated.
-    Game(Game),
+    /// A game created or updated. Boxed, as it is much larger than the rest.
+    Game(Box<Game>),
     /// The playthroughs of the game go with it, and accounts stop pointing to it.
     GameRemoved(i64),
     Finished(FinishedEntry),
     /// A new playthrough: the server also takes its game out of the backlog.
     FinishedCreated(FinishedEntry),
     FinishedRemoved(i64),
-    /// An account game as the server now has it.
-    Account(PlatformGame),
+    /// An account game as the server now has it. Boxed too, so that the small edits stay small.
+    Account(Box<PlatformGame>),
     /// An account game that now stands for a game of the catalogue, as adding it does.
     Linked {
         platform: Platform,
@@ -29,7 +29,7 @@ pub enum Edit {
 
 impl From<Game> for Edit {
     fn from(game: Game) -> Self {
-        Self::Game(game)
+        Self::Game(Box::new(game))
     }
 }
 
@@ -41,7 +41,7 @@ impl From<FinishedEntry> for Edit {
 
 impl From<PlatformGame> for Edit {
     fn from(game: PlatformGame) -> Self {
-        Self::Account(game)
+        Self::Account(Box::new(game))
     }
 }
 
@@ -77,7 +77,7 @@ pub fn apply(library: &mut Library, edit: Edit) {
                     };
                 }
             }
-            put_game(library, game);
+            put_game(library, *game);
         }
         Edit::GameRemoved(id) => {
             library.games.retain(|game| game.id != id);
@@ -126,8 +126,8 @@ pub fn apply(library: &mut Library, edit: Edit) {
                 other.platform == game.platform && other.external_id == game.external_id
             };
             match library.platform_games.iter_mut().find(|other| same(other)) {
-                Some(slot) => *slot = game,
-                None => library.platform_games.push(game),
+                Some(slot) => *slot = *game,
+                None => library.platform_games.push(*game),
             }
         }
         Edit::Linked {
@@ -254,8 +254,8 @@ mod tests {
             games: vec![game(1, "Celeste"), game(2, "Hades")],
             ..Default::default()
         };
-        apply(&mut library, Edit::Game(game(3, "dead cells")));
-        apply(&mut library, Edit::Game(game(1, "Zelda")));
+        apply(&mut library, Edit::from(game(3, "dead cells")));
+        apply(&mut library, Edit::from(game(1, "Zelda")));
         assert_eq!(titles(&library), ["dead cells", "Hades", "Zelda"]);
     }
 
@@ -270,7 +270,7 @@ mod tests {
         };
         let mut edited = game(1, "Celeste");
         edited.data.cover_url = Some("new".into());
-        apply(&mut library, Edit::Game(edited));
+        apply(&mut library, Edit::from(edited));
         assert_eq!(library.platform_games[0].cover(), Some("new"));
         assert_eq!(library.platform_games[1].cover(), None, "it had none");
     }

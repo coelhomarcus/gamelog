@@ -195,6 +195,10 @@ impl Api {
         self.decode(request).await
     }
 
+    pub async fn box_previews(self) -> ApiResult<std::collections::HashMap<i64, BoxArt>> {
+        self.get("box-previews").await
+    }
+
     /// The boxes a game was sold in, the best first. `novel` is its id on VNDB.
     pub async fn game_boxes(self, id: i64, novel: Option<String>) -> ApiResult<Vec<BoxArt>> {
         let mut request = self.request(Method::GET, &format!("games/{id}/boxes"))?;
@@ -202,6 +206,10 @@ impl Api {
             request = request.query(&[("novel", &novel)]);
         }
         self.decode(request).await
+    }
+
+    pub async fn additional_boxes(self, id: i64) -> ApiResult<Vec<BoxArt>> {
+        Ok(self.backend.additional_boxes(id).await)
     }
 
     pub async fn steam_news(self, app_id: i64) -> ApiResult<Vec<NewsItem>> {

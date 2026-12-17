@@ -1,16 +1,15 @@
 //! The general tab: updates, covers and the cache of images.
 
-use gpui_kit::component::{Disableable as _, button::Button, h_flex, link::Link, switch::Switch};
+use gpui_kit::component::{Disableable as _, button::Button, link::Link, switch::Switch};
 use gpui_kit::{prelude::*, *};
+use uroboros_backend::sync::BoxPhase;
 
 use super::{SettingsView, section, setting_row};
 use crate::{
-    api::runtime,
-    format, images,
+    format,
     state::{AppState, Phase, notify_error},
-    theme::{self},
-    toast, update,
-    widgets::{Glassy as _, placeholder},
+    update,
+    widgets::Glassy as _,
 };
 
 impl SettingsView {
@@ -53,7 +52,22 @@ impl SettingsView {
                     }),
             ),
         };
+        let about = match &state.box_index.phase {
+            BoxPhase::Downloading { received, total } => match total {
+                Some(total) => format!("Baixando índice do LaunchBox · {} de {}", format::bytes(*received), format::bytes(*total)),
+                None => format!("Baixando índice do LaunchBox · {} recebidos", format::bytes(*received)),
+            },
+            BoxPhase::Reading => "Lendo o arquivo do LaunchBox…".into(),
+            BoxPhase::Writing => "Salvando o índice do LaunchBox…".into(),
+            BoxPhase::Failed { .. } => "Falha ao atualizar o índice. Veja os detalhes em Integrações.".into(),
+            _ if state.config.show_3d_boxes => "Veja caixas, discos e cartuchos na página do jogo. As imagens são baixadas conforme o uso.".into(),
+            _ => "O primeiro download do índice do LaunchBox passa de 100 MB. As imagens são baixadas conforme o uso.".into(),
+        };
         section("Capas").child(covers).child(setting_row(
+            "Visualização 3D",
+            about,
+            boxes_switch(cx),
+        )).child(setting_row(
             "Mostrar capas explícitas",
             "Quando desligado, capas marcadas como sexuais ou violentas pela fonte aparecem borradas, e as screenshots assim ficam de fora.",
             Switch::new("explicit")
@@ -71,75 +85,18 @@ impl SettingsView {
                 }),
         ))
     }
+}
 
-    pub(super) fn image_cache(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        // Measure on each visit and again after clearing, even when a file was in use.
-        let size = window.use_keyed_state(("cache-size", self.cache_revision), cx, |_, cx| {
-            let request = runtime().spawn_blocking(images::cache_size);
-            cx.spawn(async move |this, cx| {
-                let label = match request.await {
-                    Ok(Ok(bytes)) => format!("{} em disco", format::bytes(bytes)),
-                    _ => "Tamanho indisponível".into(),
-                };
-                this.update(cx, |size, cx| {
-                    *size = Some(label);
-                    cx.notify();
-                })
-                .ok();
-            })
-            .detach();
-            None::<String>
-        });
-        let size = match size.read(cx) {
-            Some(label) => div().child(label.clone()).into_any_element(),
-            None => h_flex()
-                .h(theme::LEAD.line)
-                .child(placeholder().w(px(115.)).h(px(12.)))
-                .into_any_element(),
-        };
-        section("Cache de imagens").child(setting_row(
-            size,
-            "As imagens são baixadas de novo quando aparecem na tela.",
-            Button::new("clear-image-cache")
-                .glassy()
-                .label("Limpar")
-                .disabled(self.clearing_cache)
-                .loading(self.clearing_cache)
-                .on_click(cx.listener(|this, _, window, cx| this.clear_image_cache(window, cx))),
-        ))
-    }
-
-    fn clear_image_cache(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.clearing_cache {
-            return;
-        }
-        self.clearing_cache = true;
-        cx.notify();
-        let request = runtime().spawn_blocking(images::clear_cache);
-        cx.spawn_in(window, async move |this, cx| {
-            let result = request
-                .await
-                .map_err(anyhow::Error::from)
-                .and_then(|result| result);
-            this.update_in(cx, |this, window, cx| {
-                this.clearing_cache = false;
-                this.cache_revision += 1;
-                images::release_all(cx);
-                images::forget_failures(cx);
-                cx.notify();
-                match result {
-                    Ok(()) => toast::success("Cache de imagens limpo", window, cx),
-                    Err(error) => notify_error(
-                        format!("Não foi possível limpar todo o cache de imagens: {error:#}"),
-                        window,
-                        cx,
-                    ),
-                }
-            })
-            .ok();
+pub(super) fn boxes_switch(cx: &App) -> Switch {
+    Switch::new("show-3d-boxes")
+        .checked(AppState::get(cx).config.show_3d_boxes)
+        .on_click(|checked, window, cx| {
+            let saved =
+                AppState::global(cx).update(cx, |state, cx| state.set_boxes_enabled(*checked, cx));
+            if let Err(error) = saved {
+                notify_error(format!("Não foi possível salvar: {error}"), window, cx);
+            }
         })
-        .detach();
-    }
 }
 
 pub(super) fn updates(cx: &App) -> Div {

@@ -148,6 +148,9 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         });
     let (shelved, managed) = (game.clone(), game.clone());
     let has_box = AppState::get(cx).box_of(id).is_some();
+    if has_box {
+        super::game_box::GameBox::preload(id, cx);
+    }
     Page {
         art: Art {
             title: data.title.clone(),

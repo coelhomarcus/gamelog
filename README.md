@@ -63,6 +63,16 @@ should, not before. Every integration is optional and is set up in **Configuraç
 | DeepL         | Descriptions in Portuguese, on request               | A key (the free plan is enough) |
 | Steam, VNDB   | Screenshots, descriptions and covers of their games; from Steam, banners, logos and news too | Nothing |
 
+### Optional 3D boxes
+
+Turn on **Visualização 3D** in **Configurações** to download the LaunchBox index.
+Uroboros also checks VNDB for visual novels and [GameTDB](https://www.gametdb.com/)
+for GameCube and Wii front covers and disc images. These lookups need no account.
+The 3D image cache can be cleared independently.
+
+Choose **Personalizar** in the viewer to switch editions. Press **Esc** to dismiss the
+picker and **Esc** again to close the viewer.
+
 ## Install
 
 Download `Uroboros.App-win-Setup.exe` from the

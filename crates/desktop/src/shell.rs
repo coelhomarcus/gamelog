@@ -24,7 +24,7 @@ use crate::{
     views::{
         add_game::AddGame,
         diary::DiaryView,
-        friends, game_page, page_head,
+        friends, game_box, game_page, page_head,
         platforms::PlatformView,
         settings::SettingsView,
         sidebar::{self, Sidebar},
@@ -91,14 +91,28 @@ pub struct Shell {
     _shortcuts: Subscription,
 }
 
+fn navigation_blocked(window: &mut Window, cx: &mut App) -> bool {
+    window.has_active_dialog(cx) || game_box::is_open(window, cx)
+}
+
 impl Shell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let main = window.window_handle().window_id();
         let shortcuts = cx.observe_keystrokes(move |_, event, window, cx| {
-            if window.has_active_dialog(cx) {
+            if window.window_handle().window_id() != main || navigation_blocked(window, cx) {
                 return;
             }
             let key = &event.keystroke;
             match key.key.as_str() {
+                // A menu handles its own Escape. Dialog actions are also
+                // observed here after closing, so only take an unbound key.
+                "escape"
+                    if event.action.is_none()
+                        && key.modifiers == Modifiers::default()
+                        && matches!(AppState::get(cx).route, Route::Game(_)) =>
+                {
+                    AppState::back(cx);
+                }
                 "left" if key.modifiers.alt => AppState::back(cx),
                 "right" if key.modifiers.alt => AppState::forward(cx),
                 _ => {}
@@ -178,7 +192,11 @@ impl Shell {
                     IconName::ArrowLeft,
                     NAV_BUTTON,
                 )
-                .tooltip("Voltar (Alt ←)")
+                .tooltip(if matches!(route, Route::Game(_)) {
+                    "Voltar (Esc ou Alt ←)"
+                } else {
+                    "Voltar (Alt ←)"
+                })
                 .disabled(!can_go_back)
                 .on_click(|_, _, cx| AppState::back(cx)),
             )
@@ -285,11 +303,14 @@ impl Shell {
         }
         match state.phase.clone() {
             Phase::Loading => match route.tab() {
-                Some(Tab::Diary) => {
-                    page_head::skeleton(true, Shape::Portrait, window).into_any_element()
-                }
+                Some(Tab::Diary) => page_head::skeleton(
+                    Some(crate::views::diary::summary(cx)),
+                    Shape::Portrait,
+                    window,
+                )
+                .into_any_element(),
                 Some(Tab::Wishes) => {
-                    page_head::skeleton(false, Shape::Tall, window).into_any_element()
+                    page_head::skeleton(None, Shape::Tall, window).into_any_element()
                 }
                 _ => tiles::skeleton(window).into_any_element(),
             },
@@ -380,7 +401,7 @@ impl Render for Shell {
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
                 |_, window, cx| {
-                    if !window.has_active_dialog(cx) {
+                    if !navigation_blocked(window, cx) {
                         AppState::back(cx);
                     }
                 },
@@ -388,7 +409,7 @@ impl Render for Shell {
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Forward),
                 |_, window, cx| {
-                    if !window.has_active_dialog(cx) {
+                    if !navigation_blocked(window, cx) {
                         AppState::forward(cx);
                     }
                 },

@@ -14,7 +14,7 @@ use gpui_kit::{App, Global, RenderImage};
 use image::{DynamicImage, Frame, ImageFormat, ImageReader, Limits, imageops::FilterType};
 use tokio::sync::Semaphore;
 
-use crate::{api::runtime, config};
+use crate::{api::runtime, config, profile::Shows};
 
 const MAX_DOWNLOAD_BYTES: usize = 25 * 1024 * 1024;
 const MAX_PARALLEL_DOWNLOADS: usize = 8;
@@ -38,11 +38,15 @@ pub enum ImageSize {
     Hero = 1920,
 }
 
-type Key = (String, ImageSize);
+mod cache;
+pub use cache::{Cache, CacheSizes, cache_sizes, clear_cache};
+
+type Key = (String, ImageSize, Cache);
 
 #[derive(Default)]
 struct ImageStore {
     entries: HashMap<Key, Entry>,
+    portrait: Option<(Shows, Arc<RenderImage>)>,
     /// What the loaded images take.
     bytes: usize,
     clock: u64,
@@ -65,8 +69,33 @@ enum Loadable {
 
 impl Global for ImageStore {}
 
-pub fn init(cx: &mut App) {
-    cx.set_global(ImageStore::default());
+/// A small, ready-to-paint image, read before GPUI starts. Never fetch a URL
+/// here. Account pictures already have a thumbnail in the disk cache.
+pub fn initial_portrait(source: Shows) -> Option<(Shows, Arc<RenderImage>)> {
+    let path = match &source {
+        Shows::File(path) => path.clone(),
+        Shows::Url(url) => Cache::Other.path(url, ImageSize::Thumb)?.existing(),
+        Shows::Initial => return None,
+    };
+    let image = decode(&fs::read(path).ok()?).ok()?;
+    let image = if image.width().max(image.height()) > 192 {
+        image.thumbnail(192, 192)
+    } else {
+        image
+    };
+    Some((source, Arc::new(to_render_image(image))))
+}
+
+pub fn portrait(source: &Shows, cx: &App) -> Option<Arc<RenderImage>> {
+    let (known, image) = cx.global::<ImageStore>().portrait.as_ref()?;
+    (known == source).then(|| image.clone())
+}
+
+pub fn init(portrait: Option<(Shows, Arc<RenderImage>)>, cx: &mut App) {
+    cx.set_global(ImageStore {
+        portrait,
+        ..Default::default()
+    });
     if let Some(dir) = config::image_cache_dir() {
         runtime().spawn_blocking(move || {
             if let Err(error) = trim_disk_cache(&dir, MAX_ON_DISK) {
@@ -107,44 +136,6 @@ fn visit_cache(
         if metadata.is_file() {
             visit(entry.path(), metadata)?;
         }
-    }
-    Ok(())
-}
-
-pub fn cache_size() -> Result<u64> {
-    config::image_cache_dir()
-        .as_deref()
-        .map_or(Ok(0), disk_size)
-}
-
-fn disk_size(dir: &Path) -> Result<u64> {
-    let mut bytes = 0;
-    visit_cache(dir, |_, metadata| {
-        bytes += metadata.len();
-        Ok(())
-    })?;
-    Ok(bytes)
-}
-
-pub fn clear_cache() -> Result<()> {
-    if let Some(dir) = config::image_cache_dir() {
-        clear_files(&dir)?;
-    }
-    Ok(())
-}
-
-fn clear_files(dir: &Path) -> Result<()> {
-    let mut failed = None;
-    visit_cache(dir, |path, _| {
-        if let Err(error) = fs::remove_file(path)
-            && error.kind() != ErrorKind::NotFound
-        {
-            failed = Some(error);
-        }
-        Ok(())
-    })?;
-    if let Some(error) = failed {
-        return Err(error.into());
     }
     Ok(())
 }
@@ -213,21 +204,39 @@ pub enum Picture {
     Missing,
 }
 
-/// Returns the image if it is in memory.
-pub fn load(url: &str, size: ImageSize, cx: &mut App) -> Option<Arc<RenderImage>> {
-    match picture(url, size, cx) {
-        Picture::Ready(image) => Some(image),
-        Picture::Loading | Picture::Missing => None,
+impl Cache {
+    /// Returns the image if it is in memory.
+    pub fn load(self, url: &str, size: ImageSize, cx: &mut App) -> Option<Arc<RenderImage>> {
+        match self.picture(url, size, cx) {
+            Picture::Ready(image) => Some(image),
+            Picture::Loading | Picture::Missing => None,
+        }
+    }
+
+    /// The image if it is in memory. Otherwise starts loading it, and the windows are redrawn when
+    /// it arrives.
+    pub fn picture(self, url: &str, size: ImageSize, cx: &mut App) -> Picture {
+        request(url, size, self, true, cx)
     }
 }
 
-/// The image if it is in memory. Otherwise starts loading it, and the windows are redrawn when
-/// it arrives.
-pub fn picture(url: &str, size: ImageSize, cx: &mut App) -> Picture {
-    request(url, size, true, cx)
+/// A scan already in memory in another size. Never substitute a clear
+/// picture for a blurred one, or start a second download for a preview.
+pub fn cached_scan(url: &str, size: ImageSize, cx: &mut App) -> Option<Arc<RenderImage>> {
+    let store = cx.global_mut::<ImageStore>();
+    store.clock += 1;
+    for cache in [Cache::Boxes, Cache::Covers] {
+        if let Some(entry) = store.entries.get_mut(&(url.to_owned(), size, cache))
+            && let Loadable::Ready(image) = &entry.image
+        {
+            entry.last_used = store.clock;
+            return Some(image.clone());
+        }
+    }
+    None
 }
 
-/// Like [`load`], but the image never reaches the disk: for pictures seen once and rarely again,
+/// Like [`Cache::load`], but the image never reaches the disk: for pictures seen once and rarely again,
 /// which would only push the covers and banners out of the cache.
 pub fn load_transient(url: &str, size: ImageSize, cx: &mut App) -> Option<Arc<RenderImage>> {
     match picture_transient(url, size, cx) {
@@ -236,16 +245,16 @@ pub fn load_transient(url: &str, size: ImageSize, cx: &mut App) -> Option<Arc<Re
     }
 }
 
-/// Like [`picture`], but kept in memory only. See [`load_transient`].
+/// Like [`Cache::picture`], but kept in memory only. See [`load_transient`].
 pub fn picture_transient(url: &str, size: ImageSize, cx: &mut App) -> Picture {
-    request(url, size, false, cx)
+    request(url, size, Cache::Screenshots, false, cx)
 }
 
-fn request(url: &str, size: ImageSize, persist: bool, cx: &mut App) -> Picture {
+fn request(url: &str, size: ImageSize, cache: Cache, persist: bool, cx: &mut App) -> Picture {
     let store = cx.global_mut::<ImageStore>();
     store.clock += 1;
     let clock = store.clock;
-    let key = (url.to_owned(), size);
+    let key = (url.to_owned(), size, cache);
     if let Some(entry) = store.entries.get_mut(&key) {
         entry.last_used = clock;
         return match &entry.image {
@@ -262,15 +271,16 @@ fn request(url: &str, size: ImageSize, persist: bool, cx: &mut App) -> Picture {
         },
     );
 
-    let request = runtime().spawn(fetch(url.to_owned(), size, persist));
+    let ticket = cache.ticket();
+    let request = runtime().spawn(fetch(url.to_owned(), size, persist, ticket));
     cx.spawn(async move |cx| {
         let image = match request.await {
-            Ok(Ok(image)) => Loadable::Ready(Arc::new(to_render_image(image))),
+            Ok(Ok(image)) => Loadable::Ready(Arc::new(image)),
             _ => Loadable::Failed,
         };
         cx.update(|cx| {
             let store = cx.global_mut::<ImageStore>();
-            if store.arrived(&key, image) {
+            if ticket.current() && store.arrived(&key, image) {
                 // Evicting in the middle of a frame could drop an image the rest of it is about
                 // to draw. It would load again, redraw the window and be evicted again, forever.
                 cx.defer(evict);
@@ -297,6 +307,20 @@ pub fn release_all(cx: &mut App) {
     let entries = std::mem::take(&mut store.entries);
     drop_images(entries.into_values().map(|entry| entry.image), cx);
     // The last frame drawn points to images that are gone.
+    cx.refresh_windows();
+}
+
+/// Purge only the textures of the cleared category, including failed requests.
+pub fn release_cache(cache: Cache, cx: &mut App) {
+    let store = cx.global_mut::<ImageStore>();
+    let mut dropped = store.take_cache(cache);
+    if cache.includes(Cache::Other)
+        && matches!(store.portrait, Some((Shows::Url(_), _)))
+        && let Some((_, image)) = store.portrait.take()
+    {
+        dropped.push(Loadable::Ready(image));
+    }
+    drop_images(dropped, cx);
     cx.refresh_windows();
 }
 
@@ -332,6 +356,16 @@ impl Loadable {
 }
 
 impl ImageStore {
+    fn take_cache(&mut self, cache: Cache) -> Vec<Loadable> {
+        let keys: Vec<_> = self
+            .entries
+            .keys()
+            .filter(|key| cache.includes(key.2))
+            .cloned()
+            .collect();
+        keys.iter().filter_map(|key| self.remove(key)).collect()
+    }
+
     /// Keeps an image that was on its way, unless nobody waits for it any more. Answers whether an
     /// eviction has to follow.
     fn arrived(&mut self, key: &Key, image: Loadable) -> bool {
@@ -381,21 +415,22 @@ impl ImageStore {
     }
 }
 
-async fn fetch(url: String, size: ImageSize, persist: bool) -> Result<DynamicImage> {
+async fn fetch(
+    url: String,
+    size: ImageSize,
+    persist: bool,
+    ticket: cache::Ticket,
+) -> Result<RenderImage> {
     static DOWNLOADS: Semaphore = Semaphore::const_new(MAX_PARALLEL_DOWNLOADS);
     static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
 
-    // Not even read: what an older version left is never touched again, so trimming takes it first.
-    let cached = if persist {
-        cache_path(&url, size)
-    } else {
-        None
-    };
-    if let Some(path) = cached.clone() {
+    let cached = persist.then(|| ticket.cache.path(&url, size)).flatten();
+    if let Some(paths) = cached.clone() {
         let hit = tokio::task::spawn_blocking(move || {
+            let path = paths.existing();
             let image = decode(&fs::read(&path)?)?;
             mark_used(&path);
-            Ok(image)
+            Ok(to_render_image(image))
         })
         .await?;
         if hit.is_ok() {
@@ -429,11 +464,15 @@ async fn fetch(url: String, size: ImageSize, persist: bool) -> Result<DynamicIma
         if size == ImageSize::Blur {
             image = image.blur(BLUR_SIGMA);
         }
-        // The cache is an optimisation: failing to write it must not lose the image.
+        // Compression can take longer than decoding the scan. It needn't
+        // delay the first frame, and a cache failure must not lose the image.
         if let Some(path) = cached {
-            let _ = store(&image, path);
+            let copy = image.clone();
+            tokio::task::spawn_blocking(move || {
+                let _ = store(&copy, path.current, ticket);
+            });
         }
-        Ok(image)
+        Ok(to_render_image(image))
     })
     .await?
 }
@@ -447,7 +486,7 @@ fn decode(bytes: &[u8]) -> Result<DynamicImage> {
     Ok(reader.decode()?)
 }
 
-fn store(image: &DynamicImage, path: PathBuf) -> Result<()> {
+fn store(image: &DynamicImage, path: PathBuf, ticket: cache::Ticket) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -458,19 +497,7 @@ fn store(image: &DynamicImage, path: PathBuf) -> Result<()> {
     } else {
         image.write_to(&mut bytes, ImageFormat::Jpeg)?;
     }
-    // Write then rename, so a crash cannot leave half an image behind.
-    let temporary = path.with_extension("tmp");
-    fs::write(&temporary, bytes.into_inner())?;
-    fs::rename(temporary, path)?;
-    Ok(())
-}
-
-fn cache_path(url: &str, size: ImageSize) -> Option<PathBuf> {
-    // FNV-1a: file names must stay the same across Rust versions, unlike `DefaultHasher`.
-    let hash = url.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-    });
-    Some(config::image_cache_dir()?.join(format!("{hash:016x}-{}", size as u32)))
+    ticket.write(&path, bytes.into_inner())
 }
 
 /// GPUI textures are BGRA.
@@ -487,6 +514,24 @@ mod tests {
     use image::RgbaImage;
 
     use super::*;
+
+    #[test]
+    fn prepares_a_local_portrait_before_the_window_exists() {
+        let path =
+            std::env::temp_dir().join(format!("uroboros-portrait-{}.png", std::process::id()));
+        RgbaImage::from_pixel(512, 256, image::Rgba([1, 2, 3, 255]))
+            .save(&path)
+            .unwrap();
+        let file = Shows::File(path.clone());
+        let (source, picture) = initial_portrait(file.clone()).unwrap();
+        fs::remove_file(&path).unwrap();
+        assert_eq!(source, file);
+        assert_eq!(picture.size(0).width.0 as u32, 192);
+        assert_eq!(picture.size(0).height.0 as u32, 96);
+        assert_eq!(&picture.as_bytes(0).unwrap()[..4], &[3, 2, 1, 255]);
+        assert!(initial_portrait(file).is_none());
+        assert!(initial_portrait(Shows::Initial).is_none());
+    }
 
     /// What each image of these tests takes.
     const PIXEL: usize = 4;
@@ -510,11 +555,37 @@ mod tests {
                 last_used: store.clock,
             };
             store.bytes += entry.image.bytes();
-            store
-                .entries
-                .insert((format!("https://img/{index}"), ImageSize::Cover), entry);
+            store.entries.insert(
+                (
+                    format!("https://img/{index}"),
+                    ImageSize::Cover,
+                    Cache::Covers,
+                ),
+                entry,
+            );
         }
         store
+    }
+
+    #[test]
+    fn clearing_one_kind_releases_only_its_textures_and_failures() {
+        let mut store = store(2, 1);
+        let key = ("https://img/0".to_owned(), ImageSize::Cover, Cache::Boxes);
+        store.entries.insert(
+            key,
+            Entry {
+                image: Loadable::Loading,
+                last_used: 1,
+            },
+        );
+        store.arrived(
+            &("https://img/0".to_owned(), ImageSize::Cover, Cache::Boxes),
+            ready(),
+        );
+        assert_eq!(store.take_cache(Cache::Boxes).len(), 1);
+        assert_eq!(store.bytes, 2 * PIXEL);
+        assert_eq!(store.take_cache(Cache::All).len(), 2);
+        assert_eq!(store.bytes, 0);
     }
 
     #[test]
@@ -526,7 +597,7 @@ mod tests {
     fn evicts_the_oldest_images_off_screen() {
         let evicted = |store: ImageStore| {
             let mut indices: Vec<usize> = (store.evictable(40 * PIXEL).iter())
-                .filter_map(|(url, _)| url.trim_start_matches("https://img/").parse().ok())
+                .filter_map(|(url, _, _)| url.trim_start_matches("https://img/").parse().ok())
                 .collect();
             indices.sort_unstable();
             indices
@@ -544,7 +615,7 @@ mod tests {
     #[test]
     fn counts_what_comes_and_goes() {
         let mut store = ImageStore::default();
-        let key = ("https://img/1".to_owned(), ImageSize::Cover);
+        let key = ("https://img/1".to_owned(), ImageSize::Cover, Cache::Covers);
         // Released while it was on its way: there is nowhere to keep it.
         assert!(!store.arrived(&key, ready()));
         assert_eq!(store.bytes, 0);
@@ -592,8 +663,8 @@ mod tests {
     fn a_missing_disk_cache_is_not_an_error() {
         let dir = std::env::temp_dir().join("uroboros-no-such-cache");
         assert!(trim_disk_cache(&dir, 1).is_ok());
-        assert_eq!(disk_size(&dir).unwrap(), 0);
-        clear_files(&dir).unwrap();
+        assert_eq!(cache::disk_sizes(&dir).unwrap().bytes(Cache::All), 0);
+        cache::clear_files(&dir, Cache::All).unwrap();
     }
 
     #[test]
@@ -609,9 +680,9 @@ mod tests {
         fs::write(dir.join("cover"), [0; 17]).unwrap();
         fs::write(dir.join("partial.tmp"), [0; 5]).unwrap();
         fs::write(dir.join("empty"), []).unwrap();
-        assert_eq!(disk_size(&dir).unwrap(), 22);
-        clear_files(&dir).unwrap();
-        assert_eq!(disk_size(&dir).unwrap(), 0);
+        assert_eq!(cache::disk_sizes(&dir).unwrap().bytes(Cache::All), 22);
+        cache::clear_files(&dir, Cache::All).unwrap();
+        assert_eq!(cache::disk_sizes(&dir).unwrap().bytes(Cache::All), 0);
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         for folder in protected {
             assert_eq!(fs::read(root.join(folder).join("keep")).unwrap(), b"keep");

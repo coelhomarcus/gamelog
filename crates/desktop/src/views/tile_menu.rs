@@ -8,7 +8,7 @@ use crate::{
     format,
     menu::{Menu, MenuItem, context_menu},
     state::{AppState, add_to_catalogue, change, set_hidden},
-    views::manage,
+    views::{game_page::status_icon, manage},
 };
 
 /// What a tile stands for, by id. The menu reads the rest from the state when it opens, so that
@@ -96,7 +96,7 @@ impl TileMenu {
                     let id = game.id;
                     let mut input = game.data.clone();
                     input.status = status;
-                    MenuItem::new(label)
+                    MenuItem::new(label, status.map_or(IconName::CircleDashed, status_icon))
                         .checked(current == status)
                         .on_click(move |window, cx| {
                             let input = input.clone();
@@ -113,21 +113,22 @@ impl TileMenu {
             });
         } else if let Some(account) = account.clone() {
             // Not in the catalogue yet: a status is what it enters with.
-            menu =
-                menu.submenu(IconName::Plus, "Adicionar ao catálogo", {
-                    let menu = Menu::new();
-                    GameStatus::ALL.into_iter().fold(menu, |menu, status| {
-                        let request = AddPlatformGame {
-                            platform: account.platform,
-                            external_id: account.external_id.clone(),
-                            game_id: None,
-                            status: Some(status),
-                        };
-                        menu.item(MenuItem::new(format::status(status)).on_click(
+            menu = menu.submenu(IconName::Plus, "Adicionar ao catálogo", {
+                let menu = Menu::new();
+                GameStatus::ALL.into_iter().fold(menu, |menu, status| {
+                    let request = AddPlatformGame {
+                        platform: account.platform,
+                        external_id: account.external_id.clone(),
+                        game_id: None,
+                        status: Some(status),
+                    };
+                    menu.item(
+                        MenuItem::new(format::status(status), status_icon(status)).on_click(
                             move |window, cx| add_to_catalogue(request.clone(), window, cx),
-                        ))
-                    })
-                });
+                        ),
+                    )
+                })
+            });
         }
 
         // A rating belongs to a playthrough, so only the tile of one offers it. It changes that
@@ -141,14 +142,21 @@ impl TileMenu {
                     let id = entry.id;
                     let mut input = entry.data.clone();
                     input.rating = rating;
-                    MenuItem::new(label)
-                        .checked(current == rating)
-                        .on_click(move |window, cx| {
-                            let input = input.clone();
-                            change(window, cx, "Nota atualizada", move |api| async move {
-                                api.update_finished(id, input).await
-                            });
-                        })
+                    MenuItem::new(
+                        label,
+                        if rating.is_some() {
+                            IconName::Star
+                        } else {
+                            IconName::CircleDashed
+                        },
+                    )
+                    .checked(current == rating)
+                    .on_click(move |window, cx| {
+                        let input = input.clone();
+                        change(window, cx, "Nota atualizada", move |api| async move {
+                            api.update_finished(id, input).await
+                        });
+                    })
                 };
                 (1..=10)
                     .rev()
@@ -173,8 +181,7 @@ impl TileMenu {
         hideable.into_iter().fold(menu, |menu, account| {
             let label = format!("Ocultar da conta {}", format::platform(account.platform));
             menu.item(
-                MenuItem::new(label)
-                    .icon(IconName::EyeOff)
+                MenuItem::new(label, IconName::EyeOff)
                     .on_click(move |window, cx| set_hidden(&account, true, window, cx)),
             )
         })

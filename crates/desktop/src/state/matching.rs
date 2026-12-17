@@ -60,6 +60,9 @@ impl AppState {
                 }
             }
             this.update(cx, |this, cx| {
+                if this.matching.is_some_and(|progress| progress.matched > 0) {
+                    this.load_box_previews(cx);
+                }
                 this.matching = None;
                 cx.notify();
             })

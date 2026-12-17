@@ -42,11 +42,37 @@ pub struct Shown {
     pub picture: Shows,
 }
 
+#[derive(Clone, Debug, PartialEq)]
 pub enum Shows {
     Url(String),
     File(PathBuf),
     /// The first letter of the name.
     Initial,
+}
+
+/// Last known display names and avatar URLs only, separate from credentials
+/// and the catalogue. An offline launch can still show an account picture.
+pub fn cached_accounts() -> Vec<AccountProfile> {
+    config::data_dir()
+        .and_then(|dir| std::fs::read(dir.join("profile/accounts.json")).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+pub fn cache_accounts(accounts: &[AccountProfile]) -> Result<()> {
+    let dir = config::data_dir()
+        .context("the folder of the app is unknown")?
+        .join("profile");
+    let path = dir.join("accounts.json");
+    if accounts.is_empty() {
+        if path.exists() {
+            std::fs::remove_file(path)?;
+        }
+    } else {
+        std::fs::create_dir_all(dir)?;
+        std::fs::write(path, serde_json::to_vec(accounts)?)?;
+    }
+    Ok(())
 }
 
 /// The profile in use.
@@ -161,6 +187,30 @@ mod tests {
         let shown = super::shown(&chosen, &accounts);
         assert_eq!(shown.name, "Alex");
         assert!(matches!(shown.picture, Shows::Initial));
+    }
+
+    #[test]
+    fn a_custom_name_and_picture_do_not_depend_on_the_catalogue_or_accounts() {
+        let mut config = Config::default();
+        update(&mut config, |profile| {
+            profile.name = " Alex ".into();
+            profile.picture = Picture::File("profile/avatar.png".into());
+        });
+        let saved = serde_json::to_string(&config).unwrap();
+        let me = current(&serde_json::from_str(&saved).unwrap());
+        let first = shown(&me, &[]);
+        let later = shown(
+            &me,
+            &[account(
+                Platform::Steam,
+                "steam",
+                Some("https://steam/avatar"),
+            )],
+        );
+        assert_eq!(first.name, "Alex");
+        assert_eq!(first.picture, Shows::File("profile/avatar.png".into()));
+        assert_eq!(later.name, first.name);
+        assert_eq!(later.picture, first.picture);
     }
 
     #[test]

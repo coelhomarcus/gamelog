@@ -54,6 +54,8 @@ pub struct Config {
     pub manual_updates: bool,
     /// Show covers their source flagged as sexual or violent.
     pub show_explicit_covers: bool,
+    /// Download the optional index and show physical editions on game pages.
+    pub show_3d_boxes: bool,
     /// Who uses the app. One for now: see [`crate::profile`].
     pub profiles: Vec<crate::profile::Profile>,
 }
@@ -91,6 +93,20 @@ pub fn load_providers() -> ProviderSettings {
 }
 
 pub fn save_providers(settings: &ProviderSettings) -> Result<()> {
+    // An old account must not appear on the next launch after switching users.
+    let previous = load_providers();
+    save_credentials(settings)?;
+    if (previous.steam.steam_id != settings.steam.steam_id
+        || previous.steam.api_key != settings.steam.api_key
+        || previous.playstation.npsso != settings.playstation.npsso)
+        && let Err(error) = crate::profile::cache_accounts(&[])
+    {
+        eprintln!("cannot clear cached account profiles: {error:#}");
+    }
+    Ok(())
+}
+
+fn save_credentials(settings: &ProviderSettings) -> Result<()> {
     let bytes = serde_json::to_vec(settings)?;
     if is_overridden() {
         let dir = config_dir()?;
@@ -246,6 +262,25 @@ mod tests {
         )
         .unwrap();
         assert_eq!(config.theme, Scheme::Purple);
+        assert!(!config.show_3d_boxes);
+    }
+
+    #[test]
+    fn boxes_are_opt_in_and_remembered() {
+        assert!(!Config::default().show_3d_boxes);
+        for enabled in [true, false] {
+            let config = Config {
+                show_3d_boxes: enabled,
+                ..Config::default()
+            };
+            let saved = serde_json::to_string(&config).unwrap();
+            assert_eq!(
+                serde_json::from_str::<Config>(&saved)
+                    .unwrap()
+                    .show_3d_boxes,
+                enabled
+            );
+        }
     }
 
     #[test]

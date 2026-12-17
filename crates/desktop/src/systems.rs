@@ -1,6 +1,6 @@
 //! The systems a game can be played on, with the icons drawn for them.
 
-use gpui_kit::component::Icon;
+use gpui_kit::{SharedString, assets::IconName, component::Icon};
 
 pub struct System {
     /// What is stored and what badges show. It matches what the account syncs write.
@@ -66,6 +66,21 @@ pub fn find(system: &str) -> Option<&'static System> {
     SYSTEMS
         .iter()
         .find(|known| known.code.eq_ignore_ascii_case(system.trim()))
+}
+
+pub fn label(code: &SharedString) -> SharedString {
+    find(code).map_or_else(|| code.clone(), |system| system.name.into())
+}
+
+pub fn icon(code: &str) -> Icon {
+    find(code).map_or_else(|| Icon::new(IconName::Gamepad2), System::icon)
+}
+
+pub fn order(code: &str) -> usize {
+    SYSTEMS
+        .iter()
+        .position(|system| system.code.eq_ignore_ascii_case(code.trim()))
+        .unwrap_or(SYSTEMS.len())
 }
 
 #[cfg(test)]

@@ -11,7 +11,7 @@ use crate::{
     api::Subject,
     format,
     hint::Hint as _,
-    images::{self, ImageSize, Picture},
+    images::{Cache, ImageSize, Picture},
     state::{Achievements, AppState},
     theme::{self, TypeScale as _, color},
     widgets::{
@@ -414,7 +414,8 @@ fn grade_tint(grade: TrophyGrade) -> theme::Tone {
 
 /// The icon, filling what it is put in, dimmed while locked.
 fn icon(achievement: &Achievement, shown: &Shown, cx: &mut App) -> Div {
-    let picture = (shown.icon.as_deref()).map(|url| images::picture(url, ImageSize::Thumb, cx));
+    let picture =
+        (shown.icon.as_deref()).map(|url| Cache::Other.picture(url, ImageSize::Thumb, cx));
     let inner = match picture {
         Some(Picture::Ready(image)) => img(image)
             .size_full()

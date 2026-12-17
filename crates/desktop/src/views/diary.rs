@@ -25,6 +25,7 @@ use crate::{
     nav::{Route, Shelf},
     profile,
     state::{AppState, Phase},
+    systems,
     views::{
         finish_picker::FinishPicker,
         game_form::text_input,
@@ -50,36 +51,36 @@ enum Sort {
     Shortest,
 }
 
-type Sorts = &'static [(Sort, &'static str)];
+type Sorts = &'static [(Sort, &'static str, IconName)];
 
 const EVERY: Sorts = &[
-    (Sort::Finished, "Zerados por último"),
-    (Sort::Played, "Jogados por último"),
-    (Sort::Added, "Adicionados por último"),
-    (Sort::Rating, "Maior nota"),
-    (Sort::Title, "Título"),
-    (Sort::Released, "Lançamento"),
+    (Sort::Finished, "Zerados por último", IconName::Trophy),
+    (Sort::Played, "Jogados por último", IconName::Play),
+    (Sort::Added, "Adicionados por último", IconName::Plus),
+    (Sort::Rating, "Maior nota", IconName::Star),
+    (Sort::Title, "Título", IconName::ArrowDownAZ),
+    (Sort::Released, "Lançamento", IconName::CalendarDays),
 ];
 const FINISHED: Sorts = &[
-    (Sort::Finished, "Zerados por último"),
-    (Sort::Rating, "Maior nota"),
-    (Sort::Title, "Título"),
+    (Sort::Finished, "Zerados por último", IconName::Trophy),
+    (Sort::Rating, "Maior nota", IconName::Star),
+    (Sort::Title, "Título", IconName::ArrowDownAZ),
 ];
 const PLAYING: Sorts = &[
-    (Sort::Played, "Jogados por último"),
-    (Sort::Added, "Adicionados por último"),
-    (Sort::Title, "Título"),
+    (Sort::Played, "Jogados por último", IconName::Play),
+    (Sort::Added, "Adicionados por último", IconName::Plus),
+    (Sort::Title, "Título", IconName::ArrowDownAZ),
 ];
 const BACKLOG: Sorts = &[
-    (Sort::Added, "Adicionados por último"),
-    (Sort::Shortest, "Mais curtos"),
-    (Sort::Title, "Título"),
-    (Sort::Released, "Lançamento"),
+    (Sort::Added, "Adicionados por último", IconName::Plus),
+    (Sort::Shortest, "Mais curtos", IconName::Clock),
+    (Sort::Title, "Título", IconName::ArrowDownAZ),
+    (Sort::Released, "Lançamento", IconName::CalendarDays),
 ];
 const OTHERS: Sorts = &[
-    (Sort::Added, "Adicionados por último"),
-    (Sort::Played, "Jogados por último"),
-    (Sort::Title, "Título"),
+    (Sort::Added, "Adicionados por último", IconName::Plus),
+    (Sort::Played, "Jogados por último", IconName::Play),
+    (Sort::Title, "Título", IconName::ArrowDownAZ),
 ];
 
 /// The orders that make sense on a shelf. It starts with the first.
@@ -430,7 +431,7 @@ impl DiaryView {
         let label = current.clone().unwrap_or_else(|| "Sistema".into());
         let button = Button::new("system")
             .glassy()
-            .icon(IconName::Gamepad2)
+            .icon(systems::icon(&label))
             .label(label)
             .dropdown_caret(true);
         let view = cx.entity().downgrade();
@@ -448,14 +449,17 @@ impl DiaryView {
                         .ok();
                     }
                 };
-                let every = MenuItem::new("Todos os sistemas")
+                let every = MenuItem::new("Todos os sistemas", IconName::Gamepad2)
                     .checked(current.is_none())
                     .on_click(pick(None));
-                (AppState::get(cx).known_systems().into_iter()).fold(
-                    Menu::new().item(every).separator(),
+                let mut platforms = AppState::get(cx).known_systems();
+                // Match the platform selector, keeping legacy names at the end.
+                platforms.sort_by_key(|code| systems::order(code));
+                platforms.into_iter().fold(
+                    Menu::new().min_w(px(234.)).item(every).separator(),
                     |menu, system| {
                         menu.item(
-                            MenuItem::new(system.clone())
+                            MenuItem::new(systems::label(&system), systems::icon(&system))
                                 .checked(current.as_ref() == Some(&system))
                                 .on_click(pick(Some(system))),
                         )
@@ -488,16 +492,19 @@ impl DiaryView {
                         .ok();
                     }
                 };
-                let every = MenuItem::new("Todos os anos")
+                let every = MenuItem::new("Todos os anos", IconName::CalendarDays)
                     .checked(current.is_none())
                     .on_click(pick(None));
                 (periods(&AppState::get(cx).library.finished).into_iter()).fold(
                     Menu::new().item(every).separator(),
                     |menu, (period, count)| {
                         menu.item(
-                            MenuItem::new(format!("{}  ({count})", period.title()))
-                                .checked(current == Some(period))
-                                .on_click(pick(Some(period))),
+                            MenuItem::new(
+                                format!("{}  ({count})", period.title()),
+                                IconName::Calendar,
+                            )
+                            .checked(current == Some(period))
+                            .on_click(pick(Some(period))),
                         )
                     },
                 )
@@ -613,7 +620,7 @@ fn sort_games(games: &mut [&Game], sort: Sort, latest: &HashMap<i64, Finish>, st
 const ROOMY: Pixels = px(1120.);
 
 /// Who the diary is of, in one line what it adds up to, and the way to record a finished game.
-fn summary(cx: &mut App) -> impl IntoElement + use<> {
+pub(crate) fn summary(cx: &mut App) -> Div {
     let state = AppState::get(cx);
     let me = profile::shown(&profile::current(&state.config), &state.profiles);
     let is_ready = state.phase == Phase::Ready;
@@ -629,7 +636,16 @@ fn summary(cx: &mut App) -> impl IntoElement + use<> {
         .h(page_head::SUMMARY)
         .gap_4()
         .child(div().flex_none().size(page_head::SUMMARY).child(picture))
-        .child(page_head::names(me.name, facts.join(" · ")))
+        .child(if is_ready {
+            page_head::names(me.name, facts.join(" · "))
+        } else {
+            page_head::names_with_detail(
+                me.name,
+                h_flex()
+                    .h(crate::theme::BODY.line)
+                    .child(crate::widgets::placeholder().w(px(140.)).h(px(16.))),
+            )
+        })
         .child(
             Button::new("record-finish")
                 .accented()

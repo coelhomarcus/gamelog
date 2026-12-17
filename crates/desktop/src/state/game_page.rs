@@ -4,6 +4,8 @@
 use std::time::Instant;
 
 use gpui_kit::{App, Context};
+use uroboros_backend::integrations::box_source;
+use uroboros_backend::sync::{BoxIndex, BoxPhase};
 use uroboros_shared::{
     AccountList, BoxArt, Library, LogoPlace, PageArt, Platform, TranslationRequest,
 };
@@ -12,6 +14,27 @@ use super::{
     Achievements, AppState, Loaded, Lookup, NEWS_LIFETIME, Presentation, Translated, flatten,
 };
 use crate::api::Subject;
+
+/// Publish each answer independently. Never borrow a side or a disc from
+/// another edition. The user's saved choice takes precedence in box_of().
+fn merge_boxes(
+    previous: &[BoxArt],
+    mut found: Vec<BoxArt>,
+    supplement: bool,
+    system: Option<&str>,
+) -> Vec<BoxArt> {
+    let kept = previous
+        .iter()
+        .filter(|art| box_source(art).is_some() != supplement)
+        .cloned();
+    if supplement {
+        found.splice(0..0, kept);
+    } else {
+        found.extend(kept);
+    }
+    found.sort_by_key(|art| art.system.is_some() && art.system.as_deref() != system);
+    found
+}
 
 impl AppState {
     /// What the page of a game shows besides the catalogue. Each is read once.
@@ -109,26 +132,141 @@ impl AppState {
         })
     }
 
-    /// Looks for the boxes a game was sold in. Again each time its page opens: what is known of them
-    /// is on this computer, and the first time the app runs it is still on its way.
-    fn load_boxes(&mut self, game_id: i64, cx: &mut Context<Self>) {
+    /// Keep the on-disk index and any edition the user chose. Invalidate
+    /// pending lookups so a late response cannot repopulate the view.
+    pub fn set_boxes_enabled(
+        &mut self,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        if self.config.show_3d_boxes == enabled {
+            return Ok(());
+        }
+        let mut config = self.config.clone();
+        config.show_3d_boxes = enabled;
+        config.save()?;
+        self.config = config;
+        if let Some(api) = &self.api {
+            api.backend().enable_boxes(enabled);
+        }
+        if enabled {
+            self.load_box_previews(cx);
+            if let Some(id) = self.page_game(self.route) {
+                self.load_boxes(id, cx);
+            }
+        } else {
+            self.box_revision += 1;
+            self.box_index = BoxIndex::default();
+            self.boxes.clear();
+            self.box_previews.clear();
+        }
+        cx.notify();
+        Ok(())
+    }
+
+    /// The library is usable immediately. Only the metadata of the first
+    /// edition is read ahead, never the images of an entire catalogue.
+    pub(super) fn load_box_previews(&mut self, cx: &mut Context<Self>) {
+        if !self.config.show_3d_boxes {
+            return;
+        }
         let Some(api) = self.api.clone() else { return };
-        let novel = self.novel_of(game_id);
-        let request = api.spawn(move |api| api.game_boxes(game_id, novel));
+        // Price and account updates have their own lifetime. Only a new
+        // catalogue lookup or index supersedes the batch in flight.
+        self.box_revision += 1;
+        if self.library.games.is_empty() {
+            self.box_previews.clear();
+            return;
+        }
+        let revision = self.box_revision;
+        let request = api.spawn(crate::api::Api::box_previews);
         cx.spawn(async move |this, cx| {
-            // Without an answer, what was known stays.
-            let Ok(found) = flatten(request.await) else {
+            let Ok(previews) = flatten(request.await) else {
                 return;
             };
             this.update(cx, |this, cx| {
-                if this.boxes.get(&game_id) != Some(&found) {
-                    this.boxes.insert(game_id, found);
+                if this.box_revision == revision {
+                    this.box_previews = previews;
                     cx.notify();
                 }
             })
             .ok();
         })
         .detach();
+    }
+
+    /// Each time the boxes of LaunchBox are read, looks again for those of the games whose pages were
+    /// opened: one opened while they were on their way, the first time the app runs or after an
+    /// update that reads them again, found none, and would show no box until it opened again.
+    pub(super) fn look_again_for_boxes(
+        &mut self,
+        mut read: tokio::sync::watch::Receiver<BoxIndex>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            while read.changed().await.is_ok() {
+                let index = read.borrow_and_update().clone();
+                let looked = this.update(cx, |this, cx| {
+                    if !this.config.show_3d_boxes {
+                        return;
+                    }
+                    let refreshed = index.phase == BoxPhase::Ready
+                        && index.last_read != this.box_index.last_read;
+                    this.box_index = index;
+                    cx.notify();
+                    if !refreshed {
+                        return;
+                    }
+                    this.load_box_previews(cx);
+                    let games: Vec<_> = this.boxes.keys().copied().collect();
+                    for game_id in games {
+                        this.load_boxes(game_id, cx);
+                    }
+                });
+                if looked.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Looks for the boxes a game was sold in. Again each time its page opens: what is known of them
+    /// is on this computer, and the first time the app runs it is still on its way.
+    fn load_boxes(&mut self, game_id: i64, cx: &mut Context<Self>) {
+        if !self.config.show_3d_boxes {
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        // Track even the first request in flight when the index is replaced.
+        self.boxes.entry(game_id).or_default();
+        let revision = self.box_revision;
+        let novel = self.novel_of(game_id);
+        let local = api.spawn(move |api| api.game_boxes(game_id, novel));
+        // Index refreshes can revisit old pages. Only query GameTDB for the open one.
+        let online = (self.page_game(self.route) == Some(game_id))
+            .then(|| api.spawn(move |api| api.additional_boxes(game_id)));
+        for (supplement, request) in [(false, Some(local)), (true, online)] {
+            let Some(request) = request else { continue };
+            cx.spawn(async move |this, cx| {
+                let Ok(found) = flatten(request.await) else {
+                    return;
+                };
+                this.update(cx, |this, cx| {
+                    if this.box_revision != revision {
+                        return;
+                    }
+                    let system = this.game(game_id).and_then(|g| g.data.platform.as_deref());
+                    let combined = merge_boxes(this.boxes_of(game_id), found, supplement, system);
+                    if this.boxes_of(game_id) != combined {
+                        this.boxes.insert(game_id, combined);
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
     }
 
     /// Those found for a game, the best first.
@@ -138,8 +276,20 @@ impl AppState {
 
     /// The box of a game: the one the user chose, or the best of those found.
     pub fn box_of(&self, game_id: i64) -> Option<&BoxArt> {
-        let chosen = self.game(game_id)?.data.box_art.as_ref();
-        chosen.or_else(|| self.boxes_of(game_id).first())
+        if !self.config.show_3d_boxes {
+            return None;
+        }
+        // A legacy selection that required signed downloads is no longer usable.
+        // Leave the saved game intact and fall back to its indexed editions.
+        let chosen = self
+            .game(game_id)?
+            .data
+            .box_art
+            .as_ref()
+            .filter(|art| !art.front.url.contains("/api2/mediaJeu.php?"));
+        chosen
+            .or_else(|| self.boxes_of(game_id).first())
+            .or_else(|| self.box_previews.get(&game_id))
     }
 
     /// Reads what the developer of a Steam game announced, unless it was read a moment ago.
@@ -329,6 +479,26 @@ impl AppState {
 
     /// Forgets the presentations of games that now point to another page of a store.
     pub(super) fn forget_old_presentations(&mut self, before: &Library, cx: &mut Context<Self>) {
+        // Edits to notes, playthroughs or shelves leave the box lookup intact.
+        let mut changed = before.games.len() != self.library.games.len();
+        for old in &before.games {
+            let same = self.game(old.id).is_some_and(|new| {
+                let (a, b) = (&old.data, &new.data);
+                a.title == b.title
+                    && a.platform == b.platform
+                    && a.release_date == b.release_date
+                    && a.vndb_id == b.vndb_id
+                    && a.box_art.is_some() == b.box_art.is_some()
+            });
+            if !same {
+                changed = true;
+                self.boxes.remove(&old.id);
+                self.box_previews.remove(&old.id);
+            }
+        }
+        if changed {
+            self.load_box_previews(cx);
+        }
         let pages = |library: &Library, id: i64| {
             let game = library.games.iter().find(|game| game.id == id)?;
             let data = &game.data;
@@ -428,5 +598,43 @@ impl AppState {
             .ok();
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod box_tests {
+    use super::*;
+    use uroboros_shared::BoxImage;
+
+    fn edition(url: &str, system: &str) -> BoxArt {
+        BoxArt {
+            front: BoxImage {
+                url: url.to_owned(),
+                explicit: false,
+            },
+            system: Some(system.to_owned()),
+            region: None,
+            back: None,
+            spine: None,
+            disc: None,
+            cart_front: None,
+            cart_back: None,
+        }
+    }
+
+    #[test]
+    fn box_order_is_independent_of_network_timing_and_index_refreshes() {
+        let local = edition("https://images.launchbox-app.com/one.jpg", "GC");
+        let other = edition("https://images.launchbox-app.com/two.jpg", "WII");
+        let online = edition("https://art.gametdb.com/wii/cover/US/GMSE01.png", "GC");
+        let index = vec![local.clone(), other.clone()];
+        let extra = vec![online.clone()];
+        let expected = vec![local, online, other];
+        let system = Some("GC");
+        let merged = merge_boxes(&index, extra.clone(), true, system);
+        assert_eq!(merged, expected);
+        assert_eq!(merge_boxes(&extra, index.clone(), false, system), expected);
+        assert_eq!(merge_boxes(&merged, index, false, system), expected);
+        assert_eq!(merge_boxes(&merged, extra, true, system), expected);
     }
 }
