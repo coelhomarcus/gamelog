@@ -637,7 +637,16 @@ pub(crate) fn summary(cx: &mut App) -> Div {
     h_flex()
         .h(page_head::SUMMARY)
         .gap_4()
-        .child(div().flex_none().size(page_head::SUMMARY).child(picture))
+        .child(
+            div()
+                .id("my-profile")
+                .flex_none()
+                .size(page_head::SUMMARY)
+                .child(picture)
+                .cursor_pointer()
+                .hint("Meu perfil")
+                .on_click(|_, _, cx| AppState::navigate(Route::Profile, cx)),
+        )
         .child(if is_ready {
             page_head::names(me.name, facts.join(" · "))
         } else {
@@ -648,6 +657,15 @@ pub(crate) fn summary(cx: &mut App) -> Div {
                     .child(crate::widgets::placeholder().w(px(140.)).h(px(16.))),
             )
         })
+        .child(
+            Button::new("insights")
+                .glassy()
+                .icon(IconName::Award)
+                .label("Meu perfil")
+                .tooltip("Favoritos, estatísticas e metas")
+                .disabled(!is_ready)
+                .on_click(|_, _, cx| AppState::navigate(Route::Profile, cx)),
+        )
         .child(
             Button::new("record-finish")
                 .accented()

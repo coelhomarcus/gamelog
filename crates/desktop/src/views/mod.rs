@@ -10,6 +10,7 @@ pub mod gallery;
 pub mod game_box;
 pub mod game_form;
 pub mod game_page;
+pub mod insights;
 pub mod link;
 pub mod manage;
 pub mod page_head;

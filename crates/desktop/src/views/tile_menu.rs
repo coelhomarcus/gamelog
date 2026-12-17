@@ -88,6 +88,12 @@ impl TileMenu {
         let mut menu = Menu::new().min_w(px(220.));
         let managed = game.clone();
         if let Some(game) = game {
+            let id = game.id;
+            let (label, icon) = super::insights::pin_action(&game, cx);
+            menu = menu.item(
+                MenuItem::new(label, icon)
+                    .on_click(move |w, cx| super::insights::toggle(id, w, cx)),
+            );
             let current = game.data.status;
             menu = menu.submenu(IconName::Layers, "Situação", {
                 let menu = Menu::new();

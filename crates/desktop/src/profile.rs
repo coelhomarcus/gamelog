@@ -21,6 +21,9 @@ pub struct Profile {
     /// Empty: the name of the first account that has one.
     pub name: String,
     pub picture: Picture,
+    pub goals: std::collections::BTreeMap<i32, u32>,
+    /// Pair ids with creation dates so a replacement catalogue cannot inherit unrelated pins.
+    pub favorites: Vec<(i64, chrono::DateTime<Utc>)>,
 }
 
 /// Where the picture of a profile comes from.
@@ -160,6 +163,18 @@ pub fn keep_picture(source: &Path, previous: Option<&Path>) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_profiles_acquire_independent_goals_and_ordered_pins() {
+        let mut me: Profile = serde_json::from_str(r#"{"name":"Test"}"#).unwrap();
+        assert!(me.favorites.is_empty() && me.goals.is_empty());
+        me.goals.insert(2026, 12);
+        me.goals.insert(2027, 15);
+        let created = Utc::now();
+        me.favorites = vec![(9, created), (4, created)];
+        let saved = serde_json::to_string(&me).unwrap();
+        assert_eq!(serde_json::from_str::<Profile>(&saved).unwrap(), me);
+    }
 
     fn account(platform: Platform, name: &str, avatar: Option<&str>) -> AccountProfile {
         AccountProfile {

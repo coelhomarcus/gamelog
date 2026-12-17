@@ -108,7 +108,7 @@ impl Shell {
                 "escape"
                     if event.action.is_none()
                         && key.modifiers == Modifiers::default()
-                        && matches!(AppState::get(cx).route, Route::Game(_)) =>
+                        && matches!(AppState::get(cx).route, Route::Game(_) | Route::Profile) =>
                 {
                     AppState::back(cx);
                 }
@@ -191,7 +191,7 @@ impl Shell {
                     IconName::ArrowLeft,
                     NAV_BUTTON,
                 )
-                .tooltip(if matches!(route, Route::Game(_)) {
+                .tooltip(if matches!(route, Route::Game(_) | Route::Profile) {
                     "Voltar (Esc ou Alt ←)"
                 } else {
                     "Voltar (Alt ←)"
@@ -333,6 +333,7 @@ impl Shell {
                     .into_any_element()
             }
             Phase::Ready => match route {
+                Route::Profile => crate::views::insights::render(window, cx),
                 Route::Catalogue | Route::Shelf(_) => self.diary.clone().into_any_element(),
                 Route::Wishlist(_) => self.wishlist.clone().into_any_element(),
                 Route::Platform(Platform::Steam) => self.steam.clone().into_any_element(),
@@ -389,13 +390,13 @@ impl Render for Shell {
         let (last, t) = crate::motion::changed("route", route, crate::motion::PAGE, window, cx);
         let same_page = last.is_some_and(|old| {
             old.tab() == route.tab()
-                && !matches!(old, Route::Game(_) | Route::Wished(_))
-                && !matches!(route, Route::Game(_) | Route::Wished(_))
+                && !matches!(old, Route::Profile | Route::Game(_) | Route::Wished(_))
+                && !matches!(route, Route::Profile | Route::Game(_) | Route::Wished(_))
         });
         let back = last.is_some_and(|old| {
             matches!(
                 old,
-                Route::Game(_) | Route::Wished(_) | Route::Settings
+                Route::Profile | Route::Game(_) | Route::Wished(_) | Route::Settings
             )
         });
         let t = if same_page { 1. } else { t };

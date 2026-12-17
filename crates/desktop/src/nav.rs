@@ -15,6 +15,7 @@ pub enum Route {
     // Diary: what the user plays, wants to play and finished. One page, and those of its games.
     /// The whole catalogue, but for what is only wished for.
     Catalogue,
+    Profile,
     /// The same page on one of its tabs.
     Shelf(Shelf),
     Game(i64),
@@ -143,7 +144,7 @@ impl Route {
     pub fn tab(self) -> Option<Tab> {
         Some(match self {
             Self::Wishlist(_) | Self::Wished(_) => Tab::Wishes,
-            Self::Catalogue | Self::Shelf(_) | Self::Game(_) => Tab::Diary,
+            Self::Catalogue | Self::Profile | Self::Shelf(_) | Self::Game(_) => Tab::Diary,
             Self::Platform(_) => Tab::Accounts,
             Self::Settings => return None,
         })

@@ -93,11 +93,14 @@ impl ProfileSettings {
 }
 
 /// Changes the profile and saves the config.
-fn change(window: &mut Window, cx: &mut App, edit: impl FnOnce(&mut profile::Profile)) {
+pub(super) fn change(window: &mut Window, cx: &mut App, edit: impl FnOnce(&mut profile::Profile)) {
     let saved = AppState::global(cx).update(cx, |state, cx| {
-        profile::update(&mut state.config, edit);
-        cx.notify();
-        state.config.save()
+        let mut next = state.config.clone();
+        profile::update(&mut next, edit);
+        next.save().map(|()| {
+            state.config = next;
+            cx.notify();
+        })
     });
     if let Err(error) = saved {
         notify_error(format!("Não foi possível salvar: {error}"), window, cx);

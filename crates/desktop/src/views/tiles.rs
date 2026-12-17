@@ -825,6 +825,7 @@ fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -> AnyElemen
     };
     // The drawing of its system, or its name for one without a drawing.
     let launch = Launch::new(&tile, cx);
+    let pin = is_pinned(&tile, cx);
     let system = tile.system.map(|system| match system_icon(&system) {
         Some(icon) => icon.flex_none().into_any_element(),
         None => div().flex_none().child(system).into_any_element(),
@@ -902,6 +903,23 @@ fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -> AnyElemen
                                     ),
                             )
                             .child(crate::menu::measure(bounds))
+                            .when(pin, |el| {
+                                el.child(
+                                    h_flex()
+                                        .absolute()
+                                        .top_2()
+                                        .right_2()
+                                        .size(px(23.))
+                                        .justify_center()
+                                        .rounded_full()
+                                        .bg(shade.opacity(0.92))
+                                        .child(
+                                            Icon::new(IconName::StarFill)
+                                                .size(px(14.))
+                                                .text_color(color(theme::GOLD)),
+                                        ),
+                                )
+                            })
                             .children(badge.map(|badge| badge.absolute().top_2().left_2()))
                             .child(
                                 v_flex()
@@ -1034,6 +1052,15 @@ fn wished_on(on: &[Platform]) -> Div {
         .children((on.iter()).map(|platform| platform_tag(*platform, is_named)))
 }
 
+fn is_pinned(tile: &Tile, cx: &App) -> bool {
+    match tile.opens {
+        Opens::Game(id) => AppState::get(cx)
+            .game(id)
+            .is_some_and(|game| super::insights::pinned(game, cx)),
+        Opens::Wish(_) => false,
+    }
+}
+
 fn list_score(rating: Option<u8>) -> Div {
     h_flex().gap_2().map(|el| match rating {
         Some(n) => el.child(stars(n, px(14.))).child(
@@ -1100,6 +1127,7 @@ fn row(tile: Tile, query: &str, cx: &mut App) -> impl IntoElement + use<> {
             .text_step(theme::CAPTION)
             .text_color(color(theme::MUTED))
     };
+    let pin = is_pinned(&tile, cx);
     let title = crate::widgets::highlight(tile.title.clone(), query);
     let height = row_height(tile.shape);
     let image = artwork(
@@ -1156,6 +1184,14 @@ fn row(tile: Tile, query: &str, cx: &mut App) -> impl IntoElement + use<> {
                                         h_flex()
                                             .min_w_0()
                                             .gap_2()
+                                            .when(pin, |el| {
+                                                el.child(
+                                                    Icon::new(IconName::StarFill)
+                                                        .size_3()
+                                                        .flex_none()
+                                                        .text_color(color(theme::GOLD)),
+                                                )
+                                            })
                                             .child(
                                                 div()
                                                     .truncate()

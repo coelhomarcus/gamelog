@@ -19,7 +19,7 @@ use crate::{
 };
 
 /// The shelf of the game, which changes it, and the button that records it finished.
-pub fn action(game: &Game, finished: &[FinishedEntry]) -> Div {
+pub fn action(game: &Game, finished: &[FinishedEntry], cx: &App) -> Div {
     let id = game.id;
     let current = game.data.status;
     let data = game.data.clone();
@@ -63,5 +63,19 @@ pub fn action(game: &Game, finished: &[FinishedEntry]) -> Div {
             _ => "Registrar outro zerado",
         })
         .on_click(move |_, window, cx| FinishedForm::open_new(id, window, cx));
-    h_flex().gap_2().child(shelf).child(finish)
+    let (label, icon) = crate::views::insights::pin_action(game, cx);
+    let pin = Button::new("pin-game")
+        .glassy()
+        .size(crate::theme::ACTION_HEIGHT)
+        .p_0()
+        .child(
+            gpui_kit::component::Icon::new(icon)
+                .size(px(18.))
+                .when(matches!(icon, IconName::StarFill), |icon| {
+                    icon.text_color(crate::theme::color(crate::theme::GOLD))
+                }),
+        )
+        .tooltip(label)
+        .on_click(move |_, w, cx| crate::views::insights::toggle(id, w, cx));
+    h_flex().gap_2().child(shelf).child(finish).child(pin)
 }
