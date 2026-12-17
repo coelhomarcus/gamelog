@@ -1168,21 +1168,20 @@ impl<'a> Scene<'a> {
                 _ => bottom,
             }
         };
-        // The two ends of the spine are where the box opens: a flap tucked in by the front, folded
-        // down from the back, and the seams of the flaps under it by its sides.
-        let flap = match on_top {
-            false => (facing.1.abs() > 0.7).then_some(place.0.abs() - half.0),
-            true => (facing.0.abs() > 0.7).then_some(place.1.abs() - half.1),
+        // Both ends have folded seams. Only the right or top end opens,
+        // following the direction of the cartridge in parts::slid.
+        let (end, from_end) = match shape.spine {
+            Spine::Left => (facing.1, place.0.abs() - half.0),
+            Spine::Top => (facing.0, place.1.abs() - half.1),
         };
-        if let Some(from_end) = flap {
+        if end.abs() > 0.7 {
             let (from_front, from_back) = (half.2 - place.2, half.2 + place.2);
             let tuck = self.line(from_front - 1.1 * mm, 0.35 * mm);
             let crease = self.line(from_back - 0.9 * mm, 0.6 * mm);
             let seams = self.line(from_end + 1.2 * mm, 0.3 * mm) * self.past(from_front - 1.4 * mm);
             let shade = (1. - 0.5 * tuck) * (1. - 0.22 * seams) * (1. + 0.08 * crease);
             colour = colour.map(|part| part * shade);
-            // Open, what came in it goes out there, and the inside shows dark around it.
-            if self.open > 0. {
+            if end > 0. && self.open > 0. {
                 let (wide, tall, thick) = parts::inside_size(self.case);
                 let across = match on_top {
                     false => wide / 2. - place.0.abs(),
@@ -2256,6 +2255,28 @@ mod tests {
         // The box is still visible through the empty hole.
         assert!(held.hits.pieces[60 * 120 + 60].is_some());
         assert!(held.hits.pieces.contains(&Some(Look::Lid)));
+    }
+
+    #[test]
+    fn only_the_flap_in_the_direction_of_travel_opens() {
+        for system in ["SNES", "NES", "N64", "GB"] {
+            let mut game = sample(system);
+            game.plastic = [120.; 3];
+            game.rims = [game.plastic; 3];
+            let exit = parts::slid(&game, 1.).unit();
+            let eye = Eye::new(1., 0.5, 0., VIEW, Lens::default());
+            let shade = |open, facing: Vec3| {
+                let parts = parts::assemble(&game, open);
+                let scene = Scene::new(&game, Pose::default(), open, &eye, &eye, &parts);
+                let centre = Vec3(facing.0 * game.shape.width / 2., facing.1 / 2., 0.);
+                scene.shade(Look::Sleeve, centre, facing).colour[0]
+            };
+            let opposite = exit * -1.;
+            for open in [0.1, 0.5, 1.] {
+                assert_eq!(shade(open, opposite), shade(0., opposite), "{system}");
+                assert!(shade(open, exit) < shade(0., exit), "{system}");
+            }
+        }
     }
 
     #[test]
