@@ -16,10 +16,11 @@ use chrono::{TimeDelta, Utc};
 use serde::Deserialize;
 use uroboros_shared::{
     AccountArtwork, AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork,
-    ArtworkGame, ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, BoxArt, FinishedEntry,
-    FinishedInput, FriendOwner, Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus,
-    Library, LinkPlatformGame, LogoPlace, MatchReport, NewsItem, PageArt, Platform, PlatformGame,
-    Provider, SearchResult, Showcase, StorePrice, SyncReport, Translation, TranslationRequest,
+    ArtworkGame, ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, BoxArt, Collection,
+    CollectionInput, FinishedEntry, FinishedInput, FriendOwner, Game, GameInput, GameStatus,
+    HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, LogoPlace, MatchReport,
+    NewsItem, PageArt, Platform, PlatformGame, Provider, SearchResult, Showcase, StorePrice,
+    SyncReport, Translation, TranslationRequest,
 };
 
 use crate::{
@@ -92,6 +93,15 @@ pub fn router(state: AppState) -> Router {
         .route("/games/{id}/time-to-beat", post(find_time_to_beat))
         .route("/games/{id}/achievements", get(achievements))
         .route("/games/{id}/showcase", get(game_showcase))
+        .route("/collections", post(create_collection))
+        .route(
+            "/collections/{id}",
+            put(rename_collection).delete(delete_collection),
+        )
+        .route(
+            "/collections/{id}/games/{game_id}",
+            put(add_to_collection).delete(remove_from_collection),
+        )
         .route("/finished", post(create_finished))
         .route("/finished/{id}", put(update_finished))
         .route("/finished/notes", delete(clear_reviews))
@@ -157,6 +167,53 @@ async fn update_game(
 async fn delete_game(State(state): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode> {
     state.db.delete_game(id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// A collection needs a name, without the spaces around it.
+fn collection_name(input: CollectionInput) -> Result<String> {
+    match clean_text(Some(input.name)) {
+        Some(name) => Ok(name),
+        None => Err(Error::Invalid("a collection needs a name".into())),
+    }
+}
+
+async fn create_collection(
+    State(state): State<AppState>,
+    Json(input): Json<CollectionInput>,
+) -> Result<(StatusCode, Json<Collection>)> {
+    let collection = state.db.create_collection(&collection_name(input)?).await?;
+    Ok((StatusCode::CREATED, Json(collection)))
+}
+
+async fn rename_collection(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(input): Json<CollectionInput>,
+) -> Result<Json<Collection>> {
+    let name = collection_name(input)?;
+    Ok(Json(state.db.rename_collection(id, &name).await?))
+}
+
+async fn delete_collection(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode> {
+    state.db.delete_collection(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn add_to_collection(
+    State(state): State<AppState>,
+    Path((id, game_id)): Path<(i64, i64)>,
+) -> Result<Json<Collection>> {
+    Ok(Json(state.db.add_to_collection(id, game_id).await?))
+}
+
+async fn remove_from_collection(
+    State(state): State<AppState>,
+    Path((id, game_id)): Path<(i64, i64)>,
+) -> Result<Json<Collection>> {
+    Ok(Json(state.db.remove_from_collection(id, game_id).await?))
 }
 
 async fn match_game(
@@ -808,6 +865,28 @@ fn check_backup(backup: &Backup) -> Result<()> {
                 given.platform.as_str(),
                 given.external_id
             ));
+        }
+    }
+    let (mut collections, mut names) = (HashSet::new(), HashSet::new());
+    for collection in &backup.collections {
+        if !collections.insert(collection.id) {
+            return invalid(format!("collection {} appears twice", collection.id));
+        }
+        if collection.name.trim().is_empty() {
+            return invalid(format!("collection {} has no name", collection.id));
+        }
+        // As the database tells names apart: without regard to the case of ASCII letters.
+        if !names.insert(collection.name.to_ascii_lowercase()) {
+            return invalid(format!("two collections are named {}", collection.name));
+        }
+        let mut members = HashSet::new();
+        for game in &collection.game_ids {
+            if !games.contains(game) || !members.insert(*game) {
+                return invalid(format!(
+                    "collection {} names game {game} twice or a missing one",
+                    collection.id
+                ));
+            }
         }
     }
     Ok(())

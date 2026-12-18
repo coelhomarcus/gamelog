@@ -1,6 +1,7 @@
 pub mod add_game;
 pub mod artwork_picker;
 pub mod box_picker;
+pub mod collections;
 pub mod date_field;
 pub mod diary;
 pub mod finish_picker;

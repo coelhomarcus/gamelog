@@ -17,7 +17,7 @@ use sqlx::{
 };
 use uroboros_shared::{
     AccountArtwork, AccountList, ArtworkKind, BACKUP_VERSION, Backup, BoxArt, ChosenArtwork,
-    FinishedEntry, FinishedInput, Game, GameInput, GameStatus, HiddenPlatformGame,
+    Collection, FinishedEntry, FinishedInput, Game, GameInput, GameStatus, HiddenPlatformGame,
     HidePlatformGame, Library, LinkPlatformGame, LogoPlace, PageArt, Platform, PlatformGame,
     Release, TimeToBeat,
 };
@@ -325,6 +325,8 @@ impl Db {
         ))
         .fetch_all(&self.pool)
         .await?;
+        let mut connection = self.pool.acquire().await?;
+        let collections = fetch_collections(&mut connection).await?;
         Ok(Library {
             games: games.into_iter().map(Game::from).collect(),
             finished: finished.into_iter().map(FinishedEntry::from).collect(),
@@ -332,7 +334,79 @@ impl Db {
                 .into_iter()
                 .filter_map(PlatformGameRow::into_domain)
                 .collect(),
+            collections,
         })
+    }
+
+    pub async fn create_collection(&self, name: &str) -> Result<Collection> {
+        let mut transaction = self.write().await?;
+        ensure_unique_name(&mut transaction, name, None).await?;
+        let id = sqlx::query_scalar(
+            "INSERT INTO collections (name, created_at) VALUES ($1, $2) RETURNING id",
+        )
+        .bind(name)
+        .bind(Utc::now())
+        .fetch_one(&mut *transaction)
+        .await?;
+        let collection = fetch_collection(&mut transaction, id).await?;
+        transaction.commit().await?;
+        Ok(collection)
+    }
+
+    pub async fn rename_collection(&self, id: i64, name: &str) -> Result<Collection> {
+        let mut transaction = self.write().await?;
+        ensure_unique_name(&mut transaction, name, Some(id)).await?;
+        let result = sqlx::query("UPDATE collections SET name = $1 WHERE id = $2")
+            .bind(name)
+            .bind(id)
+            .execute(&mut *transaction)
+            .await?;
+        found(result.rows_affected(), "collection")?;
+        let collection = fetch_collection(&mut transaction, id).await?;
+        transaction.commit().await?;
+        Ok(collection)
+    }
+
+    /// The games stay in the catalogue.
+    pub async fn delete_collection(&self, id: i64) -> Result<()> {
+        let result = sqlx::query("DELETE FROM collections WHERE id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        found(result.rows_affected(), "collection")
+    }
+
+    /// Puts `game_id` at the end of the collection. A game already in it stays where it was.
+    pub async fn add_to_collection(&self, id: i64, game_id: i64) -> Result<Collection> {
+        let mut transaction = self.write().await?;
+        fetch_collection(&mut transaction, id).await?;
+        fetch_game(&mut transaction, game_id).await?;
+        sqlx::query(
+            "INSERT INTO collection_games (collection_id, game_id, position)
+             VALUES ($1, $2, (SELECT COALESCE(MAX(position), 0) + 1
+                              FROM collection_games WHERE collection_id = $1))
+             ON CONFLICT (collection_id, game_id) DO NOTHING",
+        )
+        .bind(id)
+        .bind(game_id)
+        .execute(&mut *transaction)
+        .await?;
+        let collection = fetch_collection(&mut transaction, id).await?;
+        transaction.commit().await?;
+        Ok(collection)
+    }
+
+    /// Takes `game_id` out of the collection, if it was there.
+    pub async fn remove_from_collection(&self, id: i64, game_id: i64) -> Result<Collection> {
+        let mut transaction = self.write().await?;
+        sqlx::query("DELETE FROM collection_games WHERE collection_id = $1 AND game_id = $2")
+            .bind(id)
+            .bind(game_id)
+            .execute(&mut *transaction)
+            .await?;
+        let collection = fetch_collection(&mut transaction, id).await?;
+        transaction.commit().await?;
+        Ok(collection)
     }
 
     /// Every game of the catalogue, without the playthroughs and the accounts.
@@ -1025,6 +1099,7 @@ impl Db {
         )
         .fetch_all(&mut *transaction)
         .await?;
+        let collections = fetch_collections(&mut transaction).await?;
         transaction.commit().await?;
         Ok(Backup {
             version: BACKUP_VERSION,
@@ -1049,6 +1124,7 @@ impl Db {
                 .into_iter()
                 .filter_map(ArtworkRow::into_domain)
                 .collect(),
+            collections,
         })
     }
 
@@ -1057,6 +1133,8 @@ impl Db {
     pub async fn restore(&self, backup: &Backup) -> Result<()> {
         let mut transaction = self.write().await?;
         for delete in [
+            "DELETE FROM collection_games",
+            "DELETE FROM collections",
             "DELETE FROM hidden_platform_games",
             "DELETE FROM account_artwork",
             "DELETE FROM platform_games",
@@ -1183,6 +1261,27 @@ impl Db {
             insert.build().execute(&mut *transaction).await?;
         }
 
+        for collection in &backup.collections {
+            sqlx::query("INSERT INTO collections (id, name, created_at) VALUES ($1, $2, $3)")
+                .bind(collection.id)
+                .bind(&collection.name)
+                .bind(collection.created_at)
+                .execute(&mut *transaction)
+                .await?;
+            let members: Vec<(usize, &i64)> = collection.game_ids.iter().enumerate().collect();
+            for chunk in members.chunks(INSERT_CHUNK) {
+                let mut insert = QueryBuilder::new(
+                    "INSERT INTO collection_games (collection_id, game_id, position) ",
+                );
+                insert.push_values(chunk, |mut row, (position, game_id)| {
+                    row.push_bind(collection.id)
+                        .push_bind(**game_id)
+                        .push_bind(*position as i64 + 1);
+                });
+                insert.build().execute(&mut *transaction).await?;
+            }
+        }
+
         transaction.commit().await?;
         Ok(())
     }
@@ -1192,6 +1291,75 @@ fn found(rows: u64, what: &'static str) -> Result<()> {
         Err(Error::NotFound(what))
     } else {
         Ok(())
+    }
+}
+
+/// Every collection, by name, with its games in the order they were added.
+async fn fetch_collections(connection: &mut SqliteConnection) -> Result<Vec<Collection>> {
+    let rows: Vec<(i64, String, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT id, name, created_at FROM collections ORDER BY name COLLATE NOCASE, id",
+    )
+    .fetch_all(&mut *connection)
+    .await?;
+    let members: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT collection_id, game_id FROM collection_games ORDER BY collection_id, position",
+    )
+    .fetch_all(&mut *connection)
+    .await?;
+    let mut games: HashMap<i64, Vec<i64>> = HashMap::new();
+    for (collection, game) in members {
+        games.entry(collection).or_default().push(game);
+    }
+    Ok(rows
+        .into_iter()
+        .map(|(id, name, created_at)| Collection {
+            id,
+            name,
+            game_ids: games.remove(&id).unwrap_or_default(),
+            created_at,
+        })
+        .collect())
+}
+
+async fn fetch_collection(connection: &mut SqliteConnection, id: i64) -> Result<Collection> {
+    let row: Option<(String, DateTime<Utc>)> =
+        sqlx::query_as("SELECT name, created_at FROM collections WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&mut *connection)
+            .await?;
+    let (name, created_at) = row.ok_or(Error::NotFound("collection"))?;
+    let game_ids = sqlx::query_scalar(
+        "SELECT game_id FROM collection_games WHERE collection_id = $1 ORDER BY position",
+    )
+    .bind(id)
+    .fetch_all(&mut *connection)
+    .await?;
+    Ok(Collection {
+        id,
+        name,
+        game_ids,
+        created_at,
+    })
+}
+
+/// A name another collection has would break its unique index: refused with a reason instead.
+async fn ensure_unique_name(
+    connection: &mut SqliteConnection,
+    name: &str,
+    except: Option<i64>,
+) -> Result<()> {
+    let taken: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM collections WHERE name = $1 COLLATE NOCASE AND id IS NOT $2",
+    )
+    .bind(name)
+    .bind(except)
+    .fetch_optional(connection)
+    .await?;
+    match taken {
+        Some(_) => Err(Error::Invalid(format!(
+            "a collection named {name} already exists"
+        ))),
+        None => Ok(()),
     }
 }
 

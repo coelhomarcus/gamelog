@@ -15,7 +15,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::{FinishedEntry, Game, GameStatus};
+use uroboros_shared::{Collection, FinishedEntry, Game, GameStatus};
 
 use crate::{
     format,
@@ -26,6 +26,7 @@ use crate::{
     state::{AppState, Phase},
     systems,
     views::{
+        collections,
         finish_picker::FinishPicker,
         game_form::text_input,
         page_head,
@@ -188,6 +189,8 @@ pub struct DiaryView {
     system: Option<SharedString>,
     /// Only the games of this genre, chosen on the page of a game.
     genre: Option<SharedString>,
+    /// Only the games of this collection.
+    collection: Option<i64>,
     /// On the backlog, only what Steam sells for less right now.
     only_on_sale: bool,
     /// On "Zerados", only this year.
@@ -201,19 +204,37 @@ pub struct DiaryView {
     _filter_asked: Subscription,
 }
 
-/// A shortcut from another page starts with a clean set of filters.
-struct ShowDiary(Option<SharedString>);
+/// A shortcut from another page starts with a clean set of filters, and maybe one of its own.
+#[derive(Default)]
+struct ShowDiary {
+    genre: Option<SharedString>,
+    collection: Option<i64>,
+}
 
 impl EventEmitter<ShowDiary> for AppState {}
 
 /// Opens the diary on the games of `genre`, with no other filter in the way.
 pub fn show_genre(genre: SharedString, cx: &mut App) {
-    AppState::global(cx).update(cx, |_, cx| cx.emit(ShowDiary(Some(genre))));
+    let shown = ShowDiary {
+        genre: Some(genre),
+        ..ShowDiary::default()
+    };
+    AppState::global(cx).update(cx, |_, cx| cx.emit(shown));
+    AppState::navigate(Route::Catalogue, cx);
+}
+
+/// Opens the diary on the games of a collection, with no other filter in the way.
+pub fn show_collection(collection: i64, cx: &mut App) {
+    let shown = ShowDiary {
+        collection: Some(collection),
+        ..ShowDiary::default()
+    };
+    AppState::global(cx).update(cx, |_, cx| cx.emit(shown));
     AppState::navigate(Route::Catalogue, cx);
 }
 
 pub(super) fn show_playing(cx: &mut App) {
-    AppState::global(cx).update(cx, |_, cx| cx.emit(ShowDiary(None)));
+    AppState::global(cx).update(cx, |_, cx| cx.emit(ShowDiary::default()));
     AppState::navigate(Route::Shelf(Shelf::Playing), cx);
 }
 
@@ -223,9 +244,10 @@ impl DiaryView {
         let asked = cx.subscribe_in(
             &AppState::global(cx),
             window,
-            |this, _, ShowDiary(genre), window, cx| {
+            |this, _, shown: &ShowDiary, window, cx| {
                 this.clear(window, cx);
-                this.genre = genre.clone();
+                this.genre = shown.genre.clone();
+                this.collection = shown.collection;
             },
         );
         Self {
@@ -237,6 +259,7 @@ impl DiaryView {
             search,
             system: None,
             genre: None,
+            collection: None,
             only_on_sale: false,
             period: None,
             sorts: Vec::new(),
@@ -257,6 +280,7 @@ impl DiaryView {
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.system = None;
         self.genre = None;
+        self.collection = None;
         self.only_on_sale = false;
         self.period = None;
         self.back_to_top(cx);
@@ -279,7 +303,11 @@ impl DiaryView {
     fn found<'a>(&self, state: &'a AppState, cx: &App) -> Vec<&'a Game> {
         let query = self.search.read(cx).value();
         let is_searched = !query.trim().is_empty();
+        let members: Option<HashSet<i64>> = self
+            .chosen_collection(state)
+            .map(|collection| collection.game_ids.iter().copied().collect());
         (state.library.games.iter())
+            .filter(|game| members.as_ref().is_none_or(|ids| ids.contains(&game.id)))
             .filter(|game| !is_searched || format::matches(&game.data.title, &query))
             .filter(|game| {
                 self.genre.as_ref().is_none_or(|wanted| {
@@ -287,6 +315,12 @@ impl DiaryView {
                 })
             })
             .collect()
+    }
+
+    /// The collection chosen, while it still exists.
+    fn chosen_collection<'a>(&self, state: &'a AppState) -> Option<&'a Collection> {
+        let id = self.collection?;
+        (state.library.collections.iter()).find(|collection| collection.id == id)
     }
 
     fn is_of_system(&self, system: Option<&str>) -> bool {
@@ -399,6 +433,7 @@ impl DiaryView {
                 ),
             )
             .child(self.systems(cx))
+            .child(self.collections(cx))
             .when(shelf == Some(Shelf::Finished), |this| {
                 this.child(self.years(cx))
             })
@@ -469,6 +504,79 @@ impl DiaryView {
                         )
                     },
                 )
+            },
+        )
+    }
+
+    /// Which collection to show, and the way to make, rename and remove them.
+    fn collections(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let chosen = self.chosen_collection(AppState::get(cx)).cloned();
+        let label: SharedString = chosen.as_ref().map_or_else(
+            || "Coleção".into(),
+            |collection| collection.name.clone().into(),
+        );
+        let icon = match chosen {
+            Some(_) => IconName::FolderOpen,
+            None => IconName::Folder,
+        };
+        let button = Button::new("collection")
+            .glassy()
+            .icon(icon)
+            .label(label)
+            .dropdown_caret(true);
+        let view = cx.entity().downgrade();
+        Dropdown::new(
+            "collection",
+            move |is_open| button.glassy_open(is_open),
+            move |_, cx| {
+                let current = chosen.as_ref().map(|collection| collection.id);
+                let pick = |collection: Option<i64>| {
+                    let view = view.clone();
+                    move |_: &mut Window, cx: &mut App| {
+                        view.update(cx, |view, cx| {
+                            view.collection = collection;
+                            view.back_to_top(cx);
+                        })
+                        .ok();
+                    }
+                };
+                let every = MenuItem::new("Todos os jogos", IconName::LibraryBig)
+                    .checked(current.is_none())
+                    .on_click(pick(None));
+                let collections = &AppState::get(cx).library.collections;
+                let menu = collections.iter().fold(
+                    Menu::new().min_w(px(234.)).item(every).separator(),
+                    |menu, collection| {
+                        let label = format!("{}  ({})", collection.name, collection.game_ids.len());
+                        menu.item(
+                            MenuItem::new(label, IconName::Folder)
+                                .checked(current == Some(collection.id))
+                                .on_click(pick(Some(collection.id))),
+                        )
+                    },
+                );
+                let menu = menu.separator().item(
+                    MenuItem::new("Nova coleção…", IconName::Plus)
+                        .on_click(|window, cx| collections::name_dialog(None, None, window, cx)),
+                );
+                match chosen.clone() {
+                    Some(collection) => {
+                        let renamed = collection.clone();
+                        menu.item(
+                            MenuItem::new("Renomear coleção…", IconName::Pencil).on_click(
+                                move |window, cx| {
+                                    collections::name_dialog(Some(&renamed), None, window, cx)
+                                },
+                            ),
+                        )
+                        .item(
+                            MenuItem::new("Remover coleção…", IconName::Trash).on_click(
+                                move |window, cx| collections::remove(&collection, window, cx),
+                            ),
+                        )
+                    }
+                    None => menu,
+                }
             },
         )
     }
@@ -551,6 +659,15 @@ impl DiaryView {
     /// What is said where the covers would be.
     fn nothing(&self, shelf: Option<Shelf>, cx: &mut Context<Self>) -> Div {
         let state = AppState::get(cx);
+        if let Some(collection) = self.chosen_collection(state)
+            && collection.game_ids.is_empty()
+        {
+            return empty_state(
+                IconName::FolderOpen,
+                format!("{} está vazia", collection.name),
+                "Um jogo entra na coleção pela engrenagem da página dele, ou com um clique direito na capa.",
+            );
+        }
         let finished = finished_games(state);
         let is_hidden = (state.library.games.iter()).any(|game| {
             let is_finished = finished.contains(&game.id);

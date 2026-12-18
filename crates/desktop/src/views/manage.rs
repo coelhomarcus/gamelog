@@ -15,7 +15,7 @@ use crate::{
     state::{AppState, change},
     theme,
     views::{
-        game_form::GameForm, game_form::text_input, personalize::Personalize,
+        collections, game_form::GameForm, game_form::text_input, personalize::Personalize,
         search_panel::SearchPanel,
     },
     widgets::{Glassy as _, confirm_removal, dialog_body_height, dialog_title, icon_only},
@@ -82,6 +82,8 @@ pub fn game_items(menu: Menu, game: &Game, cx: &App) -> Menu {
             item("Buscar informações", IconName::Database)
                 .on_click(move |window, cx| open_metadata_search(metadata.clone(), window, cx)),
         )
+        .separator()
+        .submenu(IconName::Folder, "Coleções", collections::game_menu(id, cx))
         .when(has_pages, Menu::separator);
     (pages.into_iter().flatten())
         .fold(menu, Menu::item)

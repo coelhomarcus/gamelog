@@ -194,6 +194,7 @@ mod tests {
         })
         .collect();
         let library = Library {
+            collections: Vec::new(),
             games: vec![],
             platform_games: vec![],
             finished,

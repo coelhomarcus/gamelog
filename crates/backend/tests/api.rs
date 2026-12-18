@@ -24,10 +24,10 @@ use uroboros_backend::{
 };
 use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, Artwork, ArtworkGame, Backup,
-    BoxArt, DatePrecision, FinishedEntry, FriendOwner, FriendsProblem, Game, GameStatus,
-    IntegrationStatus, Library, LogoPlace, LogoPosition, MatchReport, NewsItem, NewsKind, PageArt,
-    Platform, PlatformGame, Presence, SearchResult, Showcase, StorePrice, SyncReport, TimeSource,
-    TimeToBeat, Translation, TrophyGrade,
+    BoxArt, Collection, DatePrecision, FinishedEntry, FriendOwner, FriendsProblem, Game,
+    GameStatus, IntegrationStatus, Library, LogoPlace, LogoPosition, MatchReport, NewsItem,
+    NewsKind, PageArt, Platform, PlatformGame, Presence, SearchResult, Showcase, StorePrice,
+    SyncReport, TimeSource, TimeToBeat, Translation, TrophyGrade,
 };
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -1781,8 +1781,22 @@ async fn backup_round_trips_through_restore() {
         )
         .await;
 
+    let souls: Collection = app
+        .ok(
+            Method::POST,
+            "/api/collections",
+            json!({ "name": "Soulslike" }),
+        )
+        .await;
+    for game in [echoes, library.games[0].id] {
+        let uri = format!("/api/collections/{}/games/{game}", souls.id);
+        let _: Collection = app.ok(Method::PUT, &uri, Value::Null).await;
+    }
+
     let mut backup: Backup = app.ok(Method::GET, "/api/backup", Value::Null).await;
     assert_eq!((backup.games.len(), backup.finished.len()), (5, 5));
+    assert_eq!(backup.collections.len(), 1);
+    assert_eq!(backup.collections[0].game_ids.len(), 2);
     assert_eq!(backup.hidden_platform_games.len(), 1);
     assert_eq!(backup.account_artwork.len(), 1);
     // What the API cannot set without more mocks.
@@ -1830,6 +1844,90 @@ async fn backup_round_trips_through_restore() {
         .ok(Method::POST, "/api/finished", json!({ "game_id": game.id }))
         .await;
     assert!(entry.id > max_entry);
+}
+
+#[tokio::test]
+async fn collections_are_named_filled_and_emptied_by_hand() {
+    let app = TestApp::new().await;
+    app.seed().await;
+    let games = app.library().await.games;
+    let (first, second) = (games[0].id, games[1].id);
+
+    let made: Collection = app
+        .ok(
+            Method::POST,
+            "/api/collections",
+            json!({ "name": "  Resident Evil " }),
+        )
+        .await;
+    assert_eq!(made.name, "Resident Evil");
+    assert!(made.game_ids.is_empty());
+    // One name, one collection, whatever the case.
+    let (status, _) = app
+        .send(
+            Method::POST,
+            "/api/collections",
+            json!({ "name": "resident evil" }).to_string().into(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = app
+        .send(
+            Method::POST,
+            "/api/collections",
+            json!({ "name": " " }).to_string().into(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Games keep the order they came in, and come in once.
+    let games_of = |id: i64| format!("/api/collections/{}/games/{id}", made.id);
+    for game in [second, first, second] {
+        let _: Collection = app.ok(Method::PUT, &games_of(game), Value::Null).await;
+    }
+    let (status, _) = app
+        .send(Method::PUT, &games_of(999_999), Body::empty())
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let library = app.library().await;
+    assert_eq!(library.collections.len(), 1);
+    assert_eq!(library.collections[0].game_ids, [second, first]);
+
+    let renamed: Collection = app
+        .ok(
+            Method::PUT,
+            &format!("/api/collections/{}", made.id),
+            json!({ "name": "Survival horror" }),
+        )
+        .await;
+    assert_eq!(renamed.game_ids, [second, first]);
+    let out: Collection = app.ok(Method::DELETE, &games_of(second), Value::Null).await;
+    assert_eq!(out.game_ids, [first]);
+
+    // A game removed from the catalogue leaves its collections.
+    let (status, _) = app
+        .send(
+            Method::DELETE,
+            &format!("/api/games/{first}"),
+            Body::empty(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(app.library().await.collections[0].game_ids.is_empty());
+
+    // Deleting a collection leaves its games in the catalogue.
+    let _: Collection = app.ok(Method::PUT, &games_of(second), Value::Null).await;
+    let (status, _) = app
+        .send(
+            Method::DELETE,
+            &format!("/api/collections/{}", made.id),
+            Body::empty(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let library = app.library().await;
+    assert!(library.collections.is_empty());
+    assert!(library.games.iter().any(|game| game.id == second));
 }
 
 /// Backups of the app that still read JAST Store and measured sessions restore without them.
@@ -1900,8 +1998,29 @@ async fn rejects_a_broken_backup_and_keeps_the_catalogue() {
     wrong_playthrough.platform_games.push(account);
     let mut empty_title = backup.clone();
     empty_title.games[0].data.title = " ".into();
+    let collection = |name: &str, game_ids: Vec<i64>| Collection {
+        id: 1,
+        name: name.into(),
+        game_ids,
+        created_at: backup.created_at,
+    };
+    let mut lost_game = backup.clone();
+    lost_game.collections = vec![collection("Exclusivos", vec![999_999])];
+    let mut same_names = backup.clone();
+    same_names.collections = vec![collection("Exclusivos", vec![]), {
+        let mut other = collection("EXCLUSIVOS", vec![]);
+        other.id = 2;
+        other
+    }];
 
-    for broken in [newer, orphan, wrong_playthrough, empty_title] {
+    for broken in [
+        newer,
+        orphan,
+        wrong_playthrough,
+        empty_title,
+        lost_game,
+        same_names,
+    ] {
         let body = serde_json::to_string(&broken).unwrap();
         let (status, bytes) = app.send(Method::POST, "/api/restore", body.into()).await;
         assert_eq!(

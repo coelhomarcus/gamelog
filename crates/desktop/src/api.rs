@@ -15,10 +15,10 @@ use uroboros_backend::{
 };
 use uroboros_shared::{
     AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame,
-    ArtworkKind, ArtworkSource, BoxArt, ErrorBody, FinishedEntry, FinishedInput, FriendOwner, Game,
-    GameInput, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport,
-    NewsItem, PageArt, Platform, PlatformGame, Provider, SearchResult, Showcase, StorePrice,
-    SyncReport, Translation, TranslationRequest,
+    ArtworkKind, ArtworkSource, BoxArt, Collection, CollectionInput, ErrorBody, FinishedEntry,
+    FinishedInput, FriendOwner, Game, GameInput, HidePlatformGame, IntegrationStatus, Library,
+    LinkPlatformGame, MatchReport, NewsItem, PageArt, Platform, PlatformGame, Provider,
+    SearchResult, Showcase, StorePrice, SyncReport, Translation, TranslationRequest,
 };
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -139,6 +139,31 @@ impl Api {
     pub async fn update_finished(&self, id: i64, input: FinishedInput) -> ApiResult<FinishedEntry> {
         self.with_body(Method::PUT, &format!("finished/{id}"), &input)
             .await
+    }
+
+    pub async fn create_collection(&self, name: String) -> ApiResult<Collection> {
+        let input = CollectionInput { name };
+        self.with_body(Method::POST, "collections", &input).await
+    }
+
+    pub async fn rename_collection(&self, id: i64, name: String) -> ApiResult<Collection> {
+        let input = CollectionInput { name };
+        self.with_body(Method::PUT, &format!("collections/{id}"), &input)
+            .await
+    }
+
+    pub async fn delete_collection(&self, id: i64) -> ApiResult<()> {
+        self.delete(&format!("collections/{id}")).await
+    }
+
+    pub async fn add_to_collection(&self, id: i64, game_id: i64) -> ApiResult<Collection> {
+        let path = format!("collections/{id}/games/{game_id}");
+        self.decode(self.request(Method::PUT, &path)?).await
+    }
+
+    pub async fn remove_from_collection(&self, id: i64, game_id: i64) -> ApiResult<Collection> {
+        let path = format!("collections/{id}/games/{game_id}");
+        self.decode(self.request(Method::DELETE, &path)?).await
     }
 
     pub async fn delete_finished(&self, id: i64) -> ApiResult<()> {

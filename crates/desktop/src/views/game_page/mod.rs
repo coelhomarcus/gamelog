@@ -15,7 +15,10 @@ use crate::{
     hint::Hint as _,
     state::{AppState, Presentation},
     theme::{self, TypeScale as _, color},
-    views::{diary::show_genre, friends, manage},
+    views::{
+        diary::{show_collection, show_genre},
+        friends, manage,
+    },
     widgets::{discount_badge, empty_state, fact_card, placeholder, system_tag, tag},
 };
 
@@ -137,7 +140,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
             friends::owners(steam_app, playstation_title.as_deref(), cx)
                 .map(IntoElement::into_any_element),
         ),
-        ("details", details(rows(&game))),
+        ("details", details(rows(&game, cx))),
         (
             "links",
             Some(links::links(&game, steam_app, &accounts).into_any_element()),
@@ -200,7 +203,7 @@ fn art_tint(game: &Game, window: &mut Window, cx: &mut App) -> (Option<u32>, f32
 }
 
 /// What the game is, for the card that says it.
-fn rows(game: &Game) -> Vec<(&'static str, AnyElement)> {
+fn rows(game: &Game, cx: &App) -> Vec<(&'static str, AnyElement)> {
     let data = &game.data;
     let text = |value: String| div().child(value).into_any_element();
     // A genre leads to the other games of the catalogue that have it.
@@ -215,6 +218,19 @@ fn rows(game: &Game) -> Vec<(&'static str, AnyElement)> {
                 .on_click(move |_, _, cx| show_genre(shown.clone(), cx))
         })
         .collect();
+    // So do the collections it is in, to their games.
+    let collections: Vec<_> = (AppState::get(cx).library.collections.iter())
+        .filter(|collection| collection.game_ids.contains(&game.id))
+        .map(|collection| {
+            let id = collection.id;
+            tag(collection.name.clone())
+                .id(("collection", id as u64))
+                .cursor_pointer()
+                .hover(|this| this.text_color(color(theme::STRONG)))
+                .hint("Ver a coleção no Backlog")
+                .on_click(move |_, _, cx| show_collection(id, cx))
+        })
+        .collect();
     [
         (data.release_date).map(|date| ("Lançamento", text(format::date(date)))),
         (data.developer.clone()).map(|name| ("Desenvolvedora", text(name))),
@@ -226,6 +242,10 @@ fn rows(game: &Game) -> Vec<(&'static str, AnyElement)> {
         (!genres.is_empty()).then(|| {
             let genres = h_flex().flex_wrap().gap_1p5().children(genres);
             ("Gêneros", genres.into_any_element())
+        }),
+        (!collections.is_empty()).then(|| {
+            let collections = h_flex().flex_wrap().gap_1p5().children(collections);
+            ("Coleções", collections.into_any_element())
         }),
     ]
     .into_iter()

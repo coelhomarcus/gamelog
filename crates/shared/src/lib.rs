@@ -567,6 +567,25 @@ pub struct Library {
     pub games: Vec<Game>,
     pub finished: Vec<FinishedEntry>,
     pub platform_games: Vec<PlatformGame>,
+    #[serde(default)]
+    pub collections: Vec<Collection>,
+}
+
+/// A group of games the user made, such as "Soulslike" or "Jogos de infância". A game may be in
+/// any number of them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Collection {
+    pub id: i64,
+    pub name: String,
+    /// In the order they were added.
+    pub game_ids: Vec<i64>,
+    pub created_at: DateTime<Utc>,
+}
+
+/// What the user names a collection.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CollectionInput {
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -934,7 +953,7 @@ pub struct MatchReport {
 
 /// Version of [`Backup`] this build writes. Raise it when a change would make an older
 /// server read a backup wrongly; a server refuses backups newer than it knows.
-pub const BACKUP_VERSION: u32 = 2;
+pub const BACKUP_VERSION: u32 = 3;
 
 /// Everything the database holds, as `GET /api/backup` returns it and `POST /api/restore`
 /// takes it back. Ids are kept, so the links between games, playthroughs and account games
@@ -954,6 +973,9 @@ pub struct Backup {
     /// Missing from backups older than it.
     #[serde(default, deserialize_with = "current_accounts")]
     pub account_artwork: Vec<AccountArtwork>,
+    /// Missing from backups older than version 3.
+    #[serde(default)]
+    pub collections: Vec<Collection>,
 }
 
 /// Accounts the app read once and no longer does. Older backups still name them.
@@ -999,6 +1021,7 @@ impl Backup {
             && self.platform_games.is_empty()
             && self.hidden_platform_games.is_empty()
             && self.account_artwork.is_empty()
+            && self.collections.is_empty()
     }
 }
 

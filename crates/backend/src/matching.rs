@@ -466,6 +466,7 @@ mod tests {
             ..PlatformGame::new(Platform::Steam, id.into(), name.into())
         };
         let library = Library {
+            collections: Vec::new(),
             games: vec![
                 game(1, "Hades", "PC"),
                 game(2, "God of War", "PS2"),

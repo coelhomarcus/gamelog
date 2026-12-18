@@ -5,7 +5,9 @@
 
 use std::cmp::Reverse;
 
-use uroboros_shared::{ChosenArtwork, FinishedEntry, Game, Library, Platform, PlatformGame};
+use uroboros_shared::{
+    ChosenArtwork, Collection, FinishedEntry, Game, Library, Platform, PlatformGame,
+};
 
 #[derive(Debug, Clone)]
 pub enum Edit {
@@ -25,6 +27,16 @@ pub enum Edit {
         external_id: String,
         game_id: i64,
     },
+    /// A collection created, renamed, or with a game more or less.
+    Collection(Collection),
+    /// Its games stay in the catalogue.
+    CollectionRemoved(i64),
+}
+
+impl From<Collection> for Edit {
+    fn from(collection: Collection) -> Self {
+        Self::Collection(collection)
+    }
 }
 
 impl From<Game> for Edit {
@@ -81,6 +93,9 @@ pub fn apply(library: &mut Library, edit: Edit) {
         }
         Edit::GameRemoved(id) => {
             library.games.retain(|game| game.id != id);
+            for collection in &mut library.collections {
+                collection.game_ids.retain(|game| *game != id);
+            }
             let mut removed = Vec::new();
             library.finished.retain(|entry| {
                 let keep = entry.data.game_id != id;
@@ -145,7 +160,19 @@ pub fn apply(library: &mut Library, edit: Edit) {
                 account.unlinked = false;
             }
         }
+        Edit::Collection(collection) => put_collection(library, collection),
+        Edit::CollectionRemoved(id) => library.collections.retain(|other| other.id != id),
     }
+}
+
+/// The server orders the collections by name.
+fn put_collection(library: &mut Library, collection: Collection) {
+    let collections = &mut library.collections;
+    collections.retain(|other| other.id != collection.id);
+    let key = |collection: &Collection| (collection.name.to_lowercase(), collection.id);
+    let new = key(&collection);
+    let at = collections.partition_point(|other| key(other) < new);
+    collections.insert(at, collection);
 }
 
 /// The server orders the games by title.
@@ -278,6 +305,7 @@ mod tests {
     #[test]
     fn removing_a_game_takes_its_playthroughs_and_links() {
         let mut library = Library {
+            collections: Vec::new(),
             games: vec![game(1, "Celeste"), game(2, "Hades")],
             finished: vec![entry(10, 1, None), entry(20, 2, None)],
             platform_games: vec![account("a", Some(1), Some(10)), account("b", Some(2), None)],
@@ -338,5 +366,34 @@ mod tests {
         let linked = &library.platform_games[0];
         assert_eq!(linked.game_id, Some(7));
         assert!(!linked.unlinked);
+    }
+
+    #[test]
+    fn collections_keep_the_order_of_the_server_and_lose_removed_games() {
+        let collection = |id, name: &str, game_ids: Vec<i64>| Collection {
+            id,
+            name: name.into(),
+            game_ids,
+            created_at: DateTime::UNIX_EPOCH,
+        };
+        let mut library = Library {
+            games: vec![game(1, "Celeste"), game(2, "Hades")],
+            collections: vec![collection(1, "Roguelike", vec![2, 1])],
+            ..Default::default()
+        };
+        apply(&mut library, Edit::from(collection(2, "indies", vec![1])));
+        apply(
+            &mut library,
+            Edit::from(collection(1, "Soulslike", vec![2, 1])),
+        );
+        let names: Vec<&str> = (library.collections.iter())
+            .map(|collection| collection.name.as_str())
+            .collect();
+        assert_eq!(names, ["indies", "Soulslike"]);
+        apply(&mut library, Edit::GameRemoved(1));
+        assert!(library.collections[0].game_ids.is_empty());
+        assert_eq!(library.collections[1].game_ids, [2]);
+        apply(&mut library, Edit::CollectionRemoved(2));
+        assert_eq!(library.collections.len(), 1);
     }
 }
