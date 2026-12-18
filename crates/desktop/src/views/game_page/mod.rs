@@ -45,8 +45,7 @@ use self::{
 };
 
 pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
-    let state = AppState::get(cx);
-    let Some(game) = state.game(id).cloned() else {
+    let Some(game) = AppState::get(cx).game(id).cloned() else {
         return empty_state(
             IconName::Ghost,
             "Jogo não encontrado",
@@ -54,6 +53,10 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         )
         .into_any_element();
     };
+    // The glass of the page takes a little of the colour of its art, easing in when it is known.
+    let (tint, amount) = art_tint(&game, window, cx);
+    let _tint = theme::ArtTint::enter(tint, amount);
+    let state = AppState::get(cx);
     let subject = Subject::Game(id);
     let finished: Vec<FinishedEntry> = state.finished_of(id).cloned().collect();
     let accounts: Vec<PlatformGame> = state.platform_games_of(id).cloned().collect();
@@ -175,6 +178,25 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         cards,
     }
     .render(room, window, cx)
+}
+
+/// The colour of the art of a game and how far it has eased in: of its cover, which is what the
+/// game is known by, else of its banner.
+fn art_tint(game: &Game, window: &mut Window, cx: &mut App) -> (Option<u32>, f32) {
+    if AppState::get(cx).config.plain_game_pages {
+        return (None, 0.);
+    }
+    let data = &game.data;
+    let source = (data.cover_url.as_deref()).or(data.hero_url.as_deref());
+    let colour = source.and_then(|url| crate::images::tint(url, cx));
+    let key = SharedString::from(format!("art-tint-{}", game.id));
+    let (before, t) = crate::motion::changed(key, colour, crate::motion::PAGE, window, cx);
+    match (before, colour) {
+        // Leaving one colour for none, it fades out.
+        (Some(Some(old)), None) => (Some(old), 1. - t),
+        (Some(_), colour) => (colour, t),
+        (None, colour) => (colour, 1.),
+    }
 }
 
 /// What the game is, for the card that says it.

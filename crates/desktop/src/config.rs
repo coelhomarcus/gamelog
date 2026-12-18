@@ -55,6 +55,8 @@ pub struct Config {
     pub manual_updates: bool,
     /// Show covers their source flagged as sexual or violent.
     pub show_explicit_covers: bool,
+    /// The page of a game in the colours of the theme only, without those of its art.
+    pub plain_game_pages: bool,
     /// Download the optional index and show physical editions on game pages.
     pub show_3d_boxes: bool,
     /// Who uses the app. One for now: see [`crate::profile`].

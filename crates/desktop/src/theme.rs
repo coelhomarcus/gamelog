@@ -95,6 +95,39 @@ thread_local! {
     static CURRENT: Cell<Palette> = Cell::new(*palette_of(Scheme::default()));
     static GENERATION: Cell<u64> = const { Cell::new(0) };
     static WAVE: Cell<Option<Wave>> = const { Cell::new(None) };
+    static PAGE_TINT: Cell<Option<(u32, f32)>> = const { Cell::new(None) };
+}
+
+/// How much of the colour of the art the light of glass takes on the page of a game, at most: enough
+/// to tell one game from another, never so much that the theme is lost.
+const ART_TINT_MOST: f32 = 0.5;
+
+/// The glass built while this lives takes a little of `colour`, the colour of the art of the page
+/// being drawn, `amount` of the way in (from 0 to 1, as it eases in). Dropped, glass is plain again.
+pub struct ArtTint(Option<(u32, f32)>);
+
+impl ArtTint {
+    pub fn enter(colour: Option<u32>, amount: f32) -> Self {
+        let tint = colour.map(|colour| (colour, amount.clamp(0., 1.) * ART_TINT_MOST));
+        Self(PAGE_TINT.replace(tint))
+    }
+}
+
+impl Drop for ArtTint {
+    fn drop(&mut self) {
+        PAGE_TINT.set(self.0);
+    }
+}
+
+/// The light glass is made of: the strongest text colour, with a little of the colour of the art of
+/// the page in sight, if any.
+pub fn glass_light() -> Hsla {
+    let strong = palette().strong;
+    let light = match PAGE_TINT.get() {
+        Some((colour, amount)) => blend_hex(strong, colour, amount),
+        None => strong,
+    };
+    rgb(light).into()
 }
 
 /// The new theme spreading from where it was chosen, while the colours change under it.
@@ -118,13 +151,18 @@ fn palette() -> Palette {
     CURRENT.get()
 }
 
+/// `to` over `from`, `amount` of it.
+fn blend_hex(from: u32, to: u32, amount: f32) -> u32 {
+    let channel = |n: u32| {
+        let (a, b) = (((from >> n) & 255) as f32, ((to >> n) & 255) as f32);
+        (a + (b - a) * amount).round() as u32
+    };
+    (channel(16) << 16) | (channel(8) << 8) | channel(0)
+}
+
 fn mix(from: Palette, to: Palette, amount: f32) -> Palette {
     let lerp = |a: f32, b: f32| a + (b - a) * amount;
-    let blend = |a: u32, b: u32| {
-        let channel =
-            |n: u32| lerp(((a >> n) & 255) as f32, ((b >> n) & 255) as f32).round() as u32;
-        (channel(16) << 16) | (channel(8) << 8) | channel(0)
-    };
+    let blend = |a: u32, b: u32| blend_hex(a, b, amount);
     Palette {
         background: blend(from.background, to.background),
         sidebar: blend(from.sidebar, to.sidebar),

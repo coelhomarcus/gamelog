@@ -75,6 +75,7 @@ pub(super) fn theme_select(window: &mut Window, cx: &mut App) -> Entity<ThemeSel
 
 pub(super) fn appearance(themes: &Entity<ThemeSelect>, cx: &App) -> Div {
     let hide_app_name = AppState::get(cx).config.hide_app_name;
+    let plain_game_pages = AppState::get(cx).config.plain_game_pages;
     let mode = AppState::get(cx).config.motion;
     panel()
         .child(setting_row(
@@ -121,6 +122,16 @@ pub(super) fn appearance(themes: &Entity<ThemeSelect>, cx: &App) -> Div {
                 .menu_max_h(theme::SELECT_LIST_HEIGHT)
                 .accessibility_label("Tema")
                 .w(px(240.)),
+        ))
+        .child(setting_row(
+            "Cores dinâmicas",
+            "A página de um jogo pega um pouco das cores da capa.",
+            Switch::new("art-tint")
+                .checked(!plain_game_pages)
+                .on_click(|checked, window, cx| {
+                    let plain = !*checked;
+                    configure(window, cx, |config| config.plain_game_pages = plain);
+                }),
         ))
         .child(setting_row(
             "Nome na barra do topo",

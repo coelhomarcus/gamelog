@@ -39,6 +39,7 @@ pub enum ImageSize {
 }
 
 mod cache;
+mod tint;
 pub use cache::{Cache, CacheSizes, cache_sizes, clear_cache};
 
 type Key = (String, ImageSize, Cache);
@@ -49,6 +50,9 @@ struct ImageStore {
     previews: HashMap<usize, Arc<RenderImage>>,
     entries: HashMap<Key, Entry>,
     portrait: Option<(Shows, Arc<RenderImage>)>,
+    /// The colour of the art of each picture asked for, `None` while it is worked out. A few bytes
+    /// each, so they stay when the images go.
+    tints: HashMap<String, Option<Option<u32>>>,
     /// What the loaded images take.
     bytes: usize,
     clock: u64,
@@ -318,6 +322,38 @@ fn request(url: &str, size: ImageSize, cache: Cache, persist: bool, cx: &mut App
     })
     .detach();
     Picture::Loading
+}
+
+/// The colour that stands out in a picture, to tint what is drawn around it: `None` while it is worked
+/// out, or for art with no colour to speak of. The picture is read small, from the disk cache when it
+/// is there, and the colour is worked out away from the main thread.
+pub fn tint(url: &str, cx: &mut App) -> Option<u32> {
+    let store = cx.global_mut::<ImageStore>();
+    if let Some(known) = store.tints.get(url) {
+        return known.flatten();
+    }
+    store.tints.insert(url.to_owned(), None);
+    let ticket = Cache::Covers.ticket();
+    let source = url.to_owned();
+    let request = runtime().spawn(async move {
+        let (image, _) = fetch(source, ImageSize::Thumb, true, ticket, false).await?;
+        anyhow::Ok(image.as_bytes(0).and_then(tint::of_bgra))
+    });
+    let url = url.to_owned();
+    cx.spawn(async move |cx| {
+        // A picture that cannot be read has no colour: it is not asked for again.
+        let colour = request.await.ok().and_then(Result::ok).flatten();
+        cx.update(|cx| {
+            cx.global_mut::<ImageStore>()
+                .tints
+                .insert(url, Some(colour));
+            if colour.is_some() {
+                cx.refresh_windows();
+            }
+        });
+    })
+    .detach();
+    None
 }
 
 /// Lets failed images be tried again.

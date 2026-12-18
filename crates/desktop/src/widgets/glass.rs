@@ -25,7 +25,7 @@ const PRESSED: f32 = 0.18;
 const SHEEN: f32 = 0.08;
 
 pub(super) fn light(amount: f32) -> Hsla {
-    color(theme::STRONG).opacity(amount)
+    theme::glass_light().opacity(amount)
 }
 
 pub(super) fn fill(top: f32, bottom: f32) -> Background {
