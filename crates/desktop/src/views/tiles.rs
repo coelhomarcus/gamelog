@@ -876,88 +876,86 @@ fn bare_cover(tile: Tile, width: Pixels, query: &str, cx: &mut App) -> AnyElemen
                             .relative()
                             .w(width)
                             .h(height)
-                            .rounded(theme::RADIUS)
-                            .when(amount > 0., |el| {
-                                el.shadow(vec![
-                                    BoxShadow::new(
-                                        px(0.),
-                                        px(6.) * amount,
-                                        color(theme::BACKGROUND).opacity(0.65 * amount),
-                                    )
-                                    .blur_radius(px(14.) * amount),
-                                ])
-                            })
+                            // Zoom the rounded frame, art and outline together. A rectangular
+                            // overflow clip would leave square slivers around the outline.
                             .child(
                                 div()
                                     .absolute()
-                                    .inset_0()
+                                    .left(width * (-zoom / 2.))
+                                    .top(height * (-zoom / 2.))
+                                    .w(width * (1. + zoom))
+                                    .h(height * (1. + zoom))
                                     .rounded(theme::RADIUS)
-                                    .overflow_hidden()
+                                    .when(amount > 0., |el| {
+                                        el.shadow(vec![
+                                            BoxShadow::new(
+                                                px(0.),
+                                                px(6.) * amount,
+                                                color(theme::BACKGROUND).opacity(0.65 * amount),
+                                            )
+                                            .blur_radius(px(14.) * amount),
+                                        ])
+                                    })
+                                    .child(image.absolute().inset_0().size_full())
+                                    .child(crate::menu::measure(bounds))
+                                    .when(pin, |el| {
+                                        el.child(
+                                            h_flex()
+                                                .absolute()
+                                                .top_2()
+                                                .right_2()
+                                                .size(px(23.))
+                                                .justify_center()
+                                                .rounded_full()
+                                                .bg(shade.opacity(0.92))
+                                                .child(
+                                                    Icon::new(IconName::StarFill)
+                                                        .size(px(14.))
+                                                        .text_color(color(theme::GOLD)),
+                                                ),
+                                        )
+                                    })
+                                    .children(badge.map(|badge| badge.absolute().top_2().left_2()))
                                     .child(
-                                        image
+                                        v_flex()
+                                            // Without an id GPUI never repaints it when the pointer leaves.
+                                            .id("name")
                                             .absolute()
-                                            .left(width * (-zoom / 2.))
-                                            .top(height * (-zoom / 2.))
-                                            .w(width * (1. + zoom))
-                                            .h(height * (1. + zoom)),
-                                    ),
-                            )
-                            .child(crate::menu::measure(bounds))
-                            .when(pin, |el| {
-                                el.child(
-                                    h_flex()
-                                        .absolute()
-                                        .top_2()
-                                        .right_2()
-                                        .size(px(23.))
-                                        .justify_center()
-                                        .rounded_full()
-                                        .bg(shade.opacity(0.92))
-                                        .child(
-                                            Icon::new(IconName::StarFill)
-                                                .size(px(14.))
-                                                .text_color(color(theme::GOLD)),
-                                        ),
-                                )
-                            })
-                            .children(badge.map(|badge| badge.absolute().top_2().left_2()))
-                            .child(
-                                v_flex()
-                                    // Without an id GPUI never repaints it when the pointer leaves.
-                                    .id("name")
-                                    .absolute()
-                                    .inset_0()
-                                    .justify_end()
-                                    .px_2p5()
-                                    .py_2()
-                                    .rounded(theme::RADIUS)
-                                    .border_2()
-                                    .border_color(accent_outline().opacity(amount))
-                                    .bg(linear_gradient(
-                                        180.,
-                                        linear_color_stop(shade.opacity(0.1), 0.3),
-                                        linear_color_stop(shade.opacity(0.95), 0.85),
-                                    ))
-                                    .opacity(caption)
-                                    .child(
-                                        div()
-                                            .text_step(theme::CAPTION)
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(color(theme::STRONG))
-                                            .line_clamp(3)
-                                            .relative()
-                                            .top(unit * (5. * (1. - caption)))
-                                            .child(title),
-                                    )
-                                    .child(
-                                        h_flex()
-                                            .min_w_0()
-                                            .gap_1p5()
-                                            .text_step(theme::LABEL)
-                                            .text_color(color(theme::TEXT))
-                                            .children(system)
-                                            .children(
-                                                more.map(|more| div().truncate().child(more)),
+                                            .inset_0()
+                                            .justify_end()
+                                            .px_2p5()
+                                            .py_2()
+                                            .rounded(theme::RADIUS)
+                                            .border_2()
+                                            .border_color(accent_outline().opacity(amount))
+                                            .bg(linear_gradient(
+                                                180.,
+                                                linear_color_stop(shade.opacity(0.1), 0.3),
+                                                linear_color_stop(shade.opacity(0.95), 0.85),
+                                            ))
+                                            .opacity(caption)
+                                            .child(
+                                                div()
+                                                    .text_step(theme::CAPTION)
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(color(theme::STRONG))
+                                                    .line_clamp(3)
+                                                    .relative()
+                                                    .top(unit * (5. * (1. - caption)))
+                                                    .child(title),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .min_w_0()
+                                                    .gap_1p5()
+                                                    .text_step(theme::LABEL)
+                                                    .text_color(color(theme::TEXT))
+                                                    .children(system)
+                                                    .children(
+                                                        more.map(|more| {
+                                                            div().truncate().child(more)
+                                                        }),
+                                                    ),
                                             ),
                                     ),
                             ),

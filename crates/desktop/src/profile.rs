@@ -20,6 +20,7 @@ pub struct Profile {
     pub id: u32,
     /// Empty: the name of the first account that has one.
     pub name: String,
+    pub bio: String,
     pub picture: Picture,
     pub goals: std::collections::BTreeMap<i32, u32>,
     /// Pair ids with creation dates so a replacement catalogue cannot inherit unrelated pins.
@@ -167,6 +168,8 @@ mod tests {
     #[test]
     fn legacy_profiles_acquire_independent_goals_and_ordered_pins() {
         let mut me: Profile = serde_json::from_str(r#"{"name":"Test"}"#).unwrap();
+        assert!(me.bio.is_empty());
+        me.bio = "Test bio".into();
         assert!(me.favorites.is_empty() && me.goals.is_empty());
         me.goals.insert(2026, 12);
         me.goals.insert(2027, 15);

@@ -5,9 +5,12 @@ use uroboros_shared::{GameStatus, Library};
 
 #[derive(Default)]
 pub(super) struct Stats {
+    pub collection: usize,
+    pub systems: usize,
+    pub playing: Vec<i64>,
     pub added: [usize; 12],
     pub finished: [usize; 12],
-    pub days: BTreeMap<NaiveDate, usize>,
+    pub days: BTreeMap<NaiveDate, Vec<i64>>,
     pub ratings: [usize; 10],
     pub titles: usize,
     pub undated: usize,
@@ -35,11 +38,33 @@ impl Stats {
         let mut developers = HashMap::new();
         let mut titles = HashSet::new();
         let mut games = HashMap::new();
+        let mut playing = Vec::new();
+        let mut systems = HashSet::new();
+        let completed: HashSet<_> = library
+            .finished
+            .iter()
+            .map(|entry| entry.data.game_id)
+            .collect();
         for game in &library.games {
             games.insert(game.id, &game.data);
             let date = game.created_at.with_timezone(&Local);
-            if date.year() == year && game.data.status != Some(GameStatus::Wishlist) {
-                stats.added[date.month0() as usize] += 1;
+            if game.data.status != Some(GameStatus::Wishlist) || completed.contains(&game.id) {
+                stats.collection += 1;
+                if let Some(name) = game
+                    .data
+                    .platform
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                {
+                    systems.insert(name.to_ascii_uppercase());
+                }
+                if date.year() == year {
+                    stats.added[date.month0() as usize] += 1;
+                }
+            }
+            if game.data.status == Some(GameStatus::Playing) {
+                playing.push((game.updated_at, game.id));
             }
             if game.data.status == Some(GameStatus::Backlog) {
                 stats.backlog += 1;
@@ -64,7 +89,7 @@ impl Stats {
                 continue;
             }
             titles.insert(f.game_id);
-            *stats.days.entry(date).or_default() += 1;
+            stats.days.entry(date).or_default().push(f.game_id);
             stats.finished[date.month0() as usize] += 1;
             if let Some(r @ 1..=10) = f.rating {
                 stats.ratings[usize::from(r - 1)] += 1;
@@ -86,6 +111,9 @@ impl Stats {
                 *developers.entry(name).or_default() += 1;
             }
         }
+        playing.sort_unstable_by(|a, b| b.cmp(a));
+        stats.playing = playing.into_iter().map(|(_, id)| id).collect();
+        stats.systems = systems.len();
         stats.titles = titles.len();
         stats.platforms = ranking(platforms);
         stats.developers = ranking(developers);
@@ -111,6 +139,37 @@ impl Stats {
 mod tests {
     use super::*;
     use uroboros_shared::{FinishedEntry, FinishedInput};
+    #[test]
+    fn header_counts_the_collection_and_orders_current_games_by_update() {
+        use uroboros_shared::{Game, GameInput};
+        let now = chrono::Utc::now();
+        let game = |id, status, platform: &str| Game {
+            id,
+            created_at: now,
+            updated_at: now + chrono::Duration::seconds(id),
+            data: GameInput {
+                status: Some(status),
+                platform: Some(platform.into()),
+                ..Default::default()
+            },
+            time_to_beat: None,
+        };
+        let library = Library {
+            games: vec![
+                game(1, GameStatus::Playing, "PS5"),
+                game(2, GameStatus::Backlog, "ps5"),
+                game(3, GameStatus::Playing, "PC"),
+                game(4, GameStatus::Wishlist, "NS"),
+            ],
+            ..Default::default()
+        };
+        let stats = Stats::new(&library, now.with_timezone(&Local).year());
+        assert_eq!(stats.collection, 3);
+        assert_eq!(stats.systems, 2);
+        assert_eq!(stats.playing, [3, 1]);
+        assert_eq!(stats.added.iter().sum::<usize>(), 3);
+        assert_eq!(stats.backlog, 1);
+    }
     #[test]
     fn replay_and_leap_day_count_without_duplicate_titles() {
         let day = NaiveDate::from_ymd_opt(2024, 2, 29);
@@ -140,7 +199,7 @@ mod tests {
             finished,
         };
         let stats = Stats::new(&library, 2024);
-        assert_eq!(stats.days[&day.unwrap()], 2);
+        assert_eq!(stats.days[&day.unwrap()], [1, 1]);
         assert_eq!(stats.titles, 1);
         assert_eq!(stats.undated, 1);
         assert_eq!(stats.finished[1], 2);

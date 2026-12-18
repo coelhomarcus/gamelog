@@ -104,6 +104,7 @@ impl Shelf {
 /// The parts of the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
+    Profile,
     Wishes,
     Diary,
     Accounts,
@@ -111,11 +112,11 @@ pub enum Tab {
 
 impl Tab {
     #[cfg(test)]
-    pub const ALL: [Self; 3] = [Self::Wishes, Self::Diary, Self::Accounts];
+    pub const ALL: [Self; 4] = [Self::Profile, Self::Diary, Self::Wishes, Self::Accounts];
 
     /// Those named at the top. The accounts are looked at now and then, so they open from an icon
     /// beside the gear instead.
-    pub const NAMED: [Self; 2] = [Self::Diary, Self::Wishes];
+    pub const NAMED: [Self; 3] = [Self::Profile, Self::Diary, Self::Wishes];
 
     /// The wishes and the diary are walls of covers, and have the whole window.
     pub fn has_sidebar(self) -> bool {
@@ -124,6 +125,7 @@ impl Tab {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Profile => "Perfil",
             Self::Wishes => "Wishlist",
             Self::Diary => "Backlog",
             Self::Accounts => "Contas",
@@ -133,6 +135,7 @@ impl Tab {
     /// The page it opens at.
     pub fn start(self) -> Route {
         match self {
+            Self::Profile => Route::Profile,
             Self::Wishes => Route::Wishlist(Wishes::All),
             Self::Diary => Route::Catalogue,
             Self::Accounts => Route::Platform(Platform::Steam),
@@ -144,7 +147,8 @@ impl Route {
     pub fn tab(self) -> Option<Tab> {
         Some(match self {
             Self::Wishlist(_) | Self::Wished(_) => Tab::Wishes,
-            Self::Catalogue | Self::Profile | Self::Shelf(_) | Self::Game(_) => Tab::Diary,
+            Self::Profile => Tab::Profile,
+            Self::Catalogue | Self::Shelf(_) | Self::Game(_) => Tab::Diary,
             Self::Platform(_) => Tab::Accounts,
             Self::Settings => return None,
         })
@@ -280,6 +284,18 @@ mod tests {
             history.target(Tab::Diary, Route::Settings),
             Route::Catalogue
         );
+    }
+
+    #[test]
+    fn profile_keeps_its_own_place_beside_the_diary() {
+        assert_eq!(Tab::NAMED, [Tab::Profile, Tab::Diary, Tab::Wishes]);
+        let mut history = History::default();
+        let shelf = Route::Shelf(super::Shelf::Playing);
+        history.leave(shelf);
+        history.leave(Route::Profile);
+        assert_eq!(history.target(Tab::Diary, Route::Settings), shelf);
+        assert_eq!(history.target(Tab::Profile, shelf), Route::Profile);
+        assert!(!Tab::Profile.has_sidebar());
     }
 
     #[test]

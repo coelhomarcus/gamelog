@@ -13,6 +13,7 @@ pub struct Button {
     id: ElementId,
     inner: Native,
     glass: bool,
+    tint: Option<Hsla>,
     disabled: bool,
     busy: bool,
     caret: bool,
@@ -25,11 +26,17 @@ impl Button {
             inner: Native::new(id.clone()),
             id,
             glass: false,
+            tint: None,
             disabled: false,
             busy: false,
             caret: false,
             glyph: None,
         }
+    }
+    /// Keep the glass gradient and its feedback when the fill carries meaning.
+    pub fn tinted_glass(mut self, tint: Hsla) -> Self {
+        self.tint = Some(tint);
+        self.glassy()
     }
     pub fn label(mut self, v: impl Into<SharedString>) -> Self {
         self.inner = self.inner.label(v);
@@ -174,7 +181,18 @@ impl RenderOnce for Button {
                     pointer.update(cx, |p, _| p.down = false);
                     w.refresh()
                 });
-            if self.glass {
+            if let Some(tint) = self.tint {
+                let (old, t) = motion::changed("glass-tint", tint, motion::MEDIUM, w, cx);
+                let tint = old.map_or(tint, |from| from.blend(tint.opacity(t)));
+                button = button
+                    .text_color(crate::theme::color(crate::theme::STRONG))
+                    .border_color(tint.opacity(0.62 + light * 0.25))
+                    .bg(linear_gradient(
+                        180.,
+                        linear_color_stop(tint.opacity(0.46 + light * 0.12 - press * 0.1), 0.),
+                        linear_color_stop(tint.opacity(0.22 + light * 0.10 - press * 0.04), 1.),
+                    ));
+            } else if self.glass {
                 button = button
                     .border_color(glass::light(0.09 + 0.15 * light))
                     .bg(glass::fill(

@@ -26,16 +26,33 @@ const PICTURE: Pixels = px(96.);
 
 pub struct ProfileSettings {
     name: Entity<InputState>,
+    bio: Entity<InputState>,
     /// What the field shows while empty, so it is only set again when the accounts change it.
     placeholder: SharedString,
     _name_changed: Subscription,
+    _bio_changed: Subscription,
 }
 
 impl ProfileSettings {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let current = profile::current(&AppState::get(cx).config);
         let name = text_input(&current.name, "", window, cx);
+        let bio = text_input(
+            &current.bio,
+            "Escreva um pouco sobre você ou seus jogos favoritos",
+            window,
+            cx,
+        );
         Self {
+            _bio_changed: cx.subscribe_in(&bio, window, |this, _, event, window, cx| {
+                if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                    let value = this.bio.read(cx).value().trim().to_owned();
+                    if profile::current(&AppState::get(cx).config).bio != value {
+                        change(window, cx, |p| p.bio = value);
+                    }
+                }
+            }),
+            bio,
             _name_changed: cx.subscribe_in(&name, window, |this, _, event, window, cx| {
                 if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
                     this.save_name(window, cx);
@@ -184,6 +201,12 @@ impl Render for ProfileSettings {
                                 .text_color(color(theme::MUTED))
                                 .child("Vazio, fica o nome da primeira conta conectada."),
                         ),
+                )
+                .child(
+                    v_flex()
+                        .gap_1p5()
+                        .child(div().text_step(theme::CAPTION).child("Bio"))
+                        .child(Input::new(&self.bio)),
                 )
                 .child(
                     v_flex()

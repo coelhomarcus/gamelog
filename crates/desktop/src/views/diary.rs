@@ -198,18 +198,23 @@ pub struct DiaryView {
     /// The shelf on screen, to start each one at its top.
     shown: Option<Shelf>,
     _search_changed: Subscription,
-    _genre_asked: Subscription,
+    _filter_asked: Subscription,
 }
 
-/// Asks the diary to show the games of a genre.
-pub struct ShowGenre(SharedString);
+/// A shortcut from another page starts with a clean set of filters.
+struct ShowDiary(Option<SharedString>);
 
-impl EventEmitter<ShowGenre> for AppState {}
+impl EventEmitter<ShowDiary> for AppState {}
 
 /// Opens the diary on the games of `genre`, with no other filter in the way.
 pub fn show_genre(genre: SharedString, cx: &mut App) {
-    AppState::global(cx).update(cx, |_, cx| cx.emit(ShowGenre(genre)));
+    AppState::global(cx).update(cx, |_, cx| cx.emit(ShowDiary(Some(genre))));
     AppState::navigate(Route::Catalogue, cx);
+}
+
+pub(super) fn show_playing(cx: &mut App) {
+    AppState::global(cx).update(cx, |_, cx| cx.emit(ShowDiary(None)));
+    AppState::navigate(Route::Shelf(Shelf::Playing), cx);
 }
 
 impl DiaryView {
@@ -218,9 +223,9 @@ impl DiaryView {
         let asked = cx.subscribe_in(
             &AppState::global(cx),
             window,
-            |this, _, ShowGenre(genre), window, cx| {
+            |this, _, ShowDiary(genre), window, cx| {
                 this.clear(window, cx);
-                this.genre = Some(genre.clone());
+                this.genre = genre.clone();
             },
         );
         Self {
@@ -237,7 +242,7 @@ impl DiaryView {
             sorts: Vec::new(),
             scroll: VirtualListScrollHandle::new(),
             shown: None,
-            _genre_asked: asked,
+            _filter_asked: asked,
         }
     }
 
@@ -637,16 +642,7 @@ pub(crate) fn summary(cx: &mut App) -> Div {
     h_flex()
         .h(page_head::SUMMARY)
         .gap_4()
-        .child(
-            div()
-                .id("my-profile")
-                .flex_none()
-                .size(page_head::SUMMARY)
-                .child(picture)
-                .cursor_pointer()
-                .hint("Meu perfil")
-                .on_click(|_, _, cx| AppState::navigate(Route::Profile, cx)),
-        )
+        .child(div().flex_none().size(page_head::SUMMARY).child(picture))
         .child(if is_ready {
             page_head::names(me.name, facts.join(" · "))
         } else {
@@ -657,15 +653,6 @@ pub(crate) fn summary(cx: &mut App) -> Div {
                     .child(crate::widgets::placeholder().w(px(140.)).h(px(16.))),
             )
         })
-        .child(
-            Button::new("insights")
-                .glassy()
-                .icon(IconName::Award)
-                .label("Meu perfil")
-                .tooltip("Favoritos, estatísticas e metas")
-                .disabled(!is_ready)
-                .on_click(|_, _, cx| AppState::navigate(Route::Profile, cx)),
-        )
         .child(
             Button::new("record-finish")
                 .accented()

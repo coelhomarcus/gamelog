@@ -168,7 +168,7 @@ impl Render for Sidebar {
         }
         let content = match state.route.tab() {
             // Their pages have the whole window.
-            Some(Tab::Diary | Tab::Wishes) => return div(),
+            Some(Tab::Profile | Tab::Diary | Tab::Wishes) => return div(),
             Some(Tab::Accounts) => self.accounts(cx),
             None => self.settings(cx),
         };

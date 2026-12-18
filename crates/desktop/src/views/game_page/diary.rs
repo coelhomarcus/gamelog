@@ -26,8 +26,12 @@ pub fn action(game: &Game, finished: &[FinishedEntry], cx: &App) -> Div {
     let shelf = Dropdown::new(
         "shelf",
         move |is_open| {
-            action_button(Button::new("shelf").accented())
-                .child(crate::widgets::status_label(current))
+            let tint = current.map_or(
+                crate::theme::color(crate::theme::MUTED),
+                crate::theme::status_color,
+            );
+            action_button(Button::new("shelf").tinted_glass(tint))
+                .child(crate::widgets::status_label(current, false))
                 .dropdown_caret(true)
                 .selected(is_open)
         },

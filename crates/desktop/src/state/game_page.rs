@@ -593,6 +593,7 @@ impl AppState {
                     Ok(found) => {
                         if let Some(game) = this.library.games.iter_mut().find(|g| g.id == id) {
                             game.time_to_beat = found.time_to_beat;
+                            this.revision += 1;
                         }
                         Lookup::Done
                     }

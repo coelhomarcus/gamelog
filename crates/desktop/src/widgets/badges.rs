@@ -99,12 +99,12 @@ pub fn system_icon(system: &str) -> Option<Icon> {
 }
 
 pub fn status_badge(status: GameStatus) -> Div {
-    status_label(Some(status))
+    status_label(Some(status), true)
         .text_step(theme::LABEL)
         .text_color(color(theme::TEXT))
 }
 
-pub fn status_label(status: Option<GameStatus>) -> Div {
+pub fn status_label(status: Option<GameStatus>, colored_icon: bool) -> Div {
     h_flex()
         .flex_none()
         .gap_1p5()
@@ -119,7 +119,11 @@ pub fn status_label(status: Option<GameStatus>) -> Div {
                         s.map_or(IconName::CircleDashed, crate::views::game_page::status_icon),
                     )
                     .size(px(14.))
-                    .text_color(shown),
+                    .text_color(if colored_icon {
+                        shown
+                    } else {
+                        color(theme::STRONG)
+                    }),
                 )
             };
             div()

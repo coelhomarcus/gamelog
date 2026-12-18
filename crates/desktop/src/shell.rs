@@ -108,7 +108,7 @@ impl Shell {
                 "escape"
                     if event.action.is_none()
                         && key.modifiers == Modifiers::default()
-                        && matches!(AppState::get(cx).route, Route::Game(_) | Route::Profile) =>
+                        && matches!(AppState::get(cx).route, Route::Game(_) | Route::Wished(_)) =>
                 {
                     AppState::back(cx);
                 }
@@ -191,7 +191,7 @@ impl Shell {
                     IconName::ArrowLeft,
                     NAV_BUTTON,
                 )
-                .tooltip(if matches!(route, Route::Game(_) | Route::Profile) {
+                .tooltip(if matches!(route, Route::Game(_) | Route::Wished(_)) {
                     "Voltar (Esc ou Alt ←)"
                 } else {
                     "Voltar (Alt ←)"
@@ -310,6 +310,7 @@ impl Shell {
         }
         match state.phase.clone() {
             Phase::Loading => match route.tab() {
+                Some(Tab::Profile) => crate::views::insights::loading(cx).into_any_element(),
                 Some(Tab::Diary) => page_head::skeleton(
                     Some(crate::views::diary::summary(cx)),
                     Shape::Portrait,
@@ -390,15 +391,11 @@ impl Render for Shell {
         let (last, t) = crate::motion::changed("route", route, crate::motion::PAGE, window, cx);
         let same_page = last.is_some_and(|old| {
             old.tab() == route.tab()
-                && !matches!(old, Route::Profile | Route::Game(_) | Route::Wished(_))
-                && !matches!(route, Route::Profile | Route::Game(_) | Route::Wished(_))
+                && !matches!(old, Route::Game(_) | Route::Wished(_))
+                && !matches!(route, Route::Game(_) | Route::Wished(_))
         });
-        let back = last.is_some_and(|old| {
-            matches!(
-                old,
-                Route::Profile | Route::Game(_) | Route::Wished(_) | Route::Settings
-            )
-        });
+        let back = last
+            .is_some_and(|old| matches!(old, Route::Game(_) | Route::Wished(_) | Route::Settings));
         let t = if same_page { 1. } else { t };
         let shift = crate::motion::distance(cx, if back { -18. } else { 18. }) * (1. - t);
         // GPUI moves the focus only to an element that tracks it, so without this a click on

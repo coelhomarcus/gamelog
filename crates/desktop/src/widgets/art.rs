@@ -149,7 +149,13 @@ pub fn artwork(
         .overflow_hidden()
         .bg(color(theme::RAISED));
     if matches!(picture, Some(Picture::Loading)) || matches!(veiled, Some(Picture::Loading)) {
-        return frame.child(placeholder().absolute().inset_0().size_full());
+        return frame.child(
+            placeholder()
+                .absolute()
+                .inset_0()
+                .size_full()
+                .rounded(radius),
+        );
     }
     let veil = match veiled {
         Some(Picture::Ready(image)) => Some(veil(image, radius)),
@@ -182,6 +188,7 @@ pub fn artwork(
                             .absolute()
                             .inset_0()
                             .size_full()
+                            .rounded(radius)
                             .opacity(1. - t),
                     ),
                 }
