@@ -104,7 +104,10 @@ impl SettingsView {
                 };
                 let scheme = *scheme;
                 configure(window, cx, |config| config.theme = scheme);
-                theme::transition(scheme, window, cx);
+                // The theme is chosen with a click on its line of the list, or with the keys while
+                // the pointer is still near it.
+                let origin = window.mouse_position();
+                theme::transition(scheme, origin, window, cx);
             }),
             themes,
             profile: cx.new(|cx| ProfileSettings::new(window, cx)),

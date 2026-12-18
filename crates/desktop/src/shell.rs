@@ -402,6 +402,7 @@ impl Render for Shell {
         // empty space leaves the field focused.
         v_flex()
             .track_focus(&self.focus_handle)
+            .relative()
             .size_full()
             .bg(color(theme::BACKGROUND))
             .text_color(color(theme::TEXT))
@@ -443,7 +444,39 @@ impl Render for Shell {
                     )
                     .children(tiles::flight(last, t, window, cx)),
             )
+            .children(theme_wave(window))
     }
+}
+
+/// The wave of a new theme: a disc of its colour that grows from where it was chosen until it
+/// covers the farthest corner, fading as it goes. It takes no clicks.
+fn theme_wave(window: &mut Window) -> Option<Div> {
+    let wave = theme::wave()?;
+    window.request_animation_frame();
+    let size = window.viewport_size();
+    let (x, y) = (wave.origin.x, wave.origin.y);
+    let far = |near: Pixels, whole: Pixels| near.max(whole - near) / px(1.);
+    let (dx, dy) = (far(x, size.width), far(y, size.height));
+    let radius = px(dx.hypot(dy) * wave.progress);
+    Some(
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .overflow_hidden()
+            .child(
+                div()
+                    .absolute()
+                    .left(x - radius)
+                    .top(y - radius)
+                    .size(radius * 2.)
+                    .rounded_full()
+                    .border_2()
+                    .border_color(wave.ring)
+                    .bg(wave.fill),
+            ),
+    )
 }
 
 /// The buttons of the window, on Windows. The kit's close button turns red under the pointer; these

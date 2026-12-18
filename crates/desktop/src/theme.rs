@@ -3,11 +3,15 @@
 //! A theme is a [`Palette`]. The screens name a colour by what it is for, and [`color`] reads it from
 //! the theme in use, so that changing the theme repaints everything without touching a screen.
 
-use std::{borrow::Cow, cell::Cell, time::Instant};
+use std::{
+    borrow::Cow,
+    cell::Cell,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::base::{ScrollbarStyles, Theme as BaseTheme};
 use gpui_kit::component::{Theme, ThemeMode, ThemeToken};
-use gpui_kit::{App, BoxShadow, Hsla, Pixels, Styled, hsla, px, rgb};
+use gpui_kit::{App, BoxShadow, Hsla, Pixels, Point, Styled, hsla, px, rgb};
 use uroboros_shared::GameStatus;
 
 use crate::{config::Scheme, widgets::tinted};
@@ -90,6 +94,24 @@ fn palette_of(scheme: Scheme) -> &'static Palette {
 thread_local! {
     static CURRENT: Cell<Palette> = Cell::new(*palette_of(Scheme::default()));
     static GENERATION: Cell<u64> = const { Cell::new(0) };
+    static WAVE: Cell<Option<Wave>> = const { Cell::new(None) };
+}
+
+/// The new theme spreading from where it was chosen, while the colours change under it.
+#[derive(Clone, Copy)]
+struct Wave {
+    origin: Point<Pixels>,
+    start: Instant,
+    length: Duration,
+    to: Palette,
+}
+
+/// A wave as it is in this frame: its centre, how far it went (from 0 to 1), and its colours.
+pub struct WaveFrame {
+    pub origin: Point<Pixels>,
+    pub progress: f32,
+    pub fill: Hsla,
+    pub ring: Hsla,
 }
 
 fn palette() -> Palette {
@@ -124,17 +146,46 @@ fn mix(from: Palette, to: Palette, amount: f32) -> Palette {
     }
 }
 
-pub fn transition(scheme: Scheme, window: &mut gpui_kit::Window, cx: &mut App) {
+/// Changes the theme in a wave of its colour that spreads from `origin`, where it was chosen. With
+/// motion reduced the colours only fade, and with motion off they change at once.
+pub fn transition(
+    scheme: Scheme,
+    origin: Point<Pixels>,
+    window: &mut gpui_kit::Window,
+    cx: &mut App,
+) {
     let generation = GENERATION.get().wrapping_add(1);
     GENERATION.set(generation);
-    animate(
-        generation,
-        palette(),
-        *palette_of(scheme),
-        Instant::now(),
-        window,
-        cx,
-    );
+    let to = *palette_of(scheme);
+    let start = Instant::now();
+    let length = crate::motion::duration(cx, crate::motion::WAVE);
+    WAVE.set((!cx.reduce_motion() && !length.is_zero()).then_some(Wave {
+        origin,
+        start,
+        length,
+        to,
+    }));
+    animate(generation, palette(), to, start, window, cx);
+}
+
+/// The wave of the theme just chosen, while it spreads.
+pub fn wave() -> Option<WaveFrame> {
+    let wave = WAVE.get()?;
+    let progress = wave.start.elapsed().as_secs_f32() / wave.length.as_secs_f32();
+    if progress >= 1. {
+        WAVE.set(None);
+        return None;
+    }
+    let tint: Hsla = rgb(wave.to.primary).into();
+    let edge: Hsla = rgb(wave.to.accent).into();
+    // Strong at first, gone by the time it reaches the far corner, so it never lingers over the page.
+    let fade = 1. - progress;
+    Some(WaveFrame {
+        origin: wave.origin,
+        progress: crate::motion::ease(progress),
+        fill: tint.opacity(wave.to.glow * 0.3 * fade),
+        ring: edge.opacity(wave.to.edge * 1.6 * fade),
+    })
 }
 
 fn animate(
@@ -148,7 +199,11 @@ fn animate(
     if generation != GENERATION.get() {
         return;
     }
-    let length = crate::motion::duration(cx, crate::motion::MEDIUM);
+    // The colours change as long as the wave takes to cross the window, or briefly without one.
+    let length = match WAVE.get() {
+        Some(wave) => wave.length,
+        None => crate::motion::duration(cx, crate::motion::MEDIUM),
+    };
     let elapsed = start.elapsed();
     if elapsed >= length {
         CURRENT.set(to);
@@ -382,6 +437,7 @@ pub fn init(cx: &mut App) {
 /// Paints the app, and the components of the kit, in a theme.
 pub fn apply(scheme: Scheme, cx: &mut App) {
     GENERATION.set(GENERATION.get().wrapping_add(1));
+    WAVE.set(None);
     CURRENT.set(*palette_of(scheme));
     paint(cx);
 }

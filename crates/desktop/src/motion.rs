@@ -14,6 +14,8 @@ pub const NORMAL: Duration = Duration::from_millis(180);
 pub const MEDIUM: Duration = Duration::from_millis(220);
 pub const PAGE: Duration = Duration::from_millis(280);
 pub const EMPHASIS: Duration = Duration::from_millis(350);
+/// The new theme crossing the window from where it was chosen.
+pub const WAVE: Duration = Duration::from_millis(700);
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
