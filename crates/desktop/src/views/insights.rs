@@ -148,6 +148,12 @@ pub fn loading(cx: &mut App) -> Div {
                 .h(px(254.))
                 .w_full(),
         )
+        .child(
+            widgets::placeholder()
+                .rounded(theme::RADIUS_XL)
+                .h(super::up_next::SECTION_HEIGHT)
+                .w_full(),
+        )
         .child(widgets::placeholder().w(px(200.)).h(px(28.)))
         .child(
             widgets::placeholder()
@@ -210,6 +216,7 @@ pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
             showcase::favorites(&pins, width - side - GUTTER, w, cx),
             showcase::playing(&s, side, cx),
         ))
+        .child(super::up_next::section(cx))
         .child(
             h_flex()
                 .gap_3()

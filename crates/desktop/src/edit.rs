@@ -31,6 +31,8 @@ pub enum Edit {
     Collection(Collection),
     /// Its games stay in the catalogue.
     CollectionRemoved(i64),
+    /// The games to play next, in their new order.
+    UpNext(Vec<i64>),
 }
 
 impl From<Collection> for Edit {
@@ -96,6 +98,7 @@ pub fn apply(library: &mut Library, edit: Edit) {
             for collection in &mut library.collections {
                 collection.game_ids.retain(|game| *game != id);
             }
+            library.up_next.retain(|game| *game != id);
             let mut removed = Vec::new();
             library.finished.retain(|entry| {
                 let keep = entry.data.game_id != id;
@@ -162,6 +165,7 @@ pub fn apply(library: &mut Library, edit: Edit) {
         }
         Edit::Collection(collection) => put_collection(library, collection),
         Edit::CollectionRemoved(id) => library.collections.retain(|other| other.id != id),
+        Edit::UpNext(order) => library.up_next = order,
     }
 }
 
@@ -305,10 +309,11 @@ mod tests {
     #[test]
     fn removing_a_game_takes_its_playthroughs_and_links() {
         let mut library = Library {
-            collections: Vec::new(),
             games: vec![game(1, "Celeste"), game(2, "Hades")],
             finished: vec![entry(10, 1, None), entry(20, 2, None)],
             platform_games: vec![account("a", Some(1), Some(10)), account("b", Some(2), None)],
+            collections: Vec::new(),
+            up_next: Vec::new(),
         };
         apply(&mut library, Edit::GameRemoved(1));
         assert_eq!(titles(&library), ["Hades"]);
@@ -395,5 +400,16 @@ mod tests {
         assert_eq!(library.collections[1].game_ids, [2]);
         apply(&mut library, Edit::CollectionRemoved(2));
         assert_eq!(library.collections.len(), 1);
+    }
+
+    #[test]
+    fn a_removed_game_leaves_the_queue() {
+        let mut library = Library {
+            games: vec![game(1, "Celeste"), game(2, "Hades")],
+            ..Default::default()
+        };
+        apply(&mut library, Edit::UpNext(vec![2, 1]));
+        apply(&mut library, Edit::GameRemoved(2));
+        assert_eq!(library.up_next, [1]);
     }
 }

@@ -245,7 +245,6 @@ mod tests {
         steam.game_id = Some(1);
         steam.playtime_minutes = 150;
         Backup {
-            collections: Vec::new(),
             version: BACKUP_VERSION,
             created_at: Utc::now(),
             games: vec![zelda, outer],
@@ -256,6 +255,8 @@ mod tests {
             platform_games: vec![steam],
             hidden_platform_games: Vec::new(),
             account_artwork: Vec::new(),
+            collections: Vec::new(),
+            up_next: Vec::new(),
         }
     }
 

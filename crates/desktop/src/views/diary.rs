@@ -49,6 +49,8 @@ enum Sort {
     Released,
     /// The least time to beat first.
     Shortest,
+    /// Those queued to play next first, in the order of the queue, then the rest as they were added.
+    UpNext,
 }
 
 type Sorts = &'static [(Sort, &'static str, IconName)];
@@ -72,6 +74,7 @@ const PLAYING: Sorts = &[
     (Sort::Title, "Título", IconName::ArrowDownAZ),
 ];
 const BACKLOG: Sorts = &[
+    (Sort::UpNext, "Próximos a jogar", IconName::ListOrdered),
     (Sort::Added, "Adicionados por último", IconName::Plus),
     (Sort::Shortest, "Mais curtos", IconName::Clock),
     (Sort::Title, "Título", IconName::ArrowDownAZ),
@@ -737,6 +740,16 @@ fn sort_games(games: &mut [&Game], sort: Sort, latest: &HashMap<i64, Finish>, st
         }),
         Sort::Released => games.sort_by_key(|game| Reverse(game.data.release_date)),
         Sort::Shortest => shortest_first(games),
+        Sort::UpNext => {
+            let queue = &state.library.up_next;
+            games.sort_by_key(|game| {
+                let place = queue.iter().position(|id| *id == game.id);
+                (
+                    place.unwrap_or(usize::MAX),
+                    Reverse((game.created_at, game.id)),
+                )
+            });
+        }
     }
 }
 

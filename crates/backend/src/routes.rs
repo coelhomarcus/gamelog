@@ -102,6 +102,7 @@ pub fn router(state: AppState) -> Router {
             "/collections/{id}/games/{game_id}",
             put(add_to_collection).delete(remove_from_collection),
         )
+        .route("/up-next", put(set_up_next))
         .route("/finished", post(create_finished))
         .route("/finished/{id}", put(update_finished))
         .route("/finished/notes", delete(clear_reviews))
@@ -214,6 +215,22 @@ async fn remove_from_collection(
     Path((id, game_id)): Path<(i64, i64)>,
 ) -> Result<Json<Collection>> {
     Ok(Json(state.db.remove_from_collection(id, game_id).await?))
+}
+
+/// The whole queue at once: adding, taking out and moving a game are all a new order.
+async fn set_up_next(
+    State(state): State<AppState>,
+    Json(games): Json<Vec<i64>>,
+) -> Result<Json<Vec<i64>>> {
+    if let Some(game) = repeated(&games) {
+        return Err(Error::Invalid(format!("game {game} is in the queue twice")));
+    }
+    Ok(Json(state.db.set_up_next(&games).await?))
+}
+
+fn repeated(games: &[i64]) -> Option<i64> {
+    let mut seen = HashSet::new();
+    games.iter().copied().find(|game| !seen.insert(*game))
 }
 
 async fn match_game(
@@ -888,6 +905,12 @@ fn check_backup(backup: &Backup) -> Result<()> {
                 ));
             }
         }
+    }
+    if let Some(game) = repeated(&backup.up_next) {
+        return invalid(format!("game {game} is in the queue twice"));
+    }
+    if let Some(game) = backup.up_next.iter().find(|game| !games.contains(game)) {
+        return invalid(format!("the queue names game {game}, which is missing"));
     }
     Ok(())
 }

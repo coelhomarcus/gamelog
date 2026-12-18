@@ -16,7 +16,7 @@ use crate::{
     theme,
     views::{
         collections, game_form::GameForm, game_form::text_input, personalize::Personalize,
-        search_panel::SearchPanel,
+        search_panel::SearchPanel, up_next,
     },
     widgets::{Glassy as _, confirm_removal, dialog_body_height, dialog_title, icon_only},
 };
@@ -83,6 +83,7 @@ pub fn game_items(menu: Menu, game: &Game, cx: &App) -> Menu {
                 .on_click(move |window, cx| open_metadata_search(metadata.clone(), window, cx)),
         )
         .separator()
+        .item(up_next::menu_item(id, cx))
         .submenu(IconName::Folder, "Coleções", collections::game_menu(id, cx))
         .when(has_pages, Menu::separator);
     (pages.into_iter().flatten())

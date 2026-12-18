@@ -569,6 +569,9 @@ pub struct Library {
     pub platform_games: Vec<PlatformGame>,
     #[serde(default)]
     pub collections: Vec<Collection>,
+    /// The games the user means to start next, the first first.
+    #[serde(default)]
+    pub up_next: Vec<i64>,
 }
 
 /// A group of games the user made, such as "Soulslike" or "Jogos de infância". A game may be in
@@ -976,6 +979,9 @@ pub struct Backup {
     /// Missing from backups older than version 3.
     #[serde(default)]
     pub collections: Vec<Collection>,
+    /// Missing from backups older than version 3.
+    #[serde(default)]
+    pub up_next: Vec<i64>,
 }
 
 /// Accounts the app read once and no longer does. Older backups still name them.
@@ -1022,6 +1028,7 @@ impl Backup {
             && self.hidden_platform_games.is_empty()
             && self.account_artwork.is_empty()
             && self.collections.is_empty()
+            && self.up_next.is_empty()
     }
 }
 

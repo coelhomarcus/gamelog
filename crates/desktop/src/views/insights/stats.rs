@@ -194,10 +194,11 @@ mod tests {
         })
         .collect();
         let library = Library {
-            collections: Vec::new(),
             games: vec![],
             platform_games: vec![],
             finished,
+            collections: Vec::new(),
+            up_next: Vec::new(),
         };
         let stats = Stats::new(&library, 2024);
         assert_eq!(stats.days[&day.unwrap()], [1, 1]);

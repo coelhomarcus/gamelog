@@ -327,6 +327,7 @@ impl Db {
         .await?;
         let mut connection = self.pool.acquire().await?;
         let collections = fetch_collections(&mut connection).await?;
+        let up_next = fetch_up_next(&mut connection).await?;
         Ok(Library {
             games: games.into_iter().map(Game::from).collect(),
             finished: finished.into_iter().map(FinishedEntry::from).collect(),
@@ -335,7 +336,25 @@ impl Db {
                 .filter_map(PlatformGameRow::into_domain)
                 .collect(),
             collections,
+            up_next,
         })
+    }
+
+    /// Replaces the games to play next with `games`, in that order. The caller checks that none
+    /// repeats.
+    pub async fn set_up_next(&self, games: &[i64]) -> Result<Vec<i64>> {
+        let mut transaction = self.write().await?;
+        // A short list: each game is looked up, so that a missing one is named as such.
+        for game in games {
+            fetch_game(&mut transaction, *game).await?;
+        }
+        sqlx::query("DELETE FROM up_next")
+            .execute(&mut *transaction)
+            .await?;
+        insert_up_next(&mut transaction, games).await?;
+        let order = fetch_up_next(&mut transaction).await?;
+        transaction.commit().await?;
+        Ok(order)
     }
 
     pub async fn create_collection(&self, name: &str) -> Result<Collection> {
@@ -1100,6 +1119,7 @@ impl Db {
         .fetch_all(&mut *transaction)
         .await?;
         let collections = fetch_collections(&mut transaction).await?;
+        let up_next = fetch_up_next(&mut transaction).await?;
         transaction.commit().await?;
         Ok(Backup {
             version: BACKUP_VERSION,
@@ -1125,6 +1145,7 @@ impl Db {
                 .filter_map(ArtworkRow::into_domain)
                 .collect(),
             collections,
+            up_next,
         })
     }
 
@@ -1133,6 +1154,7 @@ impl Db {
     pub async fn restore(&self, backup: &Backup) -> Result<()> {
         let mut transaction = self.write().await?;
         for delete in [
+            "DELETE FROM up_next",
             "DELETE FROM collection_games",
             "DELETE FROM collections",
             "DELETE FROM hidden_platform_games",
@@ -1282,6 +1304,8 @@ impl Db {
             }
         }
 
+        insert_up_next(&mut transaction, &backup.up_next).await?;
+
         transaction.commit().await?;
         Ok(())
     }
@@ -1292,6 +1316,27 @@ fn found(rows: u64, what: &'static str) -> Result<()> {
     } else {
         Ok(())
     }
+}
+
+async fn fetch_up_next(connection: &mut SqliteConnection) -> Result<Vec<i64>> {
+    Ok(
+        sqlx::query_scalar("SELECT game_id FROM up_next ORDER BY position")
+            .fetch_all(connection)
+            .await?,
+    )
+}
+
+/// A game that is not in the catalogue is refused by its foreign key.
+async fn insert_up_next(connection: &mut SqliteConnection, games: &[i64]) -> Result<()> {
+    let order: Vec<(usize, &i64)> = games.iter().enumerate().collect();
+    for chunk in order.chunks(INSERT_CHUNK) {
+        let mut insert = QueryBuilder::new("INSERT INTO up_next (game_id, position) ");
+        insert.push_values(chunk, |mut row, (position, game)| {
+            row.push_bind(**game).push_bind(*position as i64 + 1);
+        });
+        insert.build().execute(&mut *connection).await?;
+    }
+    Ok(())
 }
 
 /// Every collection, by name, with its games in the order they were added.

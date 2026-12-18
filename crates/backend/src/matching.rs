@@ -466,7 +466,6 @@ mod tests {
             ..PlatformGame::new(Platform::Steam, id.into(), name.into())
         };
         let library = Library {
-            collections: Vec::new(),
             games: vec![
                 game(1, "Hades", "PC"),
                 game(2, "God of War", "PS2"),
@@ -482,6 +481,8 @@ mod tests {
                 item("50", "Prey"),
                 item("51", "PREY"),
             ],
+            collections: Vec::new(),
+            up_next: Vec::new(),
         };
         let links = recognize(Platform::Steam, &library);
         let links: Vec<_> = links

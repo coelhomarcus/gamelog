@@ -166,6 +166,11 @@ impl Api {
         self.decode(self.request(Method::DELETE, &path)?).await
     }
 
+    /// The new order of the games to play next, which may add or leave some out.
+    pub async fn set_up_next(&self, games: Vec<i64>) -> ApiResult<Vec<i64>> {
+        self.with_body(Method::PUT, "up-next", &games).await
+    }
+
     pub async fn delete_finished(&self, id: i64) -> ApiResult<()> {
         self.delete(&format!("finished/{id}")).await
     }

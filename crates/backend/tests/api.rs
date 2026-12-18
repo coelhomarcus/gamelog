@@ -1793,8 +1793,13 @@ async fn backup_round_trips_through_restore() {
         let _: Collection = app.ok(Method::PUT, &uri, Value::Null).await;
     }
 
+    let other = library.games.iter().find(|game| game.id != echoes).unwrap();
+    let queue = [other.id, echoes];
+    let _: Vec<i64> = app.ok(Method::PUT, "/api/up-next", json!(queue)).await;
+
     let mut backup: Backup = app.ok(Method::GET, "/api/backup", Value::Null).await;
     assert_eq!((backup.games.len(), backup.finished.len()), (5, 5));
+    assert_eq!(backup.up_next, queue);
     assert_eq!(backup.collections.len(), 1);
     assert_eq!(backup.collections[0].game_ids.len(), 2);
     assert_eq!(backup.hidden_platform_games.len(), 1);
@@ -1930,6 +1935,36 @@ async fn collections_are_named_filled_and_emptied_by_hand() {
     assert!(library.games.iter().any(|game| game.id == second));
 }
 
+#[tokio::test]
+async fn the_queue_of_what_to_play_next_keeps_the_order_given() {
+    let app = TestApp::new().await;
+    app.seed().await;
+    let games: Vec<i64> = app.library().await.games.iter().map(|g| g.id).collect();
+    let (a, b, c) = (games[0], games[1], games[2]);
+    assert!(app.library().await.up_next.is_empty());
+
+    let order: Vec<i64> = app.ok(Method::PUT, "/api/up-next", json!([c, a, b])).await;
+    assert_eq!(order, [c, a, b]);
+    let order: Vec<i64> = app.ok(Method::PUT, "/api/up-next", json!([a, c])).await;
+    assert_eq!(order, [a, c]);
+    assert_eq!(app.library().await.up_next, [a, c]);
+
+    for refused in [json!([a, a]), json!([a, 999_999])] {
+        let (status, _) = app
+            .send(Method::PUT, "/api/up-next", refused.to_string().into())
+            .await;
+        assert!(status.is_client_error(), "{refused}");
+    }
+    assert_eq!(app.library().await.up_next, [a, c]);
+
+    // A game removed from the catalogue leaves the queue.
+    let (status, _) = app
+        .send(Method::DELETE, &format!("/api/games/{a}"), Body::empty())
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(app.library().await.up_next, [c]);
+}
+
 /// Backups of the app that still read JAST Store and measured sessions restore without them.
 #[tokio::test]
 async fn restores_an_older_backup_without_what_the_app_no_longer_keeps() {
@@ -2013,6 +2048,11 @@ async fn rejects_a_broken_backup_and_keeps_the_catalogue() {
         other
     }];
 
+    let mut queued_twice = backup.clone();
+    queued_twice.up_next = vec![backup.games[0].id, backup.games[0].id];
+    let mut queued_missing = backup.clone();
+    queued_missing.up_next = vec![999_999];
+
     for broken in [
         newer,
         orphan,
@@ -2020,6 +2060,8 @@ async fn rejects_a_broken_backup_and_keeps_the_catalogue() {
         empty_title,
         lost_game,
         same_names,
+        queued_twice,
+        queued_missing,
     ] {
         let body = serde_json::to_string(&broken).unwrap();
         let (status, bytes) = app.send(Method::POST, "/api/restore", body.into()).await;
