@@ -16,9 +16,9 @@ use uroboros_backend::{
 use uroboros_shared::{
     AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame,
     ArtworkKind, ArtworkSource, BoxArt, Collection, CollectionInput, ErrorBody, FinishedEntry,
-    FinishedInput, FriendOwner, GalleryImage, GalleryInput, Game, GameInput, HidePlatformGame,
-    IntegrationStatus, Library, LinkPlatformGame, MatchReport, NewsItem, PageArt, Platform,
-    PlatformGame, Provider, SearchResult, Showcase, StorePrice, SyncReport, Translation,
+    FinishedInput, FriendOwner, GalleryImage, GalleryInput, GalleryNote, Game, GameInput,
+    HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, MatchReport, NewsItem, PageArt,
+    Platform, PlatformGame, Provider, SearchResult, Showcase, StorePrice, SyncReport, Translation,
     TranslationRequest,
 };
 
@@ -174,6 +174,11 @@ impl Api {
         input: GalleryInput,
     ) -> ApiResult<GalleryImage> {
         self.with_body(Method::POST, &format!("games/{game_id}/gallery"), &input)
+            .await
+    }
+
+    pub async fn set_gallery_note(&self, id: i64, note: String) -> ApiResult<GalleryImage> {
+        self.with_body(Method::PUT, &format!("gallery/{id}"), &GalleryNote { note })
             .await
     }
 

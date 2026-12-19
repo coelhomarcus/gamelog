@@ -136,7 +136,7 @@ fn line_count(text: &str, width: Pixels, window: &Window, cx: &App) -> usize {
     }
 }
 
-/// The first screenshots, each opening the viewer. Nothing when no store has any: there is nothing
+/// "Imagens da Loja": the first screenshots of the stores, each opening the viewer. Nothing when no store has any: there is nothing
 /// the user could do about it here.
 pub(super) fn screenshots(
     subject: Subject,
@@ -184,7 +184,7 @@ pub(super) fn screenshots(
         v_flex()
             .gap_3()
             .child(section_row(
-                section_title("Screenshots"),
+                section_title("Imagens da Loja"),
                 (count > first).then(|| {
                     Button::new("all-screenshots")
                         .glassy()

@@ -17,10 +17,10 @@ use serde::Deserialize;
 use uroboros_shared::{
     AccountArtwork, AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork,
     ArtworkGame, ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, BoxArt, Collection,
-    CollectionInput, FinishedEntry, FinishedInput, FriendOwner, GalleryImage, GalleryInput, Game,
-    GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
-    LogoPlace, MatchReport, NewsItem, PageArt, Platform, PlatformGame, Provider, SearchResult,
-    Showcase, StorePrice, SyncReport, Translation, TranslationRequest,
+    CollectionInput, FinishedEntry, FinishedInput, FriendOwner, GalleryImage, GalleryInput,
+    GalleryNote, Game, GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library,
+    LinkPlatformGame, LogoPlace, MatchReport, NewsItem, PageArt, Platform, PlatformGame, Provider,
+    SearchResult, Showcase, StorePrice, SyncReport, Translation, TranslationRequest,
 };
 
 use crate::{
@@ -104,7 +104,10 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/up-next", put(set_up_next))
         .route("/games/{id}/gallery", post(add_gallery_image))
-        .route("/gallery/{id}", delete(delete_gallery_image))
+        .route(
+            "/gallery/{id}",
+            put(set_gallery_note).delete(delete_gallery_image),
+        )
         .route("/finished", post(create_finished))
         .route("/finished/{id}", put(update_finished))
         .route("/finished/notes", delete(clear_reviews))
@@ -229,6 +232,15 @@ async fn add_gallery_image(
     }
     let image = state.db.add_gallery_image(id, &input).await?;
     Ok((StatusCode::CREATED, Json(image)))
+}
+
+async fn set_gallery_note(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(input): Json<GalleryNote>,
+) -> Result<Json<GalleryImage>> {
+    let image = state.db.set_gallery_note(id, input.note.trim()).await?;
+    Ok(Json(image))
 }
 
 async fn delete_gallery_image(

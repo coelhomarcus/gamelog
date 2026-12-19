@@ -594,6 +594,9 @@ pub struct GalleryImage {
     /// One of [`GALLERY_FORMATS`].
     pub format: String,
     pub added_at: DateTime<Utc>,
+    /// What the user wrote about it. Missing from backups older than version 4.
+    #[serde(default)]
+    pub note: String,
 }
 
 impl GalleryImage {
@@ -601,6 +604,12 @@ impl GalleryImage {
     pub fn file_name(&self) -> String {
         format!("{}.{}", self.hash, self.format)
     }
+}
+
+/// What the user writes about an image of the gallery.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GalleryNote {
+    pub note: String,
 }
 
 /// An image to add to the gallery of a game, already kept by the desktop.
@@ -1004,7 +1013,7 @@ pub struct MatchReport {
 
 /// Version of [`Backup`] this build writes. Raise it when a change would make an older
 /// server read a backup wrongly; a server refuses backups newer than it knows.
-pub const BACKUP_VERSION: u32 = 3;
+pub const BACKUP_VERSION: u32 = 4;
 
 /// Everything the database holds, as `GET /api/backup` returns it and `POST /api/restore`
 /// takes it back. Ids are kept, so the links between games, playthroughs and account games

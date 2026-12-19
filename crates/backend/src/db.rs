@@ -354,7 +354,7 @@ impl Db {
             "INSERT INTO gallery_images (game_id, hash, format, position, added_at)
              VALUES ($1, $2, $3, (SELECT COALESCE(MAX(position), 0) + 1
                                   FROM gallery_images WHERE game_id = $1), $4)
-             RETURNING id, game_id, hash, format, added_at",
+             RETURNING id, game_id, hash, format, added_at, note",
         )
         .bind(game_id)
         .bind(&input.hash)
@@ -364,6 +364,20 @@ impl Db {
         .await?;
         transaction.commit().await?;
         Ok(row.into())
+    }
+
+    /// Replaces what the user wrote about an image.
+    pub async fn set_gallery_note(&self, id: i64, note: &str) -> Result<GalleryImage> {
+        let row: Option<GalleryRow> = sqlx::query_as(
+            "UPDATE gallery_images SET note = $2 WHERE id = $1
+             RETURNING id, game_id, hash, format, added_at, note",
+        )
+        .bind(id)
+        .bind(note)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(GalleryImage::from)
+            .ok_or(Error::NotFound("gallery image"))
     }
 
     /// Takes an image out of its gallery. Its file is the desktop's to keep or delete.
@@ -1348,7 +1362,7 @@ impl Db {
         let images: Vec<(usize, &GalleryImage)> = backup.gallery.iter().enumerate().collect();
         for chunk in images.chunks(INSERT_CHUNK) {
             let mut insert = QueryBuilder::new(
-                "INSERT INTO gallery_images (id, game_id, hash, format, position, added_at) ",
+                "INSERT INTO gallery_images (id, game_id, hash, format, position, added_at, note) ",
             );
             insert.push_values(chunk, |mut row, (position, image)| {
                 row.push_bind(image.id)
@@ -1356,7 +1370,8 @@ impl Db {
                     .push_bind(&image.hash)
                     .push_bind(&image.format)
                     .push_bind(*position as i64 + 1)
-                    .push_bind(image.added_at);
+                    .push_bind(image.added_at)
+                    .push_bind(&image.note);
             });
             insert.build().execute(&mut *transaction).await?;
         }
@@ -1380,6 +1395,7 @@ struct GalleryRow {
     hash: String,
     format: String,
     added_at: DateTime<Utc>,
+    note: String,
 }
 
 impl From<GalleryRow> for GalleryImage {
@@ -1390,6 +1406,7 @@ impl From<GalleryRow> for GalleryImage {
             hash: row.hash,
             format: row.format,
             added_at: row.added_at,
+            note: row.note,
         }
     }
 }
@@ -1397,7 +1414,7 @@ impl From<GalleryRow> for GalleryImage {
 /// Every image, by game and then in the order of its gallery.
 async fn fetch_gallery(connection: &mut SqliteConnection) -> Result<Vec<GalleryImage>> {
     let rows: Vec<GalleryRow> = sqlx::query_as(
-        "SELECT id, game_id, hash, format, added_at FROM gallery_images
+        "SELECT id, game_id, hash, format, added_at, note FROM gallery_images
          ORDER BY game_id, position, id",
     )
     .fetch_all(connection)

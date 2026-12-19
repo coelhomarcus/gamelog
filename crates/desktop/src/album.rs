@@ -244,6 +244,7 @@ mod tests {
             hash: digest(bytes),
             format: "png".into(),
             added_at: chrono::DateTime::UNIX_EPOCH,
+            note: String::new(),
         }
     }
 

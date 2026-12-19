@@ -113,8 +113,9 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         .and_then(|showcase| languages::languages(id.to_string(), showcase, window, cx));
     let about = vec![
         arriving("about", &subject, summary, window, cx),
-        arriving("screenshots", &subject, shots, window, cx),
+        // The user's own come before what the stores show.
         arriving("album", &subject, mine, window, cx),
+        arriving("screenshots", &subject, shots, window, cx),
         section(history(&game, finished.clone(), accounts.clone())),
         section(notes),
         arriving("dlcs", &subject, content, window, cx),

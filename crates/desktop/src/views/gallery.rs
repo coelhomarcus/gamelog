@@ -1,9 +1,10 @@
 //! The screenshots of a game: one large, and all of them in a strip to choose from.
 
+use chrono::Local;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
-use uroboros_shared::Screenshot;
+use uroboros_shared::{GalleryImage, Screenshot};
 
 use crate::{
     api::Subject,
@@ -11,13 +12,15 @@ use crate::{
     images::{self, Cache, ImageSize, Picture},
     state::{AppState, Presentation},
     theme::{self, TypeScale as _, color},
-    widgets::{accent, accent_outline, aspect_ratio, dialog_title, placeholder},
+    widgets::{Glassy as _, accent, accent_outline, aspect_ratio, dialog_title, placeholder},
 };
 
 const RATIO: f32 = 16. / 9.;
 const THUMB_WIDTH: Pixels = px(116.);
 const STRIP_HEIGHT: Pixels = px(66.);
 const GAP: Pixels = px(8.);
+/// Under the strip of the user's own: the note and when the image came.
+const DETAILS_HEIGHT: Pixels = px(64.);
 
 /// The screenshots the user wants to see, and how many were left out for being explicit.
 pub fn shown(screenshots: &[Screenshot], cx: &App) -> (Vec<Screenshot>, usize) {
@@ -43,36 +46,42 @@ pub enum Source {
 impl Source {
     fn title(&self) -> &'static str {
         match self {
-            Self::Store(_) => "Screenshots",
-            Self::Album(_) => "Minhas imagens",
+            Self::Store(_) => "Imagens da Loja",
+            Self::Album(_) => "Screenshots",
         }
     }
 }
 
-/// The images of the gallery of `game`, as the viewer takes screenshots.
-pub fn album_shots(game: i64, cx: &App) -> Vec<Screenshot> {
+/// The images of the gallery of `game`, each as the viewer takes a screenshot.
+pub fn album(game: i64, cx: &App) -> Vec<(GalleryImage, Screenshot)> {
     (AppState::get(cx).library.gallery.iter())
         .filter(|image| image.game_id == game)
         .filter_map(|image| {
             let url = images::album_url(&crate::album::path(image).ok()?);
-            Some(Screenshot {
+            let shot = Screenshot {
                 thumb_url: url.clone(),
                 url,
                 explicit: false,
-            })
+            };
+            Some((image.clone(), shot))
         })
         .collect()
+}
+
+pub fn album_shots(game: i64, cx: &App) -> Vec<Screenshot> {
+    album(game, cx).into_iter().map(|(_, shot)| shot).collect()
 }
 
 /// Opens the pictures as large as the window allows, starting at `index`.
 pub fn open_viewer(source: Source, index: usize, window: &mut Window, cx: &mut App) {
     let title = SharedString::from(source.title());
+    let details = matches!(source, Source::Album(_));
     let gallery = cx.new(|cx| Gallery::new(source, index, true, cx));
     let focus = gallery.read(cx).focus_handle.clone();
     crate::widgets::open_dialog(window, cx, move |dialog, window, _| {
         dialog
             .title(dialog_title(title.clone(), None))
-            .w(viewer_width(window) + theme::DIALOG_FRAME)
+            .w(viewer_width(window, details) + theme::DIALOG_FRAME)
             .centered()
             .child(gallery.clone())
     });
@@ -80,10 +89,16 @@ pub fn open_viewer(source: Source, index: usize, window: &mut Window, cx: &mut A
     window.defer(cx, move |window, cx| window.focus(&focus, cx));
 }
 
-/// The widest the large image can be with the title and the strip still on the screen.
-fn viewer_width(window: &Window) -> Pixels {
+/// The widest the large image can be with the title and the strip, and the details of the user's own
+/// images, still on the screen.
+fn viewer_width(window: &Window, details: bool) -> Pixels {
     let size = window.viewport_size();
-    let height = size.height - px(120.) - STRIP_HEIGHT - GAP;
+    let below = if details {
+        DETAILS_HEIGHT + GAP
+    } else {
+        px(0.)
+    };
+    let height = size.height - px(120.) - STRIP_HEIGHT - GAP - below;
     (height * RATIO)
         .min(size.width - px(80.))
         .max(px(480.))
@@ -420,7 +435,7 @@ impl Gallery {
     fn pictures(&self, cx: &App) -> Pictures {
         let subject = match &self.source {
             Source::Album(game) => {
-                return (album_shots(*game, cx), 0, Some(("Sem imagens.", None)));
+                return (album_shots(*game, cx), 0, Some(("Sem screenshots.", None)));
             }
             Source::Store(subject) => subject,
         };
@@ -430,14 +445,14 @@ impl Gallery {
                 (
                     shots,
                     hidden,
-                    Some(("Sem screenshots para esse jogo.", None)),
+                    Some(("As lojas não têm imagens desse jogo.", None)),
                 )
             }
             Some(Presentation::Failed(error)) => (
                 vec![],
                 0,
                 Some((
-                    "Não foi possível buscar as screenshots.",
+                    "Não foi possível buscar as imagens da loja.",
                     Some(error.clone()),
                 )),
             ),
@@ -448,8 +463,12 @@ impl Gallery {
 
 impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let album_game = match self.source {
+            Source::Album(game) if self.is_viewer => Some(game),
+            _ => None,
+        };
         let width = if self.is_viewer {
-            viewer_width(window)
+            viewer_width(window, album_game.is_some())
         } else {
             self.width
         };
@@ -510,8 +529,73 @@ impl Render for Gallery {
             .when(shots.len() > 1, |this| {
                 this.child(self.strip(&shots, width, cx))
             })
+            .children(album_game.and_then(|game| {
+                let image = album(game, cx).into_iter().nth(self.selected)?.0;
+                Some(details(&image, &shots[self.selected], width, cx))
+            }))
             .children(hidden_note)
     }
+}
+
+/// What is known of one of the user's own images: what they wrote about it, when it came, how large
+/// it is, and the button to write about it.
+fn details(image: &GalleryImage, shot: &Screenshot, width: Pixels, cx: &mut App) -> Div {
+    let added = image.added_at.with_timezone(&Local);
+    let mut facts = vec![format!(
+        "Adicionada em {} às {}",
+        added.format("%d/%m/%Y"),
+        added.format("%H:%M")
+    )];
+    // Read off the picture in sight, which the viewer has loaded already.
+    if let Picture::Ready(picture) = images::picture_transient(&shot.url, ImageSize::Hero, cx) {
+        let size = picture.size(0);
+        facts.push(format!("{} × {}", size.width.0, size.height.0));
+    }
+    facts.push(image.format.to_uppercase());
+    let has_note = !image.note.is_empty();
+    let id = image.id;
+    h_flex()
+        .flex_none()
+        .w(width)
+        .h(DETAILS_HEIGHT)
+        .gap_4()
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
+                .child(
+                    div()
+                        .text_step(theme::BODY)
+                        .text_color(color(if has_note { theme::TEXT } else { theme::MUTED }))
+                        .line_clamp(2)
+                        .child(if has_note {
+                            image.note.clone()
+                        } else {
+                            "Sem anotação.".to_owned()
+                        }),
+                )
+                .child(
+                    div()
+                        .text_step(theme::CAPTION)
+                        .text_color(color(theme::MUTED))
+                        .truncate()
+                        .child(facts.join(" · ")),
+                ),
+        )
+        .child(
+            crate::widgets::Button::new(("note", id as u64))
+                .glassy()
+                .icon(IconName::Pencil)
+                .label(if has_note {
+                    "Editar anotação"
+                } else {
+                    "Anotar"
+                })
+                .on_click(move |_, window, cx| {
+                    crate::views::game_page::album::NoteForm::open(id, window, cx);
+                }),
+        )
 }
 
 #[derive(Clone)]

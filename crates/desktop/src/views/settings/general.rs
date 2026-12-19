@@ -70,7 +70,7 @@ impl SettingsView {
             boxes_switch(cx),
         )).child(setting_row(
             "Mostrar capas explícitas",
-            "Quando desligado, capas marcadas como sexuais ou violentas pela fonte aparecem borradas, e as screenshots assim ficam de fora.",
+            "Quando desligado, capas marcadas como sexuais ou violentas pela fonte aparecem borradas, e as imagens da loja assim ficam de fora.",
             Switch::new("explicit")
                 .checked(state.config.show_explicit_covers)
                 .on_click(|checked, window, cx| {

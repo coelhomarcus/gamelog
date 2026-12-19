@@ -1799,13 +1799,16 @@ async fn backup_round_trips_through_restore() {
     for (game, digit) in [(echoes, "a"), (other.id, "b"), (echoes, "c")] {
         let uri = format!("/api/games/{game}/gallery");
         let image = json!({ "hash": digit.repeat(64), "format": "png" });
-        let _: GalleryImage = app.ok(Method::POST, &uri, image).await;
+        let image: GalleryImage = app.ok(Method::POST, &uri, image).await;
+        let note = format!("/api/gallery/{}", image.id);
+        let _: GalleryImage = app.ok(Method::PUT, &note, json!({ "note": digit })).await;
     }
 
     let mut backup: Backup = app.ok(Method::GET, "/api/backup", Value::Null).await;
     assert_eq!((backup.games.len(), backup.finished.len()), (5, 5));
     assert_eq!(backup.up_next, queue);
     assert_eq!(backup.gallery.len(), 3);
+    assert!(backup.gallery.iter().all(|image| !image.note.is_empty()));
     assert_eq!(backup.collections.len(), 1);
     assert_eq!(backup.collections[0].game_ids.len(), 2);
     assert_eq!(backup.hidden_platform_games.len(), 1);
@@ -2013,6 +2016,25 @@ async fn the_gallery_names_the_files_of_the_user_in_the_order_they_came() {
     assert_eq!(of_first.len(), 3);
     assert_eq!(of_first[1].file_name(), format!("{}.jpg", digest("f")));
 
+    let uri = format!("/api/gallery/{}", of_first[1].id);
+    let noted: GalleryImage = app
+        .ok(
+            Method::PUT,
+            &uri,
+            json!({ "note": "  Boss final, sem dano  " }),
+        )
+        .await;
+    assert_eq!(noted.note, "Boss final, sem dano");
+    assert_eq!(noted.added_at, of_first[1].added_at);
+    let (status, _) = app
+        .send(
+            Method::PUT,
+            "/api/gallery/999999",
+            json!({ "note": "x" }).to_string().into(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
     let (status, _) = app
         .send(
             Method::DELETE,
@@ -2137,6 +2159,7 @@ async fn rejects_a_broken_backup_and_keeps_the_catalogue() {
         hash,
         format: "png".into(),
         added_at: backup.created_at,
+        note: String::new(),
     };
     let mut image_without_game = backup.clone();
     image_without_game.gallery = vec![image(999_999, "a".repeat(64))];

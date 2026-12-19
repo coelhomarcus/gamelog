@@ -178,12 +178,20 @@ pub fn apply(library: &mut Library, edit: Edit) {
         Edit::CollectionRemoved(id) => library.collections.retain(|other| other.id != id),
         Edit::UpNext(order) => library.up_next = order,
         Edit::GalleryImage(image) => {
-            // The server lists them by game, each gallery in its order.
-            let at = library
+            match library
                 .gallery
-                .partition_point(|other| other.game_id <= image.game_id);
-            library.gallery.retain(|other| other.id != image.id);
-            library.gallery.insert(at.min(library.gallery.len()), image);
+                .iter_mut()
+                .find(|other| other.id == image.id)
+            {
+                // A note written keeps it where it is.
+                Some(known) => *known = image,
+                // The server lists them by game, each gallery in its order.
+                None => {
+                    let at =
+                        (library.gallery).partition_point(|other| other.game_id <= image.game_id);
+                    library.gallery.insert(at, image);
+                }
+            }
         }
         Edit::GalleryImageRemoved(id) => library.gallery.retain(|image| image.id != id),
     }
@@ -431,6 +439,7 @@ mod tests {
             hash: "a".repeat(64),
             format: "png".into(),
             added_at: DateTime::UNIX_EPOCH,
+            note: String::new(),
         };
         let mut library = Library {
             gallery: vec![image(1, 1), image(2, 2)],
@@ -439,6 +448,12 @@ mod tests {
         apply(&mut library, Edit::from(image(3, 1)));
         let ids: Vec<i64> = library.gallery.iter().map(|image| image.id).collect();
         assert_eq!(ids, [1, 3, 2]);
+        let mut noted = image(1, 1);
+        noted.note = "Chefe final".into();
+        apply(&mut library, Edit::from(noted));
+        let ids: Vec<i64> = library.gallery.iter().map(|image| image.id).collect();
+        assert_eq!(ids, [1, 3, 2]);
+        assert_eq!(library.gallery[0].note, "Chefe final");
         apply(&mut library, Edit::GameRemoved(1));
         apply(&mut library, Edit::GalleryImageRemoved(2));
         assert!(library.gallery.is_empty());
