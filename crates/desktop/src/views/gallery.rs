@@ -2,7 +2,7 @@
 
 use chrono::Local;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{Icon, WindowExt as _, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 use uroboros_shared::{GalleryImage, Screenshot};
 
@@ -41,6 +41,8 @@ pub enum Source {
     Store(Subject),
     /// The images the user added to a game of the catalogue.
     Album(i64),
+    /// The images the user added to every game, the latest first.
+    Everything,
 }
 
 impl Source {
@@ -48,14 +50,31 @@ impl Source {
         match self {
             Self::Store(_) => "Imagens da Loja",
             Self::Album(_) => "Screenshots",
+            Self::Everything => "Todas as screenshots",
+        }
+    }
+
+    /// Of which games it shows the user's own images: one, or every one. None for a store.
+    fn album(&self) -> Option<Option<i64>> {
+        match self {
+            Self::Store(_) => None,
+            Self::Album(game) => Some(Some(*game)),
+            Self::Everything => Some(None),
         }
     }
 }
 
-/// The images of the gallery of `game`, each as the viewer takes a screenshot.
-pub fn album(game: i64, cx: &App) -> Vec<(GalleryImage, Screenshot)> {
-    (AppState::get(cx).library.gallery.iter())
-        .filter(|image| image.game_id == game)
+/// The images of the gallery of `game`, or of every game the latest first, each as the viewer takes
+/// a screenshot.
+pub fn album(game: Option<i64>, cx: &App) -> Vec<(GalleryImage, Screenshot)> {
+    let gallery = &AppState::get(cx).library.gallery;
+    let mut images: Vec<&GalleryImage> = (gallery.iter())
+        .filter(|image| game.is_none_or(|game| image.game_id == game))
+        .collect();
+    if game.is_none() {
+        images.sort_by(|a, b| b.added_at.cmp(&a.added_at).then(b.id.cmp(&a.id)));
+    }
+    (images.into_iter())
         .filter_map(|image| {
             let url = images::album_url(&crate::album::path(image).ok()?);
             let shot = Screenshot {
@@ -68,14 +87,14 @@ pub fn album(game: i64, cx: &App) -> Vec<(GalleryImage, Screenshot)> {
         .collect()
 }
 
-pub fn album_shots(game: i64, cx: &App) -> Vec<Screenshot> {
+pub fn album_shots(game: Option<i64>, cx: &App) -> Vec<Screenshot> {
     album(game, cx).into_iter().map(|(_, shot)| shot).collect()
 }
 
 /// Opens the pictures as large as the window allows, starting at `index`.
 pub fn open_viewer(source: Source, index: usize, window: &mut Window, cx: &mut App) {
     let title = SharedString::from(source.title());
-    let details = matches!(source, Source::Album(_));
+    let details = source.album().is_some();
     let gallery = cx.new(|cx| Gallery::new(source, index, true, cx));
     let focus = gallery.read(cx).focus_handle.clone();
     crate::widgets::open_dialog(window, cx, move |dialog, window, _| {
@@ -434,8 +453,9 @@ type Pictures = (
 impl Gallery {
     fn pictures(&self, cx: &App) -> Pictures {
         let subject = match &self.source {
-            Source::Album(game) => {
-                return (album_shots(*game, cx), 0, Some(("Sem screenshots.", None)));
+            Source::Album(_) | Source::Everything => {
+                let shots = album_shots(self.source.album().flatten(), cx);
+                return (shots, 0, Some(("Sem screenshots.", None)));
             }
             Source::Store(subject) => subject,
         };
@@ -463,10 +483,7 @@ impl Gallery {
 
 impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let album_game = match self.source {
-            Source::Album(game) if self.is_viewer => Some(game),
-            _ => None,
-        };
+        let album_game = self.source.album().filter(|_| self.is_viewer);
         let width = if self.is_viewer {
             viewer_width(window, album_game.is_some())
         } else {
@@ -531,7 +548,9 @@ impl Render for Gallery {
             })
             .children(album_game.and_then(|game| {
                 let image = album(game, cx).into_iter().nth(self.selected)?.0;
-                Some(details(&image, &shots[self.selected], width, cx))
+                // Among every game's, each says which it is of.
+                let of_game = game.is_none();
+                Some(details(&image, &shots[self.selected], width, of_game, cx))
             }))
             .children(hidden_note)
     }
@@ -539,8 +558,18 @@ impl Render for Gallery {
 
 /// What is known of one of the user's own images: what they wrote about it, when it came, how large
 /// it is, and the button to write about it.
-fn details(image: &GalleryImage, shot: &Screenshot, width: Pixels, cx: &mut App) -> Div {
+fn details(
+    image: &GalleryImage,
+    shot: &Screenshot,
+    width: Pixels,
+    of_game: bool,
+    cx: &mut App,
+) -> Div {
     let added = image.added_at.with_timezone(&Local);
+    let game = (of_game)
+        .then(|| AppState::get(cx).game(image.game_id))
+        .flatten()
+        .map(|game| (game.id, game.data.title.clone()));
     let mut facts = vec![format!(
         "Adicionada em {} às {}",
         added.format("%d/%m/%Y"),
@@ -576,11 +605,30 @@ fn details(image: &GalleryImage, shot: &Screenshot, width: Pixels, cx: &mut App)
                         }),
                 )
                 .child(
-                    div()
+                    h_flex()
+                        .gap_1p5()
+                        .min_w_0()
                         .text_step(theme::CAPTION)
                         .text_color(color(theme::MUTED))
-                        .truncate()
-                        .child(facts.join(" · ")),
+                        .children(game.map(|(id, title)| {
+                            // Leads to the game, closing the viewer over the page.
+                            div()
+                                .id(("of-game", id as u64))
+                                .flex_none()
+                                .max_w(px(320.))
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(color(theme::TEXT))
+                                .cursor_pointer()
+                                .hover(|this| this.text_color(color(theme::STRONG)))
+                                .hint("Abrir a página do jogo")
+                                .on_click(move |_, window, cx| {
+                                    window.close_all_dialogs(cx);
+                                    AppState::open_game(id, cx);
+                                })
+                                .child(title)
+                        }))
+                        .child(div().min_w_0().truncate().child(facts.join(" · "))),
                 ),
         )
         .child(

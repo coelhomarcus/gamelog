@@ -1,5 +1,6 @@
 //! The personal page. Pins and targets belong to the local profile, counts to the live catalogue.
 mod charts;
+mod screenshots;
 mod showcase;
 mod stats;
 use chrono::{Datelike as _, Local};
@@ -154,6 +155,12 @@ pub fn loading(cx: &mut App) -> Div {
                 .h(super::up_next::SECTION_HEIGHT)
                 .w_full(),
         )
+        .child(
+            widgets::placeholder()
+                .rounded(theme::RADIUS_XL)
+                .h(screenshots::SECTION_HEIGHT)
+                .w_full(),
+        )
         .child(widgets::placeholder().w(px(200.)).h(px(28.)))
         .child(
             widgets::placeholder()
@@ -217,6 +224,7 @@ pub fn render(w: &mut Window, cx: &mut App) -> AnyElement {
             showcase::playing(&s, side, cx),
         ))
         .child(super::up_next::section(cx))
+        .child(screenshots::section(cx))
         .child(
             h_flex()
                 .gap_3()

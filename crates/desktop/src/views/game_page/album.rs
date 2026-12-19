@@ -35,7 +35,7 @@ const SHOWN: usize = COLUMNS * 2;
 /// The section, while the game has images. Without any, the page says nothing of them: they come
 /// from the menu of the game or by dropping files on the page.
 pub(super) fn my_images(game: i64, text_width: Pixels, cx: &mut App) -> Option<Div> {
-    let shots = album_shots(game, cx);
+    let shots = album_shots(Some(game), cx);
     if shots.is_empty() {
         return None;
     }
