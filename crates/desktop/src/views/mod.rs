@@ -4,6 +4,7 @@ pub mod box_picker;
 pub mod collections;
 pub mod date_field;
 pub mod diary;
+pub mod edit_game;
 pub mod finish_picker;
 pub mod finished_form;
 pub mod friends;

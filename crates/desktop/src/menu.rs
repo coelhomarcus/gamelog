@@ -46,6 +46,8 @@ pub struct Menu {
 enum Entry {
     Item(MenuItem),
     Separator,
+    /// The name of the group of lines that follow it, up to the next one.
+    Header(SharedString),
     Submenu {
         icon: IconName,
         label: SharedString,
@@ -75,6 +77,13 @@ impl Menu {
         self
     }
 
+    /// Names the lines that follow, up to the next header or line between groups. One that names
+    /// nothing is not drawn.
+    pub fn header(mut self, title: impl Into<SharedString>) -> Self {
+        self.entries.push(Entry::Header(title.into()));
+        self
+    }
+
     pub fn submenu(mut self, icon: IconName, label: impl Into<SharedString>, menu: Menu) -> Self {
         if !menu.is_empty() {
             self.entries.push(Entry::Submenu {
@@ -89,13 +98,21 @@ impl Menu {
     pub fn is_empty(&self) -> bool {
         self.entries
             .iter()
-            .all(|entry| matches!(entry, Entry::Separator))
+            .all(|entry| matches!(entry, Entry::Separator | Entry::Header(_)))
     }
 
     /// The entries that are drawn, by their place in `entries`.
     fn shown(&self) -> Vec<usize> {
         let mut shown: Vec<usize> = Vec::new();
+        let names_something = |index: usize| {
+            (self.entries[index + 1..].iter())
+                .take_while(|entry| !matches!(entry, Entry::Separator | Entry::Header(_)))
+                .any(|entry| matches!(entry, Entry::Item(_) | Entry::Submenu { .. }))
+        };
         for (index, entry) in self.entries.iter().enumerate() {
+            if matches!(entry, Entry::Header(_)) && !names_something(index) {
+                continue;
+            }
             let follows_separator = shown
                 .last()
                 .is_none_or(|last| matches!(self.entries[*last], Entry::Separator));
@@ -502,7 +519,7 @@ impl MenuView {
     fn is_enabled(&self, index: usize) -> bool {
         match self.menu.entries.get(index) {
             Some(Entry::Item(_) | Entry::Submenu { .. }) => true,
-            Some(Entry::Separator) | None => false,
+            Some(Entry::Separator | Entry::Header(_)) | None => false,
         }
     }
 
@@ -573,7 +590,7 @@ impl MenuView {
                 }
             }
             Some(Entry::Submenu { .. }) => self.enter_submenu(index, window, cx),
-            Some(Entry::Separator) | None => {}
+            Some(Entry::Separator | Entry::Header(_)) | None => {}
         }
     }
 
@@ -662,6 +679,21 @@ impl MenuView {
                     .my(px(3.5))
                     .h(theme::HAIRLINE)
                     .bg(color(theme::BORDER))
+                    .into_any_element();
+            }
+            Entry::Header(title) => {
+                // Away from the group above, close to its own.
+                let first = self.menu.shown().first() == Some(&index);
+                return div()
+                    .flex_none()
+                    .when(!first, |this| this.mt_1p5())
+                    .px_2p5()
+                    .pt_1()
+                    .pb_0p5()
+                    .text_step(theme::LABEL)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(color(theme::MUTED))
+                    .child(title.clone())
                     .into_any_element();
             }
         };
@@ -840,5 +872,19 @@ mod tests {
             .item(MenuItem::new("B", IconName::Trophy).checked(true))
             .separator();
         assert_eq!(menu.shown(), vec![1, 2, 4]);
+    }
+
+    #[test]
+    fn a_header_that_names_nothing_is_left_out() {
+        let menu = Menu::new()
+            .header("Empty")
+            .header("Full")
+            .item(MenuItem::new("A", IconName::Star))
+            .header("Before a line")
+            .separator()
+            .item(MenuItem::new("B", IconName::Trophy))
+            .header("Last");
+        assert_eq!(menu.shown(), vec![1, 2, 4, 5]);
+        assert!(Menu::new().header("Alone").is_empty());
     }
 }

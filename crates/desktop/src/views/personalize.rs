@@ -20,7 +20,7 @@ use crate::{
         artwork_picker::ArtworkPicker,
         box_picker::{self, BoxPicker},
     },
-    widgets::{Glassy as _, Shape, artwork, dialog_title, glass, open_dialog, whole},
+    widgets::{Glassy as _, Shape, artwork, glass, whole},
 };
 
 const CHANGED: &str = "Imagem trocada";
@@ -52,15 +52,9 @@ struct Art {
 }
 
 impl Personalize {
-    pub fn open_game(game: i64, window: &mut Window, cx: &mut App) {
-        let view = cx.new(|_| Self { game });
-        open_dialog(window, cx, move |dialog, _, _| {
-            dialog
-                .title(dialog_title("Personalização", None))
-                .w(theme::DIALOG_MD)
-                .centered()
-                .child(view.clone())
-        });
+    /// The rows of the art of `game`, for a dialog of another.
+    pub fn new(game: i64) -> Self {
+        Self { game }
     }
 
     fn art(&self, kind: ArtworkKind, cx: &App) -> Option<Art> {

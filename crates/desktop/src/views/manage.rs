@@ -13,12 +13,15 @@ use crate::{
     format,
     menu::{Dropdown, Menu, MenuItem},
     state::{AppState, change},
-    theme,
     views::{
-        collections, game_form::GameForm, game_form::text_input, game_page,
-        personalize::Personalize, search_panel::SearchPanel, up_next,
+        collections,
+        edit_game::{self, EditGame},
+        game_form::text_input,
+        game_page,
+        search_panel::SearchPanel,
+        up_next,
     },
-    widgets::{Glassy as _, confirm_removal, dialog_body_height, dialog_title, icon_only},
+    widgets::{Glassy as _, confirm_removal, icon_only},
 };
 
 /// Side of the gear, that of every control.
@@ -52,11 +55,12 @@ fn logo_item(subject: Subject, place: Option<LogoPlace>, cx: &App) -> Option<Men
     })
 }
 
-/// For a game of the catalogue.
+/// For a game of the catalogue, in groups: where it is kept, what it is, and where else it is.
+/// What is done once in a while goes here, not on the page.
 pub fn game_items(menu: Menu, game: &Game, cx: &App) -> Menu {
     let id = game.id;
     let data = &game.data;
-    let (edit, metadata) = (data.clone(), game.clone());
+    let edited = game.clone();
     let title = data.title.clone();
     // Also when only the linked account knows it.
     let steam = AppState::get(cx).steam_app_of(id).map(|id| id.to_string());
@@ -64,32 +68,25 @@ pub fn game_items(menu: Menu, game: &Game, cx: &App) -> Menu {
         steam.and_then(|id| store_page(Platform::Steam, &id)),
         (data.vndb_id.as_ref()).and_then(|id| store_page(Platform::Vndb, id)),
     ];
-    let has_pages = pages.iter().any(Option::is_some);
     let menu = menu
+        .header("Organizar")
+        .item(up_next::menu_item(id, cx))
+        .submenu(IconName::Folder, "Coleções", collections::game_menu(id, cx))
+        .header("Editar")
         .item(
-            item("Editar", IconName::Pencil)
-                .on_click(move |window, cx| GameForm::open_edit(id, edit.clone(), window, cx)),
+            item("Editar jogo…", IconName::Pencil).on_click(move |window, cx| {
+                EditGame::open(&edited, edit_game::Tab::Details, window, cx);
+            }),
         )
         .item(
-            item("Personalizar", IconName::Image)
-                .on_click(move |window, cx| Personalize::open_game(id, window, cx)),
-        )
-        .item(
-            item("Adicionar imagens…", IconName::ImagePlus)
+            item("Adicionar screenshots…", IconName::ImagePlus)
                 .on_click(move |window, cx| game_page::album::choose(id, window, cx)),
         )
         .when_some(
             logo_item(Subject::Game(id), data.logo_place, cx),
             Menu::item,
         )
-        .item(
-            item("Buscar informações", IconName::Database)
-                .on_click(move |window, cx| open_metadata_search(metadata.clone(), window, cx)),
-        )
-        .separator()
-        .item(up_next::menu_item(id, cx))
-        .submenu(IconName::Folder, "Coleções", collections::game_menu(id, cx))
-        .when(has_pages, Menu::separator);
+        .header("Abrir");
     (pages.into_iter().flatten())
         .fold(menu, Menu::item)
         .separator()
@@ -115,11 +112,11 @@ fn store_page(platform: Platform, id: &str) -> Option<MenuItem> {
     Some(item(label, IconName::ExternalLink).on_click(move |_, cx| cx.open_url(&url)))
 }
 
-/// Replaces the metadata of `game` with a result the user picks. The title stays.
-fn open_metadata_search(game: Game, window: &mut Window, cx: &mut App) {
+/// The search that replaces the metadata of `game` with a result the user picks. The title stays.
+pub fn metadata_search(game: Game, window: &mut Window, cx: &mut App) -> Entity<SearchPanel> {
     let query = game.data.title.clone();
     let query = text_input(&query, "Título do jogo ou da visual novel", window, cx);
-    let panel = cx.new(|cx| {
+    cx.new(|cx| {
         SearchPanel::new(
             query,
             "Usar este",
@@ -137,17 +134,7 @@ fn open_metadata_search(game: Game, window: &mut Window, cx: &mut App) {
             },
             cx,
         )
-    });
-    crate::widgets::open_dialog(window, cx, move |dialog, window, _| {
-        let height = dialog_body_height(px(540.), false, window);
-        dialog
-            .title(dialog_title("Buscar informações", None))
-            .w(theme::DIALOG_LG)
-            .centered()
-            // Enter searches, so it must not close the dialog as it does by default.
-            .on_ok(|_, _, _| false)
-            .child(div().h(height).child(panel.clone()))
-    });
+    })
 }
 
 fn remove(id: i64, title: &str, window: &mut Window, cx: &mut App) {

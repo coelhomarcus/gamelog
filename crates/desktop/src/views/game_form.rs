@@ -27,7 +27,7 @@ use crate::{
         playthrough_fields::{RatingPicker, playthrough_dates},
         system_select::{SystemSelect, chosen_system, system_field, system_select, version_fields},
     },
-    widgets::{Glassy as _, cover, dialog_title, field, form_footer, open_form_dialog, tag},
+    widgets::{Glassy as _, cover, dialog_title, field, form_footer, tag},
 };
 
 /// Of the cover beside the fields, the same in every form about a game.
@@ -149,29 +149,6 @@ pub struct GameForm {
 }
 
 impl GameForm {
-    pub fn open_edit(id: i64, game: GameInput, window: &mut Window, cx: &mut App) {
-        Self::open(Purpose::Edit, Some(id), game, window, cx);
-    }
-
-    fn open(purpose: Purpose, id: Option<i64>, game: GameInput, window: &mut Window, cx: &mut App) {
-        let form = cx.new(|cx| Self::new(purpose, id, game, None, window, cx));
-        let edited = form.clone();
-        let is_dirty = move |cx: &App| edited.read(cx).is_dirty(cx);
-        open_form_dialog(window, cx, is_dirty, move |dialog, _, cx| {
-            let on_enter = form.clone();
-            dialog
-                .title(Self::title(&form, cx))
-                .w(theme::DIALOG_MD)
-                .centered()
-                .footer(Self::footer(&form, cx))
-                .on_ok(move |_, window, cx| {
-                    on_enter.update(cx, |form, cx| form.save(window, cx));
-                    false
-                })
-                .child(form.clone())
-        });
-    }
-
     pub fn new(
         purpose: Purpose,
         id: Option<i64>,
