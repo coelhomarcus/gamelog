@@ -135,6 +135,11 @@ pub fn backup_dir() -> Result<PathBuf> {
     Ok(config_dir()?.join("backups"))
 }
 
+/// The user's own images of their games, each named by its content. See [`crate::album`].
+pub fn gallery_dir() -> Result<PathBuf> {
+    Ok(config_dir()?.join("gallery"))
+}
+
 pub fn image_cache_dir() -> Option<PathBuf> {
     let base = match env::var_os(CONFIG_DIR_VAR) {
         Some(dir) => PathBuf::from(dir),

@@ -24,8 +24,8 @@ use uroboros_backend::{
 };
 use uroboros_shared::{
     AccountFriends, AccountList, AccountProfile, AchievementReport, Artwork, ArtworkGame, Backup,
-    BoxArt, Collection, DatePrecision, FinishedEntry, FriendOwner, FriendsProblem, Game,
-    GameStatus, IntegrationStatus, Library, LogoPlace, LogoPosition, MatchReport, NewsItem,
+    BoxArt, Collection, DatePrecision, FinishedEntry, FriendOwner, FriendsProblem, GalleryImage,
+    Game, GameStatus, IntegrationStatus, Library, LogoPlace, LogoPosition, MatchReport, NewsItem,
     NewsKind, PageArt, Platform, PlatformGame, Presence, SearchResult, Showcase, StorePrice,
     SyncReport, TimeSource, TimeToBeat, Translation, TrophyGrade,
 };
@@ -1796,10 +1796,16 @@ async fn backup_round_trips_through_restore() {
     let other = library.games.iter().find(|game| game.id != echoes).unwrap();
     let queue = [other.id, echoes];
     let _: Vec<i64> = app.ok(Method::PUT, "/api/up-next", json!(queue)).await;
+    for (game, digit) in [(echoes, "a"), (other.id, "b"), (echoes, "c")] {
+        let uri = format!("/api/games/{game}/gallery");
+        let image = json!({ "hash": digit.repeat(64), "format": "png" });
+        let _: GalleryImage = app.ok(Method::POST, &uri, image).await;
+    }
 
     let mut backup: Backup = app.ok(Method::GET, "/api/backup", Value::Null).await;
     assert_eq!((backup.games.len(), backup.finished.len()), (5, 5));
     assert_eq!(backup.up_next, queue);
+    assert_eq!(backup.gallery.len(), 3);
     assert_eq!(backup.collections.len(), 1);
     assert_eq!(backup.collections[0].game_ids.len(), 2);
     assert_eq!(backup.hidden_platform_games.len(), 1);
@@ -1965,6 +1971,79 @@ async fn the_queue_of_what_to_play_next_keeps_the_order_given() {
     assert_eq!(app.library().await.up_next, [c]);
 }
 
+#[tokio::test]
+async fn the_gallery_names_the_files_of_the_user_in_the_order_they_came() {
+    let app = TestApp::new().await;
+    app.seed().await;
+    let games = app.library().await.games;
+    let (first, second) = (games[0].id, games[1].id);
+    let app = &app;
+    let add = |game: i64, hash: String, format: &str| {
+        let body = json!({ "hash": hash, "format": format }).to_string();
+        let uri = format!("/api/games/{game}/gallery");
+        async move { app.send(Method::POST, &uri, body.into()).await }
+    };
+    let digest = |digit: &str| digit.repeat(64);
+    for (hash, format) in [
+        (digest("1"), "png"),
+        (digest("f"), "jpg"),
+        (digest("1"), "png"),
+    ] {
+        let (status, _) = add(first, hash, format).await;
+        assert_eq!(status, StatusCode::CREATED);
+    }
+    // The same file in another game is one more image, and the store keeps it once.
+    let (status, _) = add(second, digest("1"), "png").await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    for (hash, format) in [
+        (digest("1"), "bmp"),
+        ("1".repeat(63), "png"),
+        (digest("F"), "png"),
+        ("../../x".into(), "png"),
+    ] {
+        let (status, _) = add(first, hash.clone(), format).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{hash}.{format}");
+    }
+    let (status, _) = add(999_999, digest("2"), "png").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let gallery = app.library().await.gallery;
+    let of_first: Vec<&GalleryImage> = gallery.iter().filter(|i| i.game_id == first).collect();
+    assert_eq!(of_first.len(), 3);
+    assert_eq!(of_first[1].file_name(), format!("{}.jpg", digest("f")));
+
+    let (status, _) = app
+        .send(
+            Method::DELETE,
+            &format!("/api/gallery/{}", of_first[0].id),
+            Body::empty(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = app
+        .send(
+            Method::DELETE,
+            &format!("/api/gallery/{}", of_first[0].id),
+            Body::empty(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Its images leave with a game.
+    let (status, _) = app
+        .send(
+            Method::DELETE,
+            &format!("/api/games/{first}"),
+            Body::empty(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let gallery = app.library().await.gallery;
+    assert_eq!(gallery.len(), 1);
+    assert_eq!(gallery[0].game_id, second);
+}
+
 /// Backups of the app that still read JAST Store and measured sessions restore without them.
 #[tokio::test]
 async fn restores_an_older_backup_without_what_the_app_no_longer_keeps() {
@@ -2052,6 +2131,17 @@ async fn rejects_a_broken_backup_and_keeps_the_catalogue() {
     queued_twice.up_next = vec![backup.games[0].id, backup.games[0].id];
     let mut queued_missing = backup.clone();
     queued_missing.up_next = vec![999_999];
+    let image = |game_id: i64, hash: String| GalleryImage {
+        id: 1,
+        game_id,
+        hash,
+        format: "png".into(),
+        added_at: backup.created_at,
+    };
+    let mut image_without_game = backup.clone();
+    image_without_game.gallery = vec![image(999_999, "a".repeat(64))];
+    let mut image_without_file = backup.clone();
+    image_without_file.gallery = vec![image(backup.games[0].id, "../secrets".into())];
 
     for broken in [
         newer,
@@ -2062,6 +2152,8 @@ async fn rejects_a_broken_backup_and_keeps_the_catalogue() {
         same_names,
         queued_twice,
         queued_missing,
+        image_without_game,
+        image_without_file,
     ] {
         let body = serde_json::to_string(&broken).unwrap();
         let (status, bytes) = app.send(Method::POST, "/api/restore", body.into()).await;

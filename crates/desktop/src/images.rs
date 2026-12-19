@@ -356,6 +356,14 @@ pub fn tint(url: &str, cx: &mut App) -> Option<u32> {
     None
 }
 
+/// Where an image of the gallery is read from, in place of a URL: its file on this computer.
+const ALBUM: &str = "album:";
+
+/// How an image of the gallery is asked for, as the pictures of the stores are by their URL.
+pub fn album_url(path: &std::path::Path) -> String {
+    format!("{ALBUM}{}", path.display())
+}
+
 /// Lets failed images be tried again.
 pub fn forget_failures(cx: &mut App) {
     cx.global_mut::<ImageStore>()
@@ -512,7 +520,11 @@ async fn fetch(
         }
     }
 
-    let bytes = {
+    let bytes = if let Some(path) = url.strip_prefix(ALBUM) {
+        let size = tokio::fs::metadata(path).await?.len();
+        ensure!(size <= crate::album::MAX_BYTES, "image is too large");
+        tokio::fs::read(path).await?
+    } else {
         let _permit = DOWNLOADS.acquire().await?;
         let http = HTTP.get_or_init(|| {
             reqwest::Client::builder()

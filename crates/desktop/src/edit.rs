@@ -6,7 +6,7 @@
 use std::cmp::Reverse;
 
 use uroboros_shared::{
-    ChosenArtwork, Collection, FinishedEntry, Game, Library, Platform, PlatformGame,
+    ChosenArtwork, Collection, FinishedEntry, GalleryImage, Game, Library, Platform, PlatformGame,
 };
 
 #[derive(Debug, Clone)]
@@ -33,6 +33,16 @@ pub enum Edit {
     CollectionRemoved(i64),
     /// The games to play next, in their new order.
     UpNext(Vec<i64>),
+    /// An image at the end of the gallery of its game.
+    GalleryImage(GalleryImage),
+    /// Its file stays in the store until nothing names it.
+    GalleryImageRemoved(i64),
+}
+
+impl From<GalleryImage> for Edit {
+    fn from(image: GalleryImage) -> Self {
+        Self::GalleryImage(image)
+    }
 }
 
 impl From<Collection> for Edit {
@@ -99,6 +109,7 @@ pub fn apply(library: &mut Library, edit: Edit) {
                 collection.game_ids.retain(|game| *game != id);
             }
             library.up_next.retain(|game| *game != id);
+            library.gallery.retain(|image| image.game_id != id);
             let mut removed = Vec::new();
             library.finished.retain(|entry| {
                 let keep = entry.data.game_id != id;
@@ -166,6 +177,15 @@ pub fn apply(library: &mut Library, edit: Edit) {
         Edit::Collection(collection) => put_collection(library, collection),
         Edit::CollectionRemoved(id) => library.collections.retain(|other| other.id != id),
         Edit::UpNext(order) => library.up_next = order,
+        Edit::GalleryImage(image) => {
+            // The server lists them by game, each gallery in its order.
+            let at = library
+                .gallery
+                .partition_point(|other| other.game_id <= image.game_id);
+            library.gallery.retain(|other| other.id != image.id);
+            library.gallery.insert(at.min(library.gallery.len()), image);
+        }
+        Edit::GalleryImageRemoved(id) => library.gallery.retain(|image| image.id != id),
     }
 }
 
@@ -314,6 +334,7 @@ mod tests {
             platform_games: vec![account("a", Some(1), Some(10)), account("b", Some(2), None)],
             collections: Vec::new(),
             up_next: Vec::new(),
+            gallery: Vec::new(),
         };
         apply(&mut library, Edit::GameRemoved(1));
         assert_eq!(titles(&library), ["Hades"]);
@@ -400,6 +421,27 @@ mod tests {
         assert_eq!(library.collections[1].game_ids, [2]);
         apply(&mut library, Edit::CollectionRemoved(2));
         assert_eq!(library.collections.len(), 1);
+    }
+
+    #[test]
+    fn new_images_go_at_the_end_of_their_gallery() {
+        let image = |id, game_id| GalleryImage {
+            id,
+            game_id,
+            hash: "a".repeat(64),
+            format: "png".into(),
+            added_at: DateTime::UNIX_EPOCH,
+        };
+        let mut library = Library {
+            gallery: vec![image(1, 1), image(2, 2)],
+            ..Default::default()
+        };
+        apply(&mut library, Edit::from(image(3, 1)));
+        let ids: Vec<i64> = library.gallery.iter().map(|image| image.id).collect();
+        assert_eq!(ids, [1, 3, 2]);
+        apply(&mut library, Edit::GameRemoved(1));
+        apply(&mut library, Edit::GalleryImageRemoved(2));
+        assert!(library.gallery.is_empty());
     }
 
     #[test]

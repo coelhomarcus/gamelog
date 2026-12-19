@@ -572,6 +572,50 @@ pub struct Library {
     /// The games the user means to start next, the first first.
     #[serde(default)]
     pub up_next: Vec<i64>,
+    /// The user's own images, each game's in the order they were added.
+    #[serde(default)]
+    pub gallery: Vec<GalleryImage>,
+}
+
+/// The kinds of file a gallery takes, by the extension its files are saved with.
+pub const GALLERY_FORMATS: [&str; 4] = ["png", "jpg", "webp", "gif"];
+
+/// A screenshot or image of a game the user added. The catalogue only names it: the file is kept by
+/// the desktop, named by `hash`, the SHA-256 of its bytes in lower-case hex, and `format`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GalleryImage {
+    pub id: i64,
+    pub game_id: i64,
+    pub hash: String,
+    /// One of [`GALLERY_FORMATS`].
+    pub format: String,
+    pub added_at: DateTime<Utc>,
+}
+
+impl GalleryImage {
+    /// The name of its file.
+    pub fn file_name(&self) -> String {
+        format!("{}.{}", self.hash, self.format)
+    }
+}
+
+/// An image to add to the gallery of a game, already kept by the desktop.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GalleryInput {
+    pub hash: String,
+    pub format: String,
+}
+
+impl GalleryInput {
+    /// Whether it names a file as the gallery names them.
+    pub fn is_valid(&self) -> bool {
+        self.hash.len() == 64
+            && self
+                .hash
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            && GALLERY_FORMATS.contains(&self.format.as_str())
+    }
 }
 
 /// A group of games the user made, such as "Soulslike" or "Jogos de infância". A game may be in
@@ -982,6 +1026,9 @@ pub struct Backup {
     /// Missing from backups older than version 3.
     #[serde(default)]
     pub up_next: Vec<i64>,
+    /// What the gallery names, without the files: a zip carries those beside the JSON.
+    #[serde(default)]
+    pub gallery: Vec<GalleryImage>,
 }
 
 /// Accounts the app read once and no longer does. Older backups still name them.
@@ -1029,6 +1076,7 @@ impl Backup {
             && self.account_artwork.is_empty()
             && self.collections.is_empty()
             && self.up_next.is_empty()
+            && self.gallery.is_empty()
     }
 }
 

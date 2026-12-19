@@ -15,8 +15,8 @@ use crate::{
     state::{AppState, change},
     theme,
     views::{
-        collections, game_form::GameForm, game_form::text_input, personalize::Personalize,
-        search_panel::SearchPanel, up_next,
+        collections, game_form::GameForm, game_form::text_input, game_page,
+        personalize::Personalize, search_panel::SearchPanel, up_next,
     },
     widgets::{Glassy as _, confirm_removal, dialog_body_height, dialog_title, icon_only},
 };
@@ -73,6 +73,10 @@ pub fn game_items(menu: Menu, game: &Game, cx: &App) -> Menu {
         .item(
             item("Personalizar", IconName::Image)
                 .on_click(move |window, cx| Personalize::open_game(id, window, cx)),
+        )
+        .item(
+            item("Adicionar imagens…", IconName::ImagePlus)
+                .on_click(move |window, cx| game_page::album::choose(id, window, cx)),
         )
         .when_some(
             logo_item(Subject::Game(id), data.logo_place, cx),

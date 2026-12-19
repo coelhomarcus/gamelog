@@ -483,6 +483,7 @@ mod tests {
             ],
             collections: Vec::new(),
             up_next: Vec::new(),
+            gallery: Vec::new(),
         };
         let links = recognize(Platform::Steam, &library);
         let links: Vec<_> = links

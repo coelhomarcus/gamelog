@@ -3,14 +3,18 @@
 //!
 //! They are the same JSON as the backups the user saves, so **Restaurar** reads them back.
 //!
+//! They never hold the images of the gallery, only their names: the store keeps each file while the
+//! catalogue or any of these copies names it, so that every copy restores whole.
+//!
 //! An empty catalogue is never copied. There is nothing in it to lose, and its copies would count as
 //! the one of the day and push out those that hold something.
 
-use std::{path::Path, time::Duration};
+use std::{collections::HashSet, path::Path, time::Duration};
 
 use anyhow::{Context as _, Result};
 use chrono::Local;
-use uroboros_shared::Backup;
+use serde::Deserialize;
+use uroboros_shared::{Backup, GalleryImage};
 
 use crate::{api::Api, config};
 
@@ -23,6 +27,10 @@ const PREFIX: &str = "uroboros-";
 /// Makes the copy of the day when it is missing, and then checks again every hour, for as long as
 /// the app runs: it may stay in the tray for days.
 pub async fn run_daily(api: Api) {
+    // Once at the start too: images removed while the app was closed, or a copy deleted by hand.
+    if let Err(error) = sweep(&api, None).await {
+        eprintln!("cannot clean the gallery: {error:#}");
+    }
     loop {
         if let Err(error) = daily(&api).await {
             eprintln!("cannot make the daily backup: {error:#}");
@@ -74,8 +82,49 @@ pub async fn write(api: &Api, reason: Option<&str>) -> Result<()> {
         name.push_str(reason);
     }
     let path = dir.join(format!("{name}.json"));
-    tokio::fs::write(&path, content).await?;
-    prune(&dir).await
+    tokio::fs::write(&path, &content).await?;
+    prune(&dir).await?;
+    if let Err(error) = sweep(api, Some(&content)).await {
+        eprintln!("cannot clean the gallery: {error:#}");
+    }
+    Ok(())
+}
+
+/// Only what the gallery needs of a copy, so that reading every copy does not cost a catalogue each.
+#[derive(Deserialize)]
+struct Named {
+    #[serde(default)]
+    gallery: Vec<GalleryImage>,
+}
+
+/// Deletes the images of the gallery that neither the catalogue, `current` when it was just read, nor
+/// any kept copy names. A copy that cannot be read stops it: it may name any of them.
+async fn sweep(api: &Api, current: Option<&str>) -> Result<()> {
+    let current = match current {
+        Some(content) => content.to_owned(),
+        None => api
+            .clone()
+            .backup()
+            .await
+            .context("cannot read the catalogue")?,
+    };
+    let mut keep = HashSet::new();
+    let mut add = |content: &[u8]| -> Result<()> {
+        let named: Named = serde_json::from_slice(content)?;
+        keep.extend(named.gallery.into_iter().map(|image| image.hash));
+        Ok(())
+    };
+    add(current.as_bytes()).context("cannot read the catalogue")?;
+    let dir = config::backup_dir()?;
+    for name in names(&dir).await? {
+        let content = tokio::fs::read(dir.join(&name)).await?;
+        add(&content).with_context(|| format!("cannot read the copy {name}"))?;
+    }
+    let removed = tokio::task::spawn_blocking(move || crate::album::prune(&keep)).await??;
+    if removed > 0 {
+        eprintln!("removed {removed} images nothing names any more");
+    }
+    Ok(())
 }
 
 /// Deletes all but the newest [`KEPT`]. The names start with the time, so they sort by it.

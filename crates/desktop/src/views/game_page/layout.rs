@@ -205,9 +205,19 @@ impl Page {
         } else {
             v_flex().child(about).child(side).child(feed)
         };
+        // Images dropped on the page of a game of the catalogue go into its gallery.
+        let game = match &self.subject {
+            Subject::Game(id) => Some(*id),
+            Subject::Account(..) => None,
+        };
         div()
             .relative()
             .size_full()
+            .when_some(game, |this, game| {
+                this.on_drop(move |dropped: &ExternalPaths, window, cx| {
+                    super::album::add(game, dropped.paths().to_vec(), window, cx);
+                })
+            })
             .child(
                 div()
                     .id(SharedString::from(format!("game-page-{key}")))

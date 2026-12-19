@@ -19,7 +19,7 @@ use crate::{
     views::{
         finished_form::FinishedForm,
         friends,
-        gallery::{self, Gallery},
+        gallery::{self, Gallery, Source},
         link::LinkDialog,
         platforms::account_details,
         translation,
@@ -55,7 +55,7 @@ pub fn open(game: PlatformGame, window: &mut Window, cx: &mut App) {
     let title = SharedString::from(game.name.clone());
     let view = cx.new(|cx| WishDialog {
         steam_app,
-        gallery: cx.new(|cx| Gallery::new(subject.clone(), 0, false, cx)),
+        gallery: cx.new(|cx| Gallery::new(Source::Store(subject.clone()), 0, false, cx)),
         _state_changed: cx.observe(&AppState::global(cx), |_, _, cx| cx.notify()),
         subject,
         game,

@@ -16,9 +16,10 @@ use uroboros_backend::{
 use uroboros_shared::{
     AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork, ArtworkGame,
     ArtworkKind, ArtworkSource, BoxArt, Collection, CollectionInput, ErrorBody, FinishedEntry,
-    FinishedInput, FriendOwner, Game, GameInput, HidePlatformGame, IntegrationStatus, Library,
-    LinkPlatformGame, MatchReport, NewsItem, PageArt, Platform, PlatformGame, Provider,
-    SearchResult, Showcase, StorePrice, SyncReport, Translation, TranslationRequest,
+    FinishedInput, FriendOwner, GalleryImage, GalleryInput, Game, GameInput, HidePlatformGame,
+    IntegrationStatus, Library, LinkPlatformGame, MatchReport, NewsItem, PageArt, Platform,
+    PlatformGame, Provider, SearchResult, Showcase, StorePrice, SyncReport, Translation,
+    TranslationRequest,
 };
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -164,6 +165,20 @@ impl Api {
     pub async fn remove_from_collection(&self, id: i64, game_id: i64) -> ApiResult<Collection> {
         let path = format!("collections/{id}/games/{game_id}");
         self.decode(self.request(Method::DELETE, &path)?).await
+    }
+
+    /// Names an image already in the store as one of the gallery of `game_id`.
+    pub async fn add_gallery_image(
+        &self,
+        game_id: i64,
+        input: GalleryInput,
+    ) -> ApiResult<GalleryImage> {
+        self.with_body(Method::POST, &format!("games/{game_id}/gallery"), &input)
+            .await
+    }
+
+    pub async fn delete_gallery_image(&self, id: i64) -> ApiResult<()> {
+        self.delete(&format!("gallery/{id}")).await
     }
 
     /// The new order of the games to play next, which may add or leave some out.

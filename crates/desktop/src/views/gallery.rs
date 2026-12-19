@@ -31,16 +31,43 @@ pub fn shown(screenshots: &[Screenshot], cx: &App) -> (Vec<Screenshot>, usize) {
     (shown, hidden)
 }
 
-/// Opens the screenshots as large as the window allows, starting at `index`.
-pub fn open_viewer(
-    title: impl Into<SharedString>,
-    subject: Subject,
-    index: usize,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let title = title.into();
-    let gallery = cx.new(|cx| Gallery::new(subject, index, true, cx));
+/// Whose pictures a gallery shows.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Source {
+    /// The screenshots the stores have of a game.
+    Store(Subject),
+    /// The images the user added to a game of the catalogue.
+    Album(i64),
+}
+
+impl Source {
+    fn title(&self) -> &'static str {
+        match self {
+            Self::Store(_) => "Screenshots",
+            Self::Album(_) => "Minhas imagens",
+        }
+    }
+}
+
+/// The images of the gallery of `game`, as the viewer takes screenshots.
+pub fn album_shots(game: i64, cx: &App) -> Vec<Screenshot> {
+    (AppState::get(cx).library.gallery.iter())
+        .filter(|image| image.game_id == game)
+        .filter_map(|image| {
+            let url = images::album_url(&crate::album::path(image).ok()?);
+            Some(Screenshot {
+                thumb_url: url.clone(),
+                url,
+                explicit: false,
+            })
+        })
+        .collect()
+}
+
+/// Opens the pictures as large as the window allows, starting at `index`.
+pub fn open_viewer(source: Source, index: usize, window: &mut Window, cx: &mut App) {
+    let title = SharedString::from(source.title());
+    let gallery = cx.new(|cx| Gallery::new(source, index, true, cx));
     let focus = gallery.read(cx).focus_handle.clone();
     crate::widgets::open_dialog(window, cx, move |dialog, window, _| {
         dialog
@@ -74,7 +101,7 @@ pub fn width_within(height: Pixels) -> Pixels {
 }
 
 pub struct Gallery {
-    subject: Subject,
+    source: Source,
     selected: usize,
     direction: f32,
     /// Fills the window, instead of a part of a dialog.
@@ -87,11 +114,11 @@ pub struct Gallery {
 }
 
 impl Gallery {
-    pub fn new(subject: Subject, selected: usize, is_viewer: bool, cx: &mut Context<Self>) -> Self {
+    pub fn new(source: Source, selected: usize, is_viewer: bool, cx: &mut Context<Self>) -> Self {
         let strip = ScrollHandle::new();
         strip.scroll_to_item(selected);
         Self {
-            subject,
+            source,
             selected,
             direction: 1.,
             is_viewer,
@@ -122,12 +149,7 @@ impl Gallery {
 
     /// Goes `step` screenshots ahead, around the end.
     fn advance(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let Some(Presentation::Ready(showcase)) =
-            AppState::get(cx).presentations.get(&self.subject)
-        else {
-            return;
-        };
-        let count = shown(&showcase.screenshots, cx).0.len();
+        let count = self.pictures(cx).0.len();
         if count > 0 {
             let step = if forward { 1 } else { count - 1 };
             self.select((self.selected + step) % count, cx);
@@ -282,8 +304,8 @@ impl Gallery {
             .when(!self.is_viewer, |this| {
                 this.cursor_pointer().on_click(move |_, window, cx| {
                     let gallery = view.read(cx);
-                    let (subject, index) = (gallery.subject.clone(), gallery.selected);
-                    open_viewer("Screenshots", subject, index, window, cx);
+                    let (source, index) = (gallery.source.clone(), gallery.selected);
+                    open_viewer(source, index, window, cx);
                 })
             })
             .when(count > 1, |this| {
@@ -386,15 +408,23 @@ pub fn thumb(
         })
 }
 
-impl Render for Gallery {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let width = if self.is_viewer {
-            viewer_width(window)
-        } else {
-            self.width
+/// What a gallery has to show, how many were left out for being explicit, and what to say when
+/// there is nothing: `None` while it is still being looked for.
+type Pictures = (
+    Vec<Screenshot>,
+    usize,
+    Option<(&'static str, Option<SharedString>)>,
+);
+
+impl Gallery {
+    fn pictures(&self, cx: &App) -> Pictures {
+        let subject = match &self.source {
+            Source::Album(game) => {
+                return (album_shots(*game, cx), 0, Some(("Sem imagens.", None)));
+            }
+            Source::Store(subject) => subject,
         };
-        let entry = AppState::get(cx).presentations.get(&self.subject);
-        let (shots, hidden, problem) = match entry {
+        match AppState::get(cx).presentations.get(subject) {
             Some(Presentation::Ready(showcase)) => {
                 let (shots, hidden) = shown(&showcase.screenshots, cx);
                 (
@@ -412,7 +442,18 @@ impl Render for Gallery {
                 )),
             ),
             Some(Presentation::Pending) | None => (vec![], 0, None),
+        }
+    }
+}
+
+impl Render for Gallery {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = if self.is_viewer {
+            viewer_width(window)
+        } else {
+            self.width
         };
+        let (shots, hidden, problem) = self.pictures(cx);
         let frame = v_flex()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {

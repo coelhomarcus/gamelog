@@ -8,7 +8,7 @@ use crate::{
     api::Subject,
     state::Presentation,
     views::{
-        gallery::{self, open_viewer},
+        gallery::{self, Source, open_viewer},
         translation,
     },
     widgets::{Glassy as _, placeholder, section_row, section_title},
@@ -173,7 +173,7 @@ pub(super) fn screenshots(
                         .w_full()
                         .hover(|this| this.opacity(0.85))
                         .on_click(move |_, window, cx| {
-                            open_viewer("Screenshots", subject.clone(), index, window, cx);
+                            open_viewer(Source::Store(subject.clone()), index, window, cx);
                         })
                 })
                 .collect();
@@ -190,7 +190,7 @@ pub(super) fn screenshots(
                         .glassy()
                         .label(format!("Ver todas ({count})"))
                         .on_click(move |_, window, cx| {
-                            open_viewer("Screenshots", subject.clone(), 0, window, cx);
+                            open_viewer(Source::Store(subject.clone()), 0, window, cx);
                         })
                         .into_any_element()
                 }),

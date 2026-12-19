@@ -18,6 +18,7 @@ use uroboros_shared::{BACKUP_VERSION, Backup};
 
 use super::{SettingsView, open_folder, section, setting_row};
 use crate::{
+    album,
     api::{Api, ApiError},
     backup,
     config::{self},
@@ -39,8 +40,11 @@ impl SettingsView {
             return notify_error("O catálogo ainda não abriu.", window, cx);
         };
         let today = Local::now().format("%Y-%m-%d");
+        // With images, the backup takes them along in a zip; without, it stays the JSON it always was.
+        let zipped = kind.is_none() && !AppState::get(cx).library.gallery.is_empty();
         let name = match kind {
             Some(kind) => format!("uroboros-jogos-{today}.{}", kind.extension()),
+            None if zipped => format!("uroboros-backup-{today}.zip"),
             None => format!("uroboros-backup-{today}.json"),
         };
         let path = cx.prompt_for_new_path(&documents(), Some(&name));
@@ -57,7 +61,7 @@ impl SettingsView {
                 Ok(content) => {
                     let target = path.clone();
                     cx.background_executor()
-                        .spawn(async move { write_backup(&target, content, kind) })
+                        .spawn(async move { write_backup(&target, content, kind, zipped) })
                         .await
                 }
                 Err(error) => Err(error.to_string()),
@@ -66,9 +70,19 @@ impl SettingsView {
                 this.backing_up = false;
                 cx.notify();
                 match saved {
-                    Ok(()) => {
+                    Ok(missing) => {
                         let what = if kind.is_some() { "Lista" } else { "Backup" };
-                        toast::success(format!("{what} salvo em {}", path.display()), window, cx)
+                        toast::success(format!("{what} salvo em {}", path.display()), window, cx);
+                        if missing > 0 {
+                            notify_error(
+                                format!(
+                                    "{} não estava neste computador e ficou de fora.",
+                                    format::count(missing, "imagem", "imagens")
+                                ),
+                                window,
+                                cx,
+                            );
+                        }
                     }
                     Err(message) => notify_error(message, window, cx),
                 }
@@ -98,7 +112,9 @@ impl SettingsView {
                 .spawn(async move { read_backup(&path) })
                 .await;
             this.update_in(cx, |this, window, cx| match read {
-                Ok((content, backup)) => this.confirm_restore(content, &backup, window, cx),
+                Ok((content, backup, missing)) => {
+                    this.confirm_restore(content, &backup, missing, window, cx)
+                }
                 Err(error) => notify_error(error.to_string(), window, cx),
             })
             .ok();
@@ -110,14 +126,30 @@ impl SettingsView {
         &self,
         content: String,
         backup: &Backup,
+        missing: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let created = backup.created_at.with_timezone(&Local);
+        let images = match (backup.gallery.len(), missing) {
+            (0, _) => String::new(),
+            (count, 0) => format!(" Traz {}.", format::count(count, "imagem", "imagens")),
+            (count, missing) => format!(
+                " Traz {}, mas {} não {} neste computador nem no backup: {} sem elas.",
+                format::count(count, "imagem", "imagens"),
+                missing,
+                if missing == 1 { "está" } else { "estão" },
+                if missing == 1 {
+                    "a galeria fica"
+                } else {
+                    "as galerias ficam"
+                },
+            ),
+        };
         let description: SharedString = format!(
             "O catálogo será apagado e trocado pelo backup de {} às {}: {}, {} e {}. \
              Antes, o Uroboros guarda uma cópia do catálogo de agora entre as cópias automáticas, \
-             para você poder voltar atrás.",
+             para você poder voltar atrás.{images}",
             created.format("%d/%m/%Y"),
             created.format("%H:%M"),
             format::count(backup.games.len(), "jogo", "jogos"),
@@ -159,7 +191,7 @@ impl SettingsView {
         section("Backup")
             .child(setting_row(
                 "Salvar uma cópia",
-                "Copia para um arquivo tudo o que o catálogo guarda: jogos, zerados, jogos das contas, vínculos e ocultos. As chaves das integrações ficam de fora.",
+                "Copia para um arquivo tudo o que o catálogo guarda: jogos, zerados, coleções, jogos das contas, vínculos e ocultos. Com imagens na galeria, é um zip que as leva junto. As chaves das integrações ficam de fora.",
                 Button::new("backup").glassy()
                     .icon(IconName::ArrowDown)
                     .label("Salvar backup")
@@ -340,8 +372,20 @@ pub(super) fn automatic_backups() -> impl IntoElement {
         ))
 }
 
-/// Writes the backup as it came, or the simple list of `kind` made from it.
-fn write_backup(path: &Path, content: String, kind: Option<export::Kind>) -> Result<(), String> {
+/// Writes the backup as it came, in a zip with its images when `zipped`, or the simple list of `kind`
+/// made from it. Answers how many images were not on this computer to go in.
+fn write_backup(
+    path: &Path,
+    content: String,
+    kind: Option<export::Kind>,
+    zipped: bool,
+) -> Result<usize, String> {
+    if zipped {
+        let backup: Backup = serde_json::from_str(&content)
+            .map_err(|error| format!("Não foi possível ler o backup: {error}"))?;
+        return album::write_zip(path, &content, &backup.gallery)
+            .map_err(|error| format!("Não foi possível salvar o arquivo: {error:#}"));
+    }
     let content = match kind {
         None => content,
         Some(kind) => serde_json::from_str::<Backup>(&content)
@@ -350,6 +394,7 @@ fn write_backup(path: &Path, content: String, kind: Option<export::Kind>) -> Res
             .map_err(|error| format!("Não foi possível montar a lista: {error}"))?,
     };
     std::fs::write(path, content)
+        .map(|()| 0)
         .map_err(|error| format!("Não foi possível salvar o arquivo: {error}"))
 }
 
@@ -389,21 +434,29 @@ fn restore(view: WeakEntity<SettingsView>, content: String, window: &mut Window,
     );
 }
 
-/// The file as it was written, to send untouched, and what it holds, to show the user.
-fn read_backup(path: &Path) -> Result<(String, Backup)> {
-    let size = std::fs::metadata(path)
-        .context("Não foi possível abrir o arquivo.")?
-        .len();
-    if size > MAX_BACKUP_BYTES {
-        bail!("O arquivo passa de 64 MB.");
-    }
-    let content = std::fs::read_to_string(path).context("Não foi possível ler o arquivo.")?;
+/// The JSON of the file as it was written, to send untouched, what it holds, to show the user, and
+/// how many of its images this computer does not have. A zip brings its images into the gallery
+/// first: they are kept by their content, so this changes nothing the catalogue sees.
+fn read_backup(path: &Path) -> Result<(String, Backup, usize)> {
+    let content = if album::is_zip(path) {
+        album::read_zip(path)
+            .map_err(|error| anyhow::anyhow!("Não foi possível ler o zip: {error:#}"))?
+    } else {
+        let size = std::fs::metadata(path)
+            .context("Não foi possível abrir o arquivo.")?
+            .len();
+        if size > MAX_BACKUP_BYTES {
+            bail!("O arquivo passa de 64 MB.");
+        }
+        std::fs::read_to_string(path).context("Não foi possível ler o arquivo.")?
+    };
     let backup: Backup =
         serde_json::from_str(&content).context("Esse arquivo não é um backup do Uroboros.")?;
     if backup.version > BACKUP_VERSION {
         bail!("Esse backup é de uma versão mais nova do Uroboros. Atualize o app.");
     }
-    Ok((content, backup))
+    let missing = album::missing(&backup.gallery);
+    Ok((content, backup, missing))
 }
 
 /// Where the save dialog opens. Windows falls back to its own choice when it does not exist.

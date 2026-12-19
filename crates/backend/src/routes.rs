@@ -17,10 +17,10 @@ use serde::Deserialize;
 use uroboros_shared::{
     AccountArtwork, AccountFriends, AccountProfile, AchievementReport, AddPlatformGame, Artwork,
     ArtworkGame, ArtworkKind, ArtworkSource, BACKUP_VERSION, Backup, BoxArt, Collection,
-    CollectionInput, FinishedEntry, FinishedInput, FriendOwner, Game, GameInput, GameStatus,
-    HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame, LogoPlace, MatchReport,
-    NewsItem, PageArt, Platform, PlatformGame, Provider, SearchResult, Showcase, StorePrice,
-    SyncReport, Translation, TranslationRequest,
+    CollectionInput, FinishedEntry, FinishedInput, FriendOwner, GalleryImage, GalleryInput, Game,
+    GameInput, GameStatus, HidePlatformGame, IntegrationStatus, Library, LinkPlatformGame,
+    LogoPlace, MatchReport, NewsItem, PageArt, Platform, PlatformGame, Provider, SearchResult,
+    Showcase, StorePrice, SyncReport, Translation, TranslationRequest,
 };
 
 use crate::{
@@ -103,6 +103,8 @@ pub fn router(state: AppState) -> Router {
             put(add_to_collection).delete(remove_from_collection),
         )
         .route("/up-next", put(set_up_next))
+        .route("/games/{id}/gallery", post(add_gallery_image))
+        .route("/gallery/{id}", delete(delete_gallery_image))
         .route("/finished", post(create_finished))
         .route("/finished/{id}", put(update_finished))
         .route("/finished/notes", delete(clear_reviews))
@@ -215,6 +217,26 @@ async fn remove_from_collection(
     Path((id, game_id)): Path<(i64, i64)>,
 ) -> Result<Json<Collection>> {
     Ok(Json(state.db.remove_from_collection(id, game_id).await?))
+}
+
+async fn add_gallery_image(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(input): Json<GalleryInput>,
+) -> Result<(StatusCode, Json<GalleryImage>)> {
+    if !input.is_valid() {
+        return Err(Error::Invalid("not an image of the gallery".into()));
+    }
+    let image = state.db.add_gallery_image(id, &input).await?;
+    Ok((StatusCode::CREATED, Json(image)))
+}
+
+async fn delete_gallery_image(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode> {
+    state.db.delete_gallery_image(id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// The whole queue at once: adding, taking out and moving a game are all a new order.
@@ -911,6 +933,22 @@ fn check_backup(backup: &Backup) -> Result<()> {
     }
     if let Some(game) = backup.up_next.iter().find(|game| !games.contains(game)) {
         return invalid(format!("the queue names game {game}, which is missing"));
+    }
+    let mut images = HashSet::new();
+    for image in &backup.gallery {
+        if !images.insert(image.id) {
+            return invalid(format!("gallery image {} appears twice", image.id));
+        }
+        if !games.contains(&image.game_id) {
+            return invalid(format!("gallery image {} has no game", image.id));
+        }
+        let named = GalleryInput {
+            hash: image.hash.clone(),
+            format: image.format.clone(),
+        };
+        if !named.is_valid() {
+            return invalid(format!("gallery image {} names no file", image.id));
+        }
     }
     Ok(())
 }

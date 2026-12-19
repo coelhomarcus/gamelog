@@ -24,6 +24,7 @@ use crate::{
 
 mod about;
 mod achievements;
+pub(crate) mod album;
 pub(crate) mod banner;
 mod diary;
 mod facts;
@@ -99,6 +100,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
     let shots = presentation
         .as_ref()
         .and_then(|entry| screenshots(subject.clone(), entry.clone(), room.text, cx));
+    let mine = album::my_images(id, room.text, cx);
     let announced = news(steam_app, room.text, window, cx);
     let content = (showcase.as_ref())
         .and_then(|showcase| store_page::dlcs(id.to_string(), showcase, &accounts, window, cx));
@@ -109,6 +111,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
     let about = vec![
         arriving("about", &subject, summary, window, cx),
         arriving("screenshots", &subject, shots, window, cx),
+        arriving("album", &subject, mine, window, cx),
         section(history(&game, finished.clone(), accounts.clone())),
         section(notes),
         arriving("dlcs", &subject, content, window, cx),
