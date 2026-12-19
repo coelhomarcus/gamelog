@@ -1557,3 +1557,81 @@ async fn insert_finished(connection: &mut SqliteConnection, input: &FinishedInpu
     .await?;
     Ok(id)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Making the table of the games again must keep every game and what refers to it, and its
+    /// foreign keys must still cascade afterwards.
+    #[tokio::test]
+    async fn the_status_ongoing_keeps_the_games_and_what_refers_to_them() {
+        let options = SqliteConnectOptions::from_str("sqlite::memory:")
+            .unwrap()
+            .foreign_keys(true);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .connect_with(options)
+            .await
+            .unwrap();
+        let migrations = sqlx::migrate!();
+        let run = |range: std::ops::RangeInclusive<i64>| {
+            let pool = pool.clone();
+            let sql: Vec<String> = (migrations.iter())
+                .filter(|migration| range.contains(&migration.version))
+                .map(|migration| migration.sql.as_str().to_owned())
+                .collect();
+            async move {
+                for sql in sql {
+                    sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+                        .execute(&pool)
+                        .await
+                        .unwrap();
+                }
+            }
+        };
+        run(1..=15).await;
+        sqlx::raw_sql(
+            "INSERT INTO games (id, title, status, created_at, updated_at, logo_url)
+                 VALUES (7, 'Minecraft', 'playing', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z',
+                         'logo.png');
+             INSERT INTO finished_entries (game_id, notes) VALUES (7, 'ender dragon');
+             INSERT INTO up_next (game_id, position) VALUES (7, 1);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        run(16..=i64::MAX).await;
+
+        let db = Db { pool: pool.clone() };
+        let library = db.library().await.unwrap();
+        assert_eq!(library.games.len(), 1);
+        assert_eq!(library.games[0].data.logo_url.as_deref(), Some("logo.png"));
+        assert_eq!(library.finished.len(), 1);
+        assert_eq!(library.up_next, [7]);
+
+        sqlx::query("UPDATE games SET status = 'ongoing' WHERE id = 7")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let wrong = sqlx::query("UPDATE games SET status = 'finished' WHERE id = 7")
+            .execute(&pool)
+            .await;
+        assert!(wrong.is_err());
+        let violations: Vec<(String,)> =
+            sqlx::query_as("SELECT \"table\" FROM pragma_foreign_key_check")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert!(violations.is_empty());
+
+        sqlx::query("DELETE FROM games WHERE id = 7")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let library = db.library().await.unwrap();
+        assert!(library.finished.is_empty() && library.up_next.is_empty());
+    }
+}

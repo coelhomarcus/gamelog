@@ -29,6 +29,7 @@ pub fn release(release: Release) -> String {
 pub fn status(status: GameStatus) -> &'static str {
     match status {
         GameStatus::Playing => "Jogando",
+        GameStatus::Ongoing => "Em rotação",
         GameStatus::Backlog => "Backlog",
         GameStatus::Wishlist => "Desejado",
         GameStatus::Paused => "Pausado",
@@ -40,6 +41,7 @@ pub fn status(status: GameStatus) -> &'static str {
 pub fn status_group(status: GameStatus) -> &'static str {
     match status {
         GameStatus::Playing => "Jogando",
+        GameStatus::Ongoing => "Em rotação",
         GameStatus::Backlog => "Backlog",
         GameStatus::Wishlist => "Desejados",
         GameStatus::Paused => "Pausados",

@@ -446,6 +446,7 @@ pub fn menu_shadow() -> Vec<BoxShadow> {
 pub fn status_color(status: GameStatus) -> Hsla {
     color(match status {
         GameStatus::Playing => SUCCESS,
+        GameStatus::Ongoing => Tone(|_| 0x9d8cf2),
         GameStatus::Backlog => Tone(|_| 0x74a9ea),
         GameStatus::Wishlist => Tone(|_| 0xe9b65c),
         GameStatus::Paused => Tone(|_| 0xa39aa5),

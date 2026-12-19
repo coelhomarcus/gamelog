@@ -987,7 +987,7 @@ fn note(details: &Details) -> Option<Div> {
         } => {
             let status = status.filter(|_| *is_named);
             // A replay going on says more than how the last one went.
-            (status.filter(|status| *status == GameStatus::Playing))
+            (status.filter(|status| matches!(status, GameStatus::Playing | GameStatus::Ongoing)))
                 .map(status_badge)
                 .or_else(|| finish.map(|(on, rating)| finish_note(on, rating)))
                 .or_else(|| status.map(status_badge))

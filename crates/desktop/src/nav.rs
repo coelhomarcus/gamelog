@@ -50,6 +50,7 @@ impl Wishes {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shelf {
     Playing,
+    Ongoing,
     Finished,
     Backlog,
     Paused,
@@ -58,8 +59,9 @@ pub enum Shelf {
 }
 
 impl Shelf {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Playing,
+        Self::Ongoing,
         Self::Finished,
         Self::Backlog,
         Self::Paused,
@@ -70,6 +72,7 @@ impl Shelf {
     pub fn title(self) -> &'static str {
         match self {
             Self::Playing => format::status_group(GameStatus::Playing),
+            Self::Ongoing => format::status_group(GameStatus::Ongoing),
             Self::Backlog => format::status_group(GameStatus::Backlog),
             Self::Paused => format::status_group(GameStatus::Paused),
             Self::Dropped => format::status_group(GameStatus::Dropped),
@@ -83,6 +86,7 @@ impl Shelf {
     pub fn status(self) -> Option<GameStatus> {
         match self {
             Self::Playing => Some(GameStatus::Playing),
+            Self::Ongoing => Some(GameStatus::Ongoing),
             Self::Backlog => Some(GameStatus::Backlog),
             Self::Paused => Some(GameStatus::Paused),
             Self::Dropped => Some(GameStatus::Dropped),

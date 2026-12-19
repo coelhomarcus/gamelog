@@ -259,6 +259,7 @@ fn rows(game: &Game, cx: &App) -> Vec<(&'static str, AnyElement)> {
 pub fn status_icon(status: GameStatus) -> IconName {
     match status {
         GameStatus::Playing => IconName::Play,
+        GameStatus::Ongoing => IconName::Infinity,
         GameStatus::Backlog => IconName::Layers,
         GameStatus::Wishlist => IconName::Gift,
         GameStatus::Paused => IconName::Pause,

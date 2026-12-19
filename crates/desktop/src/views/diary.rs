@@ -91,7 +91,7 @@ fn sorts_of(shelf: Option<Shelf>) -> Sorts {
     match shelf {
         None => EVERY,
         Some(Shelf::Finished) => FINISHED,
-        Some(Shelf::Playing) => PLAYING,
+        Some(Shelf::Playing | Shelf::Ongoing) => PLAYING,
         Some(Shelf::Backlog) => BACKLOG,
         Some(Shelf::Paused | Shelf::Dropped | Shelf::NoStatus) => OTHERS,
     }

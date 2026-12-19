@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum GameStatus {
     Playing,
+    /// Played on and on, with no end to reach: a multiplayer, a sandbox, a game of seasons.
+    Ongoing,
     Backlog,
     Wishlist,
     Paused,
@@ -18,8 +20,9 @@ pub enum GameStatus {
 }
 
 impl GameStatus {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Playing,
+        Self::Ongoing,
         Self::Backlog,
         Self::Wishlist,
         Self::Paused,
@@ -29,6 +32,7 @@ impl GameStatus {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Playing => "playing",
+            Self::Ongoing => "ongoing",
             Self::Backlog => "backlog",
             Self::Wishlist => "wishlist",
             Self::Paused => "paused",

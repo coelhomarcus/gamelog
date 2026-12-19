@@ -109,7 +109,12 @@ impl Purpose {
             // Nobody has begun a game that is still waiting.
             Self::Diary => matches!(
                 status,
-                Some(GameStatus::Playing | GameStatus::Paused | GameStatus::Dropped)
+                Some(
+                    GameStatus::Playing
+                        | GameStatus::Ongoing
+                        | GameStatus::Paused
+                        | GameStatus::Dropped
+                )
             ),
             Self::Finished | Self::Wish => false,
         }
