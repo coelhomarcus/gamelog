@@ -102,13 +102,13 @@ thread_local! {
 /// to tell one game from another, never so much that the theme is lost.
 const ART_TINT_MOST: f32 = 0.5;
 
-/// The glass built while this lives takes a little of `colour`, the colour of the art of the page
-/// being drawn, `amount` of the way in (from 0 to 1, as it eases in). Dropped, glass is plain again.
+/// The glass built while this lives takes a little of a colour, that of the art of the page being
+/// drawn, an amount of the way in (from 0 to 1, as it eases in). Dropped, glass is plain again.
 pub struct ArtTint(Option<(u32, f32)>);
 
 impl ArtTint {
-    pub fn enter(colour: Option<u32>, amount: f32) -> Self {
-        let tint = colour.map(|colour| (colour, amount.clamp(0., 1.) * ART_TINT_MOST));
+    pub fn enter(tint: Option<(u32, f32)>) -> Self {
+        let tint = tint.map(|(colour, amount)| (colour, amount.clamp(0., 1.) * ART_TINT_MOST));
         Self(PAGE_TINT.replace(tint))
     }
 }
@@ -152,7 +152,7 @@ fn palette() -> Palette {
 }
 
 /// `to` over `from`, `amount` of it.
-fn blend_hex(from: u32, to: u32, amount: f32) -> u32 {
+pub fn blend_hex(from: u32, to: u32, amount: f32) -> u32 {
     let channel = |n: u32| {
         let (a, b) = (((from >> n) & 255) as f32, ((to >> n) & 255) as f32);
         (a + (b - a) * amount).round() as u32

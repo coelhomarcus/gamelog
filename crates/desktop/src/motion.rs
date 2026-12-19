@@ -14,6 +14,8 @@ pub const NORMAL: Duration = Duration::from_millis(180);
 pub const MEDIUM: Duration = Duration::from_millis(220);
 pub const PAGE: Duration = Duration::from_millis(280);
 pub const EMPHASIS: Duration = Duration::from_millis(350);
+/// The glass of the page of a game taking the colour of its art: slow, as a light changing.
+pub const TINT: Duration = Duration::from_millis(900);
 /// The new theme crossing the window from where it was chosen.
 pub const WAVE: Duration = Duration::from_millis(700);
 

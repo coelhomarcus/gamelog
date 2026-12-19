@@ -1,6 +1,9 @@
 //! Everything about one game.
 
-use std::rc::Rc;
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::h_flex;
@@ -58,8 +61,8 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
         .into_any_element();
     };
     // The glass of the page takes a little of the colour of its art, easing in when it is known.
-    let (tint, amount) = art_tint(&game, window, cx);
-    let _tint = theme::ArtTint::enter(tint, amount);
+    let tint = art_tint(&game, window, cx);
+    let _tint = theme::ArtTint::enter(tint);
     let state = AppState::get(cx);
     let subject = Subject::Game(id);
     let finished: Vec<FinishedEntry> = state.finished_of(id).cloned().collect();
@@ -188,20 +191,67 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
 
 /// The colour of the art of a game and how far it has eased in: of its cover, which is what the
 /// game is known by, else of its banner.
-fn art_tint(game: &Game, window: &mut Window, cx: &mut App) -> (Option<u32>, f32) {
-    if AppState::get(cx).config.plain_game_pages {
-        return (None, 0.);
+fn art_tint(game: &Game, window: &mut Window, cx: &mut App) -> Option<(u32, f32)> {
+    let target = if AppState::get(cx).config.plain_game_pages {
+        None
+    } else {
+        let data = &game.data;
+        let source = (data.cover_url.as_deref()).or(data.hero_url.as_deref());
+        source.and_then(|url| crate::images::tint(url, cx))
+    };
+    let now = Instant::now();
+    let time = crate::motion::duration(cx, crate::motion::TINT);
+    // One for every game, so that going from one to another blends their colours. It goes with the
+    // page, so coming back to it eases in again.
+    let state = window.use_keyed_state("art-tint", cx, |_, _| Tint {
+        from: None,
+        to: None,
+        started: now,
+    });
+    let (drawn, moving) = state.update(cx, |tint, _| {
+        if tint.to != target {
+            // From wherever it is now, so that a change halfway does not jump.
+            tint.from = tint.at(tint.progress(now, time));
+            tint.to = target;
+            tint.started = now;
+        }
+        let t = tint.progress(now, time);
+        (tint.at(t), t < 1.)
+    });
+    if moving {
+        window.request_animation_frame();
     }
-    let data = &game.data;
-    let source = (data.cover_url.as_deref()).or(data.hero_url.as_deref());
-    let colour = source.and_then(|url| crate::images::tint(url, cx));
-    let key = SharedString::from(format!("art-tint-{}", game.id));
-    let (before, t) = crate::motion::changed(key, colour, crate::motion::PAGE, window, cx);
-    match (before, colour) {
-        // Leaving one colour for none, it fades out.
-        (Some(Some(old)), None) => (Some(old), 1. - t),
-        (Some(_), colour) => (colour, t),
-        (None, colour) => (colour, 1.),
+    drawn
+}
+
+/// The colour of the glass of the page easing from what it was to the colour of the art.
+struct Tint {
+    /// The colour, and how far in, when it began to change.
+    from: Option<(u32, f32)>,
+    to: Option<u32>,
+    started: Instant,
+}
+
+impl Tint {
+    fn progress(&self, now: Instant, time: Duration) -> f32 {
+        if time.is_zero() {
+            return 1.;
+        }
+        let elapsed = now.saturating_duration_since(self.started);
+        crate::motion::ease(elapsed.as_secs_f32() / time.as_secs_f32())
+    }
+
+    /// What the glass takes `t` of the way through: one colour blends into the next, and a colour
+    /// alone fades in or out.
+    fn at(&self, t: f32) -> Option<(u32, f32)> {
+        match (self.from, self.to) {
+            (Some((from, amount)), Some(to)) => {
+                Some((theme::blend_hex(from, to, t), amount + (1. - amount) * t))
+            }
+            (None, Some(to)) => Some((to, t)),
+            (Some((from, amount)), None) => (t < 1.).then_some((from, amount * (1. - t))),
+            (None, None) => None,
+        }
     }
 }
 
