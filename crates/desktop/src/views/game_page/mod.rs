@@ -179,7 +179,7 @@ pub fn render(id: i64, window: &mut Window, cx: &mut App) -> AnyElement {
             cover: data.cover_url.clone(),
         },
         subject: subject.clone(),
-        action: Box::new(move |cx| diary::action(&shelved, &finished, cx).into_any_element()),
+        action: Box::new(move |_| diary::action(&shelved, &finished).into_any_element()),
         facts,
         case: has_box.then_some(id),
         items: Rc::new(move |menu, cx| manage::game_items(menu, &managed, cx)),

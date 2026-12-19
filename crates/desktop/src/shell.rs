@@ -310,7 +310,9 @@ impl Shell {
         }
         match state.phase.clone() {
             Phase::Loading => match route.tab() {
-                Some(Tab::Profile) => crate::views::insights::loading(cx).into_any_element(),
+                Some(Tab::Profile) => {
+                    crate::views::insights::loading(window, cx).into_any_element()
+                }
                 Some(Tab::Diary) => page_head::skeleton(
                     Some(crate::views::diary::summary(cx)),
                     Shape::Portrait,

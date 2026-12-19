@@ -23,8 +23,6 @@ pub struct Profile {
     pub bio: String,
     pub picture: Picture,
     pub goals: std::collections::BTreeMap<i32, u32>,
-    /// Pair ids with creation dates so a replacement catalogue cannot inherit unrelated pins.
-    pub favorites: Vec<(i64, chrono::DateTime<Utc>)>,
 }
 
 /// Where the picture of a profile comes from.
@@ -166,16 +164,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn legacy_profiles_acquire_independent_goals_and_ordered_pins() {
-        let mut me: Profile = serde_json::from_str(r#"{"name":"Test"}"#).unwrap();
+    fn legacy_profiles_acquire_independent_goals_and_drop_old_favorites() {
+        let mut me: Profile =
+            serde_json::from_str(r#"{"name":"Test","favorites":[[9,"2026-01-01T00:00:00Z"]]}"#)
+                .unwrap();
         assert!(me.bio.is_empty());
         me.bio = "Test bio".into();
-        assert!(me.favorites.is_empty() && me.goals.is_empty());
+        assert!(me.goals.is_empty());
         me.goals.insert(2026, 12);
         me.goals.insert(2027, 15);
-        let created = Utc::now();
-        me.favorites = vec![(9, created), (4, created)];
         let saved = serde_json::to_string(&me).unwrap();
+        assert!(!saved.contains("favorites"));
         assert_eq!(serde_json::from_str::<Profile>(&saved).unwrap(), me);
     }
 

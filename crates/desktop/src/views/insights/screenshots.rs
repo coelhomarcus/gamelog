@@ -15,17 +15,17 @@ use crate::{
 };
 
 /// Of a screenshot in the row, in the proportions of a screen.
-const SHOT_WIDTH: Pixels = px(240.);
-const SHOT_HEIGHT: Pixels = px(135.);
+const SHOT_WIDTH: Pixels = px(208.);
+const SHOT_HEIGHT: Pixels = px(117.);
 const GAP: Pixels = px(12.);
 /// Under each: the name of the game and the day, a line each.
 const CAPTION: Pixels = px(42.);
-const ROW: Pixels = px(135. + 6. + 42.);
+const ROW: Pixels = px(117. + 6. + 42.);
 /// The latest that the row shows; the rest open in the viewer.
 const SHOWN: usize = 24;
 /// Of the whole panel, for the block that holds its place while the profile loads: its padding and
 /// edge, its title, the gap under it and the row.
-pub const SECTION_HEIGHT: Pixels = px(20. * 2. + 2. + 28. + 12. + 135. + 6. + 42.);
+pub const SECTION_HEIGHT: Pixels = px(16. * 2. + 2. + 28. + 12. + 117. + 6. + 42.);
 
 pub fn section(cx: &mut App) -> Div {
     let album = gallery::album(None, cx);
@@ -64,6 +64,7 @@ pub fn section(cx: &mut App) -> Div {
     };
     panel()
         .flex_none()
+        .p_4()
         .gap_3()
         .child(
             h_flex()

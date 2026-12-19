@@ -1,11 +1,11 @@
 //! Annual summaries, with current backlog coverage kept separate from dated playthroughs.
-use super::{GUTTER, Stats, columns, detail, goal_editor};
+use super::{CARD, Stats, card, detail, goal_editor};
 use crate::{
     format,
     hint::Hint as _,
     motion, systems,
     theme::{self, TypeScale as _, color},
-    widgets::{self, Button, Glassy as _, panel, section_title},
+    widgets::{self, Button, Glassy as _, section_title},
 };
 use chrono::{Datelike as _, NaiveDate};
 use gpui_kit::assets::IconName;
@@ -15,8 +15,9 @@ use gpui_kit::{prelude::*, *};
 const MONTHS: [&str; 12] = [
     "Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez",
 ];
-const HEIGHT: Pixels = px(224.);
+/// Of the bars of the months, and of the notes, which share their card with a line of numbers.
 const PLOT: Pixels = px(112.);
+const NOTES_PLOT: Pixels = px(84.);
 
 fn heading(icon: IconName, title: &'static str, tint: Hsla) -> Div {
     h_flex()
@@ -53,10 +54,7 @@ pub(super) fn goal(s: &Stats, year: i32, goal: Option<u32>, width: Pixels) -> Di
                     el.child(Icon::new(IconName::Trophy).size(px(29.)).text_color(tint))
                 }),
         );
-    panel()
-        .w(width)
-        .flex_none()
-        .h(HEIGHT)
+    card(width, CARD)
         .gap_2()
         .child(
             h_flex()
@@ -107,7 +105,7 @@ pub(super) fn goal(s: &Stats, year: i32, goal: Option<u32>, width: Pixels) -> Di
         )))
 }
 
-fn bar(id: &'static str, n: usize, peak: usize, tint: Hsla) -> impl IntoElement {
+fn bar(id: &'static str, n: usize, peak: usize, tint: Hsla, plot: Pixels) -> impl IntoElement {
     div()
         .id(id)
         .w(px(10.))
@@ -123,7 +121,7 @@ fn bar(id: &'static str, n: usize, peak: usize, tint: Hsla) -> impl IntoElement 
             div()
                 .w_full()
                 .h(if ratio > 0. {
-                    (PLOT * ratio).max(px(3.))
+                    (plot * ratio).max(px(3.))
                 } else {
                     px(0.)
                 })
@@ -143,7 +141,7 @@ fn legend(n: usize, singular: &str, plural: &str, tint: Hsla) -> Div {
         .child(detail(format::count(n, singular, plural)).text_color(color(theme::TEXT)))
 }
 
-pub(super) fn monthly(s: &Stats) -> Div {
+pub(super) fn monthly(s: &Stats, width: Pixels) -> Div {
     let high = s
         .finished
         .iter()
@@ -188,8 +186,8 @@ pub(super) fn monthly(s: &Stats) -> Div {
                 .gap(px(3.))
                 .rounded(theme::RADIUS_XS)
                 .hover(|el| el.bg(widgets::sheen()))
-                .child(bar("added", a, step * 4, added))
-                .child(bar("finished", f, step * 4, finished))
+                .child(bar("added", a, step * 4, added, PLOT))
+                .child(bar("finished", f, step * 4, finished, PLOT))
                 .child(
                     detail(m)
                         .absolute()
@@ -204,10 +202,7 @@ pub(super) fn monthly(s: &Stats) -> Div {
                     format::count(f, "zerado", "zerados")
                 ))
         }));
-    panel()
-        .h(HEIGHT)
-        .flex_1()
-        .min_w_0()
+    card(width, CARD)
         .gap_0()
         .justify_between()
         .child(
@@ -261,7 +256,7 @@ pub(super) fn ratings(s: &Stats, width: Pixels) -> Div {
                                 String::new()
                             }),
                     )
-                    .child(bar("count", count, peak, gold))
+                    .child(bar("count", count, peak, gold, NOTES_PLOT))
                     .child(detail((i + 1).to_string()))
                     .hint(format!(
                         "Nota {} · {}",
@@ -269,21 +264,26 @@ pub(super) fn ratings(s: &Stats, width: Pixels) -> Div {
                         format::count(count, "avaliação", "avaliações")
                     ))
             }));
-    panel()
-        .flex_none()
-        .w(width)
-        .h(HEIGHT)
-        .gap_1()
+    card(width, CARD)
         .child(
             h_flex()
                 .justify_between()
+                .gap_2()
                 .child(heading(IconName::StarFill, "Notas", gold))
-                .child(detail(format::count(n, "avaliação", "avaliações"))),
+                .child(
+                    detail(if n > 0 {
+                        format!(
+                            "Média {} · {}",
+                            s.average(),
+                            format::count(n, "nota", "notas")
+                        )
+                    } else {
+                        format::count(n, "nota", "notas")
+                    })
+                    .truncate(),
+                ),
         )
-        .when(n > 0, |el| {
-            el.child(detail(format!("Média de {} em 10", s.average())))
-                .child(bars)
-        })
+        .when(n > 0, |el| el.child(bars))
         .when(n == 0, |el| {
             el.child(
                 v_flex()
@@ -297,7 +297,7 @@ pub(super) fn ratings(s: &Stats, width: Pixels) -> Div {
         })
 }
 
-pub(super) fn calendar(s: &Stats, year: i32, cx: &App) -> Div {
+pub(super) fn calendar(s: &Stats, year: i32, width: Pixels, cx: &App) -> Div {
     let mut weeks = Vec::new();
     let green = color(theme::SUCCESS);
     let tint = |n: usize| {
@@ -350,10 +350,7 @@ pub(super) fn calendar(s: &Stats, year: i32, cx: &App) -> Div {
                 .into_any_element()]);
         }
     }
-    panel()
-        .h(HEIGHT)
-        .flex_1()
-        .min_w_0()
+    card(width, CARD)
         .justify_between()
         .gap_1()
         .child(
@@ -393,14 +390,16 @@ pub(super) fn calendar(s: &Stats, year: i32, cx: &App) -> Div {
         )
 }
 
-fn ranking(title: &'static str, rows: &[(String, usize)], system: bool) -> Div {
+pub(super) fn ranking(
+    icon: IconName,
+    title: &'static str,
+    rows: &[(String, usize)],
+    system: bool,
+    width: Pixels,
+) -> Div {
     let max = rows.first().map_or(1, |r| r.1);
-    panel()
-        .flex_1()
-        .min_w_0()
-        .h(px(194.))
-        .gap_3()
-        .child(section_title(title))
+    card(width, CARD)
+        .child(heading(icon, title, color(theme::ACCENT)))
         .when(rows.is_empty(), |el| {
             el.child(detail("Sem zerados com esse dado."))
         })
@@ -427,12 +426,9 @@ fn ranking(title: &'static str, rows: &[(String, usize)], system: bool) -> Div {
         }))
 }
 
-pub(super) fn breakdown(s: &Stats, width: Pixels) -> Div {
-    let backlog = panel()
-        .h(px(194.))
-        .w(width)
-        .flex_none()
-        .gap_3()
+/// What is left to play now, whatever the year: it stands beside the year as the other side of it.
+pub(super) fn backlog(s: &Stats, width: Pixels) -> Div {
+    card(width, CARD)
         .child(heading(
             IconName::Clock,
             "Backlog atual",
@@ -466,14 +462,5 @@ pub(super) fn breakdown(s: &Stats, width: Pixels) -> Div {
                 "História principal · {} de {} jogos com estimativa",
                 s.timed, s.backlog
             )
-        }));
-    columns(
-        h_flex()
-            .flex_1()
-            .min_w_0()
-            .gap(GUTTER)
-            .child(ranking("Zerados por sistema", &s.platforms, true))
-            .child(ranking("Desenvolvedoras", &s.developers, false)),
-        backlog,
-    )
+        }))
 }
